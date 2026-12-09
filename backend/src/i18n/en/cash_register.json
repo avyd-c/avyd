@@ -1,0 +1,9 @@
+{
+  "created": "Cash register created successfully.",
+  "updated": "Cash register updated.",
+  "deleted": "Cash register deleted.",
+  "not_found": "Cash register not found.",
+  "has_open_shift": "There is an open shift on this register.",
+  "list_fetched": "Cash register list fetched.",
+  "report_fetched": "Cash register report fetched."
+}

@@ -1,0 +1,10 @@
+# پیکربندی gen_l10n — خروجی داخل lib/ می‌ماند تا import آن داخل package باشد
+# و فایل تولیدی بتواند در git track شود (قاعدهٔ مخزن: خروجی build در مخزن نیست،
+# اما کد تولیدیِ قابل بازتولید هست؛ build/ و .dart_tool/ gitignore شده‌اند).
+arb-dir: lib/l10n
+template-arb-file: app_fa.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+output-dir: lib/l10n/gen
+# getterها non-null باشند تا فراخوانی‌ها ! نداشته باشند.
+nullable-getter: false

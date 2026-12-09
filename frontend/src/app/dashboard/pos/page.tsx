@@ -1,0 +1,539 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Minus, Plus, Search, ShoppingCart, Trash2 } from "lucide-react";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { getMenu, getMenus } from "@/store/menu/action";
+import { buildManualOrderBody, createManualOrder } from "@/store/order/action";
+import { getOpenShift } from "@/store/shift/action";
+import { getCashRegisters } from "@/store/cashRegister/action";
+import type { menuItemType } from "@/store/menu/menuSlice";
+import { formatPrice } from "@/libs/price";
+import { notifySuccess, notifyError } from "@/libs/toast";
+import { Button } from "@/components/Button";
+import { Card } from "@/components/Card";
+
+const PAYMENT_METHODS = [
+  { value: "cash", label: "نقدی" },
+  { value: "card", label: "کارت" },
+  { value: "credit", label: "اعتباری" },
+] as const;
+
+type PaymentMethod = (typeof PAYMENT_METHODS)[number]["value"];
+
+const ORDER_TYPES = [
+  { value: "dine_in", label: "سالن" },
+  { value: "takeaway", label: "بیرون‌بر" },
+  { value: "delivery", label: "ارسال" },
+] as const;
+
+/**
+ * Staff + owner POS (cash contract).
+ * - role=employee: sells on their own open register only. The register is
+ *   read from `GET /shift/open` and NEVER sent — `POST /order/create` carries
+ *   `paymentMethod` only (REQUIRED, 400 without it) and the server resolves
+ *   the register, answering 400 `shift.no_open_shift` with source `pos` when
+ *   there is none. Without an open shift the page points at «شیفت من».
+ * - role=user/admin: the register picker lists the assigned/all registers
+ *   (`GET /cash-register/`, tolerant of `[]`) and both `cashRegisterId` and
+ *   `paymentMethod` are optional — a picked register is sent, an empty pick
+ *   sells without one. `credit` needs a phone for every role.
+ */
+export default function StaffPosPage() {
+  const dispatch = useAppDispatch();
+  const openShift = useAppSelector((state) => state.shift.openShift);
+  const openShiftPending = useAppSelector((state) => state.shift.openShiftPending);
+  const openShiftError = useAppSelector((state) => state.shift.openShiftError);
+  const menus = useAppSelector((state) => state.menu.menus);
+  const menu = useAppSelector((state) => state.menu.menu);
+  const menuPending = useAppSelector((state) => state.menu.pending);
+  const orderPending = useAppSelector((state) => state.order.pending);
+  const registers = useAppSelector((state) => state.cashRegister.items);
+  const userRole = useAppSelector((state) => state.user.user?.role);
+  const isEmployee = userRole === "employee";
+
+  const [menuId, setMenuId] = useState("");
+  const [search, setSearch] = useState("");
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [registerId, setRegisterId] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
+  const [orderType, setOrderType] = useState<string>("");
+  const [table, setTable] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [openShiftReady, setOpenShiftReady] = useState(false);
+
+  useEffect(() => {
+    dispatch(getOpenShift()).finally(() => setOpenShiftReady(true));
+    dispatch(getMenus(undefined));
+    dispatch(getCashRegisters());
+  }, [dispatch]);
+
+  // The server falls back to the owner's first menu when no menuId is sent;
+  // the catalog follows the same rule so the picker and the order agree.
+  useEffect(() => {
+    if (!menuId && menus.length > 0) setMenuId(menus[0].id);
+  }, [menus, menuId]);
+
+  useEffect(() => {
+    if (menuId) dispatch(getMenu(menuId));
+  }, [dispatch, menuId]);
+
+  // Owner convenience: when the owner has a self-open shift, default the
+  // picker to that register — still changeable, still optional.
+  useEffect(() => {
+    if (!isEmployee && !registerId) {
+      const openRegisterId = (openShift as { cashRegisterId?: unknown } | null)
+        ?.cashRegisterId;
+      if (typeof openRegisterId === "string" && openRegisterId) {
+        setRegisterId(openRegisterId);
+      }
+    }
+  }, [isEmployee, openShift, registerId]);
+
+  const catalog = useMemo(() => {
+    if (!menu || menu.id !== menuId) return [];
+    const q = search.trim();
+    return (menu.categories ?? []).flatMap((category) =>
+      (category.items ?? [])
+        .filter((item) => item.available)
+        .filter((item) => !q || item.name.includes(q))
+        .map((item) => ({ ...item, categoryName: category.name }))
+    );
+  }, [menu, menuId, search]);
+
+  const byId = useMemo(() => {
+    const map = new Map<string, menuItemType>();
+    for (const category of menu?.categories ?? [])
+      for (const item of category.items ?? []) map.set(item.id, item);
+    return map;
+  }, [menu]);
+
+  const lines = useMemo(
+    () =>
+      Object.entries(cart)
+        .filter(([, qty]) => qty > 0)
+        .map(([menuItemId, qty]) => ({ menuItemId, qty })),
+    [cart]
+  );
+
+  const total = lines.reduce(
+    (sum, line) => sum + (byId.get(line.menuItemId)?.price ?? 0) * line.qty,
+    0
+  );
+
+  const registerName = useMemo(() => {
+    const openRegisterId = (openShift as { cashRegisterId?: unknown } | null)
+      ?.cashRegisterId;
+    if (typeof openRegisterId !== "string") return null;
+    const found = (
+      registers as { _id: string; name?: string }[]
+    ).find((r) => r._id === openRegisterId);
+    return found?.name ?? null;
+  }, [openShift, registers]);
+
+  const changeQty = (id: string, delta: number) =>
+    setCart((prev) => {
+      const next = (prev[id] ?? 0) + delta;
+      if (next <= 0) {
+        const rest = { ...prev };
+        delete rest[id];
+        return rest;
+      }
+      return { ...prev, [id]: next };
+    });
+
+  const handleSubmit = async () => {
+    if (orderType === "dine_in" && !table.trim()) {
+      setFormError("برای سفارش سالن شماره میز الزامی است.");
+      return;
+    }
+    const built = buildManualOrderBody({
+      isEmployee,
+      menuId: menuId || undefined,
+      items: lines,
+      type: orderType,
+      table: table.trim() || undefined,
+      customerName,
+      customerPhone: customerPhone || undefined,
+      // Employee calls never carry a register — the server resolves it from
+      // the caller's own open shift. Owner calls carry the picked one.
+      cashRegisterId: isEmployee ? undefined : registerId || undefined,
+      paymentMethod: paymentMethod || undefined,
+    });
+    if (!built.body) {
+      // Employees without an open shift hit the same wall the server would
+      // (400 `shift.no_open_shift`): point at «شیفت من» instead of selling.
+      if (isEmployee && !openShift) {
+        setFormError("شیفت بازی نداری — اول از صفحهٔ «شیفت من» صندوق را باز کن.");
+      } else {
+        setFormError(built.error ?? "ثبت سفارش انجام نشد.");
+      }
+      return;
+    }
+    if (isEmployee && !openShift) {
+      setFormError("شیفت بازی نداری — اول از صفحهٔ «شیفت من» صندوق را باز کن.");
+      return;
+    }
+    setFormError(null);
+    try {
+      const res = await dispatch(createManualOrder(built.body)).unwrap();
+      const envelope = res as { message?: string };
+      notifySuccess(envelope?.message, "سفارش ثبت شد");
+      setCart({});
+      setCustomerName("");
+      setCustomerPhone("");
+      setPaymentMethod("");
+      setOrderType("");
+      setTable("");
+      setFormError(null);
+    } catch (err) {
+      notifyError(err);
+    }
+  };
+
+  // Employees sell on their own open register only — no picker, no sale
+  // without an open shift. Owners pick a register (or none) and sell freely.
+  const showOpenShiftLoading =
+    !openShiftReady ||
+    (openShiftPending && !openShift && !openShiftError);
+  const showOpenShiftError = !!openShiftError && !openShift;
+  if (isEmployee && showOpenShiftLoading) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+          ثبت سفارش
+        </h1>
+        <Card className="space-y-3">
+          <p className="text-sm text-stone-500 dark:text-stone-400">
+            در حال دریافت شیفت...
+          </p>
+        </Card>
+      </div>
+    );
+  }
+  if (isEmployee && showOpenShiftError) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+          ثبت سفارش
+        </h1>
+        <Card className="space-y-3">
+          <p className="text-sm text-red-600 dark:text-red-400 mb-3">
+            دریافت شیفت با خطا مواجه شد.
+          </p>
+          <Button type="button" onClick={() => dispatch(getOpenShift())}>
+            تلاش مجدد
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+  if (isEmployee && !openShift) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+          ثبت سفارش
+        </h1>
+        <Card className="space-y-3">
+          <p className="text-sm text-stone-600 dark:text-stone-300">
+            شیفت بازی نداری — فروش فقط روی صندوقِ بازِ خودت انجام می‌شود. اول
+            صندوق را باز کن.
+          </p>
+          <Link
+            href="/dashboard/my-shift"
+            className="inline-flex items-center justify-center rounded-xl font-medium transition-all active:scale-[0.97] motion-reduce:active:scale-100 focus:outline-none focus:ring-2 focus:ring-ember-500/50 disabled:opacity-50 cursor-pointer bg-ember-500 hover:bg-ember-600 text-white shadow-sm px-4 py-2 text-sm"
+          >
+            رفتن به «شیفت من»
+          </Link>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+        ثبت سفارش
+      </h1>
+
+      <Card className="flex flex-wrap items-center gap-3 text-sm">
+        {isEmployee ? (
+          <>
+            <span className="text-stone-500 dark:text-stone-400">
+              صندوق باز:
+            </span>
+            <span className="font-bold text-stone-900 dark:text-stone-100">
+              {registerName ?? "—"}
+            </span>
+          </>
+        ) : (
+          <>
+            <label
+              htmlFor="pos-register"
+              className="text-stone-500 dark:text-stone-400"
+            >
+              صندوق:
+            </label>
+            <select
+              id="pos-register"
+              aria-label="انتخاب صندوق"
+              value={registerId}
+              onChange={(e) => setRegisterId(e.target.value)}
+              className="py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
+            >
+              <option value="">بدون صندوق</option>
+              {(registers as { _id: string; name?: string }[]).map((r) => (
+                <option key={r._id} value={r._id}>
+                  {r.name ?? "صندوق"}
+                </option>
+              ))}
+            </select>
+            {registers.length === 0 && (
+              <span className="text-xs text-stone-500 dark:text-stone-400">
+                صندوقی ثبت نشده — فروش بدون صندوق ثبت می‌شود.
+              </span>
+            )}
+          </>
+        )}
+        {menus.length > 1 && (
+          <select
+            aria-label="انتخاب منو"
+            value={menuId}
+            onChange={(e) => {
+              setMenuId(e.target.value);
+              setCart({});
+            }}
+            className="py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
+          >
+            {menus.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <Card className="lg:col-span-2 space-y-4">
+          <div className="relative">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="جست‌وجوی آیتم..."
+              aria-label="جست‌وجوی آیتم"
+              className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-700 dark:text-stone-200"
+            />
+            <Search
+              size={18}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 dark:text-stone-500"
+            />
+          </div>
+
+          {menuPending && catalog.length === 0 ? (
+            <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
+              در حال دریافت...
+            </p>
+          ) : catalog.length === 0 ? (
+            <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
+              آیتم موجودی پیدا نشد
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {catalog.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-center gap-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3"
+                >
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate">
+                      {item.name}
+                    </p>
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      {item.categoryName} — {formatPrice(item.price)}
+                    </p>
+                  </div>
+                  {cart[item.id] ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`کم کردن ${item.name}`}
+                        onClick={() => changeQty(item.id, -1)}
+                        className="w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer"
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="w-6 text-center text-sm font-bold text-stone-900 dark:text-stone-100">
+                        {cart[item.id]}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`اضافه کردن ${item.name}`}
+                        onClick={() => changeQty(item.id, 1)}
+                        className="w-9 h-9 grid place-items-center rounded-lg bg-ember-500 hover:bg-ember-600 text-white shadow-sm transition motion-reduce:transition-none cursor-pointer"
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`افزودن ${item.name} به سبد`}
+                      onClick={() => changeQty(item.id, 1)}
+                      className="w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer shrink-0"
+                    >
+                      <Plus size={16} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card className="space-y-4">
+          <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+            <ShoppingCart size={20} className="text-ember-600 dark:text-ember-200" />
+            سبد
+          </h2>
+
+          {lines.length === 0 ? (
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              سبد خالی است
+            </p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {lines.map((line) => {
+                const item = byId.get(line.menuItemId);
+                if (!item) return null;
+                return (
+                  <li
+                    key={line.menuItemId}
+                    className="flex items-center gap-2"
+                  >
+                    <span className="flex-1 min-w-0 truncate text-stone-700 dark:text-stone-200">
+                      {item.name} × {line.qty}
+                    </span>
+                    <span className="text-stone-600 dark:text-stone-300 shrink-0">
+                      {formatPrice(item.price * line.qty)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`حذف ${item.name} از سبد`}
+                      onClick={() =>
+                        setCart((prev) => {
+                          const rest = { ...prev };
+                          delete rest[line.menuItemId];
+                          return rest;
+                        })
+                      }
+                      className="w-9 h-9 grid place-items-center rounded-lg hover:bg-red-500/10 text-red-600 dark:text-red-400 transition motion-reduce:transition-none cursor-pointer shrink-0"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <p className="text-sm text-stone-700 dark:text-stone-200">
+            جمع:{" "}
+            <span className="font-bold text-stone-900 dark:text-stone-100">
+              {formatPrice(total)}
+            </span>
+          </p>
+
+          <input
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            placeholder="نام مشتری"
+            aria-label="نام مشتری"
+            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+          />
+
+          <input
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+            placeholder="تلفن مشتری (برای اعتباری الزامی است)"
+            aria-label="تلفن مشتری"
+            dir="ltr"
+            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+          />
+
+          <div
+            role="radiogroup"
+            aria-label="روش پرداخت"
+            className="flex flex-wrap gap-2"
+          >
+            {PAYMENT_METHODS.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                role="radio"
+                aria-checked={paymentMethod === m.value}
+                onClick={() =>
+                  setPaymentMethod(paymentMethod === m.value && !isEmployee ? "" : m.value)
+                }
+                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
+                  paymentMethod === m.value
+                    ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                    : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {!isEmployee && (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              روش پرداخت برای مالک اختیاری است؛ برای کارمند الزامی است.
+            </p>
+          )}
+
+          <select
+            aria-label="نوع سفارش"
+            value={orderType}
+            onChange={(e) => setOrderType(e.target.value)}
+            className="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-700 dark:text-stone-200 cursor-pointer transition motion-reduce:transition-none"
+          >
+            <option value="">نوع سفارش...</option>
+            {ORDER_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+
+          {orderType === "dine_in" && (
+            <input
+              value={table}
+              onChange={(e) => setTable(e.target.value)}
+              placeholder="شماره میز"
+              aria-label="شماره میز"
+              className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+            />
+          )}
+
+          {formError && (
+            <p role="alert" className="text-red-600 dark:text-red-400 text-sm">
+              {formError}
+            </p>
+          )}
+
+          <Button
+            type="button"
+            onClick={handleSubmit}
+            disabled={orderPending}
+            className="w-full"
+          >
+            {orderPending ? "لطفا صبر کنید..." : "ثبت سفارش"}
+          </Button>
+        </Card>
+      </div>
+    </div>
+  );
+}

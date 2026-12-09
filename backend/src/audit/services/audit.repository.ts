@@ -1,0 +1,115 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  AuditTarget as PrismaAuditTarget,
+  Prisma,
+} from '../../generated/prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import type { AuditAction, AuditTarget } from '../dto/list-audit-logs.dto';
+
+export type AuditEntry = {
+  actorId: string;
+  action: AuditAction;
+  targetType: AuditTarget;
+  targetId: string;
+  details?: Record<string, unknown>;
+  /**
+   * W0-04 trace. Plain columns, not a relation to a conversation: deleting a
+   * thread must leave its audit history untouched.
+   */
+  source?: string;
+  requestId?: string;
+  conversationId?: string;
+};
+
+export type AuditLogResponse = {
+  id: string;
+  actorId: string;
+  action: AuditAction;
+  targetType: AuditTarget;
+  targetId: string;
+  details: Record<string, unknown> | null;
+  createdAt: string | null;
+};
+
+/** The subset of columns the response needs. */
+type AuditRow = {
+  id: string;
+  actorId: string | null;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details: unknown;
+  createdAt: Date | string | null;
+};
+
+export interface AuditListFilter {
+  action?: AuditAction;
+  actorId?: string;
+}
+
+/**
+ * The query layer for the audit log. It deliberately exposes `create` and
+ * `list` only: with no update or delete method there is no code path that
+ * can rewrite history. Pure data access — it throws no HTTP exceptions.
+ */
+@Injectable()
+export class AuditRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(entry: AuditEntry) {
+    const data: Prisma.AuditLogUncheckedCreateInput = {
+      actorId: entry.actorId,
+      action: entry.action,
+      targetType: entry.targetType as PrismaAuditTarget,
+      targetId: entry.targetId,
+    };
+    if (entry.details !== undefined) {
+      data.details = entry.details as Prisma.InputJsonValue;
+    }
+    if (entry.source !== undefined) data.source = entry.source;
+    if (entry.requestId !== undefined) data.requestId = entry.requestId;
+    if (entry.conversationId !== undefined) {
+      data.conversationId = entry.conversationId;
+    }
+    return this.prisma.auditLog.create({ data });
+  }
+
+  async list(
+    filter: AuditListFilter,
+    skip: number,
+    limit: number,
+  ): Promise<{ items: AuditLogResponse[]; total: number }> {
+    const where: Prisma.AuditLogWhereInput = {};
+    if (filter.action !== undefined) where.action = filter.action;
+    if (filter.actorId !== undefined) where.actorId = filter.actorId;
+
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+
+    return { items: rows.map((row) => this.toResponse(row)), total };
+  }
+
+  toResponse(row: AuditRow): AuditLogResponse {
+    return {
+      id: String(row.id),
+      actorId: row.actorId ?? '',
+      action: row.action as AuditAction,
+      targetType: row.targetType as AuditTarget,
+      targetId: String(row.targetId),
+      details:
+        row.details !== null &&
+        typeof row.details === 'object' &&
+        !Array.isArray(row.details)
+          ? (row.details as Record<string, unknown>)
+          : null,
+      createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
+    };
+  }
+}

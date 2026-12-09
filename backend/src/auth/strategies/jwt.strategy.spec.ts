@@ -1,0 +1,79 @@
+import { UnauthorizedException } from '@nestjs/common';
+import { JwtStrategy } from './jwt.strategy';
+
+const USER_ID = '3f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+const TOKEN = 'an-access-token';
+const CUTOFF = 1_800_000_000_000;
+
+function setup(entries: Record<string, unknown> = {}) {
+  const cache = {
+    get: jest.fn((key: string) => Promise.resolve(entries[key] ?? null)),
+  };
+  const config = { get: jest.fn(() => 'test-access-secret') };
+  const strategy = new JwtStrategy(config as never, cache as never);
+  return { strategy, cache };
+}
+
+function request() {
+  return { cookies: { accessToken: TOKEN }, headers: {} } as never;
+}
+
+function payload(iat?: number) {
+  return { userId: USER_ID, ownerId: USER_ID, role: 'user' as const, iat };
+}
+
+describe('JwtStrategy', () => {
+  it('rejects an access token on its own blacklist entry', async () => {
+    const { strategy } = setup({ [`bl_access:${TOKEN}`]: true });
+
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000 + 60)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects every token while a legacy account-wide flag is stored', async () => {
+    const { strategy } = setup({ [`bl_user:${USER_ID}`]: true });
+
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000 + 60)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects an access token issued before the account cutoff', async () => {
+    const { strategy } = setup({ [`bl_user:${USER_ID}`]: CUTOFF });
+
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000 - 1)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('accepts an access token issued at or after the account cutoff', async () => {
+    const { strategy } = setup({ [`bl_user:${USER_ID}`]: CUTOFF });
+
+    // The cutoff carries milliseconds while `iat` is second-granularity, so the
+    // comparison is strict: a token issued before the stored instant is dead,
+    // one issued at or after it survives.
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000)),
+    ).resolves.toMatchObject({ userId: USER_ID });
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000 + 1)),
+    ).resolves.toMatchObject({ userId: USER_ID });
+  });
+
+  it('accepts when no blacklist entry is stored', async () => {
+    const { strategy } = setup();
+
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000)),
+    ).resolves.toMatchObject({ userId: USER_ID });
+  });
+
+  it('fails closed on a cutoff with no token issue time', async () => {
+    const { strategy } = setup({ [`bl_user:${USER_ID}`]: CUTOFF });
+
+    await expect(
+      strategy.validate(request(), payload()),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+});

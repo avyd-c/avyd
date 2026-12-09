@@ -1,0 +1,12 @@
+{
+  "user_not_found": "User not found",
+  "no_items_updated": "No items were updated",
+  "invalid_or_expired_otp": "Invalid or expired OTP",
+  "phone_already_exists": "User with phone already exists",
+  "email_already_exists": "User with this email already exists",
+  "email_changed_successfully": "Email changed successfully.",
+  "phone_changed_successfully": "Phone number changed successfully.",
+  "info_sent_successfully": "Information sent successfully.",
+  "info_updated_successfully": "Information updated successfully.",
+  "phone_invalid": "Invalid phone number."
+}

@@ -1,0 +1,94 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:avyd_mobile/app/navigation.dart';
+import 'package:avyd_mobile/core/auth/session_controller.dart';
+import 'package:avyd_mobile/core/auth/user_profile.dart';
+
+void main() {
+  const unknown = SessionState(); // status پیش‌فرض = unknown
+  const signedOut = SessionState(status: SessionStatus.signedOut);
+  const owner = UserProfile(
+    id: 'owner',
+    name: 'مالک',
+    phonenumber: '09120000000',
+  );
+  const employee = UserProfile(
+    id: 'employee',
+    name: 'کارمند',
+    phonenumber: '09120000001',
+    role: 'employee',
+  );
+  const signedIn = SessionState(status: SessionStatus.signedIn, user: owner);
+  const employeeSignedIn = SessionState(
+    status: SessionStatus.signedIn,
+    user: employee,
+  );
+
+  group('تا وقتی جواب سرور نرسیده', () {
+    test('هر مسیری جز splash به splash می‌رود', () {
+      expect(redirectFor(AppRoutes.login, unknown), AppRoutes.splash);
+      expect(redirectFor(AppRoutes.orders, unknown), AppRoutes.splash);
+      expect(redirectFor(AppRoutes.assistant, unknown), AppRoutes.splash);
+    });
+
+    test('روی splash می‌ماند (بی‌نهایت loop نمی‌شود)', () {
+      expect(redirectFor(AppRoutes.splash, unknown), isNull);
+    });
+  });
+
+  group('کاربر وارد نشده', () {
+    test('هر مسیری جز login به login می‌رود', () {
+      expect(redirectFor(AppRoutes.splash, signedOut), AppRoutes.login);
+      expect(redirectFor(AppRoutes.orders, signedOut), AppRoutes.login);
+      expect(redirectFor(AppRoutes.assistant, signedOut), AppRoutes.login);
+    });
+
+    test('روی login می‌ماند', () {
+      expect(redirectFor(AppRoutes.login, signedOut), isNull);
+    });
+  });
+
+  group('کاربر وارد شده', () {
+    test('از login یا splash به سفارش‌ها می‌رود', () {
+      expect(redirectFor(AppRoutes.login, signedIn), AppRoutes.orders);
+      expect(redirectFor(AppRoutes.splash, signedIn), AppRoutes.orders);
+    });
+
+    test('shell قدیمی به سفارش‌ها هدایت می‌شود', () {
+      expect(redirectFor(AppRoutes.shell, signedIn), AppRoutes.orders);
+    });
+
+    test('داخل خود مسیرهای مجاز دست نمی‌خورد', () {
+      expect(redirectFor(AppRoutes.orders, signedIn), isNull);
+      expect(redirectFor(AppRoutes.assistant, signedIn), isNull);
+      expect(
+        redirectFor('${AppRoutes.orders}/abc123', signedIn),
+        isNull,
+      );
+    });
+
+    test('مسیر ناشناخته به سفارش‌ها می‌رود', () {
+      expect(redirectFor('/nowhere', signedIn), AppRoutes.orders);
+    });
+  });
+
+  group('کارمند', () {
+    test('دستیار را نمی‌بیند', () {
+      expect(canUseAssistant(employeeSignedIn), isFalse);
+      expect(canUseAssistant(signedIn), isTrue);
+    });
+
+    test('دیپ‌لینک دستیار به سفارش‌ها برمی‌گردد', () {
+      expect(redirectFor(AppRoutes.assistant, employeeSignedIn), AppRoutes.orders);
+      expect(
+        redirectFor('${AppRoutes.assistant}/deep', employeeSignedIn),
+        AppRoutes.orders,
+      );
+    });
+
+    test('سفارش‌ها و ورود همچنان کار می‌کنند', () {
+      expect(redirectFor(AppRoutes.orders, employeeSignedIn), isNull);
+      expect(redirectFor(AppRoutes.login, employeeSignedIn), AppRoutes.orders);
+    });
+  });
+}

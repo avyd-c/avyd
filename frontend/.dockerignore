@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+.git
+.gitignore
+.env*
+*.log
+README.md
+.vscode
+.idea
+next-env.d.ts

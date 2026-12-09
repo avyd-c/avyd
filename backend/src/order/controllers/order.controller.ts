@@ -1,0 +1,191 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { Roles } from 'src/auth/decorators/roles.decorator';
+import { User } from 'src/common/decorators/User';
+import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
+import { ResponseFactory } from 'src/common/response/response.factory';
+import { OrderService } from '../services/order.service';
+import { ShiftService } from 'src/employee/services/shift.service';
+import { CreatePublicOrderDto } from '../dto/create-public-order.dto';
+import { CreateManualOrderDto } from '../dto/create-manual-order.dto';
+import { CancelPublicOrderDto } from '../dto/cancel-public-order.dto';
+import { ChangeStatusDto } from '../dto/change-status.dto';
+import { OrderIdParamDto } from '../dto/order-id.param.dto';
+import { SettleDebtDto } from '../dto/settle-debt.dto';
+import { ListDebtDto } from '../dto/list-debt.dto';
+
+@Controller('/order')
+export class OrderController {
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly shiftService: ShiftService,
+    private readonly results: ResponseFactory,
+  ) {}
+
+  // Public storefront route — no auth guard so QR customers can order
+  // without signing in. Generous throttle (60/min) like GET /menu/public/:slug.
+  @Post('/public/:slug')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async createPublicOrder(
+    @Param('slug') slug: string,
+    @Body() dto: CreatePublicOrderDto,
+  ) {
+    const data = await this.orderService.createPublicOrder(slug, dto);
+    return this.results.message(data, 'order.order_created');
+  }
+
+  @Post('/create')
+  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @Roles('user', 'admin', 'employee')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async createManualOrder(
+    @Body() dto: CreateManualOrderDto,
+    @User() user: payloadType,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    // Cashier flow (#143): the register comes from the employee's own open
+    // shift inside the service — no register id is ever read from the body.
+    if (user.role === 'employee') {
+      const data = await this.orderService.createCashierOrder(
+        ownerId,
+        user.userId,
+        dto,
+      );
+      return this.results.message(data, 'order.order_created');
+    }
+    const data = await this.orderService.createManualOrder(ownerId, dto);
+    return this.results.message(data, 'order.order_created');
+  }
+
+  @Post('/public/cancel')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async cancelPublicOrder(@Body() dto: CancelPublicOrderDto) {
+    const data = await this.orderService.cancelPublicOrder(
+      dto.orderId,
+      dto.cancelToken,
+      dto.reason,
+    );
+    return this.results.message(data, 'order.order_cancelled');
+  }
+
+  @Get('/public/track/:id')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async trackPublicOrder(
+    @Param() params: OrderIdParamDto,
+    @Query('token') token: string,
+  ) {
+    return this.results.data(
+      await this.orderService.trackPublicOrder(params.id, token ?? ''),
+    );
+  }
+
+  // Ledger read (#153): list + detail. Declared before `/:id` so `debt`
+  // is not captured as an order id.
+  @Get('/debt')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  async listDebts(@Query() query: ListDebtDto, @User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    const data = await this.orderService.listDebts(ownerId, query);
+    return this.results.message(data, 'order.debt_list_fetched');
+  }
+
+  @Get('/debt/:orderId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  async getDebtDetail(
+    @Param('orderId') orderId: string,
+    @User() user: payloadType,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    const data = await this.orderService.getDebtDetail(ownerId, orderId);
+    return this.results.message(data, 'order.debt_fetched');
+  }
+
+  @Get('/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  async getOrderById(
+    @Param() params: OrderIdParamDto,
+    @User() user: payloadType,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    return this.results.data(
+      await this.orderService.getOrderDetail(ownerId, params.id, employeeId),
+    );
+  }
+
+  // Owner token read (#131): returns the order's `cancelToken` so the owner
+  // can hand it to the customer for the public track/cancel calls. Any
+  // authenticated role may call — scoping is by ownership in the service, so
+  // a foreign id reads as absent (404, never 403). The throttle tier matches
+  // the other owner routes (30/min); `ThrottlerGuard` is what applies it —
+  // `@Throttle` alone enforces nothing under the global `ThrottlerSkipGuard`.
+  @Get('/:id/token')
+  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async getOwnerToken(
+    @Param() params: OrderIdParamDto,
+    @User() user: payloadType,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    return this.results.data(
+      await this.orderService.getOwnerToken(ownerId, params.id, employeeId),
+    );
+  }
+
+  // POST (not PATCH) so browser calls stay within the CORS method allowlist.
+  // `ThrottlerGuard` is what actually applies the limit: the global
+  // `ThrottlerSkipGuard` reads a `'throttle'` metadata key that
+  // `@nestjs/throttler` v6 never writes, so `@Throttle` alone enforces nothing.
+  @Post('/status')
+  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async changeStatus(@Body() dto: ChangeStatusDto, @User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    const actorId = user.role === 'employee' ? user.userId : undefined;
+    let cashRegisterId: string | undefined;
+    if (actorId) {
+      const open = await this.shiftService.getOpenShift(actorId);
+      cashRegisterId = (open.shift as { cashRegisterId?: string } | null)
+        ?.cashRegisterId;
+    }
+    const data = await this.orderService.changeStatus(
+      ownerId,
+      dto.orderId,
+      dto.to,
+      dto.note,
+      actorId,
+      cashRegisterId,
+      dto.etaMinutes,
+    );
+    return this.results.message(data, 'order.status_changed');
+  }
+
+  // Owner settle of a credit order's ledger row (#152): records one payment
+  // against the outstanding balance. `ThrottlerGuard` is what applies the
+  // limit — `@Throttle` alone enforces nothing under the global
+  // `ThrottlerSkipGuard`.
+  @Post('/debt/settle')
+  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @Roles('user', 'admin', 'employee')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async settleDebt(@Body() dto: SettleDebtDto, @User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    const data = await this.orderService.settleDebt(
+      ownerId,
+      dto.orderId,
+      dto.amount,
+    );
+    return this.results.message(data, 'order.debt_settled');
+  }
+}

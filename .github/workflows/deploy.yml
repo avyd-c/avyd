@@ -1,0 +1,256 @@
+# Deploy — the automated half of the runbook in .opencode/skills/deploy/SKILL.md.
+#
+# Trigger: CI finishes green for a push to main. A pull request never deploys,
+# and a red CI run never deploys. `workflow_dispatch` is the manual escape hatch
+# (redeploy main, a tag, or an older commit).
+#
+# The job does not reimplement the deploy: it checks out the exact commit on the
+# server, then runs scripts/deploy.sh there — the same preflight, bounded health
+# wait and smoke checks a human runs. After that it adds the one check deploy.sh
+# deliberately leaves to the operator (GET /admin/) and records the last good
+# commit in .git/avyd-last-good-sha so a failed deploy can be rolled back.
+#
+# Required repository secrets (docs/06-infrastructure/ci-cd.md):
+#   DEPLOY_HOST         server hostname or IP
+#   DEPLOY_USER         ssh user that can run docker compose in DEPLOY_PATH
+#   DEPLOY_PATH         absolute path of the server checkout (no spaces)
+#   DEPLOY_SSH_KEY      private key whose public half is in the user's authorized_keys
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <host>` (pinning, never TOFU)
+#   DEPLOY_PORT         optional, defaults to 22
+#
+# The `production` environment is where GitHub-side approval, if the repository
+# wants one, belongs. With no required reviewers configured it deploys as soon
+# as CI is green — the behaviour this workflow was asked for.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, branch or tag to deploy on the server
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+# Never two deploys at once, and never cancel one half-way through.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  deploy:
+    name: Production
+    # Only a successful CI run for a push to main deploys automatically. A
+    # manual dispatch is always allowed (that is the point of the button).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: production
+    steps:
+      - name: Check the required secrets are configured
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          missing=0
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_PATH DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is missing. See docs/06-infrastructure/ci-cd.md."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          case "$DEPLOY_PATH" in
+            /*) ;;
+            *) echo "::error::DEPLOY_PATH must be an absolute path, got: $DEPLOY_PATH"; exit 1 ;;
+          esac
+          case "$DEPLOY_PATH" in
+            *[!A-Za-z0-9._/-]*)
+              echo "::error::DEPLOY_PATH may only contain [A-Za-z0-9._/-] and must be absolute."
+              exit 1
+              ;;
+          esac
+          if [ "$DEPLOY_PATH" = "/" ]; then
+            echo "::error::DEPLOY_PATH cannot be /."
+            exit 1
+          fi
+          case "$DEPLOY_PORT" in
+            ''|*[!0-9]*) echo "::error::DEPLOY_PORT must be numeric, got: $DEPLOY_PORT"; exit 1 ;;
+          esac
+          echo "configuration: ${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PORT} -> ${DEPLOY_PATH}"
+
+      - name: Checkout the deploy target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve the target commit
+        id: target
+        run: |
+          sha="$(git rev-parse HEAD)"
+          case "$sha" in
+            *[!0-9a-f]*|'') echo "::error::Could not resolve a commit SHA"; exit 1 ;;
+          esac
+          if [ "${#sha}" -ne 40 ]; then
+            echo "::error::Expected a full 40-character SHA, got: $sha"
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$sha" != "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "::error::Checked out $sha but CI ran on ${{ github.event.workflow_run.head_sha }}."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          echo "target: $sha ($(git log --oneline -1))"
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/id_deploy"
+          chmod 600 "$HOME/.ssh/id_deploy"
+          if ! grep -q '^-----BEGIN ' "$HOME/.ssh/id_deploy"; then
+            echo "::error::DEPLOY_SSH_KEY is not a PEM/OpenSSH private key."
+            exit 1
+          fi
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Deploy on the server
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          ssh -i "$HOME/.ssh/id_deploy" -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=20 \
+            -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash -s -- '$TARGET_SHA' '$DEPLOY_PATH'" <<'REMOTE'
+          set -euo pipefail
+
+          # A credential prompt would hang the job with no tty.
+          export GIT_TERMINAL_PROMPT=0
+
+          target_sha="$1"
+          deploy_path="$2"
+
+          cd "$deploy_path"
+          printf 'remote  : %s\n' "$(pwd -P)"
+          printf 'target  : %s\n' "$target_sha"
+
+          # 1. Make the commit available and prove it exists BEFORE touching the
+          #    working tree. A fetch failure leaves the current stack alone.
+          git fetch --prune origin
+          git cat-file -e "${target_sha}^{commit}"
+
+          # 2. deploy.sh refuses a dirty tree for prod. Refuse here too, so the
+          #    checkout below can never carry local changes into a deploy.
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            printf 'FAIL: the server checkout is dirty; refusing to deploy.\n%s\n' "$dirty" >&2
+            exit 3
+          fi
+
+          # 3. The last commit this pipeline proved good. Falls back to HEAD on
+          #    a checkout this pipeline has never deployed.
+          prev_sha="$(cat .git/avyd-last-good-sha 2>/dev/null || true)"
+          case "$prev_sha" in
+            [0-9a-f]*) ;;
+            *) prev_sha="$(git rev-parse HEAD)" ;;
+          esac
+          printf 'previous: %s\n' "$prev_sha"
+
+          git checkout --detach "$target_sha"
+          printf 'checked : %s (%s)\n' "$(git rev-parse HEAD)" "$(git log --oneline -1)"
+
+          rollback() {
+            if [ "$prev_sha" = "$(git rev-parse HEAD)" ]; then
+              printf 'rollback: the target is the previous commit; nothing to restore\n' >&2
+              return 0
+            fi
+            printf '\n== deploy failed; rolling back to %s ==\n' "$prev_sha" >&2
+            if ./scripts/rollback.sh prod "$prev_sha"; then
+              printf '%s\n' "$prev_sha" > .git/avyd-last-good-sha
+            else
+              printf 'ROLLBACK FAILED — a human must recover the stack on the server.\n' >&2
+              return 1
+            fi
+          }
+
+          # 4. The runbook itself: preflight, up -d --build, bounded health wait,
+          #    four smoke checks. DEPLOY_PROFILE records that this is production.
+          if ! DEPLOY_PROFILE=server-production ./scripts/deploy.sh prod; then
+            rollback || true
+            exit 1
+          fi
+
+          # 5. deploy.sh does not cover /admin/ (skill §4). One check, through the
+          #    published port resolved from Docker, never from $NGINX_PORT.
+          port="$(docker compose -f docker-compose.yml port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
+          case "$port" in
+            ''|*[!0-9]*)
+              printf 'FAIL: could not resolve the published nginx port (got: %s)\n' "${port:-<empty>}" >&2
+              rollback || true
+              exit 1
+              ;;
+          esac
+          code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/admin/" || true)"
+          if [ "$code" != '200' ]; then
+            printf 'FAIL: GET /admin/ returned %s, expected 200\n' "${code:-<no response>}" >&2
+            rollback || true
+            exit 1
+          fi
+          printf 'smoke   : GET /admin/ -> %s\n' "$code"
+
+          printf '%s\n' "$target_sha" > .git/avyd-last-good-sha
+          printf '\nPASS: deployed %s\n' "$target_sha"
+          REMOTE
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy ${{ job.status }}"
+            echo
+            echo "| field | value |"
+            echo "| --- | --- |"
+            echo "| target | \`${{ steps.target.outputs.sha || 'unresolved' }}\` |"
+            echo "| ref | \`${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}\` |"
+            echo "| trigger | \`${{ github.event_name }}\` |"
+            echo
+            echo "The server-side log above is the evidence. A failed deploy attempts"
+            echo "\`scripts/rollback.sh\` to the previous good commit unless the target"
+            echo "was already the running commit."
+          } >> "$GITHUB_STEP_SUMMARY"

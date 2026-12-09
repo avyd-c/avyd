@@ -1,0 +1,28 @@
+# ── Dart / Flutter ────────────────────────────────────────────────────────────
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock          # اپ: lockfile کتابخانهٔ اپ است، نه اپلیکیشن؛ عمداً commit نمی‌شود
+
+# ── Android ───────────────────────────────────────────────────────────────────
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+
+# ── Firebase (وقتی پروژهٔ FCM ساخته شد — secret است، هرگز commit نشود) ─────────
+google-services.json
+GoogleService-Info.plist
+
+# ── env فایل محلی (هیچگاه برای موبایل استفاده نمی‌شود؛ secret تلقی می‌شود) ────
+.env
+.env.*
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+*.iml
+.idea/
+.vscode/

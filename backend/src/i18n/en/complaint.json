@@ -1,0 +1,9 @@
+{
+  "complaint_created": "Complaint submitted successfully.",
+  "complaint_updated": "Complaint updated successfully.",
+  "complaint_not_found": "Complaint not found.",
+  "complaint_invalid_status_transition": "The requested status transition is not allowed.",
+  "complaint_nothing_to_update": "Specify a status or a reply to update.",
+  "invalid_status_transition": "The requested status transition is not allowed.",
+  "nothing_to_update": "Specify a status or a reply to update."
+}

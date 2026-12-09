@@ -1,0 +1,247 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:avyd_mobile/app/session_scope.dart';
+import 'package:avyd_mobile/core/auth/session_controller.dart';
+import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:avyd_mobile/core/orders/order_models.dart';
+import 'package:avyd_mobile/core/orders/orders_repository.dart';
+import 'package:avyd_mobile/core/realtime/orders_feed.dart';
+import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
+import 'package:avyd_mobile/features/orders/orders_controller.dart';
+
+/// آداپتر جعلی — هیچ شبکهٔ واقعی و هیچ `path_provider`ای در کار نیست.
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody _json(Object? body) => ResponseBody.fromString(
+  jsonEncode(body),
+  200,
+  headers: <String, List<String>>{
+    Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+  },
+);
+
+Map<String, dynamic> _envelope(Object? data) => <String, dynamic>{
+  'success': true,
+  'message': 'ok',
+  'data': data,
+};
+
+/// سرور جعلی: مالک فعلی را از مسیر ورود/خروج نگه می‌دارد تا پاسخ دستیار و
+/// سفارش‌ها مثل سرور واقعی مالک‌محور باشد.
+class _FakeBackend {
+  String? signedInAs;
+
+  Future<ResponseBody> handle(RequestOptions options) async {
+    final path = options.path;
+    if (path == Endpoints.loginWithPassword) {
+      final body = options.data;
+      final phone = body is Map<String, dynamic>
+          ? body['phonenumber'] as String? ?? ''
+          : '';
+      signedInAs = phone;
+      return _json(
+        _envelope(<String, dynamic>{
+          'user': <String, dynamic>{
+            '_id': 'user-$phone',
+            'name': phone,
+            'phonenumber': phone,
+          },
+        }),
+      );
+    }
+    if (path == Endpoints.logout) {
+      signedInAs = null;
+      return _json(_envelope(null));
+    }
+    if (path == Endpoints.assistantConversations) {
+      final user = signedInAs;
+      return _json(
+        _envelope(
+          user == null
+              ? const <Object?>[]
+              : <Object?>[
+                  <String, dynamic>{
+                    'id': 'conv-$user',
+                    'title': 'گفتگوی $user',
+                    'messageCount': 2,
+                    'createdAt': '2026-01-01T00:00:00.000Z',
+                    'updatedAt': '2026-01-01T00:00:00.000Z',
+                  },
+                ],
+        ),
+      );
+    }
+    final user = signedInAs;
+    if (user != null && path == Endpoints.conversationOf('conv-$user')) {
+      return _json(
+        _envelope(<String, dynamic>{
+          'id': 'conv-$user',
+          'title': 'گفتگوی $user',
+          'messageCount': 2,
+          'createdAt': '2026-01-01T00:00:00.000Z',
+          'updatedAt': '2026-01-01T00:00:00.000Z',
+          'messages': <Object?>[
+            <String, dynamic>{
+              'role': 'user',
+              'text': 'سؤال $user',
+              'createdAt': '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        }),
+      );
+    }
+    return _json(_envelope(null));
+  }
+}
+
+class _FakeOrdersRepository extends OrdersRepository {
+  _FakeOrdersRepository(this._backend, ApiClient client) : super(client);
+
+  final _FakeBackend _backend;
+
+  @override
+  Future<({OrderFeedPage page, OrderSummary? summary})> feed({
+    String? since,
+    int limit = FeedDefaults.pageSize,
+  }) async {
+    final user = _backend.signedInAs;
+    final rows = user == null
+        ? const <OrderFeedItem>[]
+        : <OrderFeedItem>[
+            OrderFeedItem(
+              id: '$user-order',
+              orderNumber: '1',
+              type: 'dine_in',
+              customerName: 'مشتری',
+              status: 'pending',
+              total: 1000,
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            ),
+          ];
+    return (
+      page: OrderFeedPage(
+        serverTime: user == null ? '' : '2026-01-01T00:00:00.${user}Z',
+        hasChanges: rows.isNotEmpty,
+        updated: rows,
+        hasMore: false,
+      ),
+      summary: null,
+    );
+  }
+}
+
+void main() {
+  const unknown = SessionState();
+  const signedOut = SessionState(status: SessionStatus.signedOut);
+  const userA = UserProfile(id: 'a', name: 'A', phonenumber: '1');
+  const userB = UserProfile(id: 'b', name: 'B', phonenumber: '2');
+  const signedInA = SessionState(status: SessionStatus.signedIn, user: userA);
+  const signedInB = SessionState(status: SessionStatus.signedIn, user: userB);
+
+  group('shouldResetSessionScope', () {
+    test('خروج و انقضای نشست reset می‌خواهد', () {
+      expect(shouldResetSessionScope(signedInA, signedOut), isTrue);
+    });
+
+    test('signedOut تکراری reset دوباره نمی‌زند', () {
+      expect(shouldResetSessionScope(signedOut, signedOut), isFalse);
+    });
+
+    test('ورود کاربر تازه بعد از خروج reset می‌خواهد', () {
+      expect(shouldResetSessionScope(signedOut, signedInA), isTrue);
+    });
+
+    test('تغییر کاربر در همان حالت reset می‌خواهد', () {
+      expect(shouldResetSessionScope(signedInA, signedInB), isTrue);
+      expect(shouldResetSessionScope(signedInA, signedInA), isFalse);
+    });
+
+    test('بررسی اولیهٔ نشست در شروع اپ reset نمی‌خواهد', () {
+      expect(shouldResetSessionScope(null, signedInA), isFalse);
+      expect(shouldResetSessionScope(unknown, signedInA), isFalse);
+    });
+  });
+
+  test(
+    'A → logout → B هیچ ردیف یا گفتگویی از مالک قبلی نشان نمی‌دهد',
+    () async {
+      final backend = _FakeBackend();
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter(backend.handle);
+      final apiClient = ApiClient.forTest(dio);
+      final container = ProviderContainer.test(
+        overrides: [
+          apiClientProvider.overrideWithValue(apiClient),
+          ordersRepositoryProvider.overrideWithValue(
+            _FakeOrdersRepository(backend, apiClient),
+          ),
+        ],
+      );
+      container.read(sessionScopeProvider);
+
+      final session = container.read(sessionControllerProvider.notifier);
+      expect(await session.loginWithPassword('A', 'x'), isTrue);
+
+      final orders = container.read(ordersControllerProvider.notifier);
+      await orders.start();
+      await pumpEventQueue();
+
+      var ordersState = container.read(ordersControllerProvider);
+      expect(ordersState.orders.map((row) => row.id), <String>['A-order']);
+      expect(ordersState.watermark, isNotNull);
+
+      final assistantA = await container.read(
+        assistantControllerProvider.future,
+      );
+      expect(assistantA.conversations.map((row) => row.id), <String>['conv-A']);
+      expect(assistantA.messages.single.text, 'سؤال A');
+
+      await session.logout();
+      ordersState = container.read(ordersControllerProvider);
+      expect(ordersState.orders, isEmpty);
+      expect(ordersState.watermark, isNull);
+
+      final assistantAfterLogout = await container.read(
+        assistantControllerProvider.future,
+      );
+      expect(assistantAfterLogout.conversations, isEmpty);
+      expect(assistantAfterLogout.messages, isEmpty);
+
+      expect(await session.loginWithPassword('B', 'x'), isTrue);
+      await orders.start();
+      await pumpEventQueue();
+
+      ordersState = container.read(ordersControllerProvider);
+      expect(ordersState.orders.map((row) => row.id), <String>['B-order']);
+      expect(ordersState.watermark, isNotNull);
+
+      final assistantB = await container.read(
+        assistantControllerProvider.future,
+      );
+      expect(assistantB.conversations.map((row) => row.id), <String>['conv-B']);
+      expect(assistantB.messages.single.text, 'سؤال B');
+    },
+  );
+}

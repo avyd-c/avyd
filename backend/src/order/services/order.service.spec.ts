@@ -1,0 +1,3497 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import * as crypto from 'crypto';
+import { randomUUID } from 'crypto';
+import { TrendOrdersDto } from '../dto/trend-orders.dto';
+import { OrderTrendRow } from './order.repository';
+import { OrderService } from './order.service';
+
+// Node's `crypto` registry entry is what the service's named import resolves
+// through, so `jest.spyOn` on this file's star-import copy cannot reach the
+// binding the service closed over. Swap the entry itself with `jest.mock`:
+// replace just the one export with a pass-through spy and keep every other
+// export (`randomBytes`, …) real.
+jest.mock('crypto', () => {
+  const actual = jest.requireActual<typeof import('crypto')>('crypto');
+  return { ...actual, timingSafeEqual: jest.fn(actual.timingSafeEqual) };
+});
+
+const timingSafeEqual = crypto.timingSafeEqual as unknown as jest.Mock;
+
+const ownerId = randomUUID();
+const menuId = randomUUID();
+const itemA = randomUUID();
+const itemB = randomUUID();
+const itemC = randomUUID();
+const batchOne = randomUUID();
+const batchTwo = randomUUID();
+const invFlour = randomUUID();
+
+/** One plain Prisma order row with the child tables the service reads. */
+function orderRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    userId: ownerId,
+    menuId,
+    orderNumber: 'A-1001',
+    type: 'dine_in',
+    table: '',
+    customerName: 'علی',
+    customerPhone: '',
+    lang: 'fa',
+    items: [] as Record<string, unknown>[],
+    subtotal: 0,
+    discount: 0,
+    total: 0,
+    status: 'pending',
+    statusHistory: [] as Record<string, unknown>[],
+    stockDebit: [] as Record<string, unknown>[],
+    notes: '',
+    source: 'qr',
+    cancelReason: '',
+    cancelToken: 'token-abc',
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+/** A plain Prisma debt row. `balance = total - paid`. */
+function debtRow(overrides: Record<string, unknown> = {}) {
+  const total = (overrides.total as number) ?? 360000;
+  const paid = (overrides.paid as number) ?? 0;
+  return {
+    id: randomUUID(),
+    userId: ownerId,
+    orderId: randomUUID(),
+    customerPhone: '09123456789',
+    total,
+    paid,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+function setup(cache?: unknown) {
+  const orderRepository = {
+    create: jest.fn(),
+    findById: jest.fn(),
+    findOwnedById: jest.fn(),
+    findDebtByOrderId: jest.fn(),
+    createDebt: jest.fn(),
+    incrementDebtPaid: jest.fn(),
+    applyStatusChange: jest.fn(),
+    findByUser: jest.fn(),
+    findAll: jest.fn(),
+    findUpdatedSince: jest.fn(),
+    findTrendRows: jest
+      .fn<Promise<OrderTrendRow[]>, [string, Date, Date]>()
+      .mockResolvedValue([]),
+    countByStatus: jest
+      .fn()
+      .mockResolvedValue({ byStatus: [], today: 0, active: 0 }),
+    revenueSummary: jest
+      .fn()
+      .mockResolvedValue({ total: 0, today: 0, active: 0 }),
+    topItems: jest.fn().mockResolvedValue([]),
+    nextOrderNumber: jest.fn().mockResolvedValue('A-1001'),
+  };
+  // A create copies the submitted snapshot back, giving it the UUID the
+  // database would mint, so the response mapper sees a real aggregate.
+  orderRepository.create.mockImplementation((doc: Record<string, unknown>) =>
+    Promise.resolve(orderRow({ ...doc, id: randomUUID() })),
+  );
+  // The status write returns the row it would have produced: status, the new
+  // history entry and the stock ledger move together.
+  orderRepository.applyStatusChange.mockImplementation(
+    (
+      id: string,
+      userId: string,
+      update: Record<string, unknown> & {
+        status: string;
+        history: Record<string, unknown>;
+        etaMinutes?: number;
+        employeeId?: string;
+        cashRegisterId?: string;
+        clearDebits?: boolean;
+        appendDebits?: Record<string, unknown>[];
+      },
+    ) =>
+      Promise.resolve(
+        orderRow({
+          id,
+          userId,
+          status: update.status,
+          ...(update.cancelReason !== undefined
+            ? { cancelReason: update.cancelReason }
+            : {}),
+          ...(update.etaMinutes !== undefined
+            ? { etaMinutes: update.etaMinutes }
+            : {}),
+          ...(update.employeeId ? { employeeId: update.employeeId } : {}),
+          ...(update.cashRegisterId
+            ? { cashRegisterId: update.cashRegisterId }
+            : {}),
+          statusHistory: [update.history],
+          ...(update.clearDebits ? { stockDebit: [] } : {}),
+          ...(update.appendDebits ? { stockDebit: update.appendDebits } : {}),
+        }),
+      ),
+  );
+  orderRepository.findDebtByOrderId.mockResolvedValue(null);
+  orderRepository.createDebt.mockImplementation(
+    (doc: Record<string, unknown>) =>
+      Promise.resolve(debtRow({ ...doc, id: randomUUID() })),
+  );
+  orderRepository.incrementDebtPaid.mockImplementation(
+    (orderId: string, userId: string, amount: number) =>
+      Promise.resolve(
+        debtRow({ orderId, userId, total: 360000, paid: amount }),
+      ),
+  );
+
+  const menuRepository = {
+    findMenuBySlug: jest.fn(),
+    findMenuById: jest.fn(),
+    findMenusByUserId: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+  };
+  const itemRepository = {
+    findOwnedItemById: jest.fn(),
+  };
+  const recipeService = {
+    getRecipeCost: jest.fn(),
+    consumeSale: jest.fn(),
+  };
+  const inventoryService = {
+    returnAllocations: jest.fn(),
+  };
+  const userService = {
+    findById: jest.fn(),
+  };
+  const messaging = {
+    send: jest.fn(),
+  };
+  const pushService = {
+    notifyOrderCreated: jest.fn().mockResolvedValue(undefined),
+  };
+  // A stub, not a real plan lookup: the plan itself is another service's
+  // contract, and every test here states what the gate answers.
+  const planLimits = {
+    assertFeatureAllowed: jest.fn(),
+    consumeAiQuota: jest.fn(),
+  };
+  const shiftService = {
+    getOpenShift: jest.fn().mockResolvedValue({ shift: null }),
+  };
+  const prisma = {
+    $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
+    cashRegister: { findFirst: jest.fn().mockResolvedValue(null) },
+    shift: { findFirst: jest.fn().mockResolvedValue(null) },
+    employeeCashRegister: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+  };
+  const service = new OrderService(
+    orderRepository as never,
+    menuRepository as never,
+    itemRepository as never,
+    recipeService as never,
+    inventoryService as never,
+    userService as never,
+    messaging as never,
+    pushService as never,
+    planLimits as never,
+    shiftService as never,
+    prisma as never,
+    cache as never,
+  );
+  return {
+    service,
+    orderRepository,
+    menuRepository,
+    itemRepository,
+    recipeService,
+    inventoryService,
+    userService,
+    messaging,
+    prisma,
+    pushService,
+    planLimits,
+    shiftService,
+  };
+}
+
+function publicMenu() {
+  return {
+    id: menuId,
+    userId: ownerId,
+    languages: ['fa'],
+    defaultLanguage: 'fa',
+    categories: [
+      {
+        id: randomUUID(),
+        name: 'غذاها',
+        items: [
+          { id: itemA, name: 'برگر', price: 150000, available: true },
+          { id: itemB, name: 'سیب‌زمینی', price: 60000, available: true },
+        ],
+      },
+    ],
+  };
+}
+
+/** What `consumeSale` reports: the batches it actually took. */
+function saleResult(
+  allocations: { batchId: string | null; qtyBase: number; unitCost: number }[],
+  inventoryItemId = randomUUID(),
+) {
+  return {
+    referenceId: 'recipe-1:v2:sale-9',
+    lines: [
+      {
+        inventoryItemId,
+        qtyBase: allocations.reduce((s, a) => s + a.qtyBase, 0),
+        totalCost: 0,
+        allocations,
+      },
+    ],
+  };
+}
+
+/** One recorded batch deduction, exactly as the confirmation writes it. */
+function debitRow(overrides: Record<string, unknown> = {}) {
+  return {
+    inventoryItemId: invFlour,
+    batchId: batchOne,
+    qtyBase: 10000,
+    unitCost: 0.1,
+    saleReferenceId: 'recipe-1:v2:sale-9',
+    ...overrides,
+  };
+}
+
+/** A confirmed order that still owes one recorded batch deduction. */
+function debitOrder(overrides: Record<string, unknown> = {}) {
+  return orderRow({
+    status: 'confirmed',
+    stockDebit: [debitRow()],
+    ...overrides,
+  });
+}
+
+function createDto(overrides: Record<string, unknown> = {}) {
+  return {
+    type: 'dine_in',
+    table: 'T-4',
+    customerName: 'علی',
+    lang: 'fa',
+    items: [
+      { menuItemId: itemA, qty: 2 },
+      { menuItemId: itemB, qty: 1 },
+    ],
+    ...overrides,
+  } as never;
+}
+
+/** The third argument of the first status write. */
+function statusUpdate(ctx: ReturnType<typeof setup>) {
+  return (
+    ctx.orderRepository.applyStatusChange.mock.calls[0] as unknown as unknown[]
+  )[2] as Record<string, unknown> & {
+    history: Record<string, unknown>;
+    appendDebits?: Record<string, unknown>[];
+    etaMinutes?: number;
+  };
+}
+
+/** An in-memory stand-in for the Redis cache: the same get/set/del surface. */
+function memoryCache() {
+  const store = new Map<string, unknown>();
+  return {
+    get: jest.fn((key: string) => Promise.resolve(store.get(key))),
+    set: jest.fn((key: string, value: unknown) => {
+      store.set(key, value);
+      return Promise.resolve();
+    }),
+    del: jest.fn((key: string) => {
+      store.delete(key);
+      return Promise.resolve();
+    }),
+    _store: store,
+  };
+}
+
+describe('OrderService', () => {
+  describe('createPublicOrder', () => {
+    it('snapshots prices/names and computes cart totals', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      // 2x150000 + 1x60000 = 360000
+      expect(result.subtotal).toBe(360000);
+      expect(result.total).toBe(360000);
+      expect(result.items).toHaveLength(2);
+      expect(result.items[0]).toMatchObject({
+        menuItemId: itemA,
+        nameSnapshot: 'برگر',
+        unitPriceSnapshot: 150000,
+        qty: 2,
+        lineTotal: 300000,
+      });
+      expect(result.status).toBe('pending');
+      expect(result.orderNumber).toBe('A-1001');
+      // Cancel token is issued once, at creation time.
+      expect(typeof result.cancelToken).toBe('string');
+      expect(result.cancelToken.length).toBeGreaterThan(16);
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledWith(ownerId);
+      // The order and its lines are persisted in one nested write.
+      const written = (
+        ctx.orderRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        userId: string;
+        menuId: string;
+        items: unknown[];
+      };
+      expect(written.userId).toBe(ownerId);
+      expect(written.menuId).toBe(menuId);
+      expect(written.items).toHaveLength(2);
+    });
+
+    it('attributes a QR order to the earliest open shift register', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.shift.findFirst.mockResolvedValue({
+        cashRegisterId: registerId,
+      });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      expect(ctx.prisma.shift.findFirst).toHaveBeenCalledWith({
+        where: { ownerId, status: 'open', cashRegisterId: { not: null } },
+        orderBy: [{ clockInAt: 'asc' }, { id: 'asc' }],
+        select: { cashRegisterId: true },
+      });
+      expect(result.cashRegisterId).toBe(registerId);
+    });
+
+    it('falls back to the oldest active register when no shift is open', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue({ id: registerId });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      expect(ctx.prisma.cashRegister.findFirst).toHaveBeenCalledWith({
+        where: { ownerId, isActive: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true },
+      });
+      expect(result.cashRegisterId).toBe(registerId);
+    });
+
+    it('keeps the legacy unlinked order when the business has no register', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      expect(result).not.toHaveProperty('cashRegisterId');
+    });
+
+    it('ignores client-supplied prices and freezes catalog snapshots', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      // A tampered client cannot send prices at all (the DTO only carries
+      // menuItemId/qty and the ValidationPipe forbids unknown fields), but
+      // even if forged price fields reached the service they must be ignored.
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 2,
+              unitPrice: 1,
+              unitPriceSnapshot: 1,
+              lineTotal: 2,
+              nameSnapshot: 'جعلی',
+            },
+          ],
+        }),
+      );
+
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({
+        menuItemId: itemA,
+        nameSnapshot: 'برگر',
+        unitPriceSnapshot: 150000,
+        qty: 2,
+        lineTotal: 300000,
+      });
+      expect(result.subtotal).toBe(300000);
+      expect(result.total).toBe(300000);
+    });
+
+    it('rejects unknown menu slugs', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(null);
+      await expect(
+        ctx.service.createPublicOrder('ghost', createDto()),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects items that do not belong to the menu', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({
+            items: [{ menuItemId: randomUUID(), qty: 1 }],
+          }),
+        ),
+      ).rejects.toMatchObject({
+        message: 'order.item_not_found',
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects unavailable items', async () => {
+      const ctx = setup();
+      const menu = publicMenu();
+      menu.categories[0].items[0].available = false;
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(menu);
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({ items: [{ menuItemId: itemA, qty: 1 }] }),
+        ),
+      ).rejects.toMatchObject({
+        message: 'order.item_unavailable',
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects the whole order when stock is infeasible (no partial order)', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue({ id: itemA });
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: false, availableQty: 0 }],
+      });
+      await expect(
+        ctx.service.createPublicOrder('my-menu', createDto()),
+      ).rejects.toMatchObject({
+        message: 'order.insufficient_stock',
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects dine_in orders without a table (400 order.table_required)', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      for (const table of [undefined, '', '   ']) {
+        await expect(
+          ctx.service.createPublicOrder('my-menu', createDto({ table })),
+        ).rejects.toMatchObject({
+          message: 'order.table_required',
+        });
+      }
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('allows non-dine_in orders without a table', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ type: 'takeaway', table: undefined }),
+      );
+      expect(result.type).toBe('takeaway');
+      expect(ctx.orderRepository.create).toHaveBeenCalled();
+    });
+
+    it('allows items without a recipe (no inventory control)', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      const recipeMissing = new NotFoundException('inventory.recipe_not_found');
+      ctx.recipeService.getRecipeCost.mockRejectedValue(recipeMissing);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue({ id: itemA });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      expect(result.subtotal).toBe(360000);
+      expect(ctx.orderRepository.create).toHaveBeenCalled();
+    });
+
+    it('merges repeated lines for the same item into one snapshot row', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            { menuItemId: itemA, qty: 1 },
+            { menuItemId: itemA, qty: 2 },
+          ],
+        }),
+      );
+
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({ qty: 3, lineTotal: 450000 });
+      expect(result.total).toBe(450000);
+      // Cost feasibility is checked for the merged quantity, not per line.
+      expect(ctx.recipeService.getRecipeCost).toHaveBeenCalledTimes(1);
+      expect(ctx.recipeService.getRecipeCost).toHaveBeenCalledWith(
+        ownerId,
+        itemA,
+        3,
+      );
+    });
+
+    it('retries orderNumber generation on a unique collision', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.orderRepository.nextOrderNumber
+        .mockResolvedValueOnce('A-1001')
+        .mockResolvedValueOnce('A-1002');
+      const collision = Object.assign(new Error('unique'), {
+        code: 'P2002',
+      });
+      ctx.orderRepository.create
+        .mockRejectedValueOnce(collision)
+        .mockImplementation((doc: Record<string, unknown>) =>
+          Promise.resolve(orderRow({ ...doc, id: randomUUID() })),
+        );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      expect(result.orderNumber).toBe('A-1002');
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(2);
+      // The loser of the race must not have persisted a second order under
+      // the colliding number: only the retry's row exists.
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('changeStatus', () => {
+    it('consumes inventory exactly once when confirming', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          { menuItemId: itemA, qty: 2 },
+          { menuItemId: itemB, qty: 1 },
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale.mockResolvedValue(
+        saleResult([{ batchId: batchOne, qtyBase: 200, unitCost: 0.1 }]),
+      );
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(ctx.recipeService.consumeSale).toHaveBeenCalledTimes(2);
+      expect(ctx.recipeService.consumeSale).toHaveBeenCalledWith(
+        ownerId,
+        { menuItemId: itemA, quantity: 2 },
+        expect.anything(),
+      );
+      // Feasibility is re-checked at confirmation time, before deducting.
+      expect(ctx.recipeService.getRecipeCost).toHaveBeenCalled();
+      // The exact batches taken are recorded on the order in the same write.
+      const update = statusUpdate(ctx);
+      expect(update.appendDebits).toHaveLength(2);
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.objectContaining({ status: 'confirmed', from: 'pending' }),
+        expect.anything(),
+      );
+      expect(res.status).toBe('confirmed');
+    });
+
+    it('confirms lines without a recipe (no inventory control)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      const recipeMissing = new NotFoundException('inventory.recipe_not_found');
+      ctx.recipeService.getRecipeCost.mockRejectedValue(recipeMissing);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue({ id: itemA });
+      ctx.recipeService.consumeSale.mockRejectedValue(recipeMissing);
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(res.status).toBe('confirmed');
+      const update = statusUpdate(ctx);
+      expect(update.appendDebits).toBeUndefined();
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not touch inventory before confirmation', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'confirmed' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'preparing');
+
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).status).toBe('preparing');
+    });
+
+    it('records each transition in statusHistory with actor and note', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(
+        ownerId,
+        base.id,
+        'confirmed',
+        'تماس گرفته شد',
+      );
+
+      expect(statusUpdate(ctx).history).toMatchObject({
+        from: 'pending',
+        to: 'confirmed',
+        by: ownerId,
+        note: 'تماس گرفته شد',
+      });
+    });
+
+    it('stores the prep estimate when the restaurant sends one (#122)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const res = await ctx.service.changeStatus(
+        ownerId,
+        base.id,
+        'confirmed',
+        undefined,
+        undefined,
+        undefined,
+        25,
+      );
+
+      expect(statusUpdate(ctx).etaMinutes).toBe(25);
+      expect(res.etaMinutes).toBe(25);
+    });
+
+    it('leaves a previous estimate alone when none is sent (#122)', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [],
+        status: 'confirmed',
+        etaMinutes: 20,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // The write does not touch the estimate, so the row keeps its value.
+      ctx.orderRepository.applyStatusChange.mockResolvedValue({
+        ...base,
+        status: 'preparing',
+      });
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'preparing');
+
+      // The key is absent, so Prisma's update never clears the stored value.
+      expect(statusUpdate(ctx)).not.toHaveProperty('etaMinutes');
+      expect(res.etaMinutes).toBe(20);
+    });
+
+    it('omits the estimate on legacy orders that never set one (#122)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [], status: 'confirmed' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'preparing');
+
+      expect('etaMinutes' in res).toBe(false);
+    });
+
+    it('rejects confirmation when stock runs out and keeps pending', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue({ id: itemA });
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: false }],
+      });
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      // Nothing was written: the status and its history are one nested write.
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('relies on the enclosing transaction to roll back lines already deducted', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          { menuItemId: itemA, qty: 1 },
+          { menuItemId: itemB, qty: 1 },
+          { menuItemId: itemC, qty: 1 },
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // The feasibility gate passed a moment ago; the FIFO deduction of line
+      // 2 then hits an empty batch (concurrent sale).
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale
+        .mockResolvedValueOnce(
+          saleResult([{ batchId: batchOne, qtyBase: 200, unitCost: 0.1 }]),
+        )
+        .mockRejectedValueOnce(
+          new BadRequestException('inventory.insufficient_stock'),
+        );
+
+      const failure = ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      // The caller still sees the actionable error. The whole Prisma
+      // transaction rolls back, so line 1 is not credited a second time by
+      // application code and the status write is never reached.
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow('order.insufficient_stock');
+      const consumedItems = ctx.recipeService.consumeSale.mock.calls.map(
+        ([, dto]) => (dto as { menuItemId: string }).menuItemId,
+      );
+      expect(consumedItems).toEqual([itemA, itemB]);
+      expect(consumedItems.filter((id) => id === itemA)).toHaveLength(1);
+      expect(ctx.recipeService.consumeSale).toHaveBeenCalledWith(
+        ownerId,
+        { menuItemId: itemA, quantity: 1 },
+        expect.anything(),
+      );
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('survives a failing rollback without masking the shortage', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          { menuItemId: itemA, qty: 1 },
+          { menuItemId: itemB, qty: 1 },
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale
+        .mockResolvedValueOnce(
+          saleResult([{ batchId: batchOne, qtyBase: 200, unitCost: 0.1 }]),
+        )
+        .mockRejectedValueOnce(
+          new BadRequestException('inventory.insufficient_stock'),
+        );
+      ctx.inventoryService.returnAllocations.mockRejectedValue(
+        new Error('inventory down'),
+      );
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ).rejects.toThrow('order.insufficient_stock');
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('cancelling a confirmed order returns the consumed stock exactly once, before persisting', async () => {
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      // The recorded batch is credited back at the price it was charged, and
+      // the RETURN row points at the SALE reference it reverses.
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          itemId: invFlour,
+          allocations: [{ batchId: batchOne, qtyBase: 10000, unitCost: 0.1 }],
+          referenceType: 'ORDER_CANCEL',
+          referenceId: 'recipe-1:v2:sale-9',
+        }),
+        expect.anything(),
+      );
+      // Stock is back BEFORE the status write: the order can never be
+      // cancelled with its ingredients still deducted.
+      expect(
+        ctx.inventoryService.returnAllocations.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        ctx.orderRepository.applyStatusChange.mock.invocationCallOrder[0],
+      );
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.objectContaining({
+          status: 'cancelled',
+          from: 'confirmed',
+          clearDebits: true,
+        }),
+        expect.anything(),
+      );
+      // A cancellation never consumes again.
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+    });
+
+    it('returns stock cancelled from any post-confirmation status', async () => {
+      for (const status of ['confirmed', 'preparing', 'ready', 'served']) {
+        const ctx = setup();
+        const base = debitOrder({ status });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+        await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+        expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+        expect(statusUpdate(ctx).clearDebits).toBe(true);
+      }
+    });
+
+    it('leaves the order uncancelled when the stock return fails', async () => {
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockRejectedValue(
+        new Error('batch is not reachable'),
+      );
+
+      const failure = ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow('order.stock_restock_failed');
+      // Nothing written: the debt is still recorded, the status untouched.
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('cancelling a pending order returns no stock (nothing was consumed)', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        status: 'pending',
+        items: [{ menuItemId: itemA, qty: 1 }],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).status).toBe('cancelled');
+      expect(statusUpdate(ctx)).not.toHaveProperty('clearDebits');
+    });
+
+    it('records the exact batches taken so a later cancel can reverse them', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 2 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      // Two batches drained by one sale — a reversal must be able to name both.
+      ctx.recipeService.consumeSale.mockResolvedValue(
+        saleResult([
+          { batchId: batchOne, qtyBase: 600, unitCost: 0.1 },
+          { batchId: batchTwo, qtyBase: 400, unitCost: 0.2 },
+        ]),
+      );
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      const debits = statusUpdate(ctx).appendDebits ?? [];
+      expect(debits).toHaveLength(2);
+      // Both batches of the split are recorded, each at its charged price.
+      expect(debits.map((d) => [d.batchId, d.qtyBase, d.unitCost])).toEqual([
+        [batchOne, 600, 0.1],
+        [batchTwo, 400, 0.2],
+      ]);
+      expect(
+        debits.every((d) => d.saleReferenceId === 'recipe-1:v2:sale-9'),
+      ).toBe(true);
+      expect(typeof debits[0].inventoryItemId).toBe('string');
+    });
+
+    it('records nothing for a line whose recipe is absent (it consumed nothing)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockRejectedValue(
+        new NotFoundException('inventory.recipe_not_found'),
+      );
+      // No recipe means `consumeSale` itself finds nothing to consume.
+      ctx.recipeService.consumeSale.mockRejectedValue(
+        new NotFoundException('inventory.recipe_not_found'),
+      );
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue({ id: itemA });
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      // A recipe-less item carries no inventory control, so nothing is owed and
+      // a later cancel will not try to return anything for it.
+      expect(statusUpdate(ctx).appendDebits).toBeUndefined();
+      expect(statusUpdate(ctx).status).toBe('confirmed');
+    });
+
+    it('skips an oversell allocation that has no real batch to credit', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale.mockResolvedValue({
+        referenceId: 'recipe-1:v2:sale-9',
+        lines: [
+          {
+            inventoryItemId: invFlour,
+            qtyBase: 50,
+            totalCost: 0,
+            // Synthetic batch from an oversell — not reversible.
+            allocations: [{ batchId: null, qtyBase: 50, unitCost: 0.1 }],
+          },
+        ],
+      });
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(statusUpdate(ctx).appendDebits).toBeUndefined();
+    });
+
+    it('cancels a confirmed order whose recipe was later emptied (no silent stock loss)', async () => {
+      // The reversal credits recorded batches, not the current recipe, so
+      // editing or retiring the recipe after confirmation cannot change what
+      // comes back.
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+      expect(statusUpdate(ctx).status).toBe('cancelled');
+    });
+
+    it('never credits the same debit twice', async () => {
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+
+      // `cancelled` is terminal, so a second cancel is rejected outright.
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ id: base.id, status: 'cancelled', stockDebit: [] }),
+      );
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'cancelled'),
+      ).rejects.toThrow('order.invalid_status_transition');
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the two sales of a shared ingredient under separate references', async () => {
+      const ctx = setup();
+      const shared = randomUUID();
+      // One ingredient bought on two order lines = two `consumeSale` calls =
+      // two SALE references. The reversal must not merge them, or the second
+      // line's batches would be filed under the first line's sale.
+      const base = orderRow({
+        items: [
+          { menuItemId: itemA, qty: 1 },
+          { menuItemId: itemB, qty: 1 },
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale
+        .mockResolvedValueOnce({
+          referenceId: 'sale-1',
+          lines: [
+            {
+              inventoryItemId: shared,
+              qtyBase: 100,
+              totalCost: 0,
+              allocations: [{ batchId: batchOne, qtyBase: 100, unitCost: 0.1 }],
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          referenceId: 'sale-2',
+          lines: [
+            {
+              inventoryItemId: shared,
+              qtyBase: 60,
+              totalCost: 0,
+              allocations: [{ batchId: batchTwo, qtyBase: 60, unitCost: 0.2 }],
+            },
+          ],
+        });
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({
+          id: base.id,
+          status: 'confirmed',
+          stockDebit: (statusUpdate(ctx).appendDebits ?? []) as never,
+        }),
+      );
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      // Two credits, each anchored on its own sale.
+      const refs = (
+        ctx.inventoryService.returnAllocations.mock.calls as [string, unknown][]
+      ).map((c) => (c[1] as { referenceId: string }).referenceId);
+      expect(refs).toEqual(['sale-1', 'sale-2']);
+    });
+
+    it('rejects invalid jumps (pending -> ready)', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'ready'),
+      ).rejects.toMatchObject({
+        message: 'order.invalid_status_transition',
+      });
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('completes a valid status change', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      // Order status is announced by the order feed; `OrderService` has no
+      // `MessageService` dependency, so this path cannot touch the inbox.
+      expect(res.status).toBe('confirmed');
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects foreign orders (ownership)', async () => {
+      const ctx = setup();
+      // The owner-scoped read returns nothing for a foreign id, so the service
+      // never holds another tenant's order.
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+      // `pending -> confirmed` is a legal transition, so only the ownership
+      // gate can reject here — and nothing may be consumed or written.
+      await expect(
+        ctx.service.changeStatus(ownerId, randomUUID(), 'confirmed'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('lets only one of two concurrent confirmations win the status write', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // Both requests read `pending`; the first CAS matches and the second
+      // finds the status already moved.
+      ctx.orderRepository.applyStatusChange
+        .mockResolvedValueOnce(orderRow({ id: base.id, status: 'confirmed' }))
+        .mockResolvedValueOnce(null);
+
+      const results = await Promise.allSettled([
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      const reason = rejected?.reason as unknown;
+      expect(reason).toBeInstanceOf(BadRequestException);
+      expect(reason).toMatchObject({
+        message: 'order.invalid_status_transition',
+      });
+      // Both writes carry the CAS predicate; only the winner is persisted.
+      const writes = ctx.orderRepository.applyStatusChange.mock
+        .calls as unknown as unknown[][];
+      expect(writes).toHaveLength(2);
+      for (const write of writes) {
+        expect(write[2]).toMatchObject({ from: 'pending' });
+      }
+    });
+
+    it('never resurrects an order when confirm and cancel race', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // A tiny CAS: exactly one writer can match the status it read.
+      let status = 'pending';
+      ctx.orderRepository.applyStatusChange.mockImplementation(
+        (
+          id: string,
+          userId: string,
+          update: { from: string; status: string; history: unknown },
+        ) => {
+          if (status !== update.from) return Promise.resolve(null);
+          status = update.status;
+          return Promise.resolve(
+            orderRow({
+              id,
+              userId,
+              status: update.status,
+              statusHistory: [update.history],
+            }),
+          );
+        },
+      );
+
+      const results = await Promise.allSettled([
+        ctx.service.changeStatus(ownerId, base.id, 'cancelled'),
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ]);
+
+      expect(['cancelled', 'confirmed']).toContain(status);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(rejected?.reason as unknown).toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('customer flows', () => {
+    it('cancels with a valid token from pending', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      const res = await ctx.service.cancelPublicOrder(base.id, 'secret');
+      expect(res.status).toBe('cancelled');
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.objectContaining({ status: 'cancelled', from: 'pending' }),
+        expect.anything(),
+      );
+    });
+
+    it('rejects cancellation with a wrong token', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'wrong'),
+      ).rejects.toMatchObject({
+        message: 'order.order_not_found',
+      });
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    // A behavioural assertion cannot tell `!==` from a constant-time compare —
+    // both reject a wrong token — so assert the primitive itself is reached.
+    // Equal lengths here on purpose: the length guard rightly short-circuits
+    // before `timingSafeEqual` on differing lengths, so only a same-length
+    // wrong token reaches the primitive. The different-length case is covered
+    // by the guard test below.
+    it('compares the public cancel token through crypto.timingSafeEqual', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      timingSafeEqual.mockClear();
+
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'secrex'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(timingSafeEqual).toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('compares the public track token through crypto.timingSafeEqual', async () => {
+      const ctx = setup();
+      const base = orderRow({ cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      timingSafeEqual.mockClear();
+
+      await expect(
+        ctx.service.trackPublicOrder(base.id, 'secrex'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(timingSafeEqual).toHaveBeenCalled();
+    });
+
+    // `timingSafeEqual` throws when the buffers differ in length, so the guard
+    // has to run first. These are the oracle-narrowing shapes: a shared prefix.
+    it('rejects a token of a different length instead of throwing', async () => {
+      const ctx = setup();
+      const real = 'a'.repeat(64);
+      const base = orderRow({ status: 'pending', cancelToken: real });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      timingSafeEqual.mockClear();
+
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'a'.repeat(63)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, `${real}0`),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      // The guard short-circuits: the primitive is never reached, so removal
+      // of the guard would throw RangeError instead of returning 404.
+      expect(timingSafeEqual).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty token, which is what the controller sends when the query param is absent', async () => {
+      const ctx = setup();
+      const base = orderRow({ cancelToken: 'a'.repeat(64) });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.trackPublicOrder(base.id, ''),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    // #75 unifies the public path: an unknown id and a wrong token share one
+    // 404 answer, so an outsider cannot tell the two apart. The `t` mock
+    // echoes the raw key, so this asserts the key, not the Persian string.
+    it('reports a wrong token with the not-found key on the public track path', async () => {
+      const ctx = setup();
+      const base = orderRow({ cancelToken: 'a'.repeat(64) });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.trackPublicOrder(base.id, 'b'.repeat(64)),
+      ).rejects.toThrow('order.order_not_found');
+    });
+
+    it('reports a missing order as not-found on the public track path', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findById.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.trackPublicOrder(randomUUID(), 'b'.repeat(64)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('answers a missing order and a wrong token identically on the public cancel path', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        status: 'pending',
+        cancelToken: 'a'.repeat(64),
+      });
+      ctx.orderRepository.findById.mockResolvedValueOnce(base);
+      const wrongToken = ctx.service.cancelPublicOrder(base.id, 'b'.repeat(64));
+      ctx.orderRepository.findById.mockResolvedValueOnce(null);
+      const missingOrder = ctx.service.cancelPublicOrder(
+        base.id,
+        'b'.repeat(64),
+      );
+      await expect(wrongToken).rejects.toThrow('order.order_not_found');
+      await expect(missingOrder).rejects.toThrow('order.order_not_found');
+    });
+
+    it('rejects customer cancellation after preparation starts', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'secret'),
+      ).rejects.toMatchObject({
+        message: 'order.cancel_not_allowed',
+      });
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('returns the consumed stock when the customer cancels a confirmed order', async () => {
+      const ctx = setup();
+      const base = debitOrder({ cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      const res = await ctx.service.cancelPublicOrder(
+        base.id,
+        'secret',
+        'اشتباه شد',
+      );
+
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+      // The owner of the order is the tenant whose stock is returned.
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          itemId: invFlour,
+          allocations: [{ batchId: batchOne, qtyBase: 10000, unitCost: 0.1 }],
+          referenceType: 'ORDER_CANCEL',
+        }),
+        expect.anything(),
+      );
+      expect(res.status).toBe('cancelled');
+      expect(res.cancelReason).toBe('اشتباه شد');
+      expect(statusUpdate(ctx).history).toMatchObject({
+        from: 'confirmed',
+        to: 'cancelled',
+        by: 'customer',
+        note: 'اشتباه شد',
+      });
+      expect(statusUpdate(ctx).clearDebits).toBe(true);
+    });
+
+    it('refuses the customer cancellation when the stock return fails', async () => {
+      const ctx = setup();
+      const base = debitOrder({ cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockRejectedValue(
+        new Error('inventory down'),
+      );
+
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'secret'),
+      ).rejects.toThrow('order.stock_restock_failed');
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('cancels a pending order without touching inventory', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        status: 'pending',
+        cancelToken: 'secret',
+        items: [{ menuItemId: itemA, qty: 1 }],
+      });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await ctx.service.cancelPublicOrder(base.id, 'secret');
+
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).status).toBe('cancelled');
+    });
+
+    it('answers a lost cancellation race with an invalid transition', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      // Another writer moved the status after this transaction's read.
+      ctx.orderRepository.applyStatusChange.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'secret'),
+      ).rejects.toMatchObject({
+        message: 'order.invalid_status_transition',
+      });
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats an order with no recorded debit as owing nothing (legacy documents)', async () => {
+      const ctx = setup();
+      // A document written before `stockDebit` existed reads as an empty list.
+      // The order is still cancellable and no stock is invented.
+      const base = orderRow({
+        status: 'confirmed',
+        cancelToken: 'secret',
+        items: [{ menuItemId: itemA, qty: 1 }],
+      });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await ctx.service.cancelPublicOrder(base.id, 'secret');
+
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).status).toBe('cancelled');
+      expect(statusUpdate(ctx)).not.toHaveProperty('clearDebits');
+    });
+
+    it('tracks an order only with the token', async () => {
+      const ctx = setup();
+      const base = orderRow({ cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      const tracked = await ctx.service.trackPublicOrder(base.id, 'secret');
+      expect(tracked.orderNumber).toBe('A-1001');
+      await expect(
+        ctx.service.trackPublicOrder(base.id, 'nope'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('getOwnerToken', () => {
+    it('returns the stored cancel token for an owned order', async () => {
+      const ctx = setup();
+      const token = 'a'.repeat(64);
+      const base = orderRow({ cancelToken: token });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const result = await ctx.service.getOwnerToken(ownerId, base.id);
+
+      expect(result).toEqual({ cancelToken: token });
+      expect(ctx.orderRepository.findOwnedById).toHaveBeenCalledWith(
+        ownerId,
+        base.id,
+      );
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+    });
+
+    it('reports a missing order as not-found', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+      const failure = ctx.service.getOwnerToken(ownerId, randomUUID());
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.order_not_found');
+    });
+
+    it('reports a foreign order as absent, never as forbidden', async () => {
+      const ctx = setup();
+      // The tenant filter is in the read: a foreign id simply has no row.
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+      const failure = ctx.service.getOwnerToken(ownerId, randomUUID());
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.order_not_found');
+      await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('refuses the token read when the owner plan has no orders, without touching the repository', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      const failure = ctx.service.getOwnerToken(ownerId, randomUUID());
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(failure).rejects.toThrow(
+        'subscription.feature_not_available',
+      );
+      // The gate runs before the read, so the order is never loaded.
+      expect(ctx.orderRepository.findOwnedById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('snapshots', () => {
+    it('keeps the stored snapshot when menu prices change later', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          {
+            menuItemId: itemA,
+            nameSnapshot: 'برگر',
+            unitPriceSnapshot: 150000,
+            qty: 1,
+            lineTotal: 150000,
+            selectedOptions: [],
+          },
+        ],
+        subtotal: 150000,
+        total: 150000,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      // Detail must come from the stored order — menu is never re-read.
+      expect(ctx.menuRepository.findMenuBySlug).not.toHaveBeenCalled();
+      expect(ctx.menuRepository.findMenuById).not.toHaveBeenCalled();
+      expect(detail.items[0]).toMatchObject({ unitPriceSnapshot: 150000 });
+      expect(detail.total).toBe(150000);
+    });
+
+    it('exposes a fixed response key set (internal flags stay private)', async () => {
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(Object.keys(detail).sort()).toEqual([
+        'cancelReason',
+        'createdAt',
+        'customerName',
+        'customerPhone',
+        'discount',
+        'id',
+        'items',
+        'lang',
+        'menuId',
+        'notes',
+        'orderNumber',
+        'source',
+        'status',
+        'statusHistory',
+        'subtotal',
+        'table',
+        'total',
+        'type',
+        'updatedAt',
+        'userId',
+      ]);
+      // The internal stock-tracking field never reaches the wire.
+      expect(Object.keys(detail)).not.toContain('stockDebit');
+    });
+
+    it('exposes cancelToken only in the creation response', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const created = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      expect(created.cancelToken).toBeTruthy();
+
+      const base = orderRow({ cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      const tracked = await ctx.service.trackPublicOrder(base.id, 'secret');
+      expect(tracked).not.toHaveProperty('cancelToken');
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+      expect(detail).not.toHaveProperty('cancelToken');
+
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [base],
+        total: 1,
+      });
+      const listed = await ctx.service.listOrders(ownerId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+      expect(listed.items[0]).not.toHaveProperty('cancelToken');
+    });
+
+    it('passes the cashier filters through to the repository (#150)', async () => {
+      const ctx = setup();
+      const cashRegisterId = randomUUID();
+      const employeeId = randomUUID();
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [],
+        total: 0,
+      });
+
+      await ctx.service.listOrders(ownerId, {
+        pageNumber: 1,
+        pageSize: 20,
+        cashRegisterId,
+        employeeId,
+        paymentMethod: 'cash',
+        from: '2026-09-01',
+        to: '2026-09-30',
+      } as never);
+
+      expect(ctx.orderRepository.findByUser).toHaveBeenCalledWith(ownerId, {
+        status: undefined,
+        type: undefined,
+        search: undefined,
+        cashRegisterId,
+        employeeId,
+        paymentMethod: 'cash',
+        dateFrom: '2026-09-01',
+        dateTo: '2026-09-30',
+        skip: 0,
+        limit: 20,
+      });
+    });
+  });
+
+  describe('getFeed', () => {
+    function seedSummary(
+      ctx: ReturnType<typeof setup>,
+      byStatus: { _id: string; count: number }[] = [],
+    ) {
+      ctx.orderRepository.countByStatus.mockResolvedValue({
+        byStatus,
+        today: 1,
+        active: 1,
+      });
+    }
+
+    it('reports no changes when nothing was touched after the cursor', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+      seedSummary(ctx, [{ _id: 'pending', count: 3 }]);
+
+      const feed = await ctx.service.getFeed(ownerId, {
+        feedLimit: 20,
+      } as never);
+
+      expect(feed.hasChanges).toBe(false);
+      expect(feed.updated).toEqual([]);
+      expect(feed.hasMore).toBe(false);
+      // The counts ride along with the delta so one poll can redraw the badges.
+      expect(feed.summary).toEqual({
+        byStatus: {
+          pending: 3,
+          confirmed: 0,
+          preparing: 0,
+          ready: 0,
+          served: 0,
+          completed: 0,
+          cancelled: 0,
+        },
+        today: 1,
+        active: 1,
+        // Revenue and top items are a separate repository read, not part of the
+        // status aggregation — `getSummary` composes both into one payload.
+        revenue: { total: 0, today: 0, active: 0 },
+        topItems: [],
+      });
+      // A first poll (no cursor) still asks for one bounded page, not history.
+      expect(ctx.orderRepository.findUpdatedSince).toHaveBeenCalledWith(
+        ownerId,
+        undefined,
+        20,
+      );
+    });
+
+    it('reads the cursor and the limit the caller asked for', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+      seedSummary(ctx);
+
+      await ctx.service.getFeed(ownerId, {
+        since: '2026-01-01T00:00:00.000Z',
+        feedLimit: 5,
+      } as never);
+
+      expect(ctx.orderRepository.findUpdatedSince).toHaveBeenCalledWith(
+        ownerId,
+        new Date('2026-01-01T00:00:00.000Z'),
+        5,
+      );
+      // Scoped to the caller's own rows: no other tenant's orders can reach
+      // this read, and the owner board's own listing is never touched.
+      expect(ctx.orderRepository.findByUser).not.toHaveBeenCalled();
+    });
+
+    it('slices the extra probe row away and reports there is more', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow({ orderNumber: 'A-1003' }),
+        orderRow({ orderNumber: 'A-1002' }),
+        orderRow({ orderNumber: 'A-1001' }),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, {
+        feedLimit: 2,
+      } as never);
+
+      const served = feed.updated.map((o) => o.orderNumber);
+      expect(served).toEqual(['A-1003', 'A-1002']);
+      expect(feed.hasMore).toBe(true);
+      expect(feed.hasChanges).toBe(true);
+    });
+
+    it('reports no more rows when the page is not filled', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow({ orderNumber: 'A-1001' }),
+        orderRow({ orderNumber: 'A-1000' }),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, { limit: 2 } as never);
+
+      expect(feed.updated).toHaveLength(2);
+      expect(feed.hasMore).toBe(false);
+    });
+
+    it('stamps serverTime before it reads, so the next cursor cannot skip a row', async () => {
+      const ctx = setup();
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date('2026-01-01T10:00:00.000Z'));
+        ctx.orderRepository.findUpdatedSince.mockImplementation(() => {
+          // The read takes 5s; a cursor taken after it would hide anything
+          // written in between.
+          jest.setSystemTime(new Date('2026-01-01T10:00:05.000Z'));
+          return [];
+        });
+        ctx.orderRepository.countByStatus.mockResolvedValue({
+          byStatus: [],
+          today: 0,
+          active: 0,
+        });
+
+        const feed = await ctx.service.getFeed(ownerId, {} as never);
+
+        expect(feed.serverTime).toBe('2026-01-01T10:00:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('projects only the feed fields, with ISO timestamps', async () => {
+      const ctx = setup();
+      const createdAt = new Date('2026-01-01T10:00:00.000Z');
+      const updatedAt = new Date('2026-01-01T10:05:00.000Z');
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow({
+          orderNumber: 'A-1001',
+          type: 'dine_in',
+          table: 'T-4',
+          customerName: 'علی',
+          status: 'pending',
+          total: 360000,
+          createdAt,
+          updatedAt,
+        }),
+        // A document written before `createdAt` existed still renders.
+        orderRow({ customerName: 'زهرا', createdAt: null, updatedAt: null }),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, {} as never);
+
+      expect(Object.keys(feed.updated[0]).sort()).toEqual([
+        'createdAt',
+        'customerName',
+        'id',
+        'orderNumber',
+        'status',
+        'table',
+        'total',
+        'type',
+        'updatedAt',
+      ]);
+      expect(feed.updated[0]).toMatchObject({
+        orderNumber: 'A-1001',
+        type: 'dine_in',
+        table: 'T-4',
+        customerName: 'علی',
+        status: 'pending',
+        total: 360000,
+        createdAt: createdAt.toISOString(),
+        updatedAt: updatedAt.toISOString(),
+      });
+      expect(feed.updated[1].createdAt).toBe('');
+      expect(feed.updated[1].updatedAt).toBe('');
+      // The token and the tenant id stay off a row any poller can hold.
+      expect(feed.updated[0]).not.toHaveProperty('cancelToken');
+      expect(feed.updated[0]).not.toHaveProperty('userId');
+      expect(feed.updated[0]).not.toHaveProperty('items');
+    });
+
+    it('renders an unparsable timestamp as empty rather than "Invalid Date"', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow({ createdAt: 'not-a-date', updatedAt: 'not-a-date' }),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, {} as never);
+
+      expect(feed.updated[0].updatedAt).toBe('');
+      expect(feed.updated[0].createdAt).toBe('');
+    });
+  });
+
+  describe('getTrend', () => {
+    /** Owner-local noon, so "today" is a fact and not a race with the clock. */
+    const NOW = new Date(2026, 0, 15, 12, 0, 0, 0);
+
+    // Frozen for the whole block: the window is a calendar range, so every
+    // assertion below reads the same boundaries on every run of the suite.
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    /** One projected row: `createdAt` is what buckets it, nothing else. */
+    function trendRow(createdAt: Date, total: number): OrderTrendRow {
+      return { createdAt, status: 'completed', total };
+    }
+
+    it('zero-fills a day with no orders so points never gap', async () => {
+      const ctx = setup();
+
+      const trend = await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+      // Seven buckets ending today, one per calendar day: a quiet day is a
+      // zero, never a gap the client has to interpolate across.
+      expect(trend.days).toBe(7);
+      expect(trend.points).toHaveLength(7);
+      expect(trend.points.map((p) => p.date)).toEqual([
+        '2026-01-09',
+        '2026-01-10',
+        '2026-01-11',
+        '2026-01-12',
+        '2026-01-13',
+        '2026-01-14',
+        '2026-01-15',
+      ]);
+      const counts = trend.points.map((p) => p.orders);
+      const revenues = trend.points.map((p) => p.revenue);
+      expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      expect(revenues).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      expect(trend.from).toBe(trend.points[0].date);
+      expect(trend.to).toBe('2026-01-15');
+      expect(trend.totals).toEqual({ orders: 0, revenue: 0 });
+      expect(trend.previous).toEqual({ orders: 0, revenue: 0 });
+      // Money stays a JSON number; a quoted figure would break the chart maths.
+      expect(typeof trend.totals.revenue).toBe('number');
+      expect(typeof trend.points[0].orders).toBe('number');
+    });
+
+    it('buckets by the owner local day, not the UTC one', async () => {
+      const ctx = setup();
+      // Both rows are local wall-clock times: an order taken at 23:45 belongs
+      // to that day for the owner. A UTC bucket boundary silently files it
+      // under the previous day for every restaurant east of UTC.
+      ctx.orderRepository.findTrendRows.mockResolvedValue([
+        trendRow(new Date(2026, 0, 12, 23, 45, 0, 0), 150000),
+        trendRow(new Date(2026, 0, 14, 0, 5, 0, 0), 60000),
+      ]);
+
+      const trend = await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+      expect(trend.points[3]).toEqual({
+        date: '2026-01-12',
+        orders: 1,
+        revenue: 150000,
+      });
+      expect(trend.points[5]).toEqual({
+        date: '2026-01-14',
+        orders: 1,
+        revenue: 60000,
+      });
+      expect(trend.totals).toEqual({ orders: 2, revenue: 210000 });
+    });
+
+    it('splits one read into the window and the one before it', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findTrendRows.mockResolvedValue([
+        trendRow(new Date(2026, 0, 15, 9, 0, 0, 0), 360000),
+        trendRow(new Date(2026, 0, 10, 13, 0, 0, 0), 60000),
+        // The previous window is the seven days immediately before 2026-01-09.
+        trendRow(new Date(2026, 0, 8, 20, 0, 0, 0), 100000),
+        trendRow(new Date(2026, 0, 4, 20, 0, 0, 0), 70000),
+        trendRow(new Date(2026, 0, 2, 20, 0, 0, 0), 30000),
+      ]);
+
+      const trend = await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+      // One read serves both windows: the comparison must not double the cost
+      // of a dashboard mount, and there is no second query to assert against.
+      expect(ctx.orderRepository.findTrendRows).toHaveBeenCalledTimes(1);
+      expect(trend.totals).toEqual({ orders: 2, revenue: 420000 });
+      expect(trend.previous).toEqual({ orders: 3, revenue: 200000 });
+    });
+
+    it('asks for one range of local midnights, not two queries', async () => {
+      const ctx = setup();
+
+      await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+      const [askedOwner, readFrom, readTo] =
+        ctx.orderRepository.findTrendRows.mock.calls[0];
+      // Tenant scope travels with the read; the controller forwarded only the
+      // caller's own id and never compared ownership itself.
+      expect(askedOwner).toBe(ownerId);
+      // Seven buckets ending today (01-09..01-15) plus the seven immediately
+      // before them (01-02..01-08): the read opens on the first day of that
+      // previous window, at the same local midnight `countByStatus` derives.
+      expect(readFrom).toEqual(new Date(2026, 0, 2, 0, 0, 0, 0));
+      // Exclusive upper bound: tomorrow's local midnight closes today's bucket
+      // without the read ever asking for a row that does not exist yet.
+      expect(readTo).toEqual(new Date(2026, 0, 16, 0, 0, 0, 0));
+      expect(readFrom.getHours()).toBe(0);
+      expect(readTo.getHours()).toBe(0);
+      // No second read sneaks in behind the chart.
+      expect(ctx.orderRepository.countByStatus).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.revenueSummary).not.toHaveBeenCalled();
+    });
+
+    it('reads the window off the DTO getter, never a raw `days` field', async () => {
+      const ctx = setup();
+      // Only the getter exists here: an implementation reading `query.days`
+      // would find nothing and silently draw a week instead of three days.
+      const dto = {
+        get trendDays() {
+          return 3;
+        },
+      } as never;
+
+      const trend = await ctx.service.getTrend(ownerId, dto);
+
+      expect(trend.days).toBe(3);
+      expect(trend.points.map((p) => p.date)).toEqual([
+        '2026-01-13',
+        '2026-01-14',
+        '2026-01-15',
+      ]);
+    });
+
+    it('refuses a plan without the orders feature, reading nothing', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      await expect(
+        ctx.service.getTrend(ownerId, new TrendOrdersDto()),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+      // The gate runs before any read: a downgrade must cost no database work,
+      // and no bucket may be built from orders the plan no longer covers.
+      expect(ctx.orderRepository.findTrendRows).not.toHaveBeenCalled();
+    });
+
+    it('sums totals without converting the money unit', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findTrendRows.mockResolvedValue([
+        trendRow(new Date(2026, 0, 15, 12, 30, 0, 0), 360000),
+        trendRow(new Date(2026, 0, 15, 20, 0, 0, 0), 60000),
+      ]);
+
+      const trend = await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+      // `Order.total` is already the figure `Item.price` is written in, and
+      // nothing else converts: no division happens here either.
+      expect(trend.points[6]).toEqual({
+        date: '2026-01-15',
+        orders: 2,
+        revenue: 420000,
+      });
+      // `totals` is the sum of the points, not a second aggregation.
+      const summedOrders = trend.points.reduce((sum, p) => sum + p.orders, 0);
+      const summedRevenue = trend.points.reduce((sum, p) => sum + p.revenue, 0);
+      expect(trend.totals.orders).toBe(summedOrders);
+      expect(trend.totals.revenue).toBe(summedRevenue);
+    });
+  });
+
+  describe('order-created notification', () => {
+    /**
+     * The notification is deliberately not awaited by the caller, so a test
+     * has to let its microtask chain (find the owner, then send) drain before
+     * it can assert on it.
+     */
+    function flushNotification() {
+      return new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    function seedCreatedOrder(ctx: ReturnType<typeof setup>) {
+      const created = orderRow({
+        orderNumber: 'A-1001',
+        customerName: 'علی',
+        type: 'dine_in',
+        table: 'T-4',
+        total: 360000,
+      });
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.orderRepository.create.mockResolvedValue(created);
+      ctx.userService.findById.mockResolvedValue({
+        phonenumber: '09120000000',
+      });
+      ctx.messaging.send.mockResolvedValue({ success: true });
+      return created;
+    }
+
+    it('texts the owner the facts of the order just created', async () => {
+      const ctx = setup();
+      const created = seedCreatedOrder(ctx);
+
+      await ctx.service.createPublicOrder('my-menu', createDto());
+      await flushNotification();
+
+      // The recipient is the restaurant owner, resolved by id — never the
+      // customer who placed the order.
+      expect(ctx.userService.findById).toHaveBeenCalledWith(ownerId);
+      expect(ctx.messaging.send).toHaveBeenCalledWith({
+        kind: 'transactional',
+        channel: 'sms',
+        address: { to: '09120000000' },
+        payload: {
+          orderNumber: 'A-1001',
+          customerName: 'علی',
+          total: 360000,
+          orderType: 'dine_in',
+          table: 'T-4',
+        },
+        idempotencyKey: created.id,
+        meta: { event: 'order_created', ownerId },
+      });
+    });
+
+    it('stays quiet when the owner has no phone on file', async () => {
+      const ctx = setup();
+      seedCreatedOrder(ctx);
+      ctx.userService.findById.mockResolvedValue({ phonenumber: '   ' });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      await flushNotification();
+
+      expect(result.orderNumber).toBe('A-1001');
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('never fails the order when the notification cannot be sent', async () => {
+      const ctx = setup();
+      seedCreatedOrder(ctx);
+      ctx.messaging.send.mockRejectedValue(new Error('vendor down'));
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      await flushNotification();
+
+      // The order exists and is returned exactly as if the SMS had gone out.
+      expect(result.orderNumber).toBe('A-1001');
+      expect(result.status).toBe('pending');
+      expect(ctx.messaging.send).toHaveBeenCalled();
+    });
+
+    it('never fails the order when the owner cannot even be read', async () => {
+      const ctx = setup();
+      seedCreatedOrder(ctx);
+      ctx.userService.findById.mockRejectedValue(new Error('database down'));
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+      await flushNotification();
+
+      expect(result.orderNumber).toBe('A-1001');
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('tells nobody when the order was never created', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({ items: [{ menuItemId: itemC, qty: 1 }] }),
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await flushNotification();
+
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.userService.findById).not.toHaveBeenCalled();
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('plan entitlement', () => {
+    /**
+     * A menu owned by somebody other than the suite's `ownerId`.
+     *
+     * The public route is anonymous, so this is the only way an id can reach
+     * the gate on that path — and it is what makes the test fail if the
+     * implementation ever starts using a caller identity instead.
+     */
+    const menuOwnerId = randomUUID();
+
+    function publicMenuOwnedBy(owner: typeof ownerId) {
+      const menu = publicMenu();
+      menu.userId = owner;
+      return menu;
+    }
+
+    function planRefuses(ctx: ReturnType<typeof setup>) {
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+    }
+
+    describe('createPublicOrder', () => {
+      it('gates on the menu owner plan, never on the customer ordering', async () => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuBySlug.mockResolvedValue(
+          publicMenuOwnedBy(menuOwnerId),
+        );
+        ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+        await ctx.service.createPublicOrder('my-menu', createDto());
+
+        expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+          menuOwnerId,
+          'orders',
+        );
+        // Nothing standing in for the customer may be passed: the public route
+        // has no signed-in customer, so any other id would bill a stranger's
+        // plan for this restaurant's orders.
+        expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalledWith(
+          ownerId,
+          'orders',
+        );
+        // The same owner owns the order it just wrote.
+        expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledWith(
+          menuOwnerId,
+        );
+      });
+
+      it('refuses the order when the owner plan has no orders, writing nothing', async () => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuBySlug.mockResolvedValue(
+          publicMenuOwnedBy(menuOwnerId),
+        );
+        planRefuses(ctx);
+
+        const failure = ctx.service.createPublicOrder('my-menu', createDto());
+
+        await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(failure).rejects.toThrow(
+          'subscription.feature_not_available',
+        );
+        // Not even the stock feasibility read runs, and nothing is persisted.
+        expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.nextOrderNumber).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('reports an unknown menu before it ever asks about a plan', async () => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuBySlug.mockResolvedValue(null);
+
+        await expect(
+          ctx.service.createPublicOrder('ghost', createDto()),
+        ).rejects.toBeInstanceOf(NotFoundException);
+
+        // There is no owner to bill, so the plan is never consulted.
+        expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('owner routes', () => {
+      it('asks for the orders flag with the caller own id on every entry point', async () => {
+        const ctx = setup();
+        const base = orderRow({ items: [] });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.findByUser.mockResolvedValue({
+          orders: [base],
+          total: 1,
+        });
+        ctx.orderRepository.findUpdatedSince.mockResolvedValue([base]);
+        ctx.orderRepository.findTrendRows.mockResolvedValue([]);
+
+        await ctx.service.listOrders(ownerId, {
+          pageNumber: 1,
+          pageSize: 20,
+        } as never);
+        await ctx.service.getOrderDetail(ownerId, base.id);
+        await ctx.service.getOwnerToken(ownerId, base.id);
+        await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+        await ctx.service.getSummary(ownerId);
+        await ctx.service.getFeed(ownerId, { feedLimit: 20 } as never);
+        await ctx.service.getTrend(ownerId, new TrendOrdersDto());
+
+        const asked = ctx.planLimits.assertFeatureAllowed.mock.calls as [
+          string,
+          string,
+        ][];
+        expect(asked.length).toBeGreaterThanOrEqual(6);
+        for (const call of asked) {
+          expect(call).toEqual([ownerId, 'orders']);
+        }
+      });
+
+      it('refuses a status change, leaving the order and the stock untouched', async () => {
+        const ctx = setup();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(
+          orderRow({ items: [{ menuItemId: itemA, qty: 1 }] }),
+        );
+        planRefuses(ctx);
+
+        await expect(
+          ctx.service.changeStatus(ownerId, randomUUID(), 'confirmed'),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+
+        // The order is not even read, so no batch is deducted and nothing saved.
+        expect(ctx.orderRepository.findOwnedById).not.toHaveBeenCalled();
+        expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      });
+
+      it('refuses every owner read without touching the repository', async () => {
+        const ctx = setup();
+        planRefuses(ctx);
+
+        await expect(
+          ctx.service.listOrders(ownerId, {
+            pageNumber: 1,
+            pageSize: 20,
+          } as never),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(
+          ctx.service.getOrderDetail(ownerId, randomUUID()),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(
+          ctx.service.getOwnerToken(ownerId, randomUUID()),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(ctx.service.getSummary(ownerId)).rejects.toBeInstanceOf(
+          ForbiddenException,
+        );
+        await expect(
+          ctx.service.getFeed(ownerId, { feedLimit: 20 } as never),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(
+          ctx.service.getTrend(ownerId, new TrendOrdersDto()),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+
+        expect(ctx.orderRepository.findByUser).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.findOwnedById).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.findUpdatedSince).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.findTrendRows).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.countByStatus).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('routes that must outlive a downgrade', () => {
+      it('keeps customer tracking and cancellation working after a downgrade', async () => {
+        const ctx = setup();
+        const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+        ctx.orderRepository.findById.mockResolvedValue(base);
+        // A plan that refuses everything: neither route may consult it, or a
+        // customer could not cancel an order they had already placed.
+        planRefuses(ctx);
+        ctx.planLimits.consumeAiQuota.mockRejectedValue(
+          new ForbiddenException('subscription.ai_quota_exhausted'),
+        );
+
+        const tracked = await ctx.service.trackPublicOrder(base.id, 'secret');
+        expect(tracked.orderNumber).toBe('A-1001');
+        const cancelled = await ctx.service.cancelPublicOrder(
+          base.id,
+          'secret',
+        );
+        expect(cancelled.status).toBe('cancelled');
+
+        expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+      });
+
+      it('keeps the admin order routes ungated, no tenant plan is theirs', async () => {
+        const ctx = setup();
+        const base = orderRow();
+        ctx.orderRepository.findAll.mockResolvedValue({
+          orders: [base],
+          total: 1,
+        });
+        ctx.orderRepository.findById.mockResolvedValue(base);
+        planRefuses(ctx);
+
+        const listed = await ctx.service.adminListOrders({
+          pageNumber: 1,
+          pageSize: 20,
+        } as never);
+        expect(listed.total).toBe(1);
+        const detail = await ctx.service.adminGetOrder(base.id);
+        expect(detail.orderNumber).toBe('A-1001');
+
+        expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('createCashierOrder (#143)', () => {
+    const employeeId = randomUUID();
+    const registerId = randomUUID();
+
+    function cashierDto(overrides: Record<string, unknown> = {}) {
+      return createDto({ menuId, paymentMethod: 'cash', ...overrides });
+    }
+
+    function openShift(overrides: Record<string, unknown> = {}) {
+      return {
+        shift: {
+          id: randomUUID(),
+          ownerId,
+          employeeId,
+          cashRegisterId: registerId,
+          status: 'open',
+          ...overrides,
+        },
+      };
+    }
+
+    function wireCashierOk(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.shiftService.getOpenShift.mockResolvedValue(openShift());
+    }
+
+    it('rejects a cashier order without paymentMethod before reading the shift', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+
+      await expect(
+        ctx.service.createCashierOrder(
+          ownerId,
+          employeeId,
+          createDto({ menuId }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.payment_required' });
+      expect(ctx.shiftService.getOpenShift).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a cashier order with no open shift and creates nothing', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+      ctx.shiftService.getOpenShift.mockResolvedValue({ shift: null });
+
+      await expect(
+        ctx.service.createCashierOrder(ownerId, employeeId, cashierDto()),
+      ).rejects.toMatchObject({ message: 'shift.no_open_shift' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an open shift that belongs to another business', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+      ctx.shiftService.getOpenShift.mockResolvedValue(
+        openShift({ ownerId: randomUUID() }),
+      );
+
+      await expect(
+        ctx.service.createCashierOrder(ownerId, employeeId, cashierDto()),
+      ).rejects.toMatchObject({ message: 'shift.no_open_shift' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a credit order without a customer phone (the debt ledger key)', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+
+      await expect(
+        ctx.service.createCashierOrder(
+          ownerId,
+          employeeId,
+          cashierDto({ paymentMethod: 'credit' }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.credit_phone_required' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a cash order bound to the open register and echoes the wire', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+
+      const result = await ctx.service.createCashierOrder(
+        ownerId,
+        employeeId,
+        cashierDto(),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerId,
+          employeeId,
+          cashRegisterId: registerId,
+          paymentMethod: 'cash',
+          source: 'pos',
+        }),
+        expect.anything(),
+      );
+      expect(result).toMatchObject({
+        paymentMethod: 'cash',
+        cashRegisterId: registerId,
+        employeeId,
+        source: 'pos',
+      });
+      expect(typeof result.cancelToken).toBe('string');
+    });
+
+    it('creates a credit order when the customer phone is present', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+
+      const result = await ctx.service.createCashierOrder(
+        ownerId,
+        employeeId,
+        cashierDto({ paymentMethod: 'credit', customerPhone: '09123456789' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'credit' }),
+        expect.anything(),
+      );
+      expect(result.paymentMethod).toBe('credit');
+    });
+
+    it('keeps the dine_in table rule for cashier orders', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+
+      await expect(
+        ctx.service.createCashierOrder(
+          ownerId,
+          employeeId,
+          cashierDto({ table: '   ' }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.table_required' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('stores an owner-sent paymentMethod and attaches an owned register', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue({ id: registerId });
+      let created: Record<string, unknown> | undefined;
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => {
+          created = doc;
+          return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+        },
+      );
+
+      const result = await ctx.service.createManualOrder(
+        ownerId,
+        createDto({
+          menuId,
+          paymentMethod: 'cash',
+          cashRegisterId: registerId,
+        }),
+      );
+
+      expect(ctx.prisma.cashRegister.findFirst).toHaveBeenCalledWith({
+        where: { id: registerId.toLowerCase(), ownerId, isActive: true },
+        select: { id: true },
+      });
+      expect(created).toMatchObject({
+        userId: ownerId,
+        paymentMethod: 'cash',
+        cashRegisterId: registerId,
+        source: 'owner',
+      });
+      expect(result).toMatchObject({
+        paymentMethod: 'cash',
+        cashRegisterId: registerId,
+        source: 'owner',
+      });
+    });
+
+    it('attributes an owner order with no picked register to the register on duty', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      // No open shift: the oldest active register is the stable fallback.
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue({ id: registerId });
+      let created: Record<string, unknown> | undefined;
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => {
+          created = doc;
+          return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+        },
+      );
+
+      const result = await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId }),
+      );
+
+      expect(ctx.prisma.cashRegister.findFirst).toHaveBeenCalledWith({
+        where: { ownerId, isActive: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true },
+      });
+      expect(created).toMatchObject({
+        userId: ownerId,
+        cashRegisterId: registerId,
+      });
+      expect(created).not.toHaveProperty('paymentMethod');
+      expect(result.cashRegisterId).toBe(registerId);
+    });
+
+    it('leaves the register link empty only when the business has no register', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      let created: Record<string, unknown> | undefined;
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => {
+          created = doc;
+          return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+        },
+      );
+
+      await ctx.service.createManualOrder(ownerId, createDto({ menuId }));
+
+      expect(created).toMatchObject({ userId: ownerId });
+      expect(created).not.toHaveProperty('cashRegisterId');
+    });
+
+    it('rejects an owner order on a foreign register and creates nothing', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.createManualOrder(
+          ownerId,
+          createDto({ menuId, cashRegisterId: randomUUID() }),
+        ),
+      ).rejects.toMatchObject({ message: 'cash_register.not_found' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an owner credit order without a customer phone and creates nothing', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      await expect(
+        ctx.service.createManualOrder(
+          ownerId,
+          createDto({ menuId, paymentMethod: 'credit' }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.credit_phone_required' });
+      expect(ctx.prisma.cashRegister.findFirst).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('customer debt ledger (#152)', () => {
+    const employeeId = randomUUID();
+    const registerId = randomUUID();
+
+    function creditDto() {
+      return createDto({
+        menuId,
+        paymentMethod: 'credit',
+        customerPhone: '09123456789',
+      });
+    }
+
+    function wireCreditOk(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const createdId = randomUUID();
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) =>
+          Promise.resolve({
+            ...orderRow({ ...doc }),
+            id: createdId,
+          }),
+      );
+      ctx.shiftService.getOpenShift.mockResolvedValue({
+        shift: {
+          id: randomUUID(),
+          ownerId,
+          employeeId,
+          cashRegisterId: registerId,
+          status: 'open',
+        },
+      });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+      return { createdId };
+    }
+
+    it('opens exactly one ledger row for a cashier credit order', async () => {
+      const ctx = setup();
+      const { createdId } = wireCreditOk(ctx);
+
+      await ctx.service.createCashierOrder(ownerId, employeeId, creditDto());
+
+      // 2x150000 + 1x60000 = 360000, phone carried from the cashier body.
+      expect(ctx.orderRepository.findDebtByOrderId).toHaveBeenCalledWith(
+        createdId,
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerId,
+          orderId: createdId,
+          customerPhone: '09123456789',
+          total: 360000,
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('never mints a second row when the hook runs twice for one order', async () => {
+      const ctx = setup();
+      wireCreditOk(ctx);
+      const existing = debtRow();
+      const orderId = existing.orderId;
+
+      const first = await ctx.service.createDebtForCreditOrder(
+        ownerId,
+        orderId,
+        '09123456789',
+        360000,
+      );
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(existing);
+      const second = await ctx.service.createDebtForCreditOrder(
+        ownerId,
+        orderId,
+        '09123456789',
+        360000,
+      );
+
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledTimes(1);
+      expect(first).toMatchObject({ customerPhone: '09123456789' });
+      expect(second).toBe(existing);
+    });
+
+    it('opens no ledger row for a cash order', async () => {
+      const ctx = setup();
+      wireCreditOk(ctx);
+
+      await ctx.service.createCashierOrder(
+        ownerId,
+        employeeId,
+        createDto({ menuId, paymentMethod: 'cash' }),
+      );
+
+      expect(ctx.orderRepository.findDebtByOrderId).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebt).not.toHaveBeenCalled();
+    });
+
+    it('opens no ledger row for public orders', async () => {
+      const publicCtx = setup();
+      publicCtx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      publicCtx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      await publicCtx.service.createPublicOrder('my-menu', createDto());
+
+      expect(
+        publicCtx.orderRepository.findDebtByOrderId,
+      ).not.toHaveBeenCalled();
+      expect(publicCtx.orderRepository.createDebt).not.toHaveBeenCalled();
+    });
+
+    it('opens one ledger row for an owner-manual credit order', async () => {
+      const manualCtx = setup();
+      manualCtx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      manualCtx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const createdId = randomUUID();
+      manualCtx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) =>
+          Promise.resolve({
+            ...orderRow({ ...doc }),
+            id: createdId,
+          }),
+      );
+      manualCtx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+
+      await manualCtx.service.createManualOrder(
+        ownerId,
+        createDto({
+          menuId,
+          paymentMethod: 'credit',
+          customerPhone: '09123456789',
+        }),
+      );
+
+      expect(manualCtx.orderRepository.findDebtByOrderId).toHaveBeenCalledWith(
+        createdId,
+        expect.anything(),
+      );
+      expect(manualCtx.orderRepository.createDebt).toHaveBeenCalledTimes(1);
+      expect(manualCtx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerId,
+          orderId: createdId,
+          customerPhone: '09123456789',
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('settles part of the balance and returns the remaining view', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+
+      const result = await ctx.service.settleDebt(ownerId, debt.orderId, 50000);
+
+      // One guarded increment, never a read-modify-write of the whole row.
+      expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledWith(
+        debt.orderId,
+        ownerId,
+        50000,
+      );
+      expect(result).toEqual({
+        orderId: debt.orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 150000,
+        balance: 210000,
+      });
+    });
+
+    it('settles the last rial down to a zero balance', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 310000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 360000,
+      });
+
+      const result = await ctx.service.settleDebt(ownerId, debt.orderId, 50000);
+
+      expect(result).toMatchObject({ paid: 360000, balance: 0 });
+    });
+
+    it('rejects an overpayment without touching the row', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 260001),
+      ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('rejects a zero amount without touching the row', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 0),
+      ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('rejects a settlement on a fully-paid row', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 360000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 1000),
+      ).rejects.toMatchObject({ message: 'order.debt_already_settled' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing ledger row as debt_not_found', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+
+      const failure = ctx.service.settleDebt(ownerId, randomUUID(), 1000);
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.debt_not_found');
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('reports a foreign row as absent, never as forbidden', async () => {
+      const ctx = setup();
+      const debt = debtRow({ userId: randomUUID(), paid: 0 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+
+      const failure = ctx.service.settleDebt(ownerId, debt.orderId, 1000);
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.order_not_found');
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('refuses the settle when the owner plan has no orders, without touching the ledger', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      const failure = ctx.service.settleDebt(ownerId, randomUUID(), 1000);
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(failure).rejects.toThrow(
+        'subscription.feature_not_available',
+      );
+      // The gate runs before the read, so the ledger is never loaded.
+      expect(ctx.orderRepository.findDebtByOrderId).not.toHaveBeenCalled();
+    });
+
+    it('re-reads after a lost guarded increment instead of over-settling', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId
+        .mockResolvedValueOnce(debt)
+        // A concurrent settlement took the balance between the read and the
+        // guarded update; the fresh row is what the caller sees.
+        .mockResolvedValueOnce(debtRow({ total: 360000, paid: 350000 }));
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 50000),
+      ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
+      expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('option groups', () => {
+    /** A menu whose first item carries one required and one optional group. */
+    function optionMenu() {
+      const menu = publicMenu();
+      menu.categories[0].items = [
+        {
+          id: itemA,
+          name: 'برگر',
+          price: 150000,
+          available: true,
+          optionGroups: [
+            {
+              name: 'Size',
+              required: true,
+              options: [
+                { name: 'Small', priceDelta: 0 },
+                { name: 'Large', priceDelta: 50000 },
+              ],
+            },
+            {
+              name: 'Extras',
+              required: false,
+              options: [{ name: 'Cheese', priceDelta: 20000 }],
+            },
+          ],
+        },
+        { id: itemB, name: 'سیب‌زمینی', price: 60000, available: true },
+      ] as never;
+      return menu;
+    }
+
+    function wireOptionOk(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(optionMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+    }
+
+    it('adds the option surcharges to lineTotal and snapshots the picks', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 2,
+              selections: [
+                { groupName: 'Size', optionName: 'Large' },
+                { groupName: 'Extras', optionName: 'Cheese' },
+              ],
+            },
+          ],
+        }),
+      );
+
+      // (150000 + 50000 + 20000) * 2 = 440000; the base stays frozen alone.
+      // Stored in canonical (sorted-by-group) order, not payload order.
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({
+        menuItemId: itemA,
+        nameSnapshot: 'برگر',
+        unitPriceSnapshot: 150000,
+        qty: 2,
+        lineTotal: 440000,
+        selectedOptions: [
+          { groupName: 'Extras', optionName: 'Cheese', priceDelta: 20000 },
+          { groupName: 'Size', optionName: 'Large', priceDelta: 50000 },
+        ],
+      });
+      expect(result.subtotal).toBe(440000);
+      expect(result.total).toBe(440000);
+    });
+
+    it('rejects a missing required selection and persists nothing', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 1,
+              selections: [{ groupName: 'Extras', optionName: 'Cheese' }],
+            },
+          ],
+        }),
+      );
+
+      await expect(failure).rejects.toMatchObject({
+        message: 'order.required_option_missing',
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      // The stock gate runs after option validation, so it never runs.
+      expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown group name and persists nothing', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({
+            items: [
+              {
+                menuItemId: itemA,
+                qty: 1,
+                selections: [
+                  { groupName: 'Nope', optionName: 'Large' },
+                  { groupName: 'Extras', optionName: 'Cheese' },
+                ],
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.invalid_option_selection' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown option name and persists nothing', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({
+            items: [
+              {
+                menuItemId: itemA,
+                qty: 1,
+                selections: [{ groupName: 'Size', optionName: 'Huge' }],
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.invalid_option_selection' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects two selections from the same group and persists nothing', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({
+            items: [
+              {
+                menuItemId: itemA,
+                qty: 1,
+                selections: [
+                  { groupName: 'Size', optionName: 'Small' },
+                  { groupName: 'Size', optionName: 'Large' },
+                ],
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.invalid_option_selection' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts an omitted optional group with no surcharge', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 1,
+              selections: [{ groupName: 'Size', optionName: 'Small' }],
+            },
+          ],
+        }),
+      );
+
+      expect(result.items[0]).toMatchObject({
+        unitPriceSnapshot: 150000,
+        lineTotal: 150000,
+        selectedOptions: [
+          { groupName: 'Size', optionName: 'Small', priceDelta: 0 },
+        ],
+      });
+    });
+
+    it('keeps lines with different selections apart and merges identical ones', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 1,
+              selections: [{ groupName: 'Size', optionName: 'Small' }],
+            },
+            {
+              menuItemId: itemA,
+              qty: 2,
+              selections: [{ groupName: 'Size', optionName: 'Large' }],
+            },
+            {
+              menuItemId: itemA,
+              qty: 3,
+              selections: [{ groupName: 'Size', optionName: 'Small' }],
+            },
+          ],
+        }),
+      );
+
+      expect(result.items).toHaveLength(2);
+      const small = result.items.find(
+        (l) => l.selectedOptions[0]?.optionName === 'Small',
+      );
+      const large = result.items.find(
+        (l) => l.selectedOptions[0]?.optionName === 'Large',
+      );
+      // 1 + 3 merged Small rows: (150000 + 0) * 4.
+      expect(small).toMatchObject({ qty: 4, lineTotal: 600000 });
+      // 2 Large rows: (150000 + 50000) * 2.
+      expect(large).toMatchObject({ qty: 2, lineTotal: 400000 });
+      expect(result.subtotal).toBe(1000000);
+    });
+
+    it('merges identical selections regardless of their payload order', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [
+            {
+              menuItemId: itemA,
+              qty: 1,
+              selections: [
+                { groupName: 'Extras', optionName: 'Cheese' },
+                { groupName: 'Size', optionName: 'Large' },
+              ],
+            },
+            {
+              menuItemId: itemA,
+              qty: 1,
+              selections: [
+                { groupName: 'Size', optionName: 'Large' },
+                { groupName: 'Extras', optionName: 'Cheese' },
+              ],
+            },
+          ],
+        }),
+      );
+
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({ qty: 2, lineTotal: 440000 });
+    });
+
+    it('echoes an empty selection list on legacy lines instead of null', async () => {
+      const ctx = setup();
+      wireOptionOk(ctx);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemB, qty: 1 }] }),
+      );
+
+      expect(result.items[0]).toMatchObject({
+        menuItemId: itemB,
+        unitPriceSnapshot: 60000,
+        lineTotal: 60000,
+        selectedOptions: [],
+      });
+    });
+
+    it('reads the stored selection snapshot, never the current menu', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          {
+            menuItemId: itemA,
+            nameSnapshot: 'برگر',
+            unitPriceSnapshot: 150000,
+            qty: 1,
+            lineTotal: 200000,
+            selectedOptions: [
+              { groupName: 'Size', optionName: 'Large', priceDelta: 50000 },
+            ],
+          },
+          {
+            menuItemId: itemB,
+            nameSnapshot: 'سیب‌زمینی',
+            unitPriceSnapshot: 60000,
+            qty: 1,
+            lineTotal: 60000,
+          },
+        ],
+        subtotal: 260000,
+        total: 260000,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(ctx.menuRepository.findMenuBySlug).not.toHaveBeenCalled();
+      expect(ctx.menuRepository.findMenuById).not.toHaveBeenCalled();
+      expect(detail.items[0]).toMatchObject({
+        selectedOptions: [
+          { groupName: 'Size', optionName: 'Large', priceDelta: 50000 },
+        ],
+      });
+      // A line stored before selections existed reads as an empty list.
+      expect(detail.items[1]).toMatchObject({ selectedOptions: [] });
+    });
+  });
+
+  describe('employee register scope', () => {
+    const employeeId = randomUUID();
+    const ownRegisterId = randomUUID();
+    const otherRegisterId = randomUUID();
+
+    function scopeEmployee(ctx: ReturnType<typeof setup>, ids: string[]) {
+      ctx.prisma.employeeCashRegister.findMany.mockResolvedValue(
+        ids.map((cashRegisterId) => ({ cashRegisterId })),
+      );
+    }
+
+    it('pins the order list to the employee assigned registers', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [],
+        total: 0,
+      });
+
+      await ctx.service.listOrders(
+        ownerId,
+        { pageNumber: 1, pageSize: 20 } as never,
+        employeeId,
+      );
+
+      expect(ctx.prisma.employeeCashRegister.findMany).toHaveBeenCalledWith({
+        where: { employeeId },
+        select: { cashRegisterId: true },
+      });
+      expect(ctx.orderRepository.findByUser).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ cashRegisterIds: [ownRegisterId] }),
+      );
+    });
+
+    it('reads no orders for an unassigned employee, never the whole tenant', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, []);
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [],
+        total: 0,
+      });
+
+      await ctx.service.listOrders(
+        ownerId,
+        { pageNumber: 1, pageSize: 20 } as never,
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.findByUser).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ cashRegisterIds: [] }),
+      );
+    });
+
+    it('pins the feed delta to the employee assigned registers', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+
+      await ctx.service.getFeed(
+        ownerId,
+        { feedLimit: 20 } as never,
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.findUpdatedSince).toHaveBeenCalledWith(
+        ownerId,
+        undefined,
+        20,
+        [ownRegisterId],
+      );
+    });
+
+    it('reads an order on another register as not found', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: otherRegisterId }),
+      );
+
+      await expect(
+        ctx.service.getOrderDetail(ownerId, randomUUID(), employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+    });
+
+    it('reads an order on its own register', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: ownRegisterId }),
+      );
+
+      const result = await ctx.service.getOrderDetail(
+        ownerId,
+        randomUUID(),
+        employeeId,
+      );
+
+      expect(result.cashRegisterId).toBe(ownRegisterId);
+    });
+
+    it('refuses the cancel token of an order on another register', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: otherRegisterId }),
+      );
+
+      await expect(
+        ctx.service.getOwnerToken(ownerId, randomUUID(), employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+    });
+
+    it('returns the cancel token of an order on its own register', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: ownRegisterId }),
+      );
+
+      const result = await ctx.service.getOwnerToken(
+        ownerId,
+        randomUUID(),
+        employeeId,
+      );
+
+      expect(result.cancelToken).toBe('token-abc');
+    });
+
+    it('refuses a status change on another cashier register', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: otherRegisterId }),
+      );
+
+      await expect(
+        ctx.service.changeStatus(
+          ownerId,
+          randomUUID(),
+          'confirmed',
+          undefined,
+          employeeId,
+          ownRegisterId,
+        ),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('refuses a status change when the cashier has no open shift', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: ownRegisterId }),
+      );
+
+      await expect(
+        ctx.service.changeStatus(
+          ownerId,
+          randomUUID(),
+          'confirmed',
+          undefined,
+          employeeId,
+        ),
+      ).rejects.toMatchObject({ message: 'shift.no_open_shift' });
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('allows a status change on the cashier own open register', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ cashRegisterId: ownRegisterId, items: [] }),
+      );
+
+      const result = await ctx.service.changeStatus(
+        ownerId,
+        randomUUID(),
+        'confirmed',
+        undefined,
+        employeeId,
+        ownRegisterId,
+      );
+
+      expect(result.cashRegisterId).toBe(ownRegisterId);
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('summary cache (#251)', () => {
+    function seedSummary(ctx: ReturnType<typeof setup>) {
+      ctx.orderRepository.countByStatus.mockResolvedValue({
+        byStatus: [{ _id: 'pending', count: 2 }],
+        today: 1,
+        active: 1,
+      });
+      ctx.orderRepository.revenueSummary.mockResolvedValue({
+        total: 500,
+        today: 100,
+        active: 1,
+      });
+      ctx.orderRepository.topItems.mockResolvedValue([
+        { name: 'قهوه', qty: 3, revenue: 300 },
+      ]);
+    }
+
+    it('serves the second poll from the cache instead of re-aggregating', async () => {
+      const cache = memoryCache();
+      const ctx = setup(cache);
+      seedSummary(ctx);
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+
+      await ctx.service.getFeed(ownerId, { feedLimit: 20 } as never);
+      await ctx.service.getFeed(ownerId, { feedLimit: 20 } as never);
+
+      expect(ctx.orderRepository.countByStatus).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.revenueSummary).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.topItems).toHaveBeenCalledTimes(1);
+      expect(cache.set).toHaveBeenCalledWith(
+        `order:summary:${ownerId}`,
+        expect.anything(),
+        expect.any(Number),
+      );
+    });
+
+    it('still enforces the plan gate before reading a cached summary', async () => {
+      const cache = memoryCache();
+      const ctx = setup(cache);
+      seedSummary(ctx);
+
+      await ctx.service.getSummary(ownerId);
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValueOnce(
+        new ForbiddenException('plan.feature_disabled'),
+      );
+
+      await expect(ctx.service.getSummary(ownerId)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(ctx.orderRepository.countByStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to a live computation when Redis fails', async () => {
+      const cache = {
+        get: jest.fn().mockRejectedValue(new Error('redis down')),
+        set: jest.fn().mockResolvedValue(undefined),
+        del: jest.fn().mockResolvedValue(undefined),
+      };
+      const ctx = setup(cache);
+      seedSummary(ctx);
+
+      const summary = await ctx.service.getSummary(ownerId);
+
+      expect(summary.today).toBe(1);
+      expect(ctx.orderRepository.countByStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('invalidates the summary on an order write', async () => {
+      const cache = memoryCache();
+      const ctx = setup(cache);
+      seedSummary(ctx);
+      await ctx.service.getSummary(ownerId);
+      expect(cache._store.has(`order:summary:${ownerId}`)).toBe(true);
+
+      const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: true }],
+      });
+      ctx.recipeService.consumeSale.mockResolvedValue(
+        saleResult([{ batchId: batchOne, qtyBase: 100, unitCost: 1 }]),
+      );
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(cache.del).toHaveBeenCalledWith(`order:summary:${ownerId}`);
+      expect(cache._store.has(`order:summary:${ownerId}`)).toBe(false);
+      expect(cache.del).toHaveBeenCalledWith(`assistant:ctx:${ownerId}`);
+    });
+  });
+});

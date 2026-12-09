@@ -1,0 +1,81 @@
+import {
+  allowedNext,
+  isFinalStatus,
+  isOrderStatus,
+  isValidTransition,
+  ORDER_PAYMENT_METHODS,
+  ORDER_SOURCES,
+  ORDER_STATUSES,
+} from './order-status';
+
+describe('order status machine', () => {
+  it('advances through the happy path step by step', () => {
+    const path = [
+      ['pending', 'confirmed'],
+      ['confirmed', 'preparing'],
+      ['preparing', 'ready'],
+      ['ready', 'served'],
+      ['served', 'completed'],
+    ] as const;
+    for (const [from, to] of path) {
+      expect(isValidTransition(from, to)).toBe(true);
+    }
+  });
+
+  it('rejects jumps over intermediate states', () => {
+    expect(isValidTransition('pending', 'preparing')).toBe(false);
+    expect(isValidTransition('pending', 'ready')).toBe(false);
+    expect(isValidTransition('confirmed', 'ready')).toBe(false);
+    expect(isValidTransition('preparing', 'served')).toBe(false);
+  });
+
+  it('rejects leaving terminal states', () => {
+    for (const status of ORDER_STATUSES) {
+      expect(isValidTransition('completed', status)).toBe(false);
+      expect(isValidTransition('cancelled', status)).toBe(false);
+    }
+  });
+
+  it('lets the owner cancel from any non-final status', () => {
+    for (const s of [
+      'pending',
+      'confirmed',
+      'preparing',
+      'ready',
+      'served',
+    ] as const) {
+      expect(allowedNext(s, 'owner')).toContain('cancelled');
+    }
+    expect(allowedNext('completed', 'owner')).toEqual([]);
+    expect(allowedNext('cancelled', 'owner')).toEqual([]);
+  });
+
+  it('lets the customer cancel only from pending/confirmed', () => {
+    expect(allowedNext('pending', 'customer')).toEqual(['cancelled']);
+    expect(allowedNext('confirmed', 'customer')).toEqual(['cancelled']);
+    expect(allowedNext('preparing', 'customer')).toEqual([]);
+    expect(allowedNext('ready', 'customer')).toEqual([]);
+    expect(allowedNext('served', 'customer')).toEqual([]);
+  });
+
+  it('marks completed and cancelled as final', () => {
+    expect(isFinalStatus('completed')).toBe(true);
+    expect(isFinalStatus('cancelled')).toBe(true);
+    expect(isFinalStatus('served')).toBe(false);
+    expect(isFinalStatus('pending')).toBe(false);
+  });
+
+  it('guards unknown status strings', () => {
+    expect(isOrderStatus('pending')).toBe(true);
+    expect(isOrderStatus('shipped')).toBe(false);
+    expect(isOrderStatus(undefined)).toBe(false);
+  });
+
+  it('locks the cashier wire vocabularies (#143)', () => {
+    expect([...ORDER_PAYMENT_METHODS]).toEqual(['cash', 'card', 'credit']);
+    expect((ORDER_PAYMENT_METHODS as readonly string[]).includes('bar')).toBe(
+      false,
+    );
+    expect((ORDER_SOURCES as readonly string[]).includes('pos')).toBe(true);
+  });
+});

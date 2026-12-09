@@ -1,0 +1,13 @@
+{
+  "created": "Employee created successfully.",
+  "updated": "Employee updated.",
+  "deleted": "Employee deleted.",
+  "not_found": "Employee not found.",
+  "username_exists": "This username is already taken.",
+  "username_invalid": "Username may only contain lowercase letters, digits, dot, dash and underscore (3-32 chars).",
+  "invalid_cash_register": "One of the selected cash registers is invalid.",
+  "inactive": "This employee is inactive.",
+  "has_open_shift": "This employee has an open shift; close it first.",
+  "list_fetched": "Employee list fetched.",
+  "fetched": "Employee fetched."
+}

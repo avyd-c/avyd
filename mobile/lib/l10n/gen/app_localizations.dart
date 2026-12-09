@@ -1,0 +1,830 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations_en.dart';
+import 'app_localizations_fa.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of AppLocalizations
+/// returned by `AppLocalizations.of(context)`.
+///
+/// Applications need to include `AppLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'gen/app_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: AppLocalizations.localizationsDelegates,
+///   supportedLocales: AppLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the AppLocalizations.supportedLocales
+/// property.
+abstract class AppLocalizations {
+  AppLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static AppLocalizations of(BuildContext context) {
+    return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
+  }
+
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('fa'),
+  ];
+
+  /// No description provided for @appTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'آوید'**
+  String get appTitle;
+
+  /// No description provided for @splashTagline.
+  ///
+  /// In fa, this message translates to:
+  /// **'پنل صاحب کسب‌وکار'**
+  String get splashTagline;
+
+  /// No description provided for @loginHeading.
+  ///
+  /// In fa, this message translates to:
+  /// **'ورود به آوید'**
+  String get loginHeading;
+
+  /// No description provided for @loginSubtitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'برای مدیریت منو، سفارش و انبار وارد شوید'**
+  String get loginSubtitle;
+
+  /// No description provided for @phoneLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ موبایل'**
+  String get phoneLabel;
+
+  /// No description provided for @phoneHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'09123456789'**
+  String get phoneHint;
+
+  /// No description provided for @passwordLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'رمز عبور'**
+  String get passwordLabel;
+
+  /// No description provided for @codeLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'کد تأیید'**
+  String get codeLabel;
+
+  /// No description provided for @actionContinue.
+  ///
+  /// In fa, this message translates to:
+  /// **'ادامه'**
+  String get actionContinue;
+
+  /// No description provided for @actionLogin.
+  ///
+  /// In fa, this message translates to:
+  /// **'ورود'**
+  String get actionLogin;
+
+  /// No description provided for @actionSendCode.
+  ///
+  /// In fa, this message translates to:
+  /// **'ارسال کد'**
+  String get actionSendCode;
+
+  /// No description provided for @actionResendCode.
+  ///
+  /// In fa, this message translates to:
+  /// **'ارسال دوباره'**
+  String get actionResendCode;
+
+  /// No description provided for @actionRetry.
+  ///
+  /// In fa, this message translates to:
+  /// **'تلاش دوباره'**
+  String get actionRetry;
+
+  /// No description provided for @actionSwitchTheme.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییر تم'**
+  String get actionSwitchTheme;
+
+  /// No description provided for @actionLogout.
+  ///
+  /// In fa, this message translates to:
+  /// **'خروج از حساب'**
+  String get actionLogout;
+
+  /// No description provided for @busy.
+  ///
+  /// In fa, this message translates to:
+  /// **'لطفاً صبر کنید…'**
+  String get busy;
+
+  /// No description provided for @resendIn.
+  ///
+  /// In fa, this message translates to:
+  /// **'{seconds} ثانیه دیگر می‌توانید دوباره ارسال کنید'**
+  String resendIn(int seconds);
+
+  /// No description provided for @errorRequired.
+  ///
+  /// In fa, this message translates to:
+  /// **'این فیلد الزامی است'**
+  String get errorRequired;
+
+  /// No description provided for @errorPhoneInvalid.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ موبایل معتبر نیست'**
+  String get errorPhoneInvalid;
+
+  /// No description provided for @errorCodeInvalid.
+  ///
+  /// In fa, this message translates to:
+  /// **'کد تأیید ۶ رقمی است'**
+  String get errorCodeInvalid;
+
+  /// No description provided for @errorPasswordTooShort.
+  ///
+  /// In fa, this message translates to:
+  /// **'رمز عبور حداقل ۶ کاراکتر است'**
+  String get errorPasswordTooShort;
+
+  /// No description provided for @errorPasswordTooLong.
+  ///
+  /// In fa, this message translates to:
+  /// **'رمز عبور حداکثر ۵۰ کاراکتر است'**
+  String get errorPasswordTooLong;
+
+  /// No description provided for @errorOffline.
+  ///
+  /// In fa, this message translates to:
+  /// **'اتصال اینترنت برقرار نیست'**
+  String get errorOffline;
+
+  /// No description provided for @errorTimeout.
+  ///
+  /// In fa, this message translates to:
+  /// **'سرور در زمان مناسب پاسخ نداد'**
+  String get errorTimeout;
+
+  /// No description provided for @errorUnauthorized.
+  ///
+  /// In fa, this message translates to:
+  /// **'نشست شما تمام شده است'**
+  String get errorUnauthorized;
+
+  /// No description provided for @errorThrottled.
+  ///
+  /// In fa, this message translates to:
+  /// **'درخواست‌های زیادی فرستادید؛ کمی بعد دوباره تلاش کنید'**
+  String get errorThrottled;
+
+  /// No description provided for @errorInvalidRequest.
+  ///
+  /// In fa, this message translates to:
+  /// **'اطلاعات واردشده درست نیست'**
+  String get errorInvalidRequest;
+
+  /// No description provided for @errorServer.
+  ///
+  /// In fa, this message translates to:
+  /// **'خطای سرور؛ بعداً دوباره تلاش کنید'**
+  String get errorServer;
+
+  /// No description provided for @errorCancelled.
+  ///
+  /// In fa, this message translates to:
+  /// **'درخواست لغو شد'**
+  String get errorCancelled;
+
+  /// No description provided for @errorUnknown.
+  ///
+  /// In fa, this message translates to:
+  /// **'خطای ناشناخته'**
+  String get errorUnknown;
+
+  /// No description provided for @shellGreeting.
+  ///
+  /// In fa, this message translates to:
+  /// **'سلام، {name}'**
+  String shellGreeting(String name);
+
+  /// No description provided for @shellBusinessName.
+  ///
+  /// In fa, this message translates to:
+  /// **'کسب‌وکار: {business}'**
+  String shellBusinessName(String business);
+
+  /// No description provided for @shellBusinessMissing.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام کسب‌وکار هنوز ثبت نشده'**
+  String get shellBusinessMissing;
+
+  /// No description provided for @shellBaseNotice.
+  ///
+  /// In fa, this message translates to:
+  /// **'این نصب فقط بیس است: هستهٔ شبکه، نشست و تم آماده است و صفحه‌های کسب‌وکار در فاز بعدی می‌آیند.'**
+  String get shellBaseNotice;
+
+  /// No description provided for @shellSessionTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'نشست'**
+  String get shellSessionTitle;
+
+  /// No description provided for @shellLastFeedOutcome.
+  ///
+  /// In fa, this message translates to:
+  /// **'نتیجهٔ آخرین دور'**
+  String get shellLastFeedOutcome;
+
+  /// No description provided for @shellLastFeedCheck.
+  ///
+  /// In fa, this message translates to:
+  /// **'serverTime آخرین دور'**
+  String get shellLastFeedCheck;
+
+  /// No description provided for @shellPollInterval.
+  ///
+  /// In fa, this message translates to:
+  /// **'فاصلهٔ پولینگ'**
+  String get shellPollInterval;
+
+  /// No description provided for @assistantTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'دستیار آوید'**
+  String get assistantTitle;
+
+  /// No description provided for @assistantTooltipConversations.
+  ///
+  /// In fa, this message translates to:
+  /// **'فهرست گفتگوها'**
+  String get assistantTooltipConversations;
+
+  /// No description provided for @assistantConversations.
+  ///
+  /// In fa, this message translates to:
+  /// **'گفتگوها'**
+  String get assistantConversations;
+
+  /// No description provided for @assistantUntitled.
+  ///
+  /// In fa, this message translates to:
+  /// **'گفتگوی بی‌نام'**
+  String get assistantUntitled;
+
+  /// No description provided for @assistantEmptyConversations.
+  ///
+  /// In fa, this message translates to:
+  /// **'هنوز گفتگویی ندارید'**
+  String get assistantEmptyConversations;
+
+  /// No description provided for @assistantNoMessages.
+  ///
+  /// In fa, this message translates to:
+  /// **'این گفتگو هنوز پیامی ندارد'**
+  String get assistantNoMessages;
+
+  /// No description provided for @assistantIntro.
+  ///
+  /// In fa, this message translates to:
+  /// **'دستیار به منو، سفارش و انبار شما دسترسی دارد. یک سؤال بپرسید تا جواب را با عدد واقعی کسب‌وکارتان بدهد.'**
+  String get assistantIntro;
+
+  /// No description provided for @assistantComposerHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'مثلاً: فروش هفت روز گذشته چطور بود؟'**
+  String get assistantComposerHint;
+
+  /// No description provided for @assistantReplyAuthor.
+  ///
+  /// In fa, this message translates to:
+  /// **'دستیار'**
+  String get assistantReplyAuthor;
+
+  /// No description provided for @assistantMessageCount.
+  ///
+  /// In fa, this message translates to:
+  /// **'{count} پیام'**
+  String assistantMessageCount(int count);
+
+  /// No description provided for @assistantChanges.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییرات'**
+  String get assistantChanges;
+
+  /// No description provided for @assistantActionApproved.
+  ///
+  /// In fa, this message translates to:
+  /// **'انجام شد'**
+  String get assistantActionApproved;
+
+  /// No description provided for @assistantActionRejected.
+  ///
+  /// In fa, this message translates to:
+  /// **'رد شد'**
+  String get assistantActionRejected;
+
+  /// No description provided for @assistantRecipeSuggested.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت رسپی پیشنهاد می‌شود'**
+  String get assistantRecipeSuggested;
+
+  /// No description provided for @assistantRecipeNotSuggested.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت رسپی پیشنهاد نمی‌شود'**
+  String get assistantRecipeNotSuggested;
+
+  /// No description provided for @assistantRecipeReason.
+  ///
+  /// In fa, this message translates to:
+  /// **'دلیل'**
+  String get assistantRecipeReason;
+
+  /// No description provided for @assistantRecipeBuild.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت رسپی'**
+  String get assistantRecipeBuild;
+
+  /// No description provided for @assistantRecipeAddToInventory.
+  ///
+  /// In fa, this message translates to:
+  /// **'به انبار اضافه شود'**
+  String get assistantRecipeAddToInventory;
+
+  /// No description provided for @assistantRecipeMissing.
+  ///
+  /// In fa, this message translates to:
+  /// **'در انبار موجود نیست'**
+  String get assistantRecipeMissing;
+
+  /// No description provided for @assistantRecipeInStock.
+  ///
+  /// In fa, this message translates to:
+  /// **'موجودی: {stock}'**
+  String assistantRecipeInStock(String stock);
+
+  /// No description provided for @assistantConfirmHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'با تأیید، این تغییر روی منو و انبار شما اعمال می‌شود.'**
+  String get assistantConfirmHint;
+
+  /// No description provided for @assistantActionFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'تأیید ناموفق بود؛ پیشنهاد هنوز اجرا نشده است.'**
+  String get assistantActionFailed;
+
+  /// No description provided for @assistantActionExpired.
+  ///
+  /// In fa, this message translates to:
+  /// **'این پیشنهاد منقضی شده است؛ دوباره درخواست دهید.'**
+  String get assistantActionExpired;
+
+  /// No description provided for @assistantActionExpires.
+  ///
+  /// In fa, this message translates to:
+  /// **'این پیشنهاد تا {time} معتبر است.'**
+  String assistantActionExpires(String time);
+
+  /// No description provided for @assistantConfirmationPhraseHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'عبارت تأیید را وارد کنید'**
+  String get assistantConfirmationPhraseHint;
+
+  /// No description provided for @assistantConfirmationPhraseHelp.
+  ///
+  /// In fa, this message translates to:
+  /// **'برای اجرا دقیقاً «{phrase}» را وارد کنید.'**
+  String assistantConfirmationPhraseHelp(String phrase);
+
+  /// No description provided for @assistantDeleteTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'حذف گفتگو؟'**
+  String get assistantDeleteTitle;
+
+  /// No description provided for @assistantDeleteBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'همهٔ پیام‌های این گفتگو برای همیشه حذف می‌شود.'**
+  String get assistantDeleteBody;
+
+  /// No description provided for @actionSend.
+  ///
+  /// In fa, this message translates to:
+  /// **'ارسال'**
+  String get actionSend;
+
+  /// No description provided for @actionNewChat.
+  ///
+  /// In fa, this message translates to:
+  /// **'گفتگوی جدید'**
+  String get actionNewChat;
+
+  /// No description provided for @actionDelete.
+  ///
+  /// In fa, this message translates to:
+  /// **'حذف'**
+  String get actionDelete;
+
+  /// No description provided for @actionConfirm.
+  ///
+  /// In fa, this message translates to:
+  /// **'تأیید'**
+  String get actionConfirm;
+
+  /// No description provided for @actionCancel.
+  ///
+  /// In fa, this message translates to:
+  /// **'انصراف'**
+  String get actionCancel;
+
+  /// No description provided for @actionRefresh.
+  ///
+  /// In fa, this message translates to:
+  /// **'تازه‌کردن'**
+  String get actionRefresh;
+
+  /// No description provided for @actionDismissNotice.
+  ///
+  /// In fa, this message translates to:
+  /// **'بستن پیام'**
+  String get actionDismissNotice;
+
+  /// No description provided for @ordersTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش‌ها'**
+  String get ordersTitle;
+
+  /// No description provided for @ordersToday.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش‌های امروز'**
+  String get ordersToday;
+
+  /// No description provided for @ordersActive.
+  ///
+  /// In fa, this message translates to:
+  /// **'فعال'**
+  String get ordersActive;
+
+  /// No description provided for @ordersEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارشی پیدا نشد'**
+  String get ordersEmpty;
+
+  /// No description provided for @ordersLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت سفارش‌ها...'**
+  String get ordersLoading;
+
+  /// No description provided for @ordersSearchHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'جستجو با شماره، نام یا میز...'**
+  String get ordersSearchHint;
+
+  /// No description provided for @ordersAll.
+  ///
+  /// In fa, this message translates to:
+  /// **'همه'**
+  String get ordersAll;
+
+  /// No description provided for @ordersFilterStatus.
+  ///
+  /// In fa, this message translates to:
+  /// **'وضعیت'**
+  String get ordersFilterStatus;
+
+  /// No description provided for @ordersFilterType.
+  ///
+  /// In fa, this message translates to:
+  /// **'نوع'**
+  String get ordersFilterType;
+
+  /// No description provided for @ordersNewOrder.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش تازه'**
+  String get ordersNewOrder;
+
+  /// No description provided for @ordersTools.
+  ///
+  /// In fa, this message translates to:
+  /// **'ابزارها'**
+  String get ordersTools;
+
+  /// No description provided for @ordersDetail.
+  ///
+  /// In fa, this message translates to:
+  /// **'جزئیات سفارش'**
+  String get ordersDetail;
+
+  /// No description provided for @ordersCustomer.
+  ///
+  /// In fa, this message translates to:
+  /// **'مشتری'**
+  String get ordersCustomer;
+
+  /// No description provided for @ordersItems.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم‌ها'**
+  String get ordersItems;
+
+  /// No description provided for @ordersTotal.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ کل'**
+  String get ordersTotal;
+
+  /// No description provided for @ordersHistory.
+  ///
+  /// In fa, this message translates to:
+  /// **'تاریخچه وضعیت'**
+  String get ordersHistory;
+
+  /// No description provided for @ordersCancelReason.
+  ///
+  /// In fa, this message translates to:
+  /// **'دلیل لغو'**
+  String get ordersCancelReason;
+
+  /// No description provided for @ordersNotes.
+  ///
+  /// In fa, this message translates to:
+  /// **'یادداشت'**
+  String get ordersNotes;
+
+  /// No description provided for @ordersCancelTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'لغو سفارش؟'**
+  String get ordersCancelTitle;
+
+  /// No description provided for @ordersCancelBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این سفارش لغو شود؟ این عمل قابل بازگشت نیست.'**
+  String get ordersCancelBody;
+
+  /// No description provided for @ordersCancelReasonHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'دلیل لغو (اختیاری، حداکثر ۵۰۰ کاراکتر)'**
+  String get ordersCancelReasonHint;
+
+  /// No description provided for @ordersConfirmCancel.
+  ///
+  /// In fa, this message translates to:
+  /// **'بله، لغو کن'**
+  String get ordersConfirmCancel;
+
+  /// No description provided for @ordersNewArrived.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش جدید ثبت شد: {number}'**
+  String ordersNewArrived(String number);
+
+  /// No description provided for @ordersOffline.
+  ///
+  /// In fa, this message translates to:
+  /// **'اتصال قطع است؛ پولر متوقف شد. با وصل شدن، تازه‌کردن بزنید.'**
+  String get ordersOffline;
+
+  /// No description provided for @ordersFromTable.
+  ///
+  /// In fa, this message translates to:
+  /// **'میز {table}'**
+  String ordersFromTable(String table);
+
+  /// No description provided for @navOrders.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش‌ها'**
+  String get navOrders;
+
+  /// No description provided for @navAssistant.
+  ///
+  /// In fa, this message translates to:
+  /// **'دستیار'**
+  String get navAssistant;
+
+  /// No description provided for @orderStatusPending.
+  ///
+  /// In fa, this message translates to:
+  /// **'در انتظار تایید'**
+  String get orderStatusPending;
+
+  /// No description provided for @orderStatusConfirmed.
+  ///
+  /// In fa, this message translates to:
+  /// **'تایید شده'**
+  String get orderStatusConfirmed;
+
+  /// No description provided for @orderStatusPreparing.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال آماده‌سازی'**
+  String get orderStatusPreparing;
+
+  /// No description provided for @orderStatusReady.
+  ///
+  /// In fa, this message translates to:
+  /// **'آماده'**
+  String get orderStatusReady;
+
+  /// No description provided for @orderStatusServed.
+  ///
+  /// In fa, this message translates to:
+  /// **'سرو شد'**
+  String get orderStatusServed;
+
+  /// No description provided for @orderStatusCompleted.
+  ///
+  /// In fa, this message translates to:
+  /// **'تکمیل شد'**
+  String get orderStatusCompleted;
+
+  /// No description provided for @orderStatusCancelled.
+  ///
+  /// In fa, this message translates to:
+  /// **'لغو شد'**
+  String get orderStatusCancelled;
+
+  /// No description provided for @orderTypeDineIn.
+  ///
+  /// In fa, this message translates to:
+  /// **'حضوری'**
+  String get orderTypeDineIn;
+
+  /// No description provided for @orderTypeTakeaway.
+  ///
+  /// In fa, this message translates to:
+  /// **'بیرون‌بر'**
+  String get orderTypeTakeaway;
+
+  /// No description provided for @orderTypeDelivery.
+  ///
+  /// In fa, this message translates to:
+  /// **'ارسال'**
+  String get orderTypeDelivery;
+
+  /// No description provided for @orderActionConfirmed.
+  ///
+  /// In fa, this message translates to:
+  /// **'تایید سفارش'**
+  String get orderActionConfirmed;
+
+  /// No description provided for @orderActionPreparing.
+  ///
+  /// In fa, this message translates to:
+  /// **'شروع آماده‌سازی'**
+  String get orderActionPreparing;
+
+  /// No description provided for @orderActionReady.
+  ///
+  /// In fa, this message translates to:
+  /// **'اعلام آمادگی'**
+  String get orderActionReady;
+
+  /// No description provided for @orderActionServed.
+  ///
+  /// In fa, this message translates to:
+  /// **'ثبت سرو'**
+  String get orderActionServed;
+
+  /// No description provided for @orderActionCompleted.
+  ///
+  /// In fa, this message translates to:
+  /// **'تکمیل سفارش'**
+  String get orderActionCompleted;
+
+  /// No description provided for @orderActionCancelled.
+  ///
+  /// In fa, this message translates to:
+  /// **'لغو سفارش'**
+  String get orderActionCancelled;
+}
+
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
+  const _AppLocalizationsDelegate();
+
+  @override
+  Future<AppLocalizations> load(Locale locale) {
+    return SynchronousFuture<AppLocalizations>(lookupAppLocalizations(locale));
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'fa'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_AppLocalizationsDelegate old) => false;
+}
+
+AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return AppLocalizationsEn();
+    case 'fa':
+      return AppLocalizationsFa();
+  }
+
+  throw FlutterError(
+    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

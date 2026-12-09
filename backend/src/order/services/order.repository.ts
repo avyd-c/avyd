@@ -1,0 +1,823 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  CustomerDebt,
+  OrderPaymentMethod,
+  OrderSource,
+  OrderStatus,
+  OrderType,
+  Prisma,
+} from '../../generated/prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { toUuidOrNull } from '../../common/utils/uuid';
+import { resolveDateBound } from '../../common/utils/date-range';
+import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+
+export interface OrderListFilter {
+  status?: string;
+  type?: string;
+  search?: string;
+  userId?: string;
+  cashRegisterId?: string;
+  /** Employee scope: only orders on these registers. Empty = no rows. */
+  cashRegisterIds?: string[];
+  employeeId?: string;
+  paymentMethod?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  from?: string;
+  to?: string;
+  skip?: number;
+  limit?: number;
+}
+
+/**
+ * One row of the sales-trend read: the only three fields a per-day bucket can
+ * possibly need.
+ *
+ * Mapped here so the widest read in the module never hands a whole document to
+ * the service — `items`, `customerPhone` and `cancelToken` are of no use to a
+ * chart, and nothing else should be in memory while it is drawn.
+ */
+export interface OrderTrendRow {
+  /** Bucket boundary is decided by the caller, in owner-local time. */
+  createdAt: Date;
+  status: string;
+  /** Stored money, same unit as `Item.price`. Never converted here. */
+  total: number;
+}
+
+/** One frozen option pick, exactly the old embedded object. */
+export interface OrderSelectedOptionInput {
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+}
+
+/** One frozen order line, exactly the old embedded object. */
+export interface OrderLineSnapshotInput {
+  menuItemId: string;
+  nameSnapshot: string;
+  unitPriceSnapshot: number;
+  qty: number;
+  lineTotal: number;
+  selectedOptions: OrderSelectedOptionInput[];
+}
+
+/**
+ * Everything a new order carries. Ids are already UUID strings: the schema has
+ * real FKs, so nothing is normalized or cast here.
+ */
+export interface OrderCreateInput {
+  userId: string;
+  menuId: string | null;
+  orderNumber: string;
+  type: OrderType;
+  table: string;
+  customerName: string;
+  customerPhone: string;
+  lang: string;
+  items: OrderLineSnapshotInput[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  status: OrderStatus;
+  notes: string;
+  source: OrderSource;
+  cancelReason: string;
+  cancelToken: string;
+  paymentMethod?: OrderPaymentMethod;
+  employeeId?: string;
+  cashRegisterId?: string;
+}
+
+/** One internally-recorded batch deduction, safe to append to an order. */
+export interface OrderStockDebitInput {
+  inventoryItemId: string;
+  batchId: string;
+  qtyBase: number;
+  unitCost: number;
+  saleReferenceId: string;
+}
+
+/**
+ * One status move plus everything the old single document write covered in the
+ * same call. They travel together so the status, its history entry and the
+ * stock ledger change in one Prisma write (and therefore one transaction).
+ */
+export interface OrderStatusChangeInput {
+  status: OrderStatus;
+  /** The status the caller read; the write only matches while it is unchanged. */
+  from: OrderStatus;
+  history: {
+    from: OrderStatus;
+    to: OrderStatus;
+    at: Date;
+    by: string;
+    note: string;
+  };
+  cancelReason?: string;
+  etaMinutes?: number;
+  employeeId?: string;
+  cashRegisterId?: string;
+  /** Debts recorded by the confirmation that produced this status. */
+  appendDebits?: OrderStockDebitInput[];
+  /** A cancellation that credited every recorded debit clears the list. */
+  clearDebits?: boolean;
+}
+
+/** The ledger row a credit order opens; exactly one per order. */
+export interface CustomerDebtInput {
+  userId: string;
+  orderId: string;
+  customerPhone: string;
+  total: number;
+}
+
+/** A ledger row as Prisma returns it. */
+export type CustomerDebtRow = CustomerDebt;
+
+/** Order fields the debt ledger actually renders (#212). */
+const DEBT_ORDER_SELECT = {
+  customerName: true,
+  orderNumber: true,
+  status: true,
+} satisfies Prisma.OrderSelect;
+
+/** A debt row with the joined order fields the ledger renders. */
+export type CustomerDebtWithOrderRow = Prisma.CustomerDebtGetPayload<{
+  include: { order: { select: typeof DEBT_ORDER_SELECT } };
+}>;
+
+/**
+ * Everything one order response needs in a single read.
+ *
+ * Child tables carry no inherent order, so lines keep the `sortOrder` they were
+ * written with and each line's picks are read back in the canonical
+ * group-then-option order the service froze them in (the old embedded array
+ * preserved insertion order; `OrderItemOption` has no `sortOrder` column, and
+ * the service writes the picks already sorted, so this reproduces it exactly).
+ * Status history is append-only, ordered by its own timestamp with the id as
+ * the deterministic tie-breaker.
+ */
+const ORDER_INCLUDE = {
+  items: {
+    orderBy: { sortOrder: 'asc' },
+    include: {
+      selectedOptions: {
+        orderBy: [{ groupName: 'asc' }, { optionName: 'asc' }],
+      },
+    },
+  },
+  statusHistory: { orderBy: [{ at: 'asc' }, { id: 'asc' }] },
+  stockDebit: { orderBy: { id: 'asc' } },
+} satisfies Prisma.OrderInclude;
+
+/** An order with exactly the child tables every response serializer reads. */
+export type OrderRow = Prisma.OrderGetPayload<{
+  include: typeof ORDER_INCLUDE;
+}>;
+
+/**
+ * Exactly the nine scalars `GET /orders/feed` serializes.
+ *
+ * The feed is polled every 20–30s and its child tables are never sent, so it
+ * must not pay for them (#251). A `select` (not `include`) keeps the poll's
+ * query to the order row alone.
+ */
+const ORDER_FEED_SELECT = {
+  id: true,
+  orderNumber: true,
+  type: true,
+  table: true,
+  customerName: true,
+  status: true,
+  total: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.OrderSelect;
+
+export type OrderFeedRow = Prisma.OrderGetPayload<{
+  select: typeof ORDER_FEED_SELECT;
+}>;
+
+@Injectable()
+export class OrderRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Atomically allocates the next per-owner sequence and formats it as a
+   * short readable number (`A-1001`, `A-1002`, …).
+   *
+   * The upsert is a single `INSERT ... ON CONFLICT DO UPDATE` with
+   * `seq = seq + 1`, run in one transaction, so two concurrent creations can
+   * never mint the same number: PostgreSQL serializes them on the counter row
+   * and each update sees the previous value.
+   */
+  async nextOrderNumber(userId: string): Promise<string> {
+    const counter = await this.prisma.$transaction((tx) =>
+      tx.orderCounter.upsert({
+        where: { userId },
+        create: { userId, seq: 1 },
+        update: { seq: { increment: 1 } },
+        select: { seq: true },
+      }),
+    );
+    return `A-${1000 + counter.seq}`;
+  }
+
+  /**
+   * Persists the order, its lines and their option snapshots in one nested
+   * write (Prisma wraps it in a transaction) and returns the aggregate with
+   * every child table included, so the caller receives exactly the shape every
+   * later read returns.
+   */
+  async create(
+    input: OrderCreateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRow> {
+    const data: Prisma.OrderUncheckedCreateInput = {
+      userId: input.userId,
+      menuId: input.menuId,
+      orderNumber: input.orderNumber,
+      type: input.type,
+      table: input.table,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      lang: input.lang,
+      subtotal: input.subtotal,
+      discount: input.discount,
+      total: input.total,
+      status: input.status,
+      notes: input.notes,
+      source: input.source,
+      cancelReason: input.cancelReason,
+      cancelToken: input.cancelToken,
+      ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
+      ...(input.employeeId ? { employeeId: input.employeeId } : {}),
+      ...(input.cashRegisterId ? { cashRegisterId: input.cashRegisterId } : {}),
+      items: {
+        create: input.items.map((line, sortOrder) => ({
+          menuItemId: line.menuItemId || null,
+          nameSnapshot: line.nameSnapshot,
+          unitPriceSnapshot: line.unitPriceSnapshot,
+          qty: line.qty,
+          lineTotal: line.lineTotal,
+          sortOrder,
+          selectedOptions: {
+            create: line.selectedOptions.map((option) => ({
+              groupName: option.groupName,
+              optionName: option.optionName,
+              priceDelta: option.priceDelta,
+            })),
+          },
+        })),
+      },
+    };
+    const db = tx ?? this.prisma;
+    return db.order.create({
+      data,
+      include: ORDER_INCLUDE,
+    });
+  }
+
+  /**
+   * One order by id, with every child table its response needs. A malformed
+   * id is absent rather than a PostgreSQL `22P02`.
+   */
+  async findById(
+    id: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRow | null> {
+    const oid = toUuidOrNull(id);
+    if (!oid) return null;
+    const db = tx ?? this.prisma;
+    return db.order.findUnique({
+      where: { id: oid },
+      include: ORDER_INCLUDE,
+    });
+  }
+
+  /**
+   * Owner-scoped read: ownership is part of the `where`, so another tenant's
+   * order is indistinguishable from a missing one (404, never 403).
+   */
+  async findOwnedById(
+    userId: string,
+    id: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRow | null> {
+    const uid = toUuidOrNull(userId);
+    const oid = toUuidOrNull(id);
+    if (!uid || !oid) return null;
+    const db = tx ?? this.prisma;
+    return db.order.findFirst({
+      where: { id: oid, userId: uid },
+      include: ORDER_INCLUDE,
+    });
+  }
+
+  /**
+   * The ledger row tracking one credit order (#152), if any. No row exists
+   * for non-credit orders — absence is the normal case, not an error.
+   *
+   * Deliberately not owner-scoped: the service has to tell a missing row
+   * (`debt_not_found`) from another business's row (`order_not_found`), and
+   * every write that follows is scoped by `userId`.
+   */
+  async findDebtByOrderId(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CustomerDebtRow | null> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return null;
+    const db = tx ?? this.prisma;
+    return db.customerDebt.findUnique({ where: { orderId: oid } });
+  }
+
+  /**
+   * Opens the ledger row for a fresh credit order. `orderId` is unique, so
+   * even a raced double-hook can never mint two rows for one order — the
+   * loser reads back the winner's row instead of double-booking the debt.
+   */
+  async createDebt(
+    input: CustomerDebtInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CustomerDebtRow> {
+    const db = tx ?? this.prisma;
+    try {
+      return await db.customerDebt.create({
+        data: {
+          userId: input.userId,
+          orderId: input.orderId,
+          customerPhone: input.customerPhone,
+          total: input.total,
+        },
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const existing = await db.customerDebt.findUnique({
+          where: { orderId: input.orderId },
+        });
+        if (existing) return existing;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Ledger read (#153, #212): paginated debt rows for one owner, newest first.
+   *
+   * The order's `customerName`/`orderNumber`/`status` are joined in the same
+   * query (no per-row `findById`), and `search` is applied in SQL against the
+   * ledger's `customerPhone` or the joined order's name/number. A cancelled
+   * order's row is excluded so the page is spent on live rows (#198).
+   *
+   * `totals` is an independent aggregate over *all* live debts of the owner
+   * (no search/page), so the balance reflects reality regardless of filters.
+   */
+  async listDebts(
+    userId: string,
+    opts?: {
+      search?: string;
+      page?: number;
+      limit?: number;
+      skip?: number;
+      take?: number;
+    },
+  ): Promise<{
+    debts: CustomerDebtWithOrderRow[];
+    total: number;
+    totals: { count: number; total: number; paid: number; balance: number };
+  }> {
+    const uid = toUuidOrNull(userId);
+    const empty = {
+      debts: [] as CustomerDebtWithOrderRow[],
+      total: 0,
+      totals: { count: 0, total: 0, paid: 0, balance: 0 },
+    };
+    if (!uid) return empty;
+
+    const limit = opts?.take ?? opts?.limit ?? 20;
+    const skip =
+      opts?.skip ?? ((opts?.page ?? 1) - 1) * (opts?.take ?? opts?.limit ?? 20);
+    const search = opts?.search?.trim();
+
+    const baseWhere: Prisma.CustomerDebtWhereInput = {
+      userId: uid,
+      order: { status: { not: 'cancelled' } },
+    };
+    const filteredWhere: Prisma.CustomerDebtWhereInput = search
+      ? {
+          ...baseWhere,
+          OR: [
+            {
+              customerPhone: { contains: search, mode: 'insensitive' as const },
+            },
+            {
+              order: {
+                customerName: {
+                  contains: search,
+                  mode: 'insensitive' as const,
+                },
+              },
+            },
+            {
+              order: {
+                orderNumber: { contains: search, mode: 'insensitive' as const },
+              },
+            },
+          ],
+        }
+      : baseWhere;
+
+    const [debts, total, agg] = await Promise.all([
+      this.prisma.customerDebt.findMany({
+        where: filteredWhere,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+        include: { order: { select: DEBT_ORDER_SELECT } },
+      }),
+      this.prisma.customerDebt.count({ where: filteredWhere }),
+      this.prisma.customerDebt.aggregate({
+        where: baseWhere,
+        _sum: { total: true, paid: true },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const totalSum = agg._sum?.total ?? 0;
+    const paidSum = agg._sum?.paid ?? 0;
+    const count =
+      typeof agg._count === 'object' && agg._count !== null
+        ? ((agg._count as { _all?: number })._all ?? 0)
+        : 0;
+    return {
+      debts: debts as CustomerDebtWithOrderRow[],
+      total,
+      totals: {
+        count,
+        total: totalSum,
+        paid: paidSum,
+        balance: totalSum - paidSum,
+      },
+    };
+  }
+
+  /**
+   * Adds one payment to a credit order's ledger row, atomically.
+   *
+   * The guard and the increment are the same statement: `paid` only moves when
+   * `paid + amount <= total`, so a concurrent settlement can never push the
+   * debt past its frozen total. Returns the updated row, or `null` when the
+   * guard matched nothing (row gone, foreign owner, or the balance shrank
+   * between the service's read and this write).
+   */
+  async incrementDebtPaid(
+    orderId: string,
+    userId: string,
+    amount: number,
+  ): Promise<CustomerDebtRow | null> {
+    const oid = toUuidOrNull(orderId);
+    const uid = toUuidOrNull(userId);
+    if (!oid || !uid) return null;
+    if (!Number.isInteger(amount) || amount <= 0) return null;
+    const rows = await this.prisma.$queryRaw<CustomerDebtRow[]>`
+      UPDATE customer_debts
+      SET "paid" = "paid" + ${amount}::int, "updatedAt" = now()
+      WHERE "orderId" = ${oid}::uuid
+        AND "userId" = ${uid}::uuid
+        AND "paid" + ${amount}::int <= "total"
+        AND EXISTS (
+          SELECT 1 FROM orders o
+          WHERE o.id = customer_debts."orderId" AND o.status <> 'cancelled'
+        )
+      RETURNING id, "userId", "orderId", "customerPhone", "total", "paid",
+                "createdAt", "updatedAt"
+    `;
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Records one status move. The status write is a compare-and-set: it only
+   * matches while the row is still in the status the caller read. The history
+   * entry and — on a confirmation or a cancellation — the stock ledger change
+   * follow in the same transaction, and only after the CAS matched.
+   *
+   * Ownership is part of the `where`: a foreign, vanished or already-moved row
+   * yields `null` (the service decides the error key), never P2025 as a 500.
+   */
+  async applyStatusChange(
+    orderId: string,
+    userId: string,
+    input: OrderStatusChangeInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRow | null> {
+    const oid = toUuidOrNull(orderId);
+    const uid = toUuidOrNull(userId);
+    if (!oid || !uid) return null;
+
+    const db = tx ?? this.prisma;
+    const data: Prisma.OrderUpdateManyMutationInput = {
+      status: input.status,
+      ...(input.cancelReason !== undefined
+        ? { cancelReason: input.cancelReason }
+        : {}),
+      ...(input.etaMinutes !== undefined
+        ? { etaMinutes: input.etaMinutes }
+        : {}),
+      ...(input.employeeId ? { employeeId: input.employeeId } : {}),
+      ...(input.cashRegisterId ? { cashRegisterId: input.cashRegisterId } : {}),
+    };
+
+    const { count } = await db.order.updateMany({
+      where: { id: oid, userId: uid, status: input.from },
+      data,
+    });
+    if (count === 0) return null;
+
+    await db.orderStatusEntry.create({
+      data: {
+        orderId: oid,
+        from: input.history.from,
+        to: input.history.to,
+        at: input.history.at,
+        by: input.history.by,
+        note: input.history.note,
+      },
+    });
+
+    if (input.clearDebits) {
+      await db.orderStockDebit.deleteMany({ where: { orderId: oid } });
+    } else if (input.appendDebits && input.appendDebits.length > 0) {
+      await db.orderStockDebit.createMany({
+        data: input.appendDebits.map((debit) => ({
+          orderId: oid,
+          inventoryItemId: debit.inventoryItemId,
+          batchId: debit.batchId,
+          qtyBase: debit.qtyBase,
+          unitCost: debit.unitCost,
+          saleReferenceId: debit.saleReferenceId,
+        })),
+      });
+    }
+
+    return db.order.findUnique({ where: { id: oid }, include: ORDER_INCLUDE });
+  }
+
+  async findByUser(
+    userId: string,
+    filter: OrderListFilter = {},
+  ): Promise<{ orders: OrderRow[]; total: number }> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return { orders: [], total: 0 };
+    const where = this.listWhere(filter, uid);
+    return this.page(where, filter);
+  }
+
+  async findAll(
+    filter: OrderListFilter = {},
+  ): Promise<{ orders: OrderRow[]; total: number }> {
+    const ownerId = filter.userId ? toUuidOrNull(filter.userId) : null;
+    // A malformed owner filter matches nothing: an admin listing must never
+    // silently widen to every tenant's orders.
+    if (filter.userId && !ownerId) return { orders: [], total: 0 };
+    const where = this.listWhere(filter, ownerId ?? undefined);
+    return this.page(where, filter);
+  }
+
+  /** Shared filter builder for the owner and admin listings. */
+  private listWhere(
+    filter: OrderListFilter,
+    userId?: string,
+  ): Prisma.OrderWhereInput {
+    const where: Prisma.OrderWhereInput = {};
+    if (userId) where.userId = userId;
+    if (filter.status) where.status = filter.status as OrderStatus;
+    if (filter.type) where.type = filter.type as OrderType;
+    if (filter.paymentMethod) {
+      where.paymentMethod = filter.paymentMethod as OrderPaymentMethod;
+    }
+    if (filter.cashRegisterId) {
+      const id = toUuidOrNull(filter.cashRegisterId);
+      if (id) where.cashRegisterId = id;
+    }
+    if (filter.cashRegisterIds) {
+      // Employee scope. An empty list stays `in: []` on purpose: it matches
+      // no row, so an unassigned employee can never widen to the whole tenant.
+      where.cashRegisterId = { in: filter.cashRegisterIds };
+    }
+    if (filter.employeeId) {
+      const id = toUuidOrNull(filter.employeeId);
+      if (id) where.employeeId = id;
+    }
+    if (filter.search) {
+      const term = filter.search.trim();
+      // `contains` is parameterized by Prisma: no user term can compile into a
+      // pattern, and an unbalanced `(` is just four characters to match.
+      where.OR = [
+        { orderNumber: { contains: term, mode: 'insensitive' } },
+        { customerName: { contains: term, mode: 'insensitive' } },
+        { customerPhone: { contains: term, mode: 'insensitive' } },
+        { table: { contains: term, mode: 'insensitive' } },
+      ];
+    }
+    const dateFrom = filter.dateFrom ?? filter.from;
+    const dateTo = filter.dateTo ?? filter.to;
+    const createdAt: Prisma.DateTimeFilter<'Order'> = {};
+    if (dateFrom) {
+      const d = resolveDateBound(dateFrom, 'from');
+      if (!Number.isNaN(d.getTime())) createdAt.gte = d;
+    }
+    if (dateTo) {
+      const d = resolveDateBound(dateTo, 'to');
+      if (!Number.isNaN(d.getTime())) createdAt.lte = d;
+    }
+    if (createdAt.gte || createdAt.lte) where.createdAt = createdAt;
+    return where;
+  }
+
+  /** One bounded page, newest first, with the count for the same filter. */
+  private async page(
+    where: Prisma.OrderWhereInput,
+    filter: OrderListFilter,
+  ): Promise<{ orders: OrderRow[]; total: number }> {
+    const skip = filter.skip ?? 0;
+    const limit = filter.limit ?? 20;
+    const [orders, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+        include: ORDER_INCLUDE,
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+    return { orders, total };
+  }
+
+  /**
+   * Owner-scoped delta read for the live feed: everything touched at or after
+   * `since`, newest first.
+   *
+   * `since` is INCLUSIVE on purpose. The client feeds back the previous
+   * response's `serverTime`, which was stamped before that read ran, so an
+   * order written during the read window is still on or after it — an
+   * exclusive bound would drop that row and it would never be sent.
+   *
+   * `id` breaks ties on `updatedAt`: two rows saved inside the same
+   * millisecond would otherwise come back in an unstable order, and a cursor
+   * client could walk past one of them forever.
+   *
+   * One row beyond `limit` is fetched so the caller can tell "this page is the
+   * whole delta" from "there is more" without a second count query.
+   */
+  async findUpdatedSince(
+    userId: string,
+    since: Date | undefined,
+    limit: number,
+    cashRegisterIds?: string[],
+  ): Promise<OrderFeedRow[]> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return [];
+    return this.prisma.order.findMany({
+      where: {
+        userId: uid,
+        ...(since ? { updatedAt: { gte: since } } : {}),
+        // Employee scope: same rule as the list — `in: []` reads nothing.
+        ...(cashRegisterIds ? { cashRegisterId: { in: cashRegisterIds } } : {}),
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      select: ORDER_FEED_SELECT,
+    });
+  }
+
+  /** Per-status counts for the owner board, plus today/active aggregates. */
+  async countByStatus(userId: string): Promise<{
+    byStatus: { _id: string; count: number }[];
+    today: number;
+    active: number;
+  }> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return { byStatus: [], today: 0, active: 0 };
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const [rows, today, active] = await Promise.all([
+      this.prisma.order.groupBy({
+        by: ['status'],
+        where: { userId: uid },
+        _count: { _all: true },
+      }),
+      this.prisma.order.count({
+        where: { userId: uid, createdAt: { gte: startOfDay } },
+      }),
+      this.prisma.order.count({
+        where: {
+          userId: uid,
+          status: {
+            in: ['pending', 'confirmed', 'preparing', 'ready', 'served'],
+          },
+        },
+      }),
+    ]);
+    const byStatus = rows.map((row) => ({
+      _id: row.status as string,
+      count: row._count._all,
+    }));
+    return { byStatus, today, active };
+  }
+
+  /** Revenue aggregates for one owner across their own orders. */
+  async revenueSummary(
+    userId: string,
+  ): Promise<{ total: number; today: number; active: number }> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return { total: 0, today: 0, active: 0 };
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const nonCancelled: Prisma.OrderWhereInput = {
+      userId: uid,
+      status: { not: 'cancelled' },
+    };
+    const active: Prisma.OrderWhereInput = {
+      userId: uid,
+      status: { in: ['pending', 'confirmed', 'preparing', 'ready', 'served'] },
+    };
+    const [totalAgg, todayAgg, activeAgg] = await Promise.all([
+      this.prisma.order.aggregate({
+        where: nonCancelled,
+        _sum: { total: true },
+      }),
+      this.prisma.order.aggregate({
+        where: { ...nonCancelled, createdAt: { gte: startOfDay } },
+        _sum: { total: true },
+      }),
+      this.prisma.order.aggregate({ where: active, _sum: { total: true } }),
+    ]);
+    return {
+      total: totalAgg._sum.total ?? 0,
+      today: todayAgg._sum.total ?? 0,
+      active: activeAgg._sum.total ?? 0,
+    };
+  }
+
+  /** Top-selling items by quantity for one owner. */
+  async topItems(
+    userId: string,
+    limit: number,
+  ): Promise<{ name: string; qty: number; revenue: number }[]> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return [];
+    const rows = await this.prisma.orderItem.groupBy({
+      by: ['nameSnapshot'],
+      where: {
+        order: { userId: uid, status: { not: 'cancelled' } },
+      },
+      _sum: { qty: true, lineTotal: true },
+      orderBy: { _sum: { qty: 'desc' } },
+      take: limit,
+    });
+    return rows.map((row) => ({
+      name: row.nameSnapshot,
+      qty: row._sum.qty ?? 0,
+      revenue: row._sum.lineTotal ?? 0,
+    }));
+  }
+
+  /**
+   * Owner-scoped rows for the sales-trend chart, over the half-open range
+   * `[from, to)`.
+   *
+   * ONE read serves both the window the owner is looking at and the
+   * equal-length `previous` window in front of it: the service splits them in
+   * memory, so a period comparison costs no second query. Both bounds are LOCAL
+   * midnights, built the way `countByStatus` builds its own — the exclusive
+   * upper bound closes today's bucket at midnight tonight instead of reading
+   * into a day that has not happened.
+   *
+   * `status: { not: 'cancelled' }` is deliberately byte-identical to
+   * `revenueSummary`: a cancelled order is revenue that never happened, so it
+   * must reach neither a point, nor a total, nor the comparison window.
+   *
+   * The projection is the point of the method — this is the widest read in the
+   * module and it runs on every dashboard mount.
+   */
+  async findTrendRows(
+    userId: string,
+    from: Date,
+    to: Date,
+  ): Promise<OrderTrendRow[]> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return [];
+    return this.prisma.order.findMany({
+      where: {
+        userId: uid,
+        status: { not: 'cancelled' },
+        createdAt: { gte: from, lt: to },
+      },
+      select: { createdAt: true, status: true, total: true },
+    });
+  }
+}

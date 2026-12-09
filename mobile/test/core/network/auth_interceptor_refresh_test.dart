@@ -1,0 +1,193 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
+
+/// آداپتر جعلی — هیچ شبکهٔ واقعی و هیچ `path_provider`ای در کار نیست.
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody _json(String body, int statusCode) => ResponseBody.fromString(
+  body,
+  statusCode,
+  headers: <String, List<String>>{
+    Headers.contentTypeHeader: <String>[Headers.jsonContentType],
+  },
+);
+
+class _Harness {
+  _Harness(this.adapter) {
+    dio = Dio(BaseOptions(baseUrl: 'http://test.local'));
+    dio.httpClientAdapter = adapter;
+    dio.interceptors.add(
+      AuthInterceptor(
+        dio,
+        clearCookies: () async => clears += 1,
+        onSessionExpired: () => expiries += 1,
+      ),
+    );
+  }
+
+  final _FakeAdapter adapter;
+  late final Dio dio;
+  int clears = 0;
+  int expiries = 0;
+
+  Future<Response<Object?>> get(String path) =>
+      dio.get<Object?>(path).timeout(const Duration(seconds: 2));
+}
+
+/// درخواست اصلی ۴۰۱ است؛ refresh با [refreshStatus] پاسخ می‌دهد.
+Future<ResponseBody> _failRefresh(
+  RequestOptions options,
+  int refreshStatus,
+) async {
+  if (options.path == Endpoints.refresh) {
+    return _json('{"message":"refresh failed"}', refreshStatus);
+  }
+  return _json('{"message":"expired"}', 401);
+}
+
+void main() {
+  group('AuthInterceptor — شکست refresh درخواست اصلی را معلق نمی‌گذارد', () {
+    test('refresh ۴۰۱ ⇒ reject + یک‌بار پاک‌کردن کوکی و بستن نشست', () async {
+      final harness = _Harness(
+        _FakeAdapter(
+          (options) async => _json('{"message":"expired"}', 401),
+        ),
+      );
+
+      await expectLater(
+        harness.get('/orders'),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            401,
+          ),
+        ),
+      );
+
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1);
+    });
+
+    test('refresh ۴۰۳ هم انقضای واقعی است', () async {
+      final harness = _Harness(
+        _FakeAdapter((options) => _failRefresh(options, 403)),
+      );
+
+      await expectLater(harness.get('/orders'), throwsA(isA<DioException>()));
+
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1);
+    });
+
+    test('refresh ۴۲۹ ⇒ reject با همان ۴۲۹ و بدون logout', () async {
+      final harness = _Harness(
+        _FakeAdapter((options) => _failRefresh(options, 429)),
+      );
+
+      await expectLater(
+        harness.get('/orders'),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            429,
+          ),
+        ),
+      );
+
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+
+    test('تایم‌اوت refresh ⇒ reject و بدون logout', () async {
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.receiveTimeout,
+            );
+          }
+          return _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      await expectLater(
+        harness.get('/orders'),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.type,
+            'type',
+            DioExceptionType.receiveTimeout,
+          ),
+        ),
+      );
+
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+
+    test('refresh ۵۰۰ ⇒ reject و بدون logout', () async {
+      final harness = _Harness(
+        _FakeAdapter((options) => _failRefresh(options, 500)),
+      );
+
+      await expectLater(
+        harness.get('/orders'),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            500,
+          ),
+        ),
+      );
+
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+
+    test('refresh ۲۰۰ + تکرار ۲۰۰ ⇒ resolve با دادهٔ اصلی', () async {
+      var ordersCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            return _json('{"ok":true}', 200);
+          }
+          ordersCalls += 1;
+          if (ordersCalls == 1) {
+            return _json('{"message":"expired"}', 401);
+          }
+          return _json('{"ok":true}', 200);
+        }),
+      );
+
+      final response = await harness.get('/orders');
+
+      expect(response.data, <String, Object?>{'ok': true});
+      expect(ordersCalls, 2);
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+  });
+}

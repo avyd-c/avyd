@@ -1,0 +1,75 @@
+
+import 'package:avyd_mobile/core/auth/session_controller.dart';
+
+/// نشانی صفحه‌ها.
+///
+/// الگو **کپیِ** `frontend/src/app/dashboard/layout.tsx` + `hooks/Auth.ts`: یک
+/// نقطهٔ تصمیم که فقط به وضعیت نشست نگاه می‌کند و بقیهٔ اپ لازم نیست بداند
+/// کاربر وارد شده یا نه.
+abstract final class AppRoutes {
+  static const String splash = '/splash';
+  static const String login = '/login';
+
+  /// خانهٔ مالک در فاز ۱ — فهرست سفارش‌ها.
+  static const String orders = '/orders';
+
+  /// جزئیات یک سفارش — زیرمسیر `orders` برای دیپ‌لینک اعلان.
+  static String orderDetail(String id) => '$orders/$id';
+
+  /// صفحهٔ میزبان قدیمی (فاز بیس). نگه داشته شده تا لینک‌های قدیمی به
+  /// `/orders` برگردند؛ صفحهٔ تازه همان `orders` است.
+  static const String shell = '/shell';
+
+  /// گفتگوی دستیار. کنار `orders` می‌نشیند: هر دو صفحهٔ کسب‌وکارِ
+  /// احراز هویت‌شده‌اند و تصمیم مسیرشان یکی است (قاعدهٔ `signedIn` پایین).
+  static const String assistant = '/assistant';
+}
+
+/// آیا این نشست اجازهٔ دیدن دستیار را دارد؟
+///
+/// همان قاعدهٔ بک‌اند (`@Roles('user','admin')` در
+/// `backend/src/assistant/controllers/assistant.controller.ts`): دستیار فقط
+/// برای صاحب کسب‌وکار و ادمین است. کارمند در API جواب `403 assistant.owner_only`
+/// می‌گیرد، پس اپ نباید هیچ راه ورودی به آن نشان دهد.
+bool canUseAssistant(SessionState session) {
+  final role = session.user?.role;
+  return role == 'user' || role == 'admin';
+}
+
+/// تصمیم مسیر — **تابع خالص**، بدون go_router و بدون ویجت، تا مستقیم تست شود.
+///
+/// | وضعیت | مقصد |
+/// | --- | --- |
+/// | `unknown` | splash، تا وقتی جواب `/user/me` برسد |
+/// | `signedOut` | login |
+/// | `signedIn` | orders، مگر همین حالا آنجا باشد |
+/// | `signedIn` کارمند + `assistant` | orders (دستیار ممنوع) |
+///
+/// یعنی صفحه‌های کسب‌وکار (`orders` و `assistant`) **پشت همین یک قاعده**‌اند:
+/// کاربر واردشده مستقیم به آن‌ها می‌رسد و هر وضعیت دیگری به `login`/`splash`
+/// برمی‌گردد. صفحهٔ قدیمی `shell` هم به `orders` هدایت می‌شود.
+String? redirectFor(String location, SessionState session) {
+  final status = session.status;
+  final isAtLogin = location == AppRoutes.login;
+  final isAtSplash = location == AppRoutes.splash;
+  final isAtShell = location == AppRoutes.shell;
+  final isAtOrders = location == AppRoutes.orders ||
+      location.startsWith('${AppRoutes.orders}/');
+  final isAtAssistant = location == AppRoutes.assistant ||
+      location.startsWith('${AppRoutes.assistant}/');
+  final isAtBusiness = isAtOrders || isAtAssistant || isAtShell;
+
+  return switch (status) {
+    SessionStatus.unknown => isAtSplash ? null : AppRoutes.splash,
+    SessionStatus.signedOut => isAtLogin ? null : AppRoutes.login,
+    SessionStatus.signedIn => isAtLogin || isAtSplash
+        ? AppRoutes.orders
+        : isAtShell
+            ? AppRoutes.orders
+            : isAtAssistant && !canUseAssistant(session)
+                ? AppRoutes.orders
+                : isAtBusiness
+                    ? null
+                    : AppRoutes.orders,
+  };
+}

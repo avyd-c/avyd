@@ -1,0 +1,319 @@
+# ─── avyd PRODUCTION stack ────────────────────────────────────────────────
+# Single entry point: only Nginx publishes a host port.
+# Config comes from the single root .env file (never committed to Git).
+#
+#   docker compose up -d --build
+#   docker compose logs -f
+#   docker compose down        # add -v to also drop persistent data
+
+name: avyd
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - app
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    restart: unless-stopped
+    logging: *default-logging
+    # Enough time to flush the AOF on SIGTERM before Docker force-kills.
+    stop_grace_period: 30s
+    # A hard memory ceiling keeps a cache leak from OOM-killing the host. Every
+    # key this app writes carries a TTL (OTP, refresh fingerprints, JWT
+    # blacklist, session records, assistant snapshots), so `volatile-lru` can
+    # only ever evict expiring keys — a non-volatile key is never dropped.
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "${REDIS_MAXMEMORY:-256mb}",
+        "--maxmemory-policy",
+        "${REDIS_MAXMEMORY_POLICY:-volatile-lru}",
+      ]
+    volumes:
+      - redis-data:/data
+    networks:
+      - app
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./backend
+      # No secrets as build args: runtime config arrives via `environment` only.
+    restart: unless-stopped
+    logging: *default-logging
+    # SIGTERM gets this long to drain (see `enableShutdownHooks` in main.ts)
+    # before Docker escalates to SIGKILL. Must exceed the longest in-flight
+    # transaction/upload, not the app's whole lifetime.
+    stop_grace_period: 30s
+    environment:
+      PORT: ${PORT:-5000}
+      # Report day/hour buckets and "today" reset on the business timezone, not
+      # on the container default (UTC). Override only for another region.
+      TZ: ${TZ:-Asia/Tehran}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required in root .env}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required in root .env}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      COOKIE_SECRET: ${COOKIE_SECRET:?COOKIE_SECRET is required in root .env}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-localhost}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      # Messaging. Left empty on purpose: an unset SMTP_HOST selects the
+      # console email adapter, and an unset SMS trio selects the console SMS
+      # adapter, so a deployment that has not configured a vendor still boots
+      # and still logs the code locally. See
+      # backend/src/messaging/messaging.module.ts.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
+      # Deliberately NOT defaulted to the domain: mail.avyd.ir answers
+      # `EHLO avyd.ir` with "550 Bad HELO - Host impersonating domain
+      # name". Leave unset so nodemailer uses the container hostname.
+      SMTP_HELO_NAME: ${SMTP_HELO_NAME:-}
+      MELIPAYAMAK_USERNAME: ${MELIPAYAMAK_USERNAME:-}
+      MELIPAYAMAK_PASSWORD: ${MELIPAYAMAK_PASSWORD:-}
+      # Required, and no default: the panel rejects a blank `from`, and sending
+      # from a public line is refused outright (error 9).
+      MELIPAYAMAK_SENDER: ${MELIPAYAMAK_SENDER:-}
+      MELIPAYAMAK_BASE_URL: ${MELIPAYAMAK_BASE_URL:-}
+      # The approved pattern (متن پیش‌فرض) `bodyId`. Optional: unset means the
+      # adapter sends the text itself, which a shared service line refuses.
+      MELIPAYAMAK_PATTERN_ID: ${MELIPAYAMAK_PATTERN_ID:-}
+      MELIPAYAMAK_TIMEOUT_MS: ${MELIPAYAMAK_TIMEOUT_MS:-10000}
+      # Web Push. All three required together: with any one blank the console
+      # push adapter is selected, which answers success while delivering nothing.
+      # Optional, so an unset value is an empty default rather than a `:?`.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      VAPID_EXPIRY_SECONDS: ${VAPID_EXPIRY_SECONDS:-43200}
+      # AI assistant (OpenAI-compatible). Empty AI_API_KEY means POST
+      # /assistant/message answers 503; the default frontend build shows a
+      # "not configured" message, never fabricated data (W0-08).
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.gapgpt.app/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gapgpt-agent}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-30000}
+      # Zarinpal. Without these compose never forwards them, so production
+      # silently runs the sandbox/test merchant.
+      ZARINPAL_SANDBOX: ${ZARINPAL_SANDBOX:-true}
+      ZARINPAL_MERCHANT_ID: ${ZARINPAL_MERCHANT_ID:-}
+      FRONTEND_URL: ${FRONTEND_URL:-}
+      # ── Media storage ───────────────────────────────────────────────────
+      # local (default): files under /app/uploads, served by the backend.
+      # s3: canonical bytes in MinIO/S3 (bucket below); reads still go through
+      # the backend so one origin serves both drivers. Switch needs a rebuild
+      # of nothing — runtime env only — but existing local files need backfill.
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-uploads}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      # Storage quota (bytes per owner). Empty = unlimited. The plan seeder
+      # (subscription) overrides this with per-plan storageBytes when set.
+      MEDIA_MAX_BYTES_PER_OWNER: ${MEDIA_MAX_BYTES_PER_OWNER:-}
+    volumes:
+      - uploads-data:/app/uploads
+    networks:
+      - app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # GET / is unauthenticated and unthrottled (see AppController).
+      # node -e + fetch: no curl/wget in the slim image.
+      # The port follows PORT above: a hardcoded 5000 here would report a
+      # stack with a custom PORT as unhealthy forever (#132).
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:${PORT:-5000}/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the bundle; relative so browsers call the backend via Nginx.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
+        # Build-time switch: false (default) never renders fabricated numbers.
+        NEXT_PUBLIC_ASSISTANT_DEMO: ${NEXT_PUBLIC_ASSISTANT_DEMO:-false}
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      # Server-side fetches cannot use the relative /api URL: the Next server
+      # talks to the backend directly over the compose network, on the same
+      # PORT the backend listens on (#132).
+      INTERNAL_API_URL: http://backend:${PORT:-5000}
+    networks:
+      - app
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  admin:
+    build:
+      context: ./admin
+      args:
+        # Baked into the bundle; relative so browsers call the backend via Nginx.
+        VITE_API_URL: ${VITE_API_URL:-/api}
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - app
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3100/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  nginx:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    restart: unless-stopped
+    logging: *default-logging
+    # Let the upstream drain instead of cutting open connections at 10s.
+    # SIGQUIT is nginx's graceful shutdown; SIGTERM (the default) is a fast
+    # shutdown that drops in-flight requests, which would make the grace
+    # period pointless. `worker_shutdown_timeout` is a main-context directive
+    # and cannot be set from this conf.d file, so Docker's grace period is the
+    # bound: nginx waits for workers, Docker kills the container after 30s.
+    stop_signal: SIGQUIT
+    stop_grace_period: 30s
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - app
+    ports:
+      # THE ONLY host port in production.
+      - "${NGINX_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ── Media object storage (S3-compatible) ──────────────────────────────────
+  # Opt-in via the `storage` profile: `up` without it never pulls these images,
+  # so a local-driver stack (STORAGE_DRIVER=local, the default) deploys with no
+  # S3 dependency at all. `scripts/deploy.sh` exports COMPOSE_PROFILES=storage
+  # automatically when the root .env sets STORAGE_DRIVER=s3; by hand:
+  # `docker compose --profile storage up -d`. MinIO itself is never published
+  # to the host. Bucket name matches the URL prefix (`/uploads/<key>` ->
+  # `<bucket>/<key>`), so a future Nginx-direct optimization needs no URL change.
+  # Public reads still go through Nginx -> backend (/api/uploads/*) so a single
+  # origin serves both drivers.
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: ["storage"]
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      # `:-` (not `:?`) on purpose: these services are profile-gated, so a
+      # local-driver `config` must not fail on their absence — preflight warns
+      # when STORAGE_DRIVER=s3 without them, and MinIO itself refuses an empty
+      # root password with a clear error.
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    volumes:
+      - minio-data:/data
+    networks:
+      - app
+    healthcheck:
+      test: ["CMD-SHELL", "mc --version >/dev/null 2>&1 || wget --no-verbose --tries=1 --spider http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # One-shot bucket + public-read policy. Reruns safely on every up.
+  minio-init:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    profiles: ["storage"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - app
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      S3_BUCKET: ${S3_BUCKET:-uploads}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null &&
+        mc mb --ignore-existing "local/$S3_BUCKET" &&
+        mc anonymous set download "local/$S3_BUCKET"
+
+networks:
+  app:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads-data:
+  minio-data:

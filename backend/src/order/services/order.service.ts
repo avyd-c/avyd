@@ -1,0 +1,1947 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
+import { randomBytes, timingSafeEqual } from 'crypto';
+import { MenuRepository } from '../../menu/services/menu.repository';
+import { ItemRepository } from '../../menu/services/item.repository';
+import { RecipeService } from '../../inventory/services/recipe.service';
+import { InventoryService } from '../../inventory/services/inventory.service';
+import { UserService } from '../../user/services/user.service';
+import { MessagingService } from '../../messaging/messaging.service';
+import { PushService } from '../../push/services/push.service';
+import { PlanLimitsService } from '../../subscription/services/plan-limits.service';
+import { ShiftService } from '../../employee/services/shift.service';
+import { CreatePublicOrderDto } from '../dto/create-public-order.dto';
+import { CreateManualOrderDto } from '../dto/create-manual-order.dto';
+import { FeedOrdersDto } from '../dto/feed-orders.dto';
+import { ListOrdersDto } from '../dto/list-orders.dto';
+import { ListDebtDto } from '../dto/list-debt.dto';
+import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
+import { TrendOrdersDto } from '../dto/trend-orders.dto';
+import {
+  allowedNext,
+  isValidTransition,
+  ORDER_PAYMENT_METHODS,
+} from '../order-status';
+import type {
+  OrderPaymentMethod,
+  OrderSource,
+  OrderStatus,
+  OrderType,
+} from '../order-status';
+import { OrderRepository } from './order.repository';
+import type {
+  CustomerDebtRow,
+  OrderFeedRow,
+  OrderRow,
+} from './order.repository';
+import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+import { toUuidOrNull } from '../../common/utils/uuid';
+import { PrismaService } from '../../prisma/prisma.service';
+import type { Prisma } from '../../generated/prisma/client';
+
+/**
+ * How long the live-feed summary is reused before it is recomputed (#251).
+ *
+ * Short on purpose: a new order invalidates the key explicitly, so this TTL
+ * only bounds staleness if an invalidation is ever missed. 10s is under half
+ * the client poll interval.
+ */
+const ORDER_SUMMARY_TTL_MS = 10_000;
+
+interface OrderLineInput {
+  menuItemId: string;
+  qty: number;
+  selections?: { groupName: string; optionName: string }[];
+}
+
+export interface OrderSelectedOptionResponse {
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+}
+
+/**
+ * One ledger row as the owner sees it after a settlement (#152).
+ * `balance = total - paid`; a zero balance means fully settled.
+ */
+export interface CustomerDebtView {
+  orderId: string;
+  customerPhone: string;
+  total: number;
+  paid: number;
+  balance: number;
+}
+
+export interface OrderItemResponse {
+  menuItemId: string;
+  nameSnapshot: string;
+  unitPriceSnapshot: number;
+  qty: number;
+  lineTotal: number;
+  selectedOptions: OrderSelectedOptionResponse[];
+}
+
+/**
+ * Constant-time comparison for the public cancel/track token, mirroring
+ * `fingerprintsEqual` in `auth/services/token.service.ts`.
+ *
+ * `!==` short-circuits on the first differing byte, so it leaks how many leading
+ * characters of a guessed token matched — enough to narrow a 64-char hex token
+ * one character at a time instead of guessing it outright. The length guard runs
+ * first because `timingSafeEqual` throws on unequal buffer lengths.
+ */
+function cancelTokensMatch(actual: string, presented: string): boolean {
+  const aBuf = Buffer.from(actual, 'utf8');
+  const bBuf = Buffer.from(presented, 'utf8');
+  return aBuf.length === bBuf.length && timingSafeEqual(aBuf, bBuf);
+}
+
+export interface OrderHistoryResponse {
+  from: string;
+  to: string;
+  at: unknown;
+  by: string;
+  note: string;
+}
+
+export interface OrderResponse {
+  id: string;
+  userId: string;
+  menuId: string;
+  orderNumber: string;
+  type: string;
+  table: string;
+  customerName: string;
+  customerPhone: string;
+  lang: string;
+  items: OrderItemResponse[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  status: string;
+  statusHistory: OrderHistoryResponse[];
+  notes: string;
+  source: string;
+  cancelReason: string;
+  /** Optional prep estimate in minutes (#122); absent means unknown. */
+  etaMinutes?: number;
+  /** Cashier wire (#143): absent on legacy orders means "unknown". */
+  paymentMethod?: string;
+  employeeId?: string;
+  cashRegisterId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  [key: string]: unknown;
+}
+
+export interface OrderCreateResponse extends OrderResponse {
+  cancelToken: string;
+}
+
+export interface OrderSummaryResponse {
+  byStatus: Record<string, number>;
+  today: number;
+  active: number;
+  revenue: {
+    total: number;
+    today: number;
+    active: number;
+  };
+  topItems: Array<{ name: string; qty: number; revenue: number }>;
+}
+
+/**
+ * One bucket of the owner's sales trend: a single owner-local calendar day.
+ *
+ * Every day of the requested window is present, including the quiet ones. A
+ * missing bucket would force the dashboard to interpolate a gap it has no
+ * honest value for.
+ */
+export interface OrderTrendPoint {
+  /** `YYYY-MM-DD` in the owner's own timezone, never a UTC-shifted slice. */
+  date: string;
+  orders: number;
+  /** Plain sum of `Order.total` for the day — the unit `Item.price` uses. */
+  revenue: number;
+}
+
+/**
+ * The window the owner asked for, and the equal-length window before it.
+ *
+ * `previous` exists so the dashboard can put a delta next to the series without
+ * a second round trip: it is derived from the same repository read.
+ */
+export interface OrderTrendResponse {
+  days: number;
+  /** First bucket, inclusive. */
+  from: string;
+  /** Last bucket = today, owner-local. */
+  to: string;
+  /** Ascending by date, exactly `days` long, zero-filled. */
+  points: OrderTrendPoint[];
+  /** The sum over `points` — not a second query. */
+  totals: { orders: number; revenue: number };
+  /** The same length of days, ending the day before `from`. */
+  previous: { orders: number; revenue: number };
+}
+
+/**
+ * One row of the owner feed — the nine fields a board row renders, and nothing
+ * else. The full order carries `items`, `customerPhone` and `cancelToken`; a
+ * poll response is held in memory by every open tab, so it must not carry the
+ * customer's tracking credential.
+ */
+export interface OrderFeedItemResponse {
+  id: string;
+  orderNumber: string;
+  type: string;
+  table: string;
+  customerName: string;
+  status: string;
+  total: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderFeedResponse {
+  /** Stamped before the read; echoed back as the next `since` cursor. */
+  serverTime: string;
+  hasChanges: boolean;
+  updated: OrderFeedItemResponse[];
+  hasMore: boolean;
+  summary: OrderSummaryResponse;
+}
+
+interface FeasibleLine {
+  /** Nullable on an order line whose catalogue item was deleted. */
+  menuItemId: string | null;
+  qty: number;
+}
+
+/** One recorded batch deduction, ready to be credited back. */
+interface StockDebitInput {
+  inventoryItemId: string;
+  batchId: string;
+  qtyBase: number;
+  unitCost: number;
+  saleReferenceId: string;
+}
+
+/**
+ * Flattens a `consumeSale` result into the exact batch rows it deducted.
+ * Entries with no `batchId` are oversell allocations booked against a
+ * synthetic batch, so they are not reversible and are left out.
+ */
+function debitsFromSale(
+  sale: {
+    referenceId?: string;
+    lines?: {
+      inventoryItemId: string;
+      allocations?: {
+        batchId: string | null;
+        qtyBase: number;
+        unitCost: number;
+      }[];
+    }[];
+  } | null,
+): StockDebitInput[] {
+  const out: StockDebitInput[] = [];
+  for (const line of sale?.lines ?? []) {
+    for (const a of line.allocations ?? []) {
+      if (!a.batchId || !(a.qtyBase > 0)) continue;
+      out.push({
+        inventoryItemId: line.inventoryItemId,
+        batchId: a.batchId,
+        qtyBase: a.qtyBase,
+        unitCost: a.unitCost,
+        saleReferenceId: sale?.referenceId || 'unknown',
+      });
+    }
+  }
+  return out;
+}
+
+function idStr(id: unknown): string {
+  if (typeof id === 'string') return id;
+  if (typeof id === 'number' || typeof id === 'boolean') return String(id);
+  return '';
+}
+
+function str(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  return fallback;
+}
+
+function num(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * ISO 8601 for a stored timestamp, `''` for anything absent or unreadable.
+ *
+ * An empty string rather than `"Invalid Date"`: the feed row is rendered
+ * directly, and a document written before `timestamps` existed must read as
+ * "no timestamp" instead of putting a broken date in front of the owner.
+ */
+function iso(value: unknown): string {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+  }
+  return '';
+}
+
+/**
+ * Local midnight of the day `date` falls on — the exact boundary
+ * `countByStatus` derives. Bucketing on UTC instead would file every
+ * after-midnight order under the previous day for a restaurant east of UTC.
+ */
+function startOfLocalDay(date: Date): Date {
+  const start = new Date(date.getTime());
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+/**
+ * `YYYY-MM-DD` from the LOCAL getters. `toISOString()` is deliberately not
+ * used anywhere near this: it slices in UTC and is off by a day either side of
+ * midnight for most of this project's users.
+ */
+function localDayKey(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const year = date.getFullYear();
+  const month = pad(date.getMonth() + 1);
+  const day = pad(date.getDate());
+  return `${year}-${month}-${day}`;
+}
+
+@Injectable()
+export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
+  /** Retry delays for SMS branch — exported so the spec can assert the schedule. */
+  static readonly SMS_RETRY_DELAYS_MS = [1500, 4000] as const;
+
+  constructor(
+    private readonly orderRepo: OrderRepository,
+    private readonly menuRepo: MenuRepository,
+    private readonly itemRepo: ItemRepository,
+    private readonly recipeService: RecipeService,
+    private readonly inventoryService: InventoryService,
+    private readonly userService: UserService,
+    private readonly messaging: MessagingService,
+    private readonly pushService: PushService,
+    private readonly planLimits: PlanLimitsService,
+    private readonly shiftService: ShiftService,
+    private readonly prisma: PrismaService,
+    // Appended last. Clears the assistant context snapshot on creates and
+    // status changes; CacheModule is global. Optional keeps older manual
+    // constructions working; the helper no-ops without it.
+    @Optional() @Inject(CACHE_MANAGER) private readonly cache?: Cache,
+  ) {}
+
+  /**
+   * Clears this owner's assistant context snapshot (`assistant:ctx:{userId}`).
+   *
+   * Best-effort and fail-open: the order write above already succeeded, and
+   * the next read rebuilds the snapshot from the live rows (TTL 600s), so a
+   * cache outage must never fail the order write. Key format owned by
+   * AssistantContextService.
+   */
+  /**
+   * Clears every cached projection of this owner's orders: the assistant
+   * context snapshot and the live-feed summary (#251).
+   *
+   * Called after every order write. Best-effort: a cache outage must never
+   * fail the write, and the short summary TTL bounds staleness if a delete is
+   * ever missed.
+   */
+  private async invalidateOrderCaches(userId: string): Promise<void> {
+    if (!this.cache) return;
+    await Promise.allSettled([
+      this.cache.del(`assistant:ctx:${userId}`),
+      this.cache.del(`order:summary:${userId}`),
+    ]);
+  }
+
+  // ------------------------------------------------------------ public flows
+
+  /**
+   * The register an order is attributed to when the caller did not name one.
+   *
+   * An order belongs to the register that is on duty: an open shift is the
+   * only row that says a register is actually being operated, so the earliest
+   * open shift wins (owner self-open and employee shifts are treated alike).
+   * With no shift open the oldest active register is the stable fallback, and
+   * a business with no register at all keeps the legacy unlinked order —
+   * public ordering must not fail because the owner has not created one yet.
+   *
+   * This is deliberately server-side: a QR customer cannot know which drawer
+   * will take the money, and a client-sent id would be both unverifiable and
+   * easy to forge.
+   */
+  private async resolveOrderRegister(
+    ownerId: string,
+  ): Promise<string | undefined> {
+    const open = await this.prisma.shift.findFirst({
+      where: { ownerId, status: 'open', cashRegisterId: { not: null } },
+      orderBy: [{ clockInAt: 'asc' }, { id: 'asc' }],
+      select: { cashRegisterId: true },
+    });
+    if (open?.cashRegisterId) return open.cashRegisterId;
+
+    const register = await this.prisma.cashRegister.findFirst({
+      where: { ownerId, isActive: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    return register?.id;
+  }
+
+  /**
+   * Register ids an employee may read and operate. `[]` means unassigned, and
+   * an empty scope must read as "no orders", never as "all orders".
+   */
+  private async employeeRegisterIds(employeeId: string): Promise<string[]> {
+    const id = toUuidOrNull(employeeId);
+    if (!id) return [];
+    const links = await this.prisma.employeeCashRegister.findMany({
+      where: { employeeId: id },
+      select: { cashRegisterId: true },
+    });
+    return links.map((link) => link.cashRegisterId);
+  }
+
+  /**
+   * Employee order scope. Ownership is reported as absence, never `Forbidden`:
+   * an order on another register reads as `order.order_not_found`.
+   */
+  private assertEmployeeRegisterAccess(
+    order: { cashRegisterId?: string | null },
+    cashRegisterIds: string[],
+  ): void {
+    if (
+      !order.cashRegisterId ||
+      !cashRegisterIds.includes(order.cashRegisterId)
+    ) {
+      throw new NotFoundException('order.order_not_found');
+    }
+  }
+
+  async createPublicOrder(
+    slug: string,
+    dto: CreatePublicOrderDto,
+  ): Promise<OrderCreateResponse> {
+    const menu = await this.menuRepo.findMenuBySlug(slug, dto.lang);
+    if (!menu) {
+      throw new NotFoundException('order.menu_not_found');
+    }
+    // A plan belongs to the business, never to the customer placing the order,
+    // so the gate reads `menu.userId` — the owner of the menu this order is
+    // for. This route has no signed-in customer to read an id from, and before
+    // this check nothing has been written or even costed.
+    await this.planLimits.assertFeatureAllowed(menu.userId, 'orders');
+    // QR orders are attributed to the register on duty; the customer never
+    // chooses one and cannot forge one.
+    const cashRegisterId = await this.resolveOrderRegister(menu.userId);
+    const created = await this.createOrderFromMenu(
+      menu.userId,
+      menu,
+      dto,
+      dto.source ?? 'qr',
+      cashRegisterId ? { cashRegisterId } : undefined,
+    );
+    await this.invalidateOrderCaches(menu.userId);
+    return created;
+  }
+
+  async create(
+    userId: string,
+    dto: CreateManualOrderDto,
+  ): Promise<OrderCreateResponse> {
+    return this.createManualOrder(userId, dto);
+  }
+
+  async createOrder(
+    userId: string,
+    dto: CreateManualOrderDto,
+  ): Promise<OrderCreateResponse> {
+    return this.createManualOrder(userId, dto);
+  }
+
+  async createManualOrder(
+    userId: string,
+    dto: CreateManualOrderDto,
+  ): Promise<OrderCreateResponse> {
+    await this.planLimits.assertFeatureAllowed(userId, 'orders');
+
+    const menu = await this.resolveOwnerMenu(userId, dto);
+
+    // paymentMethod is optional; when present it is stored, and `credit` still
+    // requires a customerPhone (else order.credit_phone_required). Validate it
+    // before any register lookup so a bad body writes and reads nothing.
+    const paymentMethod = dto.paymentMethod;
+    if (
+      paymentMethod !== undefined &&
+      paymentMethod !== null &&
+      !(ORDER_PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
+    ) {
+      throw new BadRequestException('order.payment_required');
+    }
+    if (paymentMethod === 'credit' && !dto.customerPhone?.trim()) {
+      throw new BadRequestException('order.credit_phone_required');
+    }
+
+    // Owner flow (#143 contract): cashRegisterId is optional. When present
+    // it must be an owned active register (else cash_register.not_found) and
+    // is attached to the order. When absent the order still belongs to a
+    // register — the one on duty — so every order has an owner-visible
+    // register; a business with no register at all keeps the legacy unlinked
+    // order.
+    let cashRegisterId: string | undefined;
+    if (dto.cashRegisterId !== undefined && dto.cashRegisterId !== null) {
+      const registerUuid = toUuidOrNull(dto.cashRegisterId);
+      if (!registerUuid) {
+        throw new NotFoundException('cash_register.not_found');
+      }
+      const register = await this.prisma.cashRegister.findFirst({
+        where: { id: registerUuid, ownerId: userId, isActive: true },
+        select: { id: true },
+      });
+      if (!register) {
+        throw new NotFoundException('cash_register.not_found');
+      }
+      cashRegisterId = register.id;
+    } else {
+      cashRegisterId = await this.resolveOrderRegister(userId);
+    }
+
+    const source = (dto as { source?: string }).source ?? 'owner';
+    const extra =
+      cashRegisterId || paymentMethod
+        ? {
+            ...(cashRegisterId ? { cashRegisterId } : {}),
+            ...(paymentMethod ? { paymentMethod } : {}),
+          }
+        : undefined;
+    const created = await this.createOrderFromMenu(
+      userId,
+      menu,
+      dto,
+      source,
+      extra,
+    );
+    await this.invalidateOrderCaches(userId);
+    return created;
+  }
+
+  /**
+   * Cashier order (#143): an employee-role caller creates an order on their
+   * own OPEN register. The register is server-resolved from the open shift —
+   * a client-sent cashRegisterId is ignored — and `paymentMethod` is locked
+   * here for the reporting slices (#141).
+   */
+  async createCashierOrder(
+    ownerId: string,
+    employeeId: string,
+    dto: CreateManualOrderDto,
+  ): Promise<OrderCreateResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+
+    const paymentMethod = dto.paymentMethod;
+    if (
+      !paymentMethod ||
+      !(ORDER_PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
+    ) {
+      throw new BadRequestException('order.payment_required');
+    }
+    // A credit order without a phone is an unnamed debt the ledger (#141/6)
+    // could never collect — reject it at the wire root, not downstream.
+    if (paymentMethod === 'credit' && !dto.customerPhone?.trim()) {
+      throw new BadRequestException('order.credit_phone_required');
+    }
+
+    const { shift } = await this.shiftService.getOpenShift(employeeId);
+    const open = shift as {
+      ownerId?: string;
+      cashRegisterId?: string;
+    } | null;
+    const cashRegisterId = open?.cashRegisterId
+      ? String(open.cashRegisterId)
+      : '';
+    if (!open || !cashRegisterId || String(open.ownerId ?? '') !== ownerId) {
+      throw new BadRequestException('shift.no_open_shift');
+    }
+
+    const menu = await this.resolveOwnerMenu(ownerId, dto);
+    const created = await this.createOrderFromMenu(ownerId, menu, dto, 'pos', {
+      employeeId,
+      cashRegisterId,
+      paymentMethod,
+    });
+    await this.invalidateOrderCaches(ownerId);
+    return created;
+  }
+
+  /**
+   * Ledger hook (#152): exactly one debt row per credit order.
+   *
+   * Called from `createOrderFromMenu` right after the order is persisted,
+   * whenever the locked `paymentMethod` is `'credit'` — the cashier flow
+   * always locks one, the owner-manual flow forwards one when the caller
+   * sends it. The public flow never can, so it grows no row. A pre-existing
+   * row is returned untouched — never re-created — so a retried creation
+   * keeps the single original row.
+   */
+  async createDebtForCreditOrder(
+    ownerId: string,
+    orderId: string,
+    customerPhone: string,
+    total: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CustomerDebtRow> {
+    const existing = await this.orderRepo.findDebtByOrderId(orderId, tx);
+    if (existing) return existing;
+    return this.orderRepo.createDebt(
+      { userId: ownerId, orderId, customerPhone, total },
+      tx,
+    );
+  }
+
+  /**
+   * Records one owner payment against a credit order's ledger row (#152).
+   *
+   * Ownership is reported as absence, never `Forbidden`: a missing row reads
+   * as `debt_not_found`, a row owned by another business as
+   * `order_not_found`. `paid` only grows — settling the last rial zeroes the
+   * balance but keeps the row as the payment history.
+   */
+  async settleDebt(
+    ownerId: string,
+    orderId: string,
+    amount: number,
+  ): Promise<CustomerDebtView> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+
+    const debt = await this.orderRepo.findDebtByOrderId(orderId);
+    if (!debt) {
+      throw new NotFoundException('order.debt_not_found');
+    }
+    if (idStr(debt.userId) !== ownerId) {
+      throw new NotFoundException('order.order_not_found');
+    }
+    // A cancelled order's debt is void (#198): refuse before any amount or
+    // balance check, so nothing can ever be recorded against it.
+    const order = await this.orderRepo.findById(orderId);
+    if (order && str(order.status) === 'cancelled') {
+      throw new BadRequestException('order.debt_voided');
+    }
+    const total = num(debt.total);
+    const paid = num(debt.paid);
+    const balance = total - paid;
+    if (balance <= 0) {
+      throw new BadRequestException('order.debt_already_settled');
+    }
+    if (!Number.isFinite(amount) || amount <= 0 || amount > balance) {
+      throw new BadRequestException('order.settle_amount_invalid');
+    }
+    // The increment is guarded in the same statement: a concurrent settlement
+    // can never push `paid` past `total`, even if both callers passed the
+    // read above. A lost race is re-read only to pick the same key the
+    // pre-checks would have produced.
+    const updated = await this.orderRepo.incrementDebtPaid(
+      orderId,
+      ownerId,
+      amount,
+    );
+    if (!updated) {
+      const fresh = await this.orderRepo.findDebtByOrderId(orderId);
+      if (!fresh || idStr(fresh.userId) !== ownerId) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      // A cancellation that committed between the read and the guarded
+      // increment voids the debt; report that instead of a generic amount error.
+      const freshOrder = await this.orderRepo.findById(orderId);
+      if (freshOrder && str(freshOrder.status) === 'cancelled') {
+        throw new BadRequestException('order.debt_voided');
+      }
+      if (num(fresh.total) - num(fresh.paid) <= 0) {
+        throw new BadRequestException('order.debt_already_settled');
+      }
+      throw new BadRequestException('order.settle_amount_invalid');
+    }
+    const paidAfter = num(updated.paid);
+    const totalAfter = num(updated.total);
+    return {
+      orderId: idStr(updated.orderId),
+      customerPhone: str(updated.customerPhone),
+      total: totalAfter,
+      paid: paidAfter,
+      balance: totalAfter - paidAfter,
+    };
+  }
+
+  /**
+   * Ledger read (#153): list + detail with the payment history.
+   * `balance` is always computed as `total - paid`, never stored, so it
+   * cannot drift. Search matches the ledger key `customerPhone` and — after
+   * the order join — `customerName`, so a phone query finds the row even
+   * when the owner only remembers the number.
+   */
+  async listDebts(
+    ownerId: string,
+    query?:
+      | string
+      | ListDebtDto
+      | { search?: string; page?: number; limit?: number },
+    page?: number,
+    limit?: number,
+  ) {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    let search: string | undefined;
+    let pageNum = page ?? 1;
+    let pageSize = limit ?? 20;
+    if (typeof query === 'string') {
+      search = query;
+    } else if (query) {
+      search = query.search;
+      if (query instanceof ListDebtDto) {
+        pageNum = query.pageNumber;
+        pageSize = query.pageSize;
+      } else {
+        if (query.page) pageNum = query.page;
+        if (query.limit) pageSize = query.limit;
+      }
+    }
+    if (page !== undefined) pageNum = page;
+    if (limit !== undefined) pageSize = limit;
+
+    const { debts, total, totals } = await this.orderRepo.listDebts(ownerId, {
+      search,
+      page: pageNum,
+      limit: pageSize,
+    });
+    const items = debts.map((debt) => {
+      const totalVal = num(debt.total);
+      const paidVal = num(debt.paid);
+      const order = debt.order;
+      return {
+        orderId: idStr(debt.orderId),
+        customerPhone: str(debt.customerPhone),
+        customerName: order ? str(order.customerName) : '',
+        orderNumber: order ? str(order.orderNumber) : '',
+        status: order ? str(order.status) : '',
+        total: totalVal,
+        paid: paidVal,
+        balance: totalVal - paidVal,
+      };
+    });
+    return { items, total, totals };
+  }
+
+  async getDebtDetail(ownerId: string, orderId: string) {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const debt = await this.orderRepo.findDebtByOrderId(orderId);
+    if (!debt || idStr(debt.userId) !== ownerId) {
+      throw new NotFoundException('order.debt_not_found');
+    }
+    const order = await this.requireOwnedOrder(ownerId, orderId);
+    // A cancelled order's row is removed from the ledger view (#198): same
+    // answer as a row that does not exist.
+    if (str(order.status) === 'cancelled') {
+      throw new NotFoundException('order.debt_not_found');
+    }
+    const response = this.toOwnerResponse(order);
+    const total = num(debt.total);
+    const paid = num(debt.paid);
+    return {
+      debt: {
+        orderId: idStr(debt.orderId),
+        customerPhone: str(debt.customerPhone),
+        total,
+        paid,
+        balance: total - paid,
+      },
+      order: {
+        orderNumber: response.orderNumber,
+        customerName: response.customerName,
+        customerPhone: response.customerPhone,
+        total: response.total,
+        status: response.status,
+      },
+      history: response.statusHistory,
+    };
+  }
+
+  private async resolveOwnerMenu(
+    userId: string,
+    dto: CreateManualOrderDto,
+  ): Promise<NonNullable<Awaited<ReturnType<MenuRepository['findMenuById']>>>> {
+    let menu = null as Awaited<
+      ReturnType<typeof this.menuRepo.findMenuById>
+    > | null;
+    if (dto.menuId) {
+      menu = await this.menuRepo.findMenuById(dto.menuId);
+    } else if (dto.slug) {
+      menu = await this.menuRepo.findMenuBySlug(dto.slug, dto.lang);
+    } else {
+      const listed = await this.menuRepo.findMenusByUserId(userId, {
+        limit: 1,
+      });
+      const first = listed.items?.[0];
+      if (first?.id) {
+        menu = await this.menuRepo.findMenuById(first.id);
+      }
+    }
+
+    if (!menu) {
+      throw new NotFoundException('order.menu_not_found');
+    }
+    if (idStr(menu.userId) !== userId) {
+      throw new NotFoundException('order.menu_not_found');
+    }
+    return menu;
+  }
+
+  private async createOrderFromMenu(
+    ownerId: string,
+    menu: Awaited<ReturnType<typeof this.menuRepo.findMenuById>>,
+    dto: CreateManualOrderDto,
+    source: string,
+    extra?: {
+      employeeId?: string;
+      cashRegisterId?: string;
+      paymentMethod?: string;
+    },
+  ): Promise<OrderCreateResponse> {
+    if (!menu) {
+      throw new NotFoundException('order.menu_not_found');
+    }
+    if (dto.type === 'dine_in' && !dto.table?.trim()) {
+      throw new BadRequestException('order.table_required');
+    }
+
+    const catalog = new Map<
+      string,
+      {
+        name: string;
+        price: number;
+        available: boolean;
+        optionGroups: {
+          name: string;
+          required: boolean;
+          options: { name: string; priceDelta: number }[];
+        }[];
+      }
+    >();
+    for (const category of menu.categories ?? []) {
+      for (const item of category.items ?? []) {
+        const raw = item as unknown as Record<string, unknown>;
+        catalog.set(item.id, {
+          name: item.name,
+          price: item.price,
+          available: item.available,
+          // A legacy item carries no groups: it reads as no options, never
+          // null, so every line below can validate against a plain array.
+          optionGroups: Array.isArray(raw.optionGroups)
+            ? (
+                raw.optionGroups as {
+                  name: string;
+                  required: boolean;
+                  options: { name: string; priceDelta: number }[];
+                }[]
+              ).map((g) => ({
+                name: str(g.name),
+                required: g.required === true,
+                options: (Array.isArray(g.options) ? g.options : []).map(
+                  (o) => ({ name: str(o.name), priceDelta: num(o.priceDelta) }),
+                ),
+              }))
+            : [],
+        });
+      }
+    }
+
+    // Merge repeated lines ONLY when the item and the canonical selections
+    // are identical: two different customisations of one item stay separate
+    // rows, so neither the stock check nor the ledger ever double-counts.
+    // The key sorts the picks, so the same customisation in a different
+    // payload order still merges into one row.
+    const requested = new Map<
+      string,
+      {
+        menuItemId: string;
+        qty: number;
+        selections: { groupName: string; optionName: string }[];
+      }
+    >();
+    for (const req of dto.items as OrderLineInput[]) {
+      const selections = [...(req.selections ?? [])].sort((a, b) =>
+        a.groupName < b.groupName
+          ? -1
+          : a.groupName > b.groupName
+            ? 1
+            : a.optionName < b.optionName
+              ? -1
+              : a.optionName > b.optionName
+                ? 1
+                : 0,
+      );
+      const key = `${req.menuItemId}|${selections
+        .map((s) => `${s.groupName}${s.optionName}`)
+        .join('')}`;
+      const existing = requested.get(key);
+      if (existing) {
+        existing.qty += req.qty;
+      } else {
+        requested.set(key, {
+          menuItemId: req.menuItemId,
+          qty: req.qty,
+          selections,
+        });
+      }
+    }
+
+    // Option validation runs BEFORE the stock gate: a bad pick rejects the
+    // whole order and nothing is persisted, not even a feasibility read.
+    const lines = [...requested.values()].map(
+      ({ menuItemId, qty, selections }) => {
+        const found = catalog.get(menuItemId);
+        if (!found) {
+          throw new NotFoundException('order.item_not_found');
+        }
+        if (!found.available) {
+          throw new BadRequestException('order.item_unavailable');
+        }
+        const seen = new Set<string>();
+        for (const s of selections) {
+          if (seen.has(s.groupName)) {
+            throw new BadRequestException('order.invalid_option_selection');
+          }
+          seen.add(s.groupName);
+          const group = found.optionGroups.find((g) => g.name === s.groupName);
+          const option = group?.options.find((o) => o.name === s.optionName);
+          if (!group || !option) {
+            throw new BadRequestException('order.invalid_option_selection');
+          }
+        }
+        for (const group of found.optionGroups) {
+          if (group.required && !seen.has(group.name)) {
+            throw new BadRequestException('order.required_option_missing');
+          }
+        }
+        // The surcharge is resolved from the stored groups by name match —
+        // the client never sends money, so a forged priceDelta cannot arrive.
+        const selectedOptions = selections.map((s) => {
+          const option = found.optionGroups
+            .find((g) => g.name === s.groupName)
+            ?.options.find((o) => o.name === s.optionName);
+          return {
+            groupName: s.groupName,
+            optionName: s.optionName,
+            priceDelta: num(option?.priceDelta),
+          };
+        });
+        const surcharge = selectedOptions.reduce(
+          (sum, s) => sum + s.priceDelta,
+          0,
+        );
+        return {
+          menuItemId,
+          nameSnapshot: found.name,
+          // The base price frozen alone: options ride in `selectedOptions`
+          // and join the total below, exactly as the wire documents.
+          unitPriceSnapshot: found.price,
+          qty,
+          lineTotal: (found.price + surcharge) * qty,
+          selectedOptions,
+        };
+      },
+    );
+
+    const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
+    const discount = 0;
+    const total = subtotal - discount;
+
+    const INT4_MAX = 2147483647;
+    if (
+      lines.some((l) => l.lineTotal > INT4_MAX) ||
+      subtotal > INT4_MAX ||
+      total > INT4_MAX
+    ) {
+      throw new BadRequestException('order.total_too_large');
+    }
+
+    // Two-phase stock gate: feasibility is verified BEFORE anything is
+    // persisted, so a short order is rejected instead of half-created.
+    await this.assertStockFeasible(ownerId, lines);
+
+    const cancelToken = randomBytes(32).toString('hex');
+    const lang =
+      (menu as { lang?: string }).lang ?? menu.defaultLanguage ?? 'fa';
+
+    // Backstop for the (already atomic) counter: on a unique collision for
+    // {userId, orderNumber}, mint a fresh number and retry instead of 500ing.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const orderNumber = await this.orderRepo.nextOrderNumber(ownerId);
+      try {
+        const created = await this.prisma.$transaction(async (tx) => {
+          const order = await this.orderRepo.create(
+            {
+              userId: ownerId,
+              menuId: menu.id ?? null,
+              orderNumber,
+              type: dto.type as OrderType,
+              table: dto.table?.trim() ?? '',
+              customerName: dto.customerName.trim(),
+              customerPhone: dto.customerPhone?.trim() ?? '',
+              lang,
+              items: lines,
+              subtotal,
+              discount,
+              total,
+              status: 'pending',
+              notes: dto.notes?.trim() ?? '',
+              source: source as OrderSource,
+              cancelReason: '',
+              cancelToken,
+              ...(extra?.employeeId ? { employeeId: extra.employeeId } : {}),
+              ...(extra?.cashRegisterId
+                ? { cashRegisterId: extra.cashRegisterId }
+                : {}),
+              ...(extra?.paymentMethod
+                ? {
+                    paymentMethod: extra.paymentMethod as OrderPaymentMethod,
+                  }
+                : {}),
+            },
+            tx,
+          );
+          if (extra?.paymentMethod === 'credit') {
+            await this.createDebtForCreditOrder(
+              ownerId,
+              order.id,
+              dto.customerPhone?.trim() ?? '',
+              total,
+              tx,
+            );
+          }
+          return order;
+        });
+        // Committed: the order and its credit-debt row exist together. The
+        // owner is told afterwards; a vendor failure never turns a placed
+        // order into an error.
+        this.notifyOrderCreated(idStr(ownerId), created);
+        return this.toCreateResponse(created);
+      } catch (err) {
+        if (isUniqueViolation(err) && attempt < 2) continue;
+        throw err;
+      }
+    }
+    throw new BadRequestException('order.order_not_created');
+  }
+
+  async cancelPublicOrder(
+    orderId: string,
+    cancelToken: string,
+    reason?: string,
+  ): Promise<OrderResponse> {
+    // Existence oracle fix (#75): an unknown id and a wrong token must be
+    // indistinguishable from the outside, so both answer 404 with the same
+    // key. The constant-time compare is kept — it still runs before the
+    // single throw, so the #30 timing fix stays intact.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await this.orderRepo.findById(orderId, tx);
+      if (!order || !cancelTokensMatch(order.cancelToken, cancelToken)) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      const from = order.status as OrderStatus;
+      if (!allowedNext(from, 'customer').includes('cancelled')) {
+        throw new BadRequestException('order.cancel_not_allowed');
+      }
+      // A customer may cancel from `confirmed`, where stock was already taken;
+      // the credit and the cancellation commit or roll back together.
+      const credited = await this.returnOutstandingDebits(
+        idStr(order.userId),
+        order,
+        'ORDER_CANCEL',
+        tx,
+      );
+      const changed = await this.orderRepo.applyStatusChange(
+        order.id,
+        idStr(order.userId),
+        {
+          status: 'cancelled',
+          from,
+          history: {
+            from,
+            to: 'cancelled',
+            at: new Date(),
+            by: 'customer',
+            note: reason?.trim() ?? '',
+          },
+          cancelReason: reason?.trim() ?? '',
+          ...(credited ? { clearDebits: true } : {}),
+        },
+        tx,
+      );
+      if (!changed) {
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      return changed;
+    });
+    await this.invalidateOrderCaches(idStr(updated.userId));
+    return this.toTrackResponse(updated);
+  }
+
+  async trackPublicOrder(
+    orderId: string,
+    token: string,
+  ): Promise<OrderResponse> {
+    // Same oracle fix as cancelPublicOrder (#75): unknown id and wrong token
+    // share one 404 answer.
+    const order = await this.orderRepo.findById(orderId);
+    if (!order || !cancelTokensMatch(order.cancelToken, token)) {
+      throw new NotFoundException('order.order_not_found');
+    }
+    return this.toTrackResponse(order);
+  }
+
+  // ------------------------------------------------------------ owner flows
+
+  async listOrders(userId: string, query: ListOrdersDto, employeeId?: string) {
+    await this.planLimits.assertFeatureAllowed(userId, 'orders');
+    const skip = (query.pageNumber - 1) * query.pageSize;
+    // Employee callers are pinned to their assigned registers. `[]` is a real
+    // scope that matches nothing; it is never omitted into "all orders".
+    const cashRegisterIds = employeeId
+      ? await this.employeeRegisterIds(employeeId)
+      : undefined;
+    const { orders, total } = await this.orderRepo.findByUser(userId, {
+      status: query.status,
+      type: query.type,
+      search: query.search,
+      cashRegisterId: query.cashRegisterId,
+      cashRegisterIds,
+      employeeId: query.employeeId,
+      paymentMethod: query.paymentMethod,
+      dateFrom: query.from,
+      dateTo: query.to,
+      skip,
+      limit: query.pageSize,
+    });
+    return { items: orders.map((o) => this.toOwnerResponse(o)), total };
+  }
+
+  async adminListOrders(query: ListAdminOrdersDto) {
+    const skip = (query.pageNumber - 1) * query.pageSize;
+    const { orders, total } = await this.orderRepo.findAll({
+      status: query.status,
+      type: query.type,
+      search: query.search,
+      userId: query.userId ?? query.ownerId ?? query.restaurantId,
+      dateFrom: query.from ?? query.dateFrom ?? query.startDate,
+      dateTo: query.to ?? query.dateTo ?? query.endDate,
+      skip,
+      limit: query.pageSize,
+    });
+    return { items: orders.map((o) => this.toOwnerResponse(o)), total };
+  }
+
+  async adminGetOrder(orderId: string): Promise<OrderResponse> {
+    const order = await this.orderRepo.findById(orderId);
+    if (!order) {
+      throw new NotFoundException('order.order_not_found');
+    }
+    return this.toOwnerResponse(order);
+  }
+
+  /**
+   * Owner token read (#131): returns the order's `cancelToken` so the owner
+   * can hand it to the customer for the public track/cancel calls. Scoping
+   * is by ownership — a foreign id reads as absent (404, never 403). The
+   * token itself is never logged.
+   */
+  async getOwnerToken(
+    ownerId: string,
+    orderId: string,
+    employeeId?: string,
+  ): Promise<{ cancelToken: string }> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const order = await this.requireOwnedOrder(ownerId, orderId);
+    if (employeeId) {
+      this.assertEmployeeRegisterAccess(
+        order,
+        await this.employeeRegisterIds(employeeId),
+      );
+    }
+    return { cancelToken: String(order.cancelToken) };
+  }
+
+  async getOrderDetail(
+    ownerId: string,
+    orderId: string,
+    employeeId?: string,
+  ): Promise<OrderResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const order = await this.requireOwnedOrder(ownerId, orderId);
+    if (employeeId) {
+      this.assertEmployeeRegisterAccess(
+        order,
+        await this.employeeRegisterIds(employeeId),
+      );
+    }
+    return this.toOwnerResponse(order);
+  }
+
+  async changeStatus(
+    ownerId: string,
+    orderId: string,
+    to: string,
+    note?: string,
+    actorId?: string,
+    cashRegisterId?: string,
+    etaMinutes?: number,
+  ): Promise<OrderResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+      if (!order) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      // Employee scope: a cashier only moves orders on the register they are
+      // clocked into. No open shift means they are not operating a register,
+      // and an order on another register is absent for them (404, not 403).
+      if (actorId) {
+        if (!cashRegisterId) {
+          throw new BadRequestException('shift.no_open_shift');
+        }
+        if (order.cashRegisterId && order.cashRegisterId !== cashRegisterId) {
+          throw new NotFoundException('order.order_not_found');
+        }
+      }
+      const from = order.status as OrderStatus;
+      const target = to as OrderStatus;
+      if (!isValidTransition(from, target)) {
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      let debits: StockDebitInput[] = [];
+      let credited = false;
+      if (from === 'pending' && target === 'confirmed') {
+        await this.assertStockFeasible(ownerId, order.items);
+        debits = await this.consumeOrderItems(ownerId, order.items, tx);
+      }
+      if (target === 'cancelled') {
+        credited = await this.returnOutstandingDebits(
+          ownerId,
+          order,
+          'ORDER_CANCEL',
+          tx,
+        );
+      }
+      const by = actorId || ownerId;
+      // Status, history, stock debit/credit and the inventory movements share
+      // this transaction: a failure at any point rolls the whole move back.
+      const changed = await this.orderRepo.applyStatusChange(
+        order.id,
+        ownerId,
+        {
+          status: target,
+          from,
+          history: {
+            from,
+            to: target,
+            at: new Date(),
+            by,
+            note: note?.trim() ?? '',
+          },
+          ...(target === 'cancelled'
+            ? { cancelReason: note?.trim() ?? '' }
+            : {}),
+          ...(actorId && actorId !== ownerId
+            ? {
+                employeeId: actorId,
+                ...(cashRegisterId ? { cashRegisterId } : {}),
+              }
+            : {}),
+          // Prep estimate (#122): set when the restaurant sends one, left
+          // alone otherwise.
+          ...(etaMinutes !== undefined ? { etaMinutes } : {}),
+          ...(debits.length > 0 ? { appendDebits: debits } : {}),
+          ...(credited ? { clearDebits: true } : {}),
+        },
+        tx,
+      );
+      if (!changed) {
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      return changed;
+    });
+    await this.invalidateOrderCaches(ownerId);
+    // Order status lives in the order feed, never in the messages inbox: the
+    // inbox carries mandatory system notices only (see MessageService).
+    return this.toOwnerResponse(updated);
+  }
+
+  async getSummary(userId: string): Promise<OrderSummaryResponse> {
+    await this.planLimits.assertFeatureAllowed(userId, 'orders');
+    return this.computeSummary(userId);
+  }
+
+  /**
+   * The summary body without the plan gate.
+   *
+   * `getFeed` already gates once per poll and calls this directly, so a poll
+   * pays for one plan check instead of two. The cache sits behind the gate on
+   * purpose: a plan downgrade must take effect even while a warm payload
+   * exists.
+   */
+  private async computeSummary(userId: string): Promise<OrderSummaryResponse> {
+    const key = `order:summary:${userId}`;
+    const cached = await this.readSummaryCache(key);
+    if (cached) return cached;
+
+    const { byStatus, today, active } =
+      await this.orderRepo.countByStatus(userId);
+    const counts: Record<string, number> = {
+      pending: 0,
+      confirmed: 0,
+      preparing: 0,
+      ready: 0,
+      served: 0,
+      completed: 0,
+      cancelled: 0,
+    };
+    for (const row of byStatus) {
+      if (row._id in counts) counts[row._id] = row.count;
+    }
+    const [revenue, topItems] = await Promise.all([
+      this.orderRepo.revenueSummary(userId),
+      this.orderRepo.topItems(userId, 5),
+    ]);
+    const summary = { byStatus: counts, today, active, revenue, topItems };
+    await this.writeSummaryCache(key, summary);
+    return summary;
+  }
+
+  /** Fail-open read: a cache outage degrades to the live aggregate. */
+  private async readSummaryCache(
+    key: string,
+  ): Promise<OrderSummaryResponse | null> {
+    if (!this.cache) return null;
+    try {
+      return (await this.cache.get<OrderSummaryResponse>(key)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeSummaryCache(
+    key: string,
+    summary: OrderSummaryResponse,
+  ): Promise<void> {
+    if (!this.cache) return;
+    try {
+      await this.cache.set(key, summary, ORDER_SUMMARY_TTL_MS);
+    } catch {
+      // Best-effort: the response is already computed.
+    }
+  }
+
+  /**
+   * Delta read behind the owner's live board.
+   *
+   * `serverTime` is stamped BEFORE the read runs and is what the client sends
+   * back as `since`. That ordering is the whole correctness argument: an order
+   * written while this read is in flight is newer than the cursor, so the next
+   * poll returns it, and inclusive `>=` on `updatedAt` means nothing is skipped
+   * in the gap. A cursor taken after the read would silently swallow exactly
+   * those orders.
+   *
+   * `summary` rides along with the delta so one poll can redraw the status
+   * badges; it is the same aggregate `getSummary` serves, not a second
+   * implementation of it.
+   */
+  async getFeed(
+    userId: string,
+    query: FeedOrdersDto,
+    employeeId?: string,
+  ): Promise<OrderFeedResponse> {
+    // One gate per poll, before the delta read: a plan that lost `orders` must
+    // not run a feed query. `computeSummary` skips the second check.
+    await this.planLimits.assertFeatureAllowed(userId, 'orders');
+    const serverTime = new Date();
+    const since = query.since ? new Date(query.since) : undefined;
+    const limit = query.feedLimit;
+    // Employee callers only ever see their own registers' rows in the delta.
+    const cashRegisterIds = employeeId
+      ? await this.employeeRegisterIds(employeeId)
+      : undefined;
+    // The owner path keeps the three-argument read; only an employee scope
+    // adds the register bound.
+    const delta = cashRegisterIds
+      ? this.orderRepo.findUpdatedSince(userId, since, limit, cashRegisterIds)
+      : this.orderRepo.findUpdatedSince(userId, since, limit);
+
+    const [rows, summary] = await Promise.all([
+      delta,
+      this.computeSummary(userId),
+    ]);
+
+    // The repository reads one row past the page purely to answer "is there
+    // more"; that row must not be served to the client, or the next poll would
+    // receive it again.
+    const hasMore = rows.length > limit;
+    const updated = rows.slice(0, limit).map((o) => this.toFeedResponse(o));
+
+    return {
+      serverTime: serverTime.toISOString(),
+      hasChanges: updated.length > 0,
+      updated,
+      hasMore,
+      summary,
+    };
+  }
+
+  /**
+   * Per-day sales series for the owner's dashboard.
+   *
+   * `points` always has exactly `days` entries, ascending and zero-filled, so
+   * the chart never has to interpolate a day that simply had no orders.
+   *
+   * One repository read covers the window AND the equal-length window before
+   * it; the split happens here, in memory. `previous` is what makes that worth
+   * doing: a period-over-period delta costs no second query.
+   *
+   * Every boundary is a LOCAL midnight, the same construction `countByStatus`
+   * uses. An order taken at 23:45 belongs to that day for the owner who took
+   * it — a UTC bucket boundary silently moves it, and every late shift, into
+   * the previous day.
+   */
+  async getTrend(
+    userId: string,
+    query: TrendOrdersDto,
+  ): Promise<OrderTrendResponse> {
+    await this.planLimits.assertFeatureAllowed(userId, 'orders');
+
+    // The DTO owns the bound and the default; reading `trendDays` keeps the
+    // meaning of an absent `days` defined in exactly one place.
+    const days = query.trendDays;
+
+    const today = new Date();
+    // `days` buckets ending today, inclusive — so `from` is today minus
+    // `days - 1`, never today minus `days`.
+    const from = startOfLocalDay(today);
+    from.setDate(from.getDate() - (days - 1));
+    // Exclusive: tomorrow's local midnight closes today's bucket without the
+    // read ever asking for a row that does not exist yet.
+    const to = startOfLocalDay(today);
+    to.setDate(to.getDate() + 1);
+
+    // The comparison window is the `days` days immediately before `from`, so
+    // the read opens at its first local midnight and spans both windows at
+    // once: `days` + `days` buckets, ending today.
+    const readFrom = startOfLocalDay(from);
+    readFrom.setDate(readFrom.getDate() - days);
+
+    const rows = await this.orderRepo.findTrendRows(userId, readFrom, to);
+
+    // The buckets exist before the rows do: a day with no order is a zero, not
+    // a hole in the series.
+    const points: OrderTrendPoint[] = [];
+    const buckets = new Map<string, OrderTrendPoint>();
+    for (let offset = 0; offset < days; offset++) {
+      const day = new Date(from.getTime());
+      day.setDate(day.getDate() + offset);
+      const point = { date: localDayKey(day), orders: 0, revenue: 0 };
+      points.push(point);
+      buckets.set(point.date, point);
+    }
+
+    const previous = { orders: 0, revenue: 0 };
+    for (const row of rows) {
+      const bucket = buckets.get(localDayKey(row.createdAt));
+      if (bucket) {
+        bucket.orders += 1;
+        bucket.revenue += num(row.total);
+        continue;
+      }
+      // Nothing in the read is newer than today's bucket — the upper bound is
+      // an exclusive local midnight — so every row the window did not claim is
+      // part of the comparison window.
+      previous.orders += 1;
+      previous.revenue += num(row.total);
+    }
+
+    // Summed over the buckets rather than aggregated again in PostgreSQL.
+    const totals = { orders: 0, revenue: 0 };
+    for (const point of points) {
+      totals.orders += point.orders;
+      totals.revenue += point.revenue;
+    }
+
+    return {
+      days,
+      from: localDayKey(from),
+      to: localDayKey(today),
+      points,
+      totals,
+      previous,
+    };
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  /**
+   * The owner-scoped read: the tenant filter travels in the repository's
+   * `where`, so a foreign order is absent instead of read-then-compared.
+   */
+  private async requireOwnedOrder(
+    userId: string,
+    orderId: string,
+  ): Promise<OrderRow> {
+    const order = await this.orderRepo.findOwnedById(userId, orderId);
+    if (!order) {
+      throw new NotFoundException('order.order_not_found');
+    }
+    return order;
+  }
+
+  /**
+   * Non-mutating feasibility gate via recipe costing. Items without a recipe
+   * carry no inventory control and are skipped; anything infeasible aborts
+   * the whole operation.
+   */
+  private async assertStockFeasible(
+    ownerId: string,
+    lines: FeasibleLine[],
+  ): Promise<void> {
+    for (const line of lines) {
+      const menuItemId = idStr(line.menuItemId);
+      const qty = Number(line.qty) || 1;
+      let cost: { lines?: { feasible: boolean }[] };
+      try {
+        cost = await this.recipeService.getRecipeCost(ownerId, menuItemId, qty);
+      } catch (err) {
+        if (err instanceof NotFoundException) {
+          const owned = await this.itemRepo.findOwnedItemById(
+            ownerId,
+            menuItemId,
+          );
+          if (!owned) {
+            throw new NotFoundException('order.item_not_found');
+          }
+          continue;
+        }
+        throw err;
+      }
+      const short = (cost.lines ?? []).some((l) => l.feasible === false);
+      if (short) {
+        throw new BadRequestException('order.insufficient_stock');
+      }
+    }
+  }
+
+  /**
+   * Real FIFO deduction, reused from the inventory domain. Lines are consumed
+   * one by one, so a failure halfway through would leave the earlier lines
+   * deducted: the batch rows already taken are collected and credited back
+   * before the error surfaces. Returns the deductions to record on the order.
+   */
+  private async consumeOrderItems(
+    ownerId: string,
+    lines: FeasibleLine[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<StockDebitInput[]> {
+    const debits: StockDebitInput[] = [];
+    try {
+      for (const line of lines) {
+        const menuItemId = idStr(line.menuItemId);
+        const quantity = Number(line.qty) || 1;
+        try {
+          const sale = await this.recipeService.consumeSale(
+            ownerId,
+            { menuItemId, quantity },
+            tx,
+          );
+          debits.push(...debitsFromSale(sale));
+        } catch (err) {
+          if (err instanceof NotFoundException) {
+            const owned = await this.itemRepo.findOwnedItemById(
+              ownerId,
+              menuItemId,
+            );
+            if (!owned) {
+              throw new NotFoundException('order.item_not_found');
+            }
+            continue;
+          }
+          if (err instanceof BadRequestException) {
+            throw new BadRequestException('order.insufficient_stock');
+          }
+          throw err;
+        }
+      }
+    } catch (err) {
+      // The order stays `pending` and the status write below is never reached,
+      // so the deductions made by the earlier lines have to be undone here.
+      //
+      // Granularity: the credit is per batch, and `creditDebits` walks the
+      // items in sequence, so a failure part-way leaves the already-credited
+      // groups credited and the rest deducted. `consumeSale` likewise books one
+      // row per ingredient with no enclosing transaction. Either way the
+      // orphaned SALE_CONSUMPTION rows stay visible in the ledger and are
+      // correctable with an ADJUSTMENT — nothing is silently lost.
+      // Inside a transaction the rollback is the compensation; issuing a
+      // second credit here would double-credit after the rollback.
+      if (!tx) await this.compensateDebits(ownerId, debits);
+      throw err;
+    }
+    return debits;
+  }
+
+  /**
+   * Credits back everything this order still owes the inventory and reports
+   * whether anything was credited (the status write then clears the record).
+   * A no-op for an order that never consumed anything — which includes an order
+   * whose lines all lacked a recipe, and a row written before the field
+   * existed, both of which read as an empty debit list.
+   */
+  private async returnOutstandingDebits(
+    ownerId: string,
+    order: OrderRow,
+    referenceType: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    // Rows whose batch or item was deleted cannot be credited back — they are
+    // skipped exactly like the synthetic oversell allocations the confirmation
+    // never recorded. Everything else must be reversible.
+    const debits: StockDebitInput[] = [];
+    for (const debit of order.stockDebit ?? []) {
+      if (!debit.inventoryItemId || !debit.batchId) continue;
+      debits.push({
+        inventoryItemId: debit.inventoryItemId,
+        batchId: debit.batchId,
+        qtyBase: debit.qtyBase,
+        unitCost: debit.unitCost,
+        saleReferenceId: debit.saleReferenceId,
+      });
+    }
+    if (debits.length === 0) return false;
+    try {
+      await this.creditDebits(ownerId, order.id, debits, referenceType, tx);
+    } catch (err) {
+      // Every cause (unreachable inventory, a batch that no longer belongs to
+      // the item, a write failure) means the same thing to the caller: the
+      // order must NOT be cancelled, because the ingredients would stay lost.
+      // The original error rides along as `cause` so the cause is not lost.
+      throw new BadRequestException('order.stock_restock_failed', {
+        cause: err,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Best-effort rollback of a half-applied confirmation. Failures are
+   * swallowed on purpose: the shortage is the actionable error and must not be
+   * replaced by a rollback failure.
+   */
+  private async compensateDebits(
+    ownerId: string,
+    debits: StockDebitInput[],
+  ): Promise<void> {
+    if (debits.length === 0) return;
+    try {
+      await this.creditDebits(ownerId, '', debits, 'ORDER_CONFIRM_ROLLBACK');
+    } catch {
+      // Intentionally swallowed — see the note above.
+    }
+  }
+
+  /**
+   * Credits recorded debits back through the inventory domain;
+   * `currentStock` is never written from here. Debits are grouped by inventory
+   * item AND sale reference, so each call reverses exactly one `consumeSale`
+   * line and every RETURN row points back at the SALE reference it undoes.
+   * Grouping by item alone would mislabel a shared ingredient: the same
+   * ingredient in two order lines has two distinct sales, and merging them
+   * would file the second line's batches under the first line's reference.
+   */
+  private async creditDebits(
+    ownerId: string,
+    orderId: string,
+    debits: StockDebitInput[],
+    referenceType: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const groups = new Map<
+      string,
+      {
+        inventoryItemId: string;
+        saleReferenceId: string;
+        debits: StockDebitInput[];
+      }
+    >();
+    for (const d of debits) {
+      const key = `${d.inventoryItemId}|${d.saleReferenceId}`;
+      const group = groups.get(key) ?? {
+        inventoryItemId: d.inventoryItemId,
+        saleReferenceId: d.saleReferenceId,
+        debits: [],
+      };
+      group.debits.push(d);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      await this.inventoryService.returnAllocations(
+        ownerId,
+        {
+          itemId: group.inventoryItemId,
+          allocations: group.debits.map((d) => ({
+            batchId: d.batchId,
+            qtyBase: d.qtyBase,
+            unitCost: d.unitCost,
+          })),
+          // `originalQty`/`originalUnit` are display-only ledger columns; the
+          // inventory service falls back to the base-unit truth when they are
+          // absent, which is what a reversal actually knows.
+          referenceType,
+          referenceId: group.saleReferenceId || orderId,
+          notes: '',
+          createdBy: ownerId,
+        },
+        tx,
+      );
+    }
+  }
+
+  private toResponse(
+    order: OrderRow,
+    includeToken: boolean,
+  ): OrderResponse & { cancelToken?: string } {
+    const items = (order.items ?? []).map((line) => ({
+      menuItemId: idStr(line.menuItemId),
+      nameSnapshot: str(line.nameSnapshot),
+      unitPriceSnapshot: num(line.unitPriceSnapshot),
+      qty: num(line.qty),
+      lineTotal: num(line.lineTotal),
+      // A line written before selections existed reads as an empty list — the
+      // wire never carries null here.
+      selectedOptions: (line.selectedOptions ?? []).map((selection) => ({
+        groupName: str(selection.groupName),
+        optionName: str(selection.optionName),
+        priceDelta: num(selection.priceDelta),
+      })),
+    }));
+    const history = (order.statusHistory ?? []).map((entry) => ({
+      from: str(entry.from),
+      to: str(entry.to),
+      at: entry.at,
+      by: str(entry.by),
+      note: str(entry.note),
+    }));
+    const response: OrderResponse & { cancelToken?: string } = {
+      id: idStr(order.id),
+      userId: idStr(order.userId),
+      menuId: idStr(order.menuId),
+      orderNumber: str(order.orderNumber),
+      type: str(order.type),
+      table: str(order.table),
+      customerName: str(order.customerName),
+      customerPhone: str(order.customerPhone),
+      lang: str(order.lang, 'fa'),
+      items,
+      subtotal: num(order.subtotal),
+      discount: num(order.discount),
+      total: num(order.total),
+      status: str(order.status, 'pending'),
+      statusHistory: history,
+      notes: str(order.notes),
+      source: str(order.source, 'qr'),
+      cancelReason: str(order.cancelReason),
+      createdAt: order.createdAt,
+      updatedAt: order.updatedAt,
+    };
+    // Cashier binding (#143): echoed when present, absent on legacy orders.
+    if (order.paymentMethod) response.paymentMethod = str(order.paymentMethod);
+    if (order.employeeId) response.employeeId = idStr(order.employeeId);
+    if (order.cashRegisterId) {
+      response.cashRegisterId = idStr(order.cashRegisterId);
+    }
+    // Prep estimate (#122): echoed when the restaurant set one, absent
+    // otherwise — including on legacy orders written before this field.
+    if (order.etaMinutes !== null && order.etaMinutes !== undefined) {
+      response.etaMinutes = num(order.etaMinutes);
+    }
+    if (includeToken) {
+      response.cancelToken = str(order.cancelToken);
+    }
+    return response;
+  }
+
+  private toOwnerResponse(order: OrderRow): OrderResponse {
+    return this.toResponse(order, false);
+  }
+
+  private toFeedResponse(order: OrderFeedRow): OrderFeedItemResponse {
+    return {
+      id: idStr(order.id),
+      orderNumber: str(order.orderNumber),
+      type: str(order.type),
+      table: str(order.table),
+      customerName: str(order.customerName),
+      status: str(order.status, 'pending'),
+      total: num(order.total),
+      createdAt: iso(order.createdAt),
+      updatedAt: iso(order.updatedAt),
+    };
+  }
+
+  /**
+   * Fire-and-forget owner notification for a freshly created order.
+   *
+   * Returns `void` on purpose: the public order flow answers the customer's
+   * phone, and holding that response for a vendor round-trip (or failing it
+   * when the vendor is down) would turn a placed order into an error the
+   * customer then retries — which is what produces duplicate orders.
+   *
+   * Every failure lands in one warn: no phone on file, the owner record being
+   * unreadable, the vendor rejecting the send. None of them is actionable by
+   * the customer, and none may escape into the request.
+   */
+  private notifyOrderCreated(ownerId: string, order: OrderRow): void {
+    this.sendOrderCreatedSms(ownerId, order)
+      .then((result) => {
+        if (!result.success) {
+          this.logger.warn(
+            `Order-created SMS failed for owner ${ownerId}: ${result.error?.code} ${result.error?.message}`,
+          );
+        }
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Order-created SMS threw for owner ${ownerId}: ${String(err)}`,
+        );
+      });
+
+    this.pushService
+      .notifyOrderCreated(ownerId, {
+        id: idStr(order.id),
+        orderNumber: str(order.orderNumber),
+        customerName: str(order.customerName),
+        total: num(order.total),
+        type: str(order.type),
+        table: str(order.table),
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Order-created push skipped for owner ${ownerId}: ${String(err)}`,
+        );
+      });
+  }
+
+  /**
+   * SMS branch — retries up to 3 attempts with exported delays.
+   * The early return on empty phone is removed: an owner with no phone
+   * still receives push. Empty phone here is a no-op (not retried).
+   */
+  private async sendOrderCreatedSms(
+    ownerId: string,
+    order: OrderRow,
+  ): Promise<{ success: boolean; error?: { code: string; message: string } }> {
+    const phone = await this.resolveOwnerPhone(ownerId);
+    if (!phone) return { success: true };
+
+    const payload = {
+      orderNumber: str(order.orderNumber),
+      customerName: str(order.customerName),
+      total: num(order.total),
+      orderType: str(order.type),
+      table: str(order.table),
+    };
+
+    const idempotencyKey = idStr(order.id);
+
+    for (
+      let attempt = 0;
+      attempt < OrderService.SMS_RETRY_DELAYS_MS.length + 1;
+      attempt++
+    ) {
+      try {
+        const result = await this.messaging.send({
+          kind: 'transactional',
+          channel: 'sms',
+          address: { to: phone },
+          payload,
+          idempotencyKey,
+          meta: { event: 'order_created', ownerId },
+        });
+
+        if (result.success) return result;
+
+        // Failure — if this is the last attempt, return it
+        if (attempt >= OrderService.SMS_RETRY_DELAYS_MS.length) {
+          return result;
+        }
+
+        // Wait before retry
+        await new Promise((r) =>
+          setTimeout(r, OrderService.SMS_RETRY_DELAYS_MS[attempt]),
+        );
+      } catch (err) {
+        if (attempt >= OrderService.SMS_RETRY_DELAYS_MS.length) {
+          return {
+            success: false,
+            error: { code: 'sms_network_error', message: String(err) },
+          };
+        }
+        await new Promise((r) =>
+          setTimeout(r, OrderService.SMS_RETRY_DELAYS_MS[attempt]),
+        );
+      }
+    }
+
+    // Should never reach here (loop always returns)
+    return {
+      success: false,
+      error: { code: 'sms_exhausted', message: 'SMS retries exhausted' },
+    };
+  }
+
+  /**
+   * The owner's own phone, never the customer's. A blank one is the normal
+   * case for an owner who registered without a number, and an empty address
+   * is worse than no message at all.
+   */
+  private async resolveOwnerPhone(ownerId: string): Promise<string> {
+    const owner = await this.userService.findById(ownerId);
+    const phone = owner?.phonenumber;
+    return typeof phone === 'string' ? phone.trim() : '';
+  }
+
+  private toTrackResponse(order: OrderRow): OrderResponse {
+    return this.toResponse(order, false);
+  }
+
+  private toCreateResponse(order: OrderRow): OrderCreateResponse {
+    return this.toResponse(order, true) as OrderCreateResponse;
+  }
+}
+
+/** Exported for spec to assert the retry schedule without fake timers. */
+export const SMS_RETRY_DELAYS_MS = OrderService.SMS_RETRY_DELAYS_MS;

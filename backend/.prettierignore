@@ -1,0 +1,5 @@
+# Prisma generates this tree; formatting it only makes review noise.
+src/generated/
+# Build output.
+dist/
+coverage/

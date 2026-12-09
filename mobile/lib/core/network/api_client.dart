@@ -1,0 +1,286 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:dio/dio.dart';
+import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'package:avyd_mobile/core/config/app_config.dart';
+import 'package:avyd_mobile/core/network/api_failure.dart';
+import 'package:avyd_mobile/core/network/api_response.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:avyd_mobile/core/network/single_flight.dart';
+
+/// تنها کلاینت HTTP اپ — هم‌نقش `frontend/src/libs/axios.ts`.
+///
+/// در `main()` با `overrideWithValue` مقدار می‌گیرد، چون ساختنش async است
+/// (به مسیر ذخیره‌سازی نیاز دارد).
+final apiClientProvider = Provider<ApiClient>(
+  (ref) => throw UnimplementedError('apiClientProvider must be overridden in main()'),
+);
+
+/// کلاینت HTTP مبتنی بر dio + ظرف کوکی.
+///
+/// چرا کوکی و نه Bearer: بک‌اند توکن‌ها را **فقط** در کوکی `httpOnly`
+/// می‌فرستد (`backend/src/auth/auth.controller.ts`) و `POST /auth/refresh`
+/// اصلاً توکن را از بدنه یا هدر نمی‌خواند — فقط از کوکی
+/// (`auth.controller.ts:89-94`). پس کلاینت بومی بدون ظرف کوکی نمی‌تواند
+/// نشست را تمدید کند. طرح جایگزین (تغییر بک‌اند) در
+/// [`docs/09-mobile/auth-and-api.md`](../../../docs/09-mobile/auth-and-api.md).
+class ApiClient {
+  ApiClient._(this._dio, this._cookieJar, this._config);
+
+  /// فقط برای تست: کلاینت روی `Dio` تزریق‌شده و ظرف کوکی در حافظه.
+  ///
+  /// `open()` به `path_provider` نیاز دارد و در `flutter test` قابل اجرا نیست؛
+  /// تست‌ها آداپتر جعلی Dio می‌دهند و اینجا هیچ اینترسپتوری ساخته نمی‌شود.
+  factory ApiClient.forTest(Dio dio, {CookieJar? cookieJar}) =>
+      ApiClient._(dio, cookieJar ?? CookieJar(), AppConfig.fromEnvironment());
+
+  /// راه‌اندازی: ظرف کوکی دائمی + دو اینترسپتور.
+  static Future<ApiClient> open({AppConfig? config}) async {
+    final effective = config ?? AppConfig.fromEnvironment();
+    final supportDir = await getApplicationSupportDirectory();
+
+    // کوکی‌ها در مسیر خصوصی اپ ذخیره می‌شوند و بین اجراها می‌مانند — وگرنه
+    // هر بار که سیستم اپ را کشت، کاربر دوباره باید وارد می‌شد.
+    //
+    // ⚠️ `FileStorage` متن ساده است. توکن refresh یک هفته زندگی می‌کند، پس
+    // این یک بدهی امنیتی آگاهانه است: راه سخت‌کارشده، پیاده‌سازی `Storage`
+    // روی `flutter_secure_storage` است (gap ثبت‌شده در known-gaps.md).
+    final cookieJar = PersistCookieJar(
+      ignoreExpires: true,
+      storage: FileStorage(
+        '${supportDir.path}${Platform.pathSeparator}avyd_cookies',
+      ),
+    );
+
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: effective.apiBaseUrl,
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        responseType: ResponseType.json,
+        headers: <String, dynamic>{
+          'Accept': 'application/json',
+          // بک‌اند با این هدر زبان پاسخ را انتخاب می‌کند؛ وب همیشه `fa`
+          // می‌فرستد (`frontend/src/libs/api-language.ts`) و اپ هم همان کار.
+          'Accept-Language': effective.apiLanguage,
+        },
+      ),
+    );
+
+    final client = ApiClient._(dio, cookieJar, effective);
+
+    // ترتیب مهم است: CookieManager باید **قبل** از AuthInterceptor باشد تا
+    // درخواست refresh هم کوکی `refreshToken` را همراه داشته باشد.
+    dio.interceptors.add(CookieManager(cookieJar));
+    dio.interceptors.add(
+      AuthInterceptor(
+        dio,
+        clearCookies: client.clearCookies,
+        onSessionExpired: () => client.onSessionExpired?.call(),
+      ),
+    );
+
+    return client;
+  }
+
+  final Dio _dio;
+  final CookieJar _cookieJar;
+  final AppConfig _config;
+
+  /// توسط `SessionController` پر می‌شود. صدا زدنش یعنی نشست برای همیشه تمام
+  /// شده و UI باید به صفحهٔ ورود برود.
+  void Function()? onSessionExpired;
+
+  AppConfig get config => _config;
+
+  Future<ApiResponse<T>> get<T>(
+    String path, {
+    T Function(Object? raw)? decode,
+    Map<String, String>? query,
+  }) => _send<T>(() => _dio.get<Object?>(path, queryParameters: query), decode);
+
+  Future<ApiResponse<T>> post<T>(
+    String path, {
+    Object? body,
+    T Function(Object? raw)? decode,
+    Duration? receiveTimeout,
+  }) => _send<T>(
+    () => _dio.post<Object?>(
+      path,
+      data: body,
+      options: receiveTimeout == null
+          ? null
+          : Options(receiveTimeout: receiveTimeout),
+    ),
+    decode,
+  );
+
+  /// تنها متد حذف اپ. مثل `post` هیچ بدنه‌ای ندارد؛ قرارداد مسیر بک‌اند هم
+  /// `DELETE /:id` است و نه `PUT`/`PATCH` (`docs/05-api/endpoints.md`).
+  Future<ApiResponse<T>> delete<T>(
+    String path, {
+    T Function(Object? raw)? decode,
+  }) => _send<T>(() => _dio.delete<Object?>(path), decode);
+
+  /// پاک کردن کوکی‌ها — بعد از logout یا ۴۰۱.
+  Future<void> clearCookies() => _cookieJar.deleteAll();
+
+  Future<ApiResponse<T>> _send<T>(
+    Future<Response<Object?>> Function() call,
+    T Function(Object? raw)? decode,
+  ) async {
+    try {
+      final response = await call();
+      final body = response.data;
+      if (body is! Map) {
+        throw FormatException('expected a JSON object, got ${body.runtimeType}');
+      }
+      return ApiResponse<T>.fromJson(
+        asJsonMap(body),
+        decode ?? _passthrough<T>,
+      );
+    } on DioException catch (error) {
+      throw ApiFailure.fromDioException(error);
+    }
+  }
+
+  static T _passthrough<T>(Object? raw) => raw as T;
+}
+
+/// تمدید نشست با یک درخواست، بعد از اولین ۴۰۱.
+///
+/// قواعدی که از رفتار واقعی بک‌اند می‌آیند، نه از سلیقه:
+///
+/// 1. **سقف `POST /auth/refresh` یک درخواست در دقیقه است.** اگر ده درخواست هم‌زمان
+///    ۴۰۱ بگیرند، ده refresh می‌زود و هشت تایش ۴۲۹ می‌خورند و کاربر را می‌بینند.
+///    پس همهٔ آن‌ها **یک** refresh مشترک (`_refreshing`) را await می‌کنند و بعد
+///    درخواست خودشان را یک‌بار تکرار می‌کنند.
+/// 2. **فقط یک تکرار.** `retried` روی `RequestOptions.extra` علامت می‌زند؛
+///    اگر درخواست تکراری هم ۴۰۱ گرفت، زنجیره متوقف می‌شود.
+/// 3. **refresh خودش هرگز retry نمی‌شود** — وگرنه بی‌نهایت می‌شود.
+/// 4. **این الگو کپیِ عیناً `libs/axios.ts` است** (`refreshPromise` + `_retry`).
+class AuthInterceptor extends InterceptorsWrapper {
+  AuthInterceptor(
+    this._dio, {
+    required this.clearCookies,
+    required this.onSessionExpired,
+  });
+
+  final Dio _dio;
+
+  /// پاک کردن کوکی‌ها هنگام انقضای واقعی نشست. اگر شکست بخورد نادیده گرفته
+  /// می‌شود تا تکمیل‌شدن handler قربانی خطای I/O نشود.
+  final Future<void> Function() clearCookies;
+
+  final void Function() onSessionExpired;
+
+  /// کلید علامت تکرار روی درخواست. با یک نام‌گذاری مشخص تا با کلیدهای دیگر
+  /// قاطی نشود.
+  static const String retriedKey = 'avyd.retried';
+
+  final _refreshing = SingleFlight<void>();
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final request = err.requestOptions;
+
+    // تصمیم خالص — قابل تست بدون Dio. جزئیات در shouldRetryAfter401.
+    if (!shouldRetryAfter401(
+      statusCode: err.response?.statusCode,
+      path: request.path,
+      extra: request.extra,
+    )) {
+      handler.next(err);
+      return;
+    }
+
+    request.extra[retriedKey] = true;
+    unawaited(_recoverAfterRefresh(request, err, handler));
+  }
+
+  /// پس از ۴۰۱: یک refresh مشترک، بعد یک‌بار تکرار — و در **هر** حالت
+  /// `handler` تکمیل می‌شود؛ درخواست اصلی هرگز معلق نمی‌ماند.
+  Future<void> _recoverAfterRefresh(
+    RequestOptions request,
+    DioException original,
+    ErrorInterceptorHandler handler,
+  ) async {
+    try {
+      await _refreshing.run(_refresh);
+    } on DioException catch (error) {
+      final expired = isSessionExpiredStatus(error.response?.statusCode);
+      // انقضای واقعی ⇒ خطای اصلی؛ خطای گذرا (۴۲۹/تایم‌اوت/۵xx) ⇒ همان خطای
+      // refresh، تا UI «کمی بعد تلاش کن» نشان دهد و کاربر بیرون نیفتد.
+      handler.next(expired ? original : error);
+      return;
+    } on Object {
+      handler.next(original);
+      return;
+    }
+
+    try {
+      handler.resolve(await _dio.fetch<Object?>(request));
+    } on DioException catch (error) {
+      handler.next(error);
+    } on Object {
+      handler.next(original);
+    }
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await _dio.post<Object?>(Endpoints.refresh);
+    } on DioException catch (error) {
+      if (isSessionExpiredStatus(error.response?.statusCode)) {
+        try {
+          await clearCookies();
+        } on Object {
+          // پاک‌شدن کوکی شکست خورد؛ نشست با این حال منقضی اعلام می‌شود.
+        }
+        onSessionExpired();
+      }
+      rethrow;
+    }
+  }
+
+  /// آیا این کد وضعیت یعنی **انقضای واقعی نشست**؟
+  ///
+  /// فقط ۴۰۱ و ۴۰۳. ۴۲۹/تایم‌اوت/۵xx/شبکه گذرا هستند و نباید logout کنند.
+  static bool isSessionExpiredStatus(int? statusCode) =>
+      statusCode == 401 || statusCode == 403;
+
+  /// آیا این پاسخ ۴۰۱ باید منجر به **یک** refresh و **یک** تکرار شود؟
+  ///
+  /// **تابع خالص** — پنج قاعدهٔ الگوی وب (`libs/axios.ts`):
+  ///
+  /// 1. فقط خطأ ۴۰۱.
+  /// 2. مسیر refresh خودش هرگز retry نمی‌شود (وگرنه حلقه).
+  /// 3. هر درخواست فقط یک تکرار.
+  /// 4. کلید `retriedKey` از آرگومان `extra` خوانده می‌شود.
+  /// 5. در غیر این صورت نباید network روی خطا صدا زده شود.
+  ///
+  /// تست<rfl:parameter name=" single_flight_test بر single-flight behaviour; here test the
+  /// policy separately without touching Dio.
+  static bool shouldRetryAfter401({
+    required int? statusCode,
+    required String path,
+    required Map<String, dynamic> extra,
+  }) {
+    if (statusCode != 401) {
+      return false;
+    }
+    if (path == Endpoints.refresh) {
+      return false;
+    }
+    if (extra[retriedKey] == true) {
+      return false;
+    }
+    return true;
+  }
+}

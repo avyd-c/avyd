@@ -1,0 +1,7 @@
+{
+  "operation_successful": "The operation was successful.",
+  "operation_unsuccessful": "The operation was unsuccessful.",
+  "validation_failed": "The submitted input is invalid.",
+  "too_many_requests": "Too many requests. Please try again shortly.",
+  "invalid_reference": "The referenced record does not exist."
+}

@@ -1,0 +1,9 @@
+{
+  "complaint_created": "شکایت شما با موفقیت ثبت شد.",
+  "complaint_updated": "شکایت با موفقیت به‌روزرسانی شد.",
+  "complaint_not_found": "شکایت پیدا نشد.",
+  "complaint_invalid_status_transition": "تغییر وضعیت درخواستی مجاز نیست.",
+  "complaint_nothing_to_update": "برای به‌روزرسانی، وضعیت یا پاسخ را مشخص کنید.",
+  "invalid_status_transition": "تغییر وضعیت درخواستی مجاز نیست.",
+  "nothing_to_update": "برای به‌روزرسانی، وضعیت یا پاسخ را مشخص کنید."
+}

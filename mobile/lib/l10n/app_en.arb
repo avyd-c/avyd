@@ -1,0 +1,182 @@
+{
+  "@@locale": "en",
+  "appTitle": "Avid",
+  "splashTagline": "Owner panel",
+  "loginHeading": "Sign in to Avid",
+  "loginSubtitle": "Sign in to manage your menu, orders and inventory",
+  "phoneLabel": "Mobile number",
+  "phoneHint": "09123456789",
+  "passwordLabel": "Password",
+  "codeLabel": "Verification code",
+  "actionContinue": "Continue",
+  "actionLogin": "Sign in",
+  "actionSendCode": "Send code",
+  "actionResendCode": "Send again",
+  "actionRetry": "Try again",
+  "actionSwitchTheme": "Switch theme",
+  "actionLogout": "Sign out",
+  "busy": "Please wait…",
+  "resendIn": "You can resend in {seconds} seconds",
+  "errorRequired": "This field is required",
+  "errorPhoneInvalid": "That mobile number is not valid",
+  "errorCodeInvalid": "The code has 6 digits",
+  "errorPasswordTooShort": "Password must be at least 6 characters",
+  "errorPasswordTooLong": "Password must be at most 50 characters",
+  "errorOffline": "No internet connection",
+  "errorTimeout": "The server did not answer in time",
+  "errorUnauthorized": "Your session has expired",
+  "errorThrottled": "Too many requests; try again shortly",
+  "errorInvalidRequest": "The submitted data is not valid",
+  "errorServer": "Server error; try again later",
+  "errorCancelled": "The request was cancelled",
+  "errorUnknown": "Unknown error",
+  "shellGreeting": "Hello, {name}",
+  "shellBusinessName": "Business: {business}",
+  "shellBusinessMissing": "No business name yet",
+  "shellBaseNotice": "This build is the base only: networking, session and theme are wired up; owner screens come in the next phases.",
+  "shellSessionTitle": "Session",
+  "@resendIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "@shellGreeting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@shellBusinessName": {
+    "placeholders": {
+      "business": {
+        "type": "String"
+      }
+    }
+  },
+  "shellLastFeedOutcome": "Last feed outcome",
+  "shellLastFeedCheck": "Last server time",
+  "shellPollInterval": "Poll interval",
+  "assistantTitle": "Avid assistant",
+  "assistantTooltipConversations": "Chat list",
+  "assistantConversations": "Chats",
+  "assistantUntitled": "Untitled chat",
+  "assistantEmptyConversations": "No chats yet",
+  "assistantNoMessages": "This chat has no messages yet",
+  "assistantIntro": "The assistant can read your menu, orders and inventory. Ask a question and it answers with your real numbers.",
+  "assistantComposerHint": "e.g. how did sales look over the last week?",
+  "assistantReplyAuthor": "Assistant",
+  "assistantMessageCount": "{count} messages",
+  "assistantChanges": "Changes",
+  "assistantActionApproved": "Done",
+  "assistantActionRejected": "Declined",
+  "assistantRecipeSuggested": "Recipe build is recommended",
+  "assistantRecipeNotSuggested": "Recipe build not recommended",
+  "assistantRecipeReason": "Reason",
+  "assistantRecipeBuild": "Build recipe",
+  "assistantRecipeAddToInventory": "Add to inventory",
+  "assistantRecipeMissing": "Not in inventory",
+  "assistantRecipeInStock": "In stock: {stock}",
+  "assistantConfirmHint": "Confirming applies this change to your menu and inventory.",
+  "assistantActionFailed": "Confirmation failed; the proposal has not been applied.",
+  "assistantActionExpired": "This proposal has expired; please ask again.",
+  "assistantActionExpires": "This proposal is valid until {time}.",
+  "assistantConfirmationPhraseHint": "Type the confirmation phrase",
+  "assistantConfirmationPhraseHelp": "Type «{phrase}» exactly to apply this change.",
+  "assistantDeleteTitle": "Delete this chat?",
+  "assistantDeleteBody": "Every message in this chat is deleted for good.",
+  "actionSend": "Send",
+  "actionNewChat": "New chat",
+  "actionDelete": "Delete",
+  "actionConfirm": "Confirm",
+  "actionCancel": "Cancel",
+  "actionRefresh": "Refresh",
+  "actionDismissNotice": "Dismiss message",
+  "@assistantActionExpires": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@assistantConfirmationPhraseHelp": {
+    "placeholders": {
+      "phrase": {
+        "type": "String"
+      }
+    }
+  },
+  "@assistantMessageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@assistantRecipeInStock": {
+    "placeholders": {
+      "stock": {
+        "type": "String"
+      }
+    }
+  },
+  "ordersTitle": "Orders",
+  "ordersToday": "Today's orders",
+  "ordersActive": "Active",
+  "ordersEmpty": "No orders found",
+  "ordersLoading": "Loading orders...",
+  "ordersSearchHint": "Search by number, name or table...",
+  "ordersAll": "All",
+  "ordersFilterStatus": "Status",
+  "ordersFilterType": "Type",
+  "ordersNewOrder": "New order",
+  "ordersTools": "Tools",
+  "ordersDetail": "Order details",
+  "ordersCustomer": "Customer",
+  "ordersItems": "Items",
+  "ordersTotal": "Total",
+  "ordersHistory": "Status history",
+  "ordersCancelReason": "Cancel reason",
+  "ordersNotes": "Note",
+  "ordersCancelTitle": "Cancel this order?",
+  "ordersCancelBody": "Cancel this order? This cannot be undone.",
+  "ordersCancelReasonHint": "Cancel reason (optional, max 500 chars)",
+  "ordersConfirmCancel": "Yes, cancel it",
+  "ordersNewArrived": "New order placed: {number}",
+  "ordersOffline": "Offline; polling paused. Refresh when back online.",
+  "ordersFromTable": "Table {table}",
+  "navOrders": "Orders",
+  "navAssistant": "Assistant",
+  "orderStatusPending": "Pending",
+  "orderStatusConfirmed": "Confirmed",
+  "orderStatusPreparing": "Preparing",
+  "orderStatusReady": "Ready",
+  "orderStatusServed": "Served",
+  "orderStatusCompleted": "Completed",
+  "orderStatusCancelled": "Cancelled",
+  "orderTypeDineIn": "Dine-in",
+  "orderTypeTakeaway": "Takeaway",
+  "orderTypeDelivery": "Delivery",
+  "orderActionConfirmed": "Confirm order",
+  "orderActionPreparing": "Start preparing",
+  "orderActionReady": "Mark ready",
+  "orderActionServed": "Mark served",
+  "orderActionCompleted": "Complete order",
+  "orderActionCancelled": "Cancel order",
+  "@ordersNewArrived": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "@ordersFromTable": {
+    "placeholders": {
+      "table": {
+        "type": "String"
+      }
+    }
+  }
+}

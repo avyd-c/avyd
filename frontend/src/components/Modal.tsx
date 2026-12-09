@@ -1,0 +1,150 @@
+"use client";
+
+import { useEffect, useRef, useId } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import { cn } from "@/libs/utils";
+
+interface ModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  maxWidth?: "max-w-md" | "max-w-lg" | "max-w-xl" | "max-w-2xl";
+  closeOnOverlayClick?: boolean;
+  labelledBy?: string;
+  /**
+   * On a phone, draw the dialog as a bottom sheet: anchored to the bottom edge,
+   * full width, taller, with a grab handle. Desktop keeps the centered card.
+   * Used by the menu item/category forms, where a 90vh centered card puts the
+   * keyboard over the fields.
+   */
+  mobileSheet?: boolean;
+}
+
+/**
+ * Accessible, responsive modal rendered in a portal.
+ * - `role="dialog"` + `aria-modal` + labelled title
+ * - ESC closes, overlay click closes (opt-out via prop)
+ * - Locks body scroll while open, restores focus-safe close button focus
+ * - Bounded height (`max-h-[90vh]`) with internal scroll — no page overflow
+ * - Stacks above sidebar/headers: fixed inset-0 z-50
+ */
+export default function Modal({
+  isOpen,
+  onClose,
+  title,
+  children,
+  maxWidth = "max-w-md",
+  closeOnOverlayClick = true,
+  labelledBy,
+  mobileSheet = false,
+}: ModalProps) {
+  const autoId = useId();
+  const titleId = labelledBy ?? autoId;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const container = containerRef.current;
+      if (!container) return;
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else {
+        if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      previousFocusRef.current?.focus?.();
+    };
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+  if (typeof document === "undefined") return null;
+
+  const onOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (closeOnOverlayClick && e.target === e.currentTarget) onClose();
+  };
+
+  return createPortal(
+    <div
+      className={cn(
+        "fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-center",
+        mobileSheet
+          ? "items-end sm:items-center p-0 sm:p-4"
+          : "items-center p-4"
+      )}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={onOverlayClick}
+    >
+      <div
+        ref={containerRef}
+        className={cn(
+          "relative w-full bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-xl overflow-y-auto",
+          mobileSheet
+            ? "rounded-t-2xl sm:rounded-2xl max-h-[92dvh] sm:max-h-[90vh] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-6"
+            : "rounded-2xl max-h-[90vh] p-6",
+          maxWidth
+        )}
+      >
+        {mobileSheet && (
+          <span
+            aria-hidden="true"
+            className="mx-auto mb-3 block h-1.5 w-10 rounded-full bg-stone-300 dark:bg-white/20 sm:hidden"
+          />
+        )}
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="بستن"
+          className="absolute end-3 top-3 p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:text-stone-400 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
+        >
+          <X size={18} />
+        </button>
+        <h3
+          id={titleId}
+          className="text-lg font-semibold text-stone-900 dark:text-stone-100 pe-8 mb-4"
+        >
+          {title}
+        </h3>
+        {children}
+      </div>
+    </div>,
+    document.body
+  );
+}

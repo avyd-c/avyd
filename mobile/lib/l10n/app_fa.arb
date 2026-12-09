@@ -1,0 +1,182 @@
+{
+  "@@locale": "fa",
+  "appTitle": "آوید",
+  "splashTagline": "پنل صاحب کسب‌وکار",
+  "loginHeading": "ورود به آوید",
+  "loginSubtitle": "برای مدیریت منو، سفارش و انبار وارد شوید",
+  "phoneLabel": "شمارهٔ موبایل",
+  "phoneHint": "09123456789",
+  "passwordLabel": "رمز عبور",
+  "codeLabel": "کد تأیید",
+  "actionContinue": "ادامه",
+  "actionLogin": "ورود",
+  "actionSendCode": "ارسال کد",
+  "actionResendCode": "ارسال دوباره",
+  "actionRetry": "تلاش دوباره",
+  "actionSwitchTheme": "تغییر تم",
+  "actionLogout": "خروج از حساب",
+  "busy": "لطفاً صبر کنید…",
+  "resendIn": "{seconds} ثانیه دیگر می‌توانید دوباره ارسال کنید",
+  "errorRequired": "این فیلد الزامی است",
+  "errorPhoneInvalid": "شمارهٔ موبایل معتبر نیست",
+  "errorCodeInvalid": "کد تأیید ۶ رقمی است",
+  "errorPasswordTooShort": "رمز عبور حداقل ۶ کاراکتر است",
+  "errorPasswordTooLong": "رمز عبور حداکثر ۵۰ کاراکتر است",
+  "errorOffline": "اتصال اینترنت برقرار نیست",
+  "errorTimeout": "سرور در زمان مناسب پاسخ نداد",
+  "errorUnauthorized": "نشست شما تمام شده است",
+  "errorThrottled": "درخواست‌های زیادی فرستادید؛ کمی بعد دوباره تلاش کنید",
+  "errorInvalidRequest": "اطلاعات واردشده درست نیست",
+  "errorServer": "خطای سرور؛ بعداً دوباره تلاش کنید",
+  "errorCancelled": "درخواست لغو شد",
+  "errorUnknown": "خطای ناشناخته",
+  "shellGreeting": "سلام، {name}",
+  "shellBusinessName": "کسب‌وکار: {business}",
+  "shellBusinessMissing": "نام کسب‌وکار هنوز ثبت نشده",
+  "shellBaseNotice": "این نصب فقط بیس است: هستهٔ شبکه، نشست و تم آماده است و صفحه‌های کسب‌وکار در فاز بعدی می‌آیند.",
+  "shellSessionTitle": "نشست",
+  "@resendIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "@shellGreeting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@shellBusinessName": {
+    "placeholders": {
+      "business": {
+        "type": "String"
+      }
+    }
+  },
+  "shellLastFeedOutcome": "نتیجهٔ آخرین دور",
+  "shellLastFeedCheck": "serverTime آخرین دور",
+  "shellPollInterval": "فاصلهٔ پولینگ",
+  "assistantTitle": "دستیار آوید",
+  "assistantTooltipConversations": "فهرست گفتگوها",
+  "assistantConversations": "گفتگوها",
+  "assistantUntitled": "گفتگوی بی‌نام",
+  "assistantEmptyConversations": "هنوز گفتگویی ندارید",
+  "assistantNoMessages": "این گفتگو هنوز پیامی ندارد",
+  "assistantIntro": "دستیار به منو، سفارش و انبار شما دسترسی دارد. یک سؤال بپرسید تا جواب را با عدد واقعی کسب‌وکارتان بدهد.",
+  "assistantComposerHint": "مثلاً: فروش هفت روز گذشته چطور بود؟",
+  "assistantReplyAuthor": "دستیار",
+  "assistantMessageCount": "{count} پیام",
+  "assistantChanges": "تغییرات",
+  "assistantActionApproved": "انجام شد",
+  "assistantActionRejected": "رد شد",
+  "assistantRecipeSuggested": "ساخت رسپی پیشنهاد می‌شود",
+  "assistantRecipeNotSuggested": "ساخت رسپی پیشنهاد نمی‌شود",
+  "assistantRecipeReason": "دلیل",
+  "assistantRecipeBuild": "ساخت رسپی",
+  "assistantRecipeAddToInventory": "به انبار اضافه شود",
+  "assistantRecipeMissing": "در انبار موجود نیست",
+  "assistantRecipeInStock": "موجودی: {stock}",
+  "assistantConfirmHint": "با تأیید، این تغییر روی منو و انبار شما اعمال می‌شود.",
+  "assistantActionFailed": "تأیید ناموفق بود؛ پیشنهاد هنوز اجرا نشده است.",
+  "assistantActionExpired": "این پیشنهاد منقضی شده است؛ دوباره درخواست دهید.",
+  "assistantActionExpires": "این پیشنهاد تا {time} معتبر است.",
+  "assistantConfirmationPhraseHint": "عبارت تأیید را وارد کنید",
+  "assistantConfirmationPhraseHelp": "برای اجرا دقیقاً «{phrase}» را وارد کنید.",
+  "assistantDeleteTitle": "حذف گفتگو؟",
+  "assistantDeleteBody": "همهٔ پیام‌های این گفتگو برای همیشه حذف می‌شود.",
+  "actionSend": "ارسال",
+  "actionNewChat": "گفتگوی جدید",
+  "actionDelete": "حذف",
+  "actionConfirm": "تأیید",
+  "actionCancel": "انصراف",
+  "actionRefresh": "تازه‌کردن",
+  "actionDismissNotice": "بستن پیام",
+  "@assistantActionExpires": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@assistantConfirmationPhraseHelp": {
+    "placeholders": {
+      "phrase": {
+        "type": "String"
+      }
+    }
+  },
+  "@assistantMessageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@assistantRecipeInStock": {
+    "placeholders": {
+      "stock": {
+        "type": "String"
+      }
+    }
+  },
+  "ordersTitle": "سفارش‌ها",
+  "ordersToday": "سفارش‌های امروز",
+  "ordersActive": "فعال",
+  "ordersEmpty": "سفارشی پیدا نشد",
+  "ordersLoading": "در حال دریافت سفارش‌ها...",
+  "ordersSearchHint": "جستجو با شماره، نام یا میز...",
+  "ordersAll": "همه",
+  "ordersFilterStatus": "وضعیت",
+  "ordersFilterType": "نوع",
+  "ordersNewOrder": "سفارش تازه",
+  "ordersTools": "ابزارها",
+  "ordersDetail": "جزئیات سفارش",
+  "ordersCustomer": "مشتری",
+  "ordersItems": "آیتم‌ها",
+  "ordersTotal": "مبلغ کل",
+  "ordersHistory": "تاریخچه وضعیت",
+  "ordersCancelReason": "دلیل لغو",
+  "ordersNotes": "یادداشت",
+  "ordersCancelTitle": "لغو سفارش؟",
+  "ordersCancelBody": "این سفارش لغو شود؟ این عمل قابل بازگشت نیست.",
+  "ordersCancelReasonHint": "دلیل لغو (اختیاری، حداکثر ۵۰۰ کاراکتر)",
+  "ordersConfirmCancel": "بله، لغو کن",
+  "ordersNewArrived": "سفارش جدید ثبت شد: {number}",
+  "ordersOffline": "اتصال قطع است؛ پولر متوقف شد. با وصل شدن، تازه‌کردن بزنید.",
+  "ordersFromTable": "میز {table}",
+  "navOrders": "سفارش‌ها",
+  "navAssistant": "دستیار",
+  "orderStatusPending": "در انتظار تایید",
+  "orderStatusConfirmed": "تایید شده",
+  "orderStatusPreparing": "در حال آماده‌سازی",
+  "orderStatusReady": "آماده",
+  "orderStatusServed": "سرو شد",
+  "orderStatusCompleted": "تکمیل شد",
+  "orderStatusCancelled": "لغو شد",
+  "orderTypeDineIn": "حضوری",
+  "orderTypeTakeaway": "بیرون‌بر",
+  "orderTypeDelivery": "ارسال",
+  "orderActionConfirmed": "تایید سفارش",
+  "orderActionPreparing": "شروع آماده‌سازی",
+  "orderActionReady": "اعلام آمادگی",
+  "orderActionServed": "ثبت سرو",
+  "orderActionCompleted": "تکمیل سفارش",
+  "orderActionCancelled": "لغو سفارش",
+  "@ordersNewArrived": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "@ordersFromTable": {
+    "placeholders": {
+      "table": {
+        "type": "String"
+      }
+    }
+  }
+}

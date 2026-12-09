@@ -1,0 +1,551 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  isPrismaCode,
+  isUniqueViolation,
+  PRISMA_NOT_FOUND,
+} from 'src/common/prisma/prisma-errors';
+import { toUuidOrNull } from 'src/common/utils/uuid';
+import { localDateWindow, resolveDateBound } from 'src/common/utils/date-range';
+import type { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ShiftSerializer } from '../serializers/employee.serializer';
+
+const EMPTY_REPORT_TOTALS = {
+  sessions: 0,
+  openingCash: 0,
+  closingCash: 0,
+  expectedCash: 0,
+  cashSalesTotal: 0,
+  orderCount: 0,
+  discrepancy: 0,
+};
+
+/**
+ * Register sessions: clock-in/out plus the list, report and performance reads.
+ *
+ * Clock-in and close are both transactional row-lock operations: the register
+ * lock serializes opens on one register so at most one open shift exists, and
+ * the shift lock serializes closes so two requests cannot both snapshot and
+ * write totals. Open reads derive live cash from the orders; the close
+ * snapshots cash-only totals and the shift update in one `$transaction`, so the
+ * snapshot and the row are never written separately. An order that commits
+ * after the snapshot is outside the closed window by definition.
+ */
+@Injectable()
+export class ShiftService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Row lock on the register for the rest of the transaction. Taking it before
+   * the open checks serializes two clock-ins on the same register, so both
+   * cannot observe "no open shift" and create one each. The lock also proves
+   * ownership and active state, replacing a separate read.
+   */
+  private async lockRegister(
+    tx: Prisma.TransactionClient,
+    cashRegisterId: string,
+    ownerId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM cash_registers
+      WHERE id = ${cashRegisterId}::uuid
+        AND "ownerId" = ${ownerId}::uuid
+        AND "isActive" = true
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('cash_register.not_found');
+    }
+  }
+
+  /**
+   * Row lock on the shift for the rest of the transaction. The pre-read is only
+   * a fast path; the locked row is the authority. A concurrent close either
+   * wins the lock and flips the row first, or is refused here with nothing
+   * written.
+   */
+  private async lockOpenShift(
+    tx: Prisma.TransactionClient,
+    shiftId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<{ id: string; status: string }[]>`
+      SELECT id, status FROM shifts
+      WHERE id = ${shiftId}::uuid
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('shift.not_found');
+    }
+    if (rows[0].status !== 'open') {
+      throw new BadRequestException('shift.already_closed');
+    }
+  }
+
+  /** At most one open shift per register, checked under the register lock. */
+  private async assertRegisterFree(
+    tx: Prisma.TransactionClient,
+    cashRegisterId: string,
+  ): Promise<void> {
+    const open = await tx.shift.findFirst({
+      where: { cashRegisterId, status: 'open' },
+      select: { id: true },
+    });
+    if (open) {
+      throw new BadRequestException('shift.register_already_open');
+    }
+  }
+
+  async clockIn(
+    ownerId: string,
+    employeeId: string | null | undefined,
+    cashRegisterId: string,
+    openingCash?: number,
+  ) {
+    const registerUuid = toUuidOrNull(cashRegisterId);
+    if (!registerUuid) throw new NotFoundException('cash_register.not_found');
+
+    // Owner self-open: no employee row is involved. The assignment check is
+    // skipped — an owner is never "assigned" to their own register — but the
+    // register must still be owned+active and only one owner-self open shift
+    // (employeeId IS NULL) may exist per owner.
+    if (employeeId === null || employeeId === undefined) {
+      const shift = await this.prisma.$transaction(async (tx) => {
+        await this.lockRegister(tx, registerUuid, ownerId);
+        // Serialize same-owner self-opens across registers; the register lock
+        // only covers one drawer.
+        await tx.$queryRaw`
+          SELECT id FROM users WHERE id = ${ownerId}::uuid FOR UPDATE
+        `;
+
+        const open = await tx.shift.findFirst({
+          where: { ownerId, employeeId: null, status: 'open' },
+          select: { id: true },
+        });
+        if (open) throw new BadRequestException('shift.already_open');
+
+        await this.assertRegisterFree(tx, registerUuid);
+
+        try {
+          return tx.shift.create({
+            data: {
+              ownerId,
+              employeeId: null,
+              cashRegisterId: registerUuid,
+              clockInAt: new Date(),
+              status: 'open',
+              notes: '',
+              openingCash: openingCash ?? 0,
+            },
+          });
+        } catch (err) {
+          if (isUniqueViolation(err)) {
+            throw new BadRequestException('shift.already_open');
+          }
+          throw err;
+        }
+      });
+      return { shift: ShiftSerializer.serialize(shift) };
+    }
+
+    const employeeUuid = toUuidOrNull(employeeId);
+    if (!employeeUuid) throw new NotFoundException('employee.not_found');
+
+    const shift = await this.prisma.$transaction(async (tx) => {
+      await this.lockRegister(tx, registerUuid, ownerId);
+      // Serialize same-employee opens across registers. Lock order stays
+      // register → person, so two clock-ins cannot deadlock each other.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM employees
+        WHERE id = ${employeeUuid}::uuid
+          AND "ownerId" = ${ownerId}::uuid
+          AND "isActive" = true
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        throw new NotFoundException('employee.not_found');
+      }
+
+      const emp = await tx.employee.findFirst({
+        where: { id: employeeUuid, ownerId, isActive: true },
+        include: { cashRegisters: { select: { cashRegisterId: true } } },
+      });
+      if (!emp) throw new NotFoundException('employee.not_found');
+
+      const assigned = (emp.cashRegisters ?? []).some(
+        (link) => link.cashRegisterId === registerUuid,
+      );
+      if (!assigned) {
+        throw new ForbiddenException('shift.register_not_assigned');
+      }
+
+      const open = await tx.shift.findFirst({
+        where: { employeeId: emp.id, status: 'open' },
+        select: { id: true },
+      });
+      if (open) throw new BadRequestException('shift.already_open');
+
+      await this.assertRegisterFree(tx, registerUuid);
+
+      try {
+        return tx.shift.create({
+          data: {
+            ownerId,
+            employeeId: emp.id,
+            cashRegisterId: registerUuid,
+            clockInAt: new Date(),
+            status: 'open',
+            notes: '',
+            openingCash: openingCash ?? 0,
+          },
+        });
+      } catch (err) {
+        if (isUniqueViolation(err)) {
+          throw new BadRequestException('shift.already_open');
+        }
+        throw err;
+      }
+    });
+    return { shift: ShiftSerializer.serialize(shift) };
+  }
+
+  async clockOut(
+    ownerId: string,
+    shiftId: string,
+    employeeId: string | null,
+    closingCash?: number,
+    notes?: string,
+  ) {
+    const shiftUuid = toUuidOrNull(shiftId);
+    if (!shiftUuid) throw new NotFoundException('shift.not_found');
+    const shift = await this.prisma.shift.findFirst({
+      where: { id: shiftUuid, ownerId },
+    });
+    if (!shift) throw new NotFoundException('shift.not_found');
+    if (shift.status !== 'open') {
+      throw new BadRequestException('shift.already_closed');
+    }
+    if (employeeId && shift.employeeId !== employeeId) {
+      throw new NotFoundException('shift.not_owner');
+    }
+
+    const closedAt = new Date();
+
+    try {
+      const updated = await this.prisma.$transaction(async (tx) => {
+        // The locked row, not the pre-read, decides whether this request may
+        // close: two concurrent closes cannot both write.
+        await this.lockOpenShift(tx, shift.id);
+
+        // Cash only is in the drawer. Card/credit/unknown never inflate the
+        // expected cash; orderCount stays the count of every non-cancelled
+        // order in the window, so the activity figure is not narrowed by
+        // payment method.
+        let cashSalesTotal = 0;
+        let orderCount = 0;
+        if (shift.cashRegisterId) {
+          const aggregate = await tx.order.aggregate({
+            where: {
+              userId: ownerId,
+              cashRegisterId: shift.cashRegisterId,
+              createdAt: { gte: shift.clockInAt, lte: closedAt },
+              status: { not: 'cancelled' },
+              paymentMethod: 'cash',
+            },
+            _sum: { total: true },
+          });
+          cashSalesTotal = aggregate._sum.total ?? 0;
+          orderCount = await tx.order.count({
+            where: {
+              userId: ownerId,
+              cashRegisterId: shift.cashRegisterId,
+              createdAt: { gte: shift.clockInAt, lte: closedAt },
+              status: { not: 'cancelled' },
+            },
+          });
+        }
+
+        const expectedCash = (shift.openingCash || 0) + cashSalesTotal;
+        const closing =
+          closingCash !== undefined ? closingCash : shift.closingCash;
+        const discrepancy =
+          closing === null || closing === undefined
+            ? 0
+            : closing - expectedCash;
+
+        const updateResult = await tx.shift.updateMany({
+          where: { id: shift.id, status: 'open' },
+          data: {
+            clockOutAt: closedAt,
+            status: 'closed',
+            ...(closingCash !== undefined ? { closingCash } : {}),
+            ...(notes ? { notes } : {}),
+            cashSalesTotal,
+            orderCount,
+            expectedCash,
+            discrepancy,
+          },
+        });
+        if (updateResult.count === 0) {
+          throw new BadRequestException('shift.already_closed');
+        }
+        const updated = await tx.shift.findUnique({
+          where: { id: shift.id },
+        });
+        if (!updated) throw new NotFoundException('shift.not_found');
+        return updated;
+      });
+      return { shift: ShiftSerializer.serialize(updated) };
+    } catch (err) {
+      if (isPrismaCode(err, PRISMA_NOT_FOUND)) {
+        throw new NotFoundException('shift.not_found');
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Live cash for an open shift: cash, non-cancelled orders on the register
+   * since clock-in. Closed shifts (and shifts without a register) keep the
+   * totals stored at close time. The values are passed as serializer extras so
+   * the wire shape is unchanged.
+   */
+  private async liveCashFields(shift: {
+    ownerId: string;
+    status: string;
+    cashRegisterId: string | null;
+    clockInAt: Date;
+    openingCash: number;
+  }): Promise<{ cashSalesTotal?: number; expectedCash?: number }> {
+    if (shift.status !== 'open' || !shift.cashRegisterId) return {};
+    const aggregate = await this.prisma.order.aggregate({
+      where: {
+        userId: shift.ownerId,
+        cashRegisterId: shift.cashRegisterId,
+        createdAt: { gte: shift.clockInAt, lte: new Date() },
+        status: { not: 'cancelled' },
+        paymentMethod: 'cash',
+      },
+      _sum: { total: true },
+    });
+    const cashSalesTotal = aggregate._sum.total ?? 0;
+    return {
+      cashSalesTotal,
+      expectedCash: (shift.openingCash ?? 0) + cashSalesTotal,
+    };
+  }
+
+  async getOpenShift(employeeId: string) {
+    const employeeUuid = toUuidOrNull(employeeId);
+    if (!employeeUuid) return { shift: null };
+    const shift = await this.prisma.shift.findFirst({
+      where: { employeeId: employeeUuid, status: 'open' },
+    });
+    if (!shift) return { shift: null };
+    return {
+      shift: ShiftSerializer.serialize(shift, await this.liveCashFields(shift)),
+    };
+  }
+
+  /**
+   * Owner-self open shift (`employeeId IS NULL`). The employee open shift
+   * above is keyed by employee; the owner self-open is keyed by owner, so it
+   * needs its own read — a `{ shift: null }` answer is 200, never 404.
+   */
+  async getOpenOwnerShift(ownerId: string) {
+    const ownerUuid = toUuidOrNull(ownerId);
+    if (!ownerUuid) return { shift: null };
+    const shift = await this.prisma.shift.findFirst({
+      where: { ownerId: ownerUuid, employeeId: null, status: 'open' },
+    });
+    if (!shift) return { shift: null };
+    return {
+      shift: ShiftSerializer.serialize(shift, await this.liveCashFields(shift)),
+    };
+  }
+
+  async list(
+    ownerId: string,
+    query: { employeeId?: string; from?: string; to?: string },
+    forcedEmployeeId?: string | null,
+  ) {
+    const where: Prisma.ShiftWhereInput = { ownerId };
+    if (forcedEmployeeId !== undefined && forcedEmployeeId !== null) {
+      // Employee caller: the token identity wins and the query value is
+      // ignored, so a caller can never widen the read to another employee.
+      const forced = toUuidOrNull(forcedEmployeeId);
+      if (!forced) return { items: [] };
+      where.employeeId = forced;
+    } else if (query.employeeId) {
+      const employeeUuid = toUuidOrNull(query.employeeId);
+      if (!employeeUuid) return { items: [] };
+      where.employeeId = employeeUuid;
+    }
+    const clockInAt = localDateWindow(query.from, query.to);
+    if (clockInAt) where.clockInAt = clockInAt;
+
+    const items = await this.prisma.shift.findMany({
+      where,
+      orderBy: [{ clockInAt: 'desc' }, { id: 'desc' }],
+      take: 200,
+    });
+    // Open rows carry live cash so the roster view is as current as «شیفت من».
+    // Closed rows short-circuit inside `liveCashFields` without a query.
+    return {
+      items: await Promise.all(
+        items.map(async (shift) =>
+          ShiftSerializer.serialize(shift, await this.liveCashFields(shift)),
+        ),
+      ),
+    };
+  }
+
+  async performance(
+    ownerId: string,
+    query: { from?: string; to?: string },
+    forcedEmployeeId?: string | null,
+  ) {
+    let employees: { id: string; name: string; username: string }[];
+    if (forcedEmployeeId !== undefined && forcedEmployeeId !== null) {
+      // Employee caller: exactly one row for the caller, never the roster.
+      const forced = toUuidOrNull(forcedEmployeeId);
+      if (!forced) return { items: [] };
+      const caller = await this.prisma.employee.findFirst({
+        where: { id: forced, ownerId },
+        select: { id: true, name: true, username: true },
+      });
+      if (!caller) return { items: [] };
+      employees = [caller];
+    } else {
+      employees = await this.prisma.employee.findMany({
+        where: { ownerId },
+        select: { id: true, name: true, username: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+    }
+    const from = query.from
+      ? resolveDateBound(query.from, 'from')
+      : new Date(Date.now() - 30 * 86400000);
+    const to = query.to ? resolveDateBound(query.to, 'to') : new Date();
+
+    const result = await Promise.all(
+      employees.map(async (emp) => {
+        const shifts = await this.prisma.shift.findMany({
+          where: {
+            ownerId,
+            employeeId: emp.id,
+            clockInAt: { gte: from, lte: to },
+          },
+          select: { clockInAt: true, clockOutAt: true },
+        });
+        const totalMinutes = shifts.reduce((acc, s) => {
+          const end = s.clockOutAt ? new Date(s.clockOutAt) : new Date();
+          return (
+            acc +
+            Math.round(
+              (end.getTime() - new Date(s.clockInAt).getTime()) / 60000,
+            )
+          );
+        }, 0);
+
+        // The order's own employee is the attribution: an order cannot be
+        // booked by two employees touching its status, and owner/QR orders
+        // (no employeeId) are not staff sales.
+        const orders = await this.prisma.order.findMany({
+          where: {
+            userId: ownerId,
+            employeeId: emp.id,
+            status: { not: 'cancelled' },
+            createdAt: { gte: from, lte: to },
+          },
+          include: {
+            stockDebit: { select: { qtyBase: true, unitCost: true } },
+          },
+        });
+        const ordersHandled = orders.length;
+        let salesTotal = 0;
+        let stockConsumedValue = 0;
+        for (const o of orders) {
+          salesTotal += o.total || 0;
+          for (const d of o.stockDebit) {
+            stockConsumedValue += (d.qtyBase || 0) * (d.unitCost || 0);
+          }
+        }
+
+        return {
+          employeeId: emp.id,
+          name: emp.name,
+          username: emp.username,
+          shifts: shifts.length,
+          totalMinutes,
+          ordersHandled,
+          salesTotal,
+          stockConsumedValue,
+        };
+      }),
+    );
+    return { items: result };
+  }
+
+  async getShift(ownerId: string, shiftId: string) {
+    const id = toUuidOrNull(shiftId);
+    if (!id) throw new NotFoundException('shift.not_found');
+    const shift = await this.prisma.shift.findFirst({
+      where: { id, ownerId },
+    });
+    if (!shift) throw new NotFoundException('shift.not_found');
+    return {
+      shift: ShiftSerializer.serialize(shift, await this.liveCashFields(shift)),
+    };
+  }
+
+  async report(
+    ownerId: string,
+    query: { cashRegisterId?: string; from?: string; to?: string },
+    forcedEmployeeId?: string | null,
+  ) {
+    const where: Prisma.ShiftWhereInput = { ownerId, status: 'closed' };
+    if (forcedEmployeeId !== undefined && forcedEmployeeId !== null) {
+      const forced = toUuidOrNull(forcedEmployeeId);
+      if (!forced) return { items: [], totals: EMPTY_REPORT_TOTALS };
+      where.employeeId = forced;
+    }
+    if (query.cashRegisterId) {
+      // A malformed filter must never widen the query to every register.
+      const cashRegisterId = toUuidOrNull(query.cashRegisterId);
+      if (!cashRegisterId) return { items: [], totals: EMPTY_REPORT_TOTALS };
+      where.cashRegisterId = cashRegisterId;
+    }
+    const clockInAt = localDateWindow(query.from, query.to);
+    if (clockInAt) where.clockInAt = clockInAt;
+
+    const items = await this.prisma.shift.findMany({
+      where,
+      orderBy: [{ clockInAt: 'desc' }, { id: 'desc' }],
+      take: 200,
+    });
+
+    const totals = items.reduce(
+      (acc, s) => {
+        acc.sessions += 1;
+        acc.openingCash += s.openingCash || 0;
+        acc.closingCash += s.closingCash || 0;
+        acc.expectedCash += s.expectedCash || 0;
+        acc.cashSalesTotal += s.cashSalesTotal || 0;
+        acc.orderCount += s.orderCount || 0;
+        acc.discrepancy += s.discrepancy || 0;
+        return acc;
+      },
+      { ...EMPTY_REPORT_TOTALS },
+    );
+
+    return {
+      items: items.map((s) => ShiftSerializer.serialize(s)),
+      totals,
+    };
+  }
+}

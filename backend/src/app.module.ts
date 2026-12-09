@@ -1,0 +1,92 @@
+import { Module } from '@nestjs/common';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
+import { AuthModule } from './auth/auth.module';
+import { CacheModule } from '@nestjs/cache-manager';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { buildCacheOptions } from './cache/cache-options';
+import { UserModule } from './user/user.module';
+import { SubscriptionModule } from './subscription/subscription.module';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerSkipGuard } from './common/guards/throttler-skip.guard';
+import { UploadModule } from './upload/upload.module';
+import { MessagingModule } from './messaging/messaging.module';
+import {
+  AcceptLanguageResolver,
+  HeaderResolver,
+  I18nModule,
+  QueryResolver,
+} from 'nestjs-i18n';
+import * as path from 'path';
+import { AdminModule } from './admin/admin.module';
+import { menuModule } from './menu/menu.module';
+import { CommonModule } from './common/Common.module';
+import { InventoryModule } from './inventory/inventory.module';
+import { OrderModule } from './order/order.module';
+import { MediaModule } from './media/media.module';
+import { AssistantModule } from './assistant/assistant.module';
+import { EmployeeModule } from './employee/employee.module';
+import { AuditModule } from './audit/audit.module';
+import { ComplaintModule } from './complaint/complaint.module';
+import { RatingsModule } from './ratings/ratings.module';
+import { RecommendationsModule } from './recommendations/recommendations.module';
+import { ReportsModule } from './reports/reports.module';
+import { PrismaModule } from './prisma/prisma.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
+    CacheModule.registerAsync({
+      isGlobal: true,
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) =>
+        buildCacheOptions(configService),
+      inject: [ConfigService],
+    }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60000, limit: 5 }],
+    }),
+    I18nModule.forRoot({
+      fallbackLanguage: 'fa',
+      loaderOptions: {
+        // Resolved from the compiled output: src/i18n in dev, dist/i18n in
+        // prod (translations are copied there via nest-cli.json `assets`).
+        path: path.join(__dirname, 'i18n'),
+        watch: true,
+      },
+      resolvers: [
+        { use: QueryResolver, options: ['lang'] },
+        new HeaderResolver(['x-lang']),
+        AcceptLanguageResolver,
+      ],
+    }),
+    AuthModule,
+    UserModule,
+    SubscriptionModule,
+    UploadModule,
+    AdminModule,
+    MessagingModule.register({
+      defaultChannel: 'sms',
+    }),
+    menuModule,
+    InventoryModule,
+    OrderModule,
+    MediaModule,
+    CommonModule,
+    // Reads orders, inventory and menus; registers POST /assistant/{message,execute}.
+    AssistantModule,
+    EmployeeModule,
+    AuditModule,
+    ComplaintModule,
+    RatingsModule,
+    RecommendationsModule,
+    ReportsModule,
+    PrismaModule,
+  ],
+  controllers: [AppController],
+  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerSkipGuard }],
+})
+export class AppModule {}

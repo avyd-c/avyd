@@ -1,0 +1,76 @@
+# استقرار (Deployment)
+
+<div dir="rtl">
+
+## پروفایل‌ها
+
+- `local-dev`: بدون deploy.
+- `server-staging`: deploy مجاز.
+- `server-production`: فقط با تأیید صریح انسان.
+
+تشخیص: `DEPLOY_PROFILE` → compose project → checkout path.
+
+## CI/CD
+
+استقرار خودکار از GitHub Actions انجام می‌شود؛ جزئیات کامل (triggerها،
+secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
+
+- **CI** (`.github/workflows/ci.yml`): lint/test/build سه پکیج Node + build
+  سه image تولیدی روی هر push و PR.
+- **Deploy** (`.github/workflows/deploy.yml`): بعد از سبز شدن CI روی push به
+  `main`، با SSH روی `DEPLOY_PATH` اجرا می‌شود و همان `scripts/deploy.sh` را
+  صدا می‌زند؛ سپس `GET /admin/` را smoke می‌کند و در شکست به
+  `.git/avyd-last-good-sha` برمی‌گردد.
+
+## اسکریپت‌ها
+
+- `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/preflight.sh` (موجود و executable).
+- `scripts/backup.sh` (بکاپ pg_dump + والیوم uploads؛ جزئیات: `backup-restore.md`).
+- `scripts/update.sh` برای hostهایی که با CD مدیریت **نمی‌شوند**.
+
+## Runbook — خودکار (مسیر معمول)
+
+1. merge/push به `main`.
+2. CI سبز می‌شود (`CI success`).
+3. workflow `Deploy` همان commit را روی سرور checkout و `deploy.sh prod` را
+   اجرا می‌کند.
+4. health محدود + smokeها (شامل `/admin/`).
+5. در شکست: rollback خودکار به آخرین commit سالم؛ گزارش در job summary.
+
+هیچ‌کس نباید از لپ‌تاپ روی سرور SSH بزند و deploy دستی کند؛ منبع تغییر
+workflow است.
+
+## Runbook — دستی (fallback / host بدون CD)
+
+1. `git pull --ff-only`
+2. `docker compose up -d --build`
+3. صبر برای healthy (healthcheckها).
+4. smoke test (curl).
+5. در صورت شکست: rollback به commit قبلی.
+
+## Rollback
+
+- خودکار: workflow در شکست، `scripts/rollback.sh prod <last-good>` را اجرا می‌کند.
+- دستی: `Deploy → Run workflow` با `ref` قدیمی، یا روی سرور
+  `./scripts/rollback.sh prod <good-sha>`.
+- داده در volumes باقی می‌ماند (postgres-data, redis-data, uploads-data).
+- migrationها forward-only هستند؛ بازگشت کد، schema را برنمی‌گرداند. برای آن
+  restore از [`backup-restore.md`](./backup-restore.md) لازم است.
+
+## به‌روزرسانی دستی (بدون logout)
+
+- فقط `scripts/update.sh [prod|dev]` — pull با `--ff-only` (هرگز مرج نمی‌کند) + همان
+  preflight/health/smoke مربوط به `deploy.sh` + اثبات زنده‌ماندن سشن‌ها (dbsize ردیس
+  و container idهای postgres/redis قبل و بعد).
+- سشن‌ها زنده می‌مانند چون هیچ والیومی دست نمی‌خورد (`postgres-data`، `redis-data`،
+  `uploads-data`)؛ رفرش‌توکن‌ها در Redis هستند (`refresh:<userId>`، TTL هفت‌روزه).
+- هرگز `down -v`، `prune` یا `volume rm` — نابودی والیوم‌ها = logout همه.
+- روی سروری که CD آن را مدیریت می‌کند از این مسیر استفاده نکنید؛ checkout در
+  حالت detached HEAD است و منبع تغییر، workflow است.
+
+## به‌روزرسانی توپولوژی
+
+- تغییر topology → این سند + `docker.md` + `nginx.md`
+- تغییر trigger/secret/رفتار deploy → [`ci-cd.md`](./ci-cd.md) + `AGENTS.md` §10
+
+</div>

@@ -1,0 +1,139 @@
+import { z } from "zod";
+
+// Re-ported from frontend/src/features/user/schemas.ts so the admin panel
+// keeps the same wire-validated shape as the user's own edit form. Keep
+// these values in sync with backend's BUSINESS_TYPES / WORKING_DAYS.
+
+export const businessTypes = [
+  { value: "cafe", label: "کافه" },
+  { value: "restaurant", label: "رستوران" },
+  { value: "fast_food", label: "فست فود" },
+  { value: "bakery", label: "نانوایی / شیرینی‌پزی" },
+  { value: "other", label: "سایر" },
+];
+
+const businessTypeValues = businessTypes.map((b) => b.value) as [
+  "cafe",
+  "restaurant",
+  "fast_food",
+  "bakery",
+  "other",
+];
+
+export const workingDaysOptions = [
+  { value: "sat", label: "شنبه" },
+  { value: "sun", label: "یکشنبه" },
+  { value: "mon", label: "دوشنبه" },
+  { value: "tue", label: "سه‌شنبه" },
+  { value: "wed", label: "چهارشنبه" },
+  { value: "thu", label: "پنجشنبه" },
+  { value: "fri", label: "جمعه" },
+];
+
+const workingDayValues = workingDaysOptions.map((day) => day.value) as [
+  "sat",
+  "sun",
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+];
+
+export const orderingMethods = [
+  { value: "qr", label: "QR کد" },
+  { value: "online", label: "آنلاین" },
+  { value: "dine_in", label: "حضوری" },
+  { value: "takeaway", label: "بیرون‌بر" },
+  { value: "delivery", label: "ارسال" },
+];
+
+const orderingMethodValues = orderingMethods.map((m) => m.value) as [
+  "qr",
+  "online",
+  "dine_in",
+  "takeaway",
+  "delivery",
+];
+
+export const paymentMethods = [
+  { value: "cash", label: "نقدی" },
+  { value: "card", label: "کارت" },
+  { value: "online", label: "آنلاین" },
+  { value: "wallet", label: "کیف پول" },
+];
+
+const paymentMethodValues = paymentMethods.map((m) => m.value) as [
+  "cash",
+  "card",
+  "online",
+  "wallet",
+];
+
+function normalizePhoneDigits(value: string): string {
+  return value
+    .trim()
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function blankToUndefined(value: unknown): unknown {
+  return typeof value === "string" && value.trim() === "" ? undefined : value;
+}
+
+export const editUserSchema = z.object({
+  name: z.string().min(3, "نام کامل باید حداقل ۳ کاراکتر باشد"),
+  email: z.preprocess(blankToUndefined, z.string().email("ایمیل معتبر نیست").optional()),
+  phonenumber: z.preprocess(
+    (v) => (typeof v === "string" ? normalizePhoneDigits(v) : v),
+    z.string().regex(/^09\d{9}$/, "شماره تلفن معتبر نیست (باید با 09 شروع شود)"),
+  ),
+  province: z.preprocess(blankToUndefined, z.string().optional()),
+  city: z.preprocess(blankToUndefined, z.string().optional()),
+  logo: z.file().optional().or(z.literal("")),
+  businessName: z.preprocess(
+    blankToUndefined,
+    z.string().min(3, "نام کسب‌وکار باید حداقل ۳ کاراکتر باشد").optional(),
+  ),
+  businessType: z
+    .enum(businessTypeValues)
+    .refine((val) => !!val, { message: "لطفاً نوع کسب‌وکار را انتخاب کنید" })
+    .optional(),
+  seatingCapacity: z.preprocess((v) => {
+    if (v === "" || v === null || v === undefined) return undefined;
+    const n = Number(v);
+    return Number.isNaN(n) ? undefined : n;
+  }, z.number().int("ظرفیت باید عدد صحیح باشد").positive("ظرفیت باید بزرگ‌تر از صفر باشد").optional()),
+  workingDays: z.array(z.enum(workingDayValues)).optional(),
+  fullAddress: z.preprocess(blankToUndefined, z.string().optional()),
+  location: z.tuple([z.number(), z.number()]).optional(),
+  instagramHandle: z.preprocess(blankToUndefined, z.string().optional().or(z.literal(""))),
+  telegramHandle: z.preprocess(blankToUndefined, z.string().optional().or(z.literal(""))),
+  menuLanguages: z.array(z.string()).optional(),
+  ordering_methods: z.array(z.enum(orderingMethodValues)).optional(),
+  payment_methods: z.array(z.enum(paymentMethodValues)).optional(),
+  workingHours: z.record(z.string(), z.string()).optional(),
+  established_date: z.preprocess(blankToUndefined, z.string().optional().nullable()),
+  business_license_number: z.preprocess(blankToUndefined, z.string().optional()),
+  tax_id: z.preprocess(blankToUndefined, z.string().optional()),
+  role: z.enum(["user", "admin"]).optional(),
+  isActive: z.boolean().optional(),
+  currentPlan: z.preprocess(blankToUndefined, z.string().optional()),
+  subscriptionStartDate: z.preprocess(blankToUndefined, z.string().optional().nullable()),
+  subscriptionEndDate: z.preprocess(blankToUndefined, z.string().optional().nullable()),
+});
+
+export type editUserValues = z.infer<typeof editUserSchema>;
+export type editUserInput = z.input<typeof editUserSchema>;
+
+export const menuLanguageOptions = [
+  { value: "fa", label: "فارسی" },
+  { value: "en", label: "انگلیسی" },
+  { value: "ar", label: "عربی" },
+];
+
+export function roleLabel(role: string): string {
+  if (role === "admin") return "ادمین";
+  if (role === "user") return "کاربر";
+  return role;
+}

@@ -1,0 +1,7 @@
+{
+  "operation_successful": "عملیات موفق بود.",
+  "operation_unsuccessful": "عملیات ناموفق بود.",
+  "validation_failed": "ورودی نامعتبر است.",
+  "too_many_requests": "تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید.",
+  "invalid_reference": "رکورد مرجع یافت نشد."
+}

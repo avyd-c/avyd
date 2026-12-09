@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+#
+# avyd production preflight — run BEFORE any `docker compose` command.
+#
+# Compose hard-fails on the three ${VAR:?} secrets with a terse shell error, and
+# silently misbehaves on the variables that have no default. This script reports
+# every problem in one pass so a deploy never fails halfway through with a
+# cryptic message.
+#
+# It never prints a value — presence only. It never runs `docker compose` itself.
+#
+#   ./scripts/preflight.sh                 # reads .env at the repo root
+#   ./scripts/preflight.sh path/to/.env   # reads another file; a relative path
+#                                         # resolves against the repo root, not
+#                                         # the caller's working directory
+#
+# Exit codes: 0 = every required variable present, non-empty and not a placeholder
+#             1 = .env missing, or at least one required variable unusable
+#             2 = bad usage
+
+set -euo pipefail
+
+# The `:?` set in docker-compose.yml, plus CORS_ORIGIN — which has no compose
+# default and leaves the API unreachable from the browser when it is blank.
+REQUIRED=(
+  JWT_ACCESS_SECRET
+  JWT_REFRESH_SECRET
+  COOKIE_SECRET
+  POSTGRES_USER
+  POSTGRES_PASSWORD
+  POSTGRES_DB
+  CORS_ORIGIN
+)
+
+# .env.sample ships `replace-me-…` so the file is obviously a template. Those
+# placeholders MUST NOT be deployed: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET sign
+# the access and refresh tokens, so the public placeholder is an auth bypass on a
+# stack that otherwise looks perfectly healthy. Treat one as missing.
+PLACEHOLDER='replace-me'
+
+if [ "$#" -gt 1 ]; then
+  echo "usage: $0 [env-file]" >&2
+  exit 2
+fi
+
+ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    /*) ENV_FILE="$1" ;;
+    *)  ENV_FILE="$ROOT/$1" ;;
+  esac
+else
+  ENV_FILE="$ROOT/.env"
+fi
+
+has_value() {
+  # Present, with at least one character after `=` that is neither a quote nor
+  # whitespace — so VAR=, VAR=" and VAR="   " all count as missing — and not a
+  # leftover placeholder from .env.sample.
+  grep -qE "^$1=[^\"[:space:]]" "$ENV_FILE" || return 1
+  ! grep -qE "^$1=$PLACEHOLDER" "$ENV_FILE"
+}
+
+echo "preflight: $ENV_FILE"
+
+if [ ! -f "$ENV_FILE" ]; then
+  echo
+  echo "MISSING: env file not found."
+  echo "  cp .env.sample $ENV_FILE   # then fill in the placeholders"
+  for var in "${REQUIRED[@]}"; do
+    echo "  MISSING $var"
+  done
+  echo
+  echo "FAIL: ${#REQUIRED[@]} required variables unavailable."
+  exit 1
+fi
+
+missing=0
+for var in "${REQUIRED[@]}"; do
+  if has_value "$var"; then
+    printf 'ok      %s\n' "$var"
+  else
+    printf 'MISSING %s\n' "$var"
+    missing=$((missing + 1))
+  fi
+done
+
+if [ "$missing" -ne 0 ]; then
+  echo
+  echo "FAIL: $missing required variable(s) missing, empty or still a placeholder."
+  echo "  Copy .env.sample and replace every '$PLACEHOLDER' value and every"
+  echo "  MISSING name above. Never deploy the sample's own placeholders:"
+  echo "  JWT_ACCESS_SECRET and JWT_REFRESH_SECRET sign the auth tokens."
+  exit 1
+fi
+
+# Advisory, not fatal: these have compose defaults, but a wrong value is invisible
+# until a user request fails, so say it now rather than at the first 502.
+if grep -qE '^NEXT_PUBLIC_API_URL=..' "$ENV_FILE"; then
+  if ! grep -qE '^NEXT_PUBLIC_API_URL=/api[[:space:]]*$' "$ENV_FILE"; then
+    echo
+    echo "WARN  NEXT_PUBLIC_API_URL is set but is not '/api'."
+    echo "      It is BAKED INTO THE BUNDLE AT IMAGE BUILD TIME, so this only takes"
+    echo "      effect after a rebuild. Behind Nginx the value must be the relative"
+    echo "      '/api' — a browser cannot resolve a service name or an internal host."
+  fi
+else
+  echo
+  echo "note  NEXT_PUBLIC_API_URL unset -> compose default /api (correct behind Nginx)."
+fi
+
+if ! grep -qE '^DATABASE_URL=..' "$ENV_FILE"; then
+  echo "note  DATABASE_URL unset -> correct. Compose synthesises it from"
+  echo "      POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB; a hand-set value"
+  echo "      is ignored in the Docker stack and only used by local npm run start:dev."
+fi
+
+# The URL is assembled with plain interpolation, so a separator character in
+# the password silently truncates it. Reject it here, not at the first 500.
+if grep -qE '^POSTGRES_PASSWORD=.*[@:/]' "$ENV_FILE"; then
+  echo
+  echo "FAIL: POSTGRES_PASSWORD contains '@', ':' or '/'. The compose stack"
+  echo "      interpolates it into DATABASE_URL, so the connection string would"
+  echo "      parse incorrectly. Use an alphanumeric password."
+  exit 1
+fi
+
+# Advisory, not fatal: MinIO/S3 media storage. A missing secret with
+# STORAGE_DRIVER=s3 means every upload fails at the first write.
+if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' "$ENV_FILE"; then
+  for var in S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY MINIO_ROOT_PASSWORD; do
+    if ! grep -qE "^${var}=.." "$ENV_FILE"; then
+      echo
+      echo "WARN  STORAGE_DRIVER=s3 but $var is empty."
+      echo "      The backend cannot talk to object storage without it;"
+      echo "      uploads will fail. Set it or keep STORAGE_DRIVER=local."
+    fi
+  done
+  if grep -qE '^MINIO_ROOT_PASSWORD=replace-me' "$ENV_FILE"; then
+    echo
+    echo "WARN  MINIO_ROOT_PASSWORD is still the placeholder."
+    echo "      The minio service will boot with a public credential."
+  fi
+else
+  echo "note  STORAGE_DRIVER unset/local -> files under /app/uploads (no S3 needed)."
+fi
+
+echo
+echo "PASS: all ${#REQUIRED[@]} required variables present."

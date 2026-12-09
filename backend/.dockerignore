@@ -1,0 +1,12 @@
+node_modules
+dist
+uploads
+coverage
+.git
+.gitignore
+.env*
+*.log
+README.md
+test
+.vscode
+.idea

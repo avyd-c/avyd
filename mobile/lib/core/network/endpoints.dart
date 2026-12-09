@@ -1,0 +1,80 @@
+/// مسیرهای HTTP که اپ لازم دارد.
+///
+/// قاعده: هر مسیر باید دقیقاً همان چیزی باشد که کنترلر بک‌اند دارد
+/// (`backend/src/**\/*.controller.ts`). فهرست کامل و شماره‌گذاری‌شده در
+/// [`docs/05-api/endpoints.md`](../../../docs/05-api/endpoints.md).
+///
+/// قاعدهٔ `/api` **اینجا نیست**: `API_BASE_URL` از `--dart-define` می‌آید و
+/// وقتی از Nginx رد می‌شود باید پیشوند `/api` را خودش داشته باشد
+/// ([`docs/09-mobile/auth-and-api.md`](../../../docs/09-mobile/auth-and-api.md)).
+/// این فایل فقط مسیر نسبی را نگه می‌دارد و Dio `baseUrl` را به آن می‌چسباند.
+///
+/// هر مسیر با `@Throttle` صریح سقف دارد؛ سقف‌های اپ پایین آمده‌اند چون پولینگ
+/// بلندمدت دارد. مسیرهای بدون سقف صریحاً علامت خورده‌اند.
+abstract final class Endpoints {
+  /// `POST /user/check-phone` → `{ exists, hasPassword }` — تصمیم ماشین حالت
+  /// ورود را سرور می‌دهد، نه کلاینت (همان کاری که صفحهٔ login وب می‌کند).
+  static const String checkPhone = '/user/check-phone';
+
+  /// `POST /auth/send-otp` — سقف ۶ در ۳ دقیقه.
+  static const String sendOtp = '/auth/send-otp';
+
+  /// `POST /auth/login-with-password` — سقف ۵ در دقیقه.
+  static const String loginWithPassword = '/auth/login-with-password';
+
+  /// `POST /auth/login-with-otp` — سقف ۶ در ۳ دقیقه.
+  static const String loginWithOtp = '/auth/login-with-otp';
+
+  /// `POST /auth/refresh` — **سقف ۱ در دقیقه**. تنها endpointی است که از
+  /// اینترسپتور 401 استثنا شده؛ عمداً.
+  static const String refresh = '/auth/refresh';
+
+  /// `POST /auth/logout` — blacklist در Redis + پاک کردن کوکی‌ها.
+  static const String logout = '/auth/logout';
+
+  /// `GET /user/me` — تنها بررسی هویت اپ. (وب همین را صدا می‌زند، نه `/auth/me`.)
+  static const String userMe = '/user/me';
+
+  /// `GET /orders/feed?since=<serverTime>&limit=<n>` — کانال بلادرنگ فعلی
+  /// اپ: پولینگ اختلافی. سقف ۶۰ در دقیقه، یعنی یک درخواست در ۳۰ ثانیه.
+  static const String ordersFeed = '/orders/feed';
+
+  /// `GET /orders?page=&limit=&status=&type=&search=` — فهرست صفحه‌ای مالک.
+  /// بدون سقف صریح (گارد `ThrottlerSkipGuard` آن را رد می‌کند).
+  static const String orders = '/orders';
+
+  /// `GET /orders/summary` — شمار امروز/فعال/درآمد + پنج پرفروش. بدون سقف.
+  static const String ordersSummary = '/orders/summary';
+
+  /// `GET /order/:id` — یک سفارش کامل مالک. بدون سقف.
+  static String orderOf(String id) =>
+      '/order/${Uri.encodeComponent(id)}';
+
+  /// `POST /order/status` — `{ orderId, to, note? }`. سقف ۳۰ در دقیقه.
+  /// فقط گذارهای `ownerAllowedNext` دکمه می‌شوند؛ سرور دوباره چک می‌کند.
+  static const String orderStatus = '/order/status';
+
+  // ── دستیار ──────────────────────────────────────────────────────────────────
+  // شش مسیر، چهار ثابت: هر دو route گفتگو یک مسارند و با **متد** فرق دارند،
+  // و ثابت فقط مسیر نگه می‌دارد (مثل بقیهٔ همین فایل).
+
+  /// `POST /assistant/message` — سقف ۲۰ در دقیقه به تفکیک کاربر. هر نوبت یک
+  /// فراخوانی بالادستی هزینه دارد، برای همین از سقف پیش‌فرض سخت‌گیرانه‌تر است.
+  static const String assistantMessage = '/assistant/message';
+
+  /// `POST /assistant/execute` — سقف ۱۰ در دقیقه؛ همان مسیر با متد نوشتن.
+  static const String assistantExecute = '/assistant/execute';
+
+  /// `GET /assistant/conversations?page=&limit=` — بدون سقف. `POST` روی همین
+  /// مسیر (بدون بدنه) یک گفتگوی تازه باز می‌کند و سقف ۲۰ در دقیقه دارد.
+  static const String assistantConversations = '/assistant/conversations';
+
+  /// `GET /assistant/conversations/:id` — بدون سقف. `DELETE` روی همین مسیر
+  /// سقف ۲۰ در دقیقه دارد. گفتگوی کس دیگر `404` است، هرگز `403`.
+  static const String assistantConversation = '/assistant/conversations/:id';
+
+  /// مسیر یک گفتگوی مشخص. `id` هم encode می‌شود، چون مقدار آن روی سیم یک
+  /// UUID است و نباید فرض کنیم که امن است.
+  static String conversationOf(String id) =>
+      assistantConversation.replaceAll(':id', Uri.encodeComponent(id));
+}

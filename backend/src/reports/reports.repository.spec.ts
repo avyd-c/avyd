@@ -1,0 +1,292 @@
+import { randomUUID } from 'crypto';
+import { ReportsRepository } from './reports.repository';
+
+const ownerId = randomUUID();
+
+function setup() {
+  const order = { findMany: jest.fn() };
+  const orderItem = { findMany: jest.fn() };
+  const inventoryItem = { findMany: jest.fn() };
+  const item = { findMany: jest.fn() };
+  const prisma = { order, orderItem, inventoryItem, item };
+  order.findMany.mockResolvedValue([]);
+  orderItem.findMany.mockResolvedValue([]);
+  inventoryItem.findMany.mockResolvedValue([]);
+  item.findMany.mockResolvedValue([]);
+
+  const repository = new ReportsRepository(prisma as never);
+  return { repository, prisma, order, orderItem, inventoryItem, item };
+}
+
+/** The arguments a mocked delegate was first called with. */
+function firstArg(mock: jest.Mock): Record<string, unknown> {
+  return (mock.mock.calls[0] as unknown as unknown[])[0] as Record<
+    string,
+    unknown
+  >;
+}
+
+describe('ReportsRepository', () => {
+  describe('findOrdersInWindow', () => {
+    it('reads the owner orders in the half-open window', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      const rows = [
+        {
+          createdAt: new Date('2026-01-10T10:00:00Z'),
+          total: 100,
+          discount: 10,
+          paymentMethod: 'cash',
+          type: 'dine_in',
+          status: 'completed',
+          customerPhone: '09120000000',
+          customerName: 'علی',
+        },
+      ];
+      ctx.order.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findOrdersInWindow(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.order.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          createdAt: { gte: start, lt: endExclusive },
+        },
+        select: {
+          createdAt: true,
+          total: true,
+          discount: true,
+          paymentMethod: true,
+          type: true,
+          status: true,
+          customerPhone: true,
+          customerName: true,
+        },
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('does not filter by status — cancelled rows are needed for the totals', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findOrdersInWindow(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-16T00:00:00Z'),
+      );
+
+      expect(firstArg(ctx.order.findMany)).not.toHaveProperty('where.status');
+    });
+
+    it('returns an empty list for a window with no orders', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findOrdersInWindow(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([]);
+    });
+
+    it('carries the customer identity through so the pure insight aggregator can key orders', async () => {
+      const ctx = setup();
+      const rows = [
+        {
+          createdAt: new Date('2026-01-10T10:00:00Z'),
+          total: 100,
+          discount: 0,
+          paymentMethod: 'cash',
+          type: 'dine_in',
+          status: 'completed',
+          customerPhone: ' 09120000000 ',
+          customerName: 'علی',
+        },
+        {
+          createdAt: new Date('2026-01-11T10:00:00Z'),
+          total: 200,
+          discount: 0,
+          paymentMethod: 'card',
+          type: 'takeaway',
+          status: 'completed',
+          customerPhone: null,
+          customerName: null,
+        },
+      ];
+      ctx.order.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findOrdersInWindow(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-12T00:00:00Z'),
+      );
+
+      expect(result).toBe(rows);
+      expect(result[0].customerPhone).toBe(' 09120000000 ');
+      expect(result[1].customerName).toBeNull();
+      expect(firstArg(ctx.order.findMany).select).toEqual(
+        expect.objectContaining({
+          customerPhone: true,
+          customerName: true,
+        }),
+      );
+    });
+  });
+
+  describe('findItemLinesInWindow', () => {
+    it('reads only non-cancelled lines through the order relation', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+
+      await ctx.repository.findItemLinesInWindow(ownerId, start, endExclusive);
+
+      expect(ctx.orderItem.findMany).toHaveBeenCalledWith({
+        where: {
+          order: {
+            userId: ownerId,
+            status: { not: 'cancelled' },
+            createdAt: { gte: start, lt: endExclusive },
+          },
+        },
+        select: {
+          nameSnapshot: true,
+          qty: true,
+          lineTotal: true,
+          menuItemId: true,
+          menuItem: { select: { category: { select: { name: true } } } },
+        },
+      });
+    });
+
+    it('flattens the live category name and tolerates a detached item', async () => {
+      const ctx = setup();
+      const menuItemId = randomUUID();
+      ctx.orderItem.findMany.mockResolvedValue([
+        {
+          nameSnapshot: 'Burger',
+          qty: 2,
+          lineTotal: 200,
+          menuItemId,
+          menuItem: { category: { name: 'Food' } },
+        },
+        {
+          // `onDelete: SetNull` leaves the sale behind when the item is gone.
+          nameSnapshot: 'Water',
+          qty: 1,
+          lineTotal: 10,
+          menuItemId: null,
+          menuItem: null,
+        },
+      ]);
+
+      const result = await ctx.repository.findItemLinesInWindow(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-16T00:00:00Z'),
+      );
+
+      expect(result).toEqual([
+        {
+          nameSnapshot: 'Burger',
+          qty: 2,
+          lineTotal: 200,
+          menuItemId,
+          categoryName: 'Food',
+        },
+        {
+          nameSnapshot: 'Water',
+          qty: 1,
+          lineTotal: 10,
+          menuItemId: null,
+          categoryName: null,
+        },
+      ]);
+    });
+
+    it('returns an empty list for a window with no sold lines', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findItemLinesInWindow(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('findOwnerItems', () => {
+    it('reads every item under the owner menus, with no page cap', async () => {
+      const ctx = setup();
+      const rows = [
+        { id: randomUUID(), name: 'برگر' },
+        { id: randomUUID(), name: 'پیتزا' },
+      ];
+      ctx.item.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findOwnerItems(ownerId);
+
+      expect(ctx.item.findMany).toHaveBeenCalledWith({
+        where: { category: { menu: { userId: ownerId } } },
+        select: { id: true, name: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('returns an empty list for an owner with no items', async () => {
+      const ctx = setup();
+
+      expect(await ctx.repository.findOwnerItems(ownerId)).toEqual([]);
+    });
+  });
+
+  describe('findInventoryItemNames', () => {
+    it('reads the names of the given owner items in one query', async () => {
+      const ctx = setup();
+      const ids = [randomUUID(), randomUUID()];
+      const rows = ids.map((id, index) => ({ id, name: `Item ${index}` }));
+      ctx.inventoryItem.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findInventoryItemNames(ownerId, ids);
+
+      expect(ctx.inventoryItem.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ids }, userId: ownerId },
+        select: { id: true, name: true },
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('dedupes ids so two batches of one item cost one lookup', async () => {
+      const ctx = setup();
+      const id = randomUUID();
+
+      await ctx.repository.findInventoryItemNames(ownerId, [id, id]);
+
+      expect(ctx.inventoryItem.findMany).toHaveBeenCalledWith({
+        where: { id: { in: [id] }, userId: ownerId },
+        select: { id: true, name: true },
+      });
+    });
+
+    it('skips the query when no id is a stored uuid', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findInventoryItemNames(ownerId, [
+        'not-a-uuid',
+        '',
+      ]);
+
+      expect(result).toEqual([]);
+      expect(ctx.inventoryItem.findMany).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -1,0 +1,161 @@
+import { createSlice, PayloadAction, SerializedError } from "@reduxjs/toolkit";
+import {
+  getUser,
+  updateBusinessInfo,
+  updateProfileInfo,
+} from "./action";
+import { employeeLogin, login, logoutAPI, setPassword, verifyOtp } from "../auth/action";
+
+export type UserType = {
+  _id: string;
+  name: string;
+  phonenumber: string;
+  email?: string;
+  province?: string;
+  city?: string;
+  logo?: string;
+  businessType?: "cafe" | "restaurant" | "fast_food" | "bakery" | "other";
+  businessName?: string;
+  seatingCapacity?: number;
+  workingDays?: ("sat" | "sun" | "mon" | "tue" | "wed" | "thu" | "fri")[];
+  fullAddress?: string;
+  location?: [number, number];
+  instagramHandle?: string;
+  telegramHandle?: string;
+  menuLanguages?: string[];
+  role: "user" | "admin" | "employee";
+  password?: boolean;
+  currentPlan?: string;
+  subscriptionStartDate?: Date;
+  subscriptionEndDate?: Date;
+};
+
+interface UserSlice {
+  user: null | UserType;
+  pending: boolean;
+  error: SerializedError | null;
+}
+
+const initialState: UserSlice = {
+  user: null,
+  pending: false,
+  error: null,
+};
+
+function setPending(state: UserSlice) {
+  state.pending = true;
+  state.error = null;
+}
+
+function setRejected(state: UserSlice, error: SerializedError) {
+  state.pending = false;
+  state.error = error;
+}
+
+function setDone(state: UserSlice) {
+  state.pending = false;
+  state.error = null;
+}
+
+export const userSlice = createSlice({
+  name: "user",
+  initialState,
+  reducers: {
+    setUser(state, action: PayloadAction<UserType | null>) {
+      state.user = action.payload;
+    },
+  },
+  extraReducers: (builder) => {
+    builder.addCase(login.pending, (state) => {
+      state.pending = true;
+      state.error = null;
+    });
+    builder.addCase(login.fulfilled, (state, action) => {
+      state.pending = false;
+      state.error = null;
+      if (action.payload.data.user.logo)
+        action.payload.data.user.logo =
+          process.env.NEXT_PUBLIC_API_URL + "/" + action.payload.data.user.logo;
+      state.user = action.payload.data.user;
+    });
+    builder.addCase(login.rejected, (state, action) => {
+      state.pending = false;
+      state.error = action.error;
+    });
+    builder.addCase(employeeLogin.pending, (state) => {
+      state.pending = true;
+      state.error = null;
+    });
+    builder.addCase(employeeLogin.fulfilled, (state, action) => {
+      state.pending = false;
+      state.error = null;
+      state.user = action.payload.data.user;
+    });
+    builder.addCase(employeeLogin.rejected, (state, action) => {
+      state.pending = false;
+      state.error = action.error;
+    });
+    builder.addCase(verifyOtp.fulfilled, (state, action) => {
+      state.pending = false;
+      state.error = null;
+      if (action.payload.data.user.logo)
+        action.payload.data.user.logo =
+          process.env.NEXT_PUBLIC_API_URL + "/" + action.payload.data.user.logo;
+      state.user = action.payload.data.user;
+    });
+
+    builder.addCase(setPassword.pending, (state) => {
+      state.pending = true;
+      state.error = null;
+    });
+    builder.addCase(setPassword.fulfilled, (state) => {
+      state.pending = false;
+      state.error = null;
+      if (state.user) state.user = { ...state.user, password: true };
+    });
+    builder.addCase(setPassword.rejected, (state, action) => {
+      state.pending = false;
+      state.error = action.error;
+    });
+
+    builder.addCase(getUser.pending, (state) => {
+      state.pending = true;
+      state.error = null;
+    });
+    builder.addCase(getUser.fulfilled, (state, action) => {
+      state.pending = false;
+      state.error = null;
+      if (action.payload.data.user.logo)
+        action.payload.data.user.logo =
+          process.env.NEXT_PUBLIC_API_URL + "/" + action.payload.data.user.logo;
+      state.user = action.payload.data.user;
+    });
+    builder.addCase(getUser.rejected, (state, action) => {
+      state.pending = false;
+      state.error = action.error;
+    });
+    builder.addCase(logoutAPI.fulfilled, (state) => {
+      state.pending = false;
+      state.error = null;
+      state.user = null;
+    });
+
+    // The two save forms gate their submit button on `state.user.pending`; with
+    // no case here the flag never flipped and the button showed no pending
+    // state at all. `fulfilled` is the load-bearing one: `ProfileForm` does NOT
+    // refetch the user when the change sent an OTP (the backend holds the new
+    // address back until the code lands), so without this case nothing would
+    // ever clear `pending` on that path and the button would stay disabled on
+    // "لطفا صبر کنید..." until the user navigated away.
+    for (const thunk of [updateProfileInfo, updateBusinessInfo]) {
+      builder.addCase(thunk.pending, setPending);
+      builder.addCase(thunk.fulfilled, (state) => setDone(state));
+      builder.addCase(thunk.rejected, (state, action) =>
+        setRejected(state, action.error)
+      );
+    }
+  },
+});
+
+export const { setUser } = userSlice.actions;
+export default userSlice.reducer;

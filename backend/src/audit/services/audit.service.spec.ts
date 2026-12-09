@@ -1,0 +1,125 @@
+/*
+ * AuditService is a one-way door: every admin mutation appends exactly one
+ * record, and nothing in the service can rewrite or remove one. Reads page
+ * newest-first through the shared pagination getters.
+ */
+
+import { randomUUID } from 'crypto';
+import { plainToInstance } from 'class-transformer';
+import { AuditService } from './audit.service';
+import { ListAuditLogsDto } from '../dto/list-audit-logs.dto';
+
+const actorId = randomUUID();
+const targetId = randomUUID();
+
+function setup() {
+  const auditRepository = {
+    create: jest.fn(),
+    list: jest.fn(),
+  };
+  const service = new AuditService(auditRepository as never);
+  return { service, auditRepository };
+}
+
+describe('AuditService', () => {
+  describe('record', () => {
+    it('appends one entry carrying actor, action, target and details', async () => {
+      const { service, auditRepository } = setup();
+      const entry = {
+        actorId,
+        action: 'audit.user_updated',
+        targetType: 'user',
+        targetId,
+        details: { name: 'Sara' },
+      } as never;
+      auditRepository.create.mockResolvedValue({ id: targetId });
+
+      const result = await service.record(entry);
+
+      expect(auditRepository.create).toHaveBeenCalledTimes(1);
+      expect(auditRepository.create).toHaveBeenCalledWith(entry);
+      expect(result).toEqual({ id: targetId });
+    });
+
+    it('returns the id of the appended row so the caller can trace the write', async () => {
+      const { service, auditRepository } = setup();
+      const id = randomUUID();
+      auditRepository.create.mockResolvedValue({
+        id,
+        action: 'assistant.menu_item',
+        targetId,
+      });
+
+      const result = await service.record({
+        actorId,
+        action: 'assistant.menu_item',
+        targetType: 'item',
+        targetId,
+        source: 'assistant',
+        requestId: randomUUID(),
+        conversationId: randomUUID(),
+      } as never);
+      const traceId: string = result.id;
+
+      expect(traceId).toBe(id);
+    });
+
+    it('exposes no update or delete path: the log is append-only', () => {
+      const { service } = setup();
+
+      // A rewrite or removal would need a method to call; there is none.
+      const surface = service as unknown as Record<string, unknown>;
+      expect(surface.update).toBeUndefined();
+      expect(surface.delete).toBeUndefined();
+      expect(surface.remove).toBeUndefined();
+    });
+  });
+
+  describe('listAuditLogs', () => {
+    it('pages newest-first with defaults and no filter', async () => {
+      const { service, auditRepository } = setup();
+      const page = { items: [{ id: targetId }], total: 1 };
+      auditRepository.list.mockResolvedValue(page);
+
+      const result = await service.listAuditLogs(
+        plainToInstance(ListAuditLogsDto, {}),
+      );
+
+      // Defaults: page 1, limit 20, so nothing is skipped and no filter.
+      expect(auditRepository.list).toHaveBeenCalledTimes(1);
+      expect(auditRepository.list).toHaveBeenCalledWith({}, 0, 20);
+      expect(result).toBe(page);
+    });
+
+    it('forwards the action and actor filters when the query carries them', async () => {
+      const { service, auditRepository } = setup();
+      auditRepository.list.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listAuditLogs(
+        plainToInstance(ListAuditLogsDto, {
+          action: 'audit.user_deleted',
+          actorId,
+        }),
+      );
+
+      expect(auditRepository.list).toHaveBeenCalledWith(
+        { action: 'audit.user_deleted', actorId },
+        0,
+        20,
+      );
+    });
+
+    it('coerces string pagination into skip and limit', async () => {
+      const { service, auditRepository } = setup();
+      auditRepository.list.mockResolvedValue({ items: [], total: 0 });
+
+      const result = await service.listAuditLogs(
+        plainToInstance(ListAuditLogsDto, { page: '3', limit: '5' }),
+      );
+
+      // Page 3 of 5 per page skips the first two pages.
+      expect(auditRepository.list).toHaveBeenCalledWith({}, 10, 5);
+      expect(result).toEqual({ items: [], total: 0 });
+    });
+  });
+});

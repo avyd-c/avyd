@@ -1,0 +1,6 @@
+{
+  "subscription_not_found": "This device was not found in the notification list.",
+  "invalid_endpoint": "Invalid device endpoint.",
+  "subscribed": "Order notifications enabled successfully.",
+  "unsubscribed": "Order notifications disabled successfully."
+}

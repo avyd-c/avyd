@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: ThemeToggle flips `<html>.dark` (see ui-store). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* DS v4 — Espresso / Cream / Caramel cafe identity, mirrored from
+   frontend/src/app/globals.css (single source of truth — values live there).
+   Light surface is warm beige (sand-50), dark surface is dark espresso
+   (night-900), cards night-800. The legacy Ember/Ink/Sand/Night names are
+   kept as aliases so no utility churns. Font stays Vazirmatn — no new dep. */
+@theme {
+  /* Cream/beige light surfaces and the warm latte/caramel accents. */
+  --color-cream-50: #fbf7f1;
+  --color-cream-100: #f4ebdd;
+  --color-cream-200: #eadcc8;
+  --color-sand-50: #f6efe4;
+  --color-latte-300: #d8c4ac;
+  --color-latte-400: #c4ab8e;
+
+  /* Espresso brand scale. */
+  --color-espresso-50: #f2e8db;
+  --color-espresso-100: #e6d5c0;
+  --color-espresso-200: #d3b99c;
+  --color-espresso-300: #b08d6b;
+  --color-espresso-400: #8a6247;
+  --color-espresso-500: #6f4a32;
+  --color-espresso-600: #5c3d29;
+  --color-espresso-700: #4a3020;
+  --color-espresso-800: #2b1b13;
+  --color-espresso-900: #1f140e;
+
+  /* Caramel/terracotta accents. */
+  --color-caramel-300: #e2bc8c;
+  --color-caramel-400: #d2a169;
+  --color-caramel-500: #b98045;
+  --color-caramel-600: #9a6634;
+  --color-terracotta-500: #a85a3c;
+  --color-olive-500: #7d7a52;
+
+  /* Dark surface — dark espresso. */
+  --color-night-800: #241811;
+  --color-night-900: #1a110c;
+
+  /* Legacy brand slice — Ember now carries the espresso values. */
+  --color-ember-50: #faf3e9;
+  --color-ember-100: #f0e1ce;
+  --color-ember-200: #e3cbb2;
+  --color-ember-500: #6f4a32;
+  --color-ember-600: #5c3d29;
+  --color-ember-700: #4a3020;
+
+  /* Legacy trust slice — Ink now carries the dark espresso values. */
+  --color-ink-500: #2b1b13;
+  --color-ink-800: #2b1b13;
+  --color-ink-900: #1f140e;
+  --color-pesteh-500: #b98045;
+
+  /* Neutrals — warm Stone scale. */
+  --color-stone-50: #fbf7f1;
+  --color-stone-100: #f5eee4;
+  --color-stone-200: #e9ddcd;
+  --color-stone-300: #d8c6b1;
+  --color-stone-400: #a08b76;
+  --color-stone-500: #7a6350;
+  --color-stone-600: #6e5947;
+  --color-stone-700: #513f31;
+  --color-stone-800: #36281e;
+  --color-stone-900: #241a13;
+}
+
+/* Thin espresso/caramel scrollbars in the frontend spirit: a latte thumb on
+   light, an espresso thumb on dark, transparent track in both themes.
+   8px rail-less here; frontend uses 10px with a sand/night track — same hues. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c4ab8e transparent;
+}
+.dark * {
+  scrollbar-color: #8a6247 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #c4ab8e;
+  border-radius: 9999px;
+}
+.dark *::-webkit-scrollbar-thumb {
+  background: #8a6247;
+}
+
+@layer base {
+  body {
+    font-family: "Vazirmatn", system-ui, sans-serif;
+    @apply bg-sand-50 text-stone-900 dark:bg-night-900 dark:text-stone-100;
+  }
+}
+
+/* Shared form helpers, retargeted to Espresso. */
+.input-style {
+  @apply w-full p-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:outline-none focus:ring-2 focus:ring-ember-500 transition motion-reduce:transition-none;
+}
+
+.btn-primary {
+  @apply w-full bg-ember-500 hover:bg-ember-600 dark:bg-ember-500 dark:hover:bg-ember-600 text-white rounded-lg py-3 mt-2 transition disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer motion-reduce:transition-none;
+}
+
+/* zaman (Jalali/Shamsi) date picker portals render below app modals (z-50) by
+   default; raise them so the calendar stays selectable inside a modal. */
+.rdp__modal {
+  z-index: 10000 !important;
+}
+body > div:has(.zm-DaysButton) {
+  z-index: 10000 !important;
+}

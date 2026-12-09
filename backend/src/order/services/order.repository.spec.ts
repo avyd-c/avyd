@@ -1,0 +1,1032 @@
+import { randomUUID } from 'crypto';
+import { OrderRepository } from './order.repository';
+
+/**
+ * Typed matcher helpers. `expect.any`/`expect.objectContaining` are typed
+ * `any`, and assigning that into an expected object trips the strict
+ * `no-unsafe-assignment` rule. The matcher itself is unchanged; only the
+ * static type is `unknown`, which is what the comparison actually accepts.
+ */
+const anyValue = (type: unknown): unknown => expect.any(type);
+const objectContaining = (expected: object): unknown =>
+  expect.objectContaining(expected);
+
+const ownerId = randomUUID();
+const menuId = randomUUID();
+const itemId = randomUUID();
+const orderId = randomUUID();
+
+function setup() {
+  const order = {
+    create: jest.fn(),
+    findUnique: jest.fn(),
+    findFirst: jest.fn(),
+    findMany: jest.fn().mockResolvedValue([]),
+    count: jest.fn().mockResolvedValue(0),
+    groupBy: jest.fn().mockResolvedValue([]),
+    aggregate: jest.fn().mockResolvedValue({
+      _sum: { total: null, paid: null },
+      _count: { _all: 0 },
+    }),
+    update: jest.fn(),
+    updateMany: jest.fn(),
+  };
+  const orderItem = { groupBy: jest.fn().mockResolvedValue([]) };
+  const orderCounter = { upsert: jest.fn() };
+  const orderStatusEntry = { create: jest.fn() };
+  const orderStockDebit = {
+    createMany: jest.fn(),
+    deleteMany: jest.fn(),
+  };
+  const customerDebt = {
+    findUnique: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
+    count: jest.fn().mockResolvedValue(0),
+    aggregate: jest.fn().mockResolvedValue({
+      _sum: { total: null, paid: null },
+      _count: { _all: 0 },
+    }),
+    create: jest.fn(),
+  };
+  const $queryRaw = jest.fn().mockResolvedValue([]);
+
+  const prisma: Record<string, unknown> = {
+    order,
+    orderItem,
+    orderCounter,
+    orderStatusEntry,
+    orderStockDebit,
+    customerDebt,
+    $queryRaw,
+  };
+  // Prisma's interactive form: run the callback with the same client, so the
+  // tx delegates are the same mocks.
+  prisma.$transaction = jest.fn((arg: unknown) => {
+    if (typeof arg === 'function') {
+      return (arg as (tx: unknown) => unknown)(prisma);
+    }
+    return Promise.all(arg as Promise<unknown>[]);
+  });
+
+  const repository = new OrderRepository(prisma as never);
+  return {
+    repository,
+    prisma,
+    order,
+    orderItem,
+    orderCounter,
+    orderStatusEntry,
+    orderStockDebit,
+    customerDebt,
+    $queryRaw,
+  };
+}
+
+/** One stored order row as the include returns it. */
+function storedOrder(overrides: Record<string, unknown> = {}) {
+  return {
+    id: orderId,
+    userId: ownerId,
+    menuId,
+    employeeId: null,
+    cashRegisterId: null,
+    orderNumber: 'A-1001',
+    type: 'dine_in',
+    table: '',
+    customerName: 'علی',
+    customerPhone: '',
+    lang: 'fa',
+    subtotal: 0,
+    discount: 0,
+    total: 0,
+    status: 'pending',
+    notes: '',
+    etaMinutes: null,
+    source: 'qr',
+    paymentMethod: null,
+    cancelReason: '',
+    cancelToken: 'token',
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T10:00:00.000Z'),
+    items: [],
+    statusHistory: [],
+    stockDebit: [],
+    ...overrides,
+  };
+}
+
+function createInput(overrides: Record<string, unknown> = {}) {
+  return {
+    userId: ownerId,
+    menuId,
+    orderNumber: 'A-1001',
+    type: 'dine_in',
+    table: 'T-4',
+    customerName: 'علی',
+    customerPhone: '',
+    lang: 'fa',
+    items: [
+      {
+        menuItemId: itemId,
+        nameSnapshot: 'برگر',
+        unitPriceSnapshot: 150000,
+        qty: 2,
+        lineTotal: 300000,
+        selectedOptions: [
+          { groupName: 'Size', optionName: 'Large', priceDelta: 50000 },
+        ],
+      },
+    ],
+    subtotal: 300000,
+    discount: 0,
+    total: 300000,
+    status: 'pending',
+    notes: '',
+    source: 'qr',
+    cancelReason: '',
+    cancelToken: 'token',
+    ...overrides,
+  } as never;
+}
+
+describe('OrderRepository', () => {
+  describe('nextOrderNumber', () => {
+    it('allocates the per-owner sequence with one atomic increment', async () => {
+      const ctx = setup();
+      ctx.orderCounter.upsert.mockResolvedValue({ seq: 1 });
+
+      const number = await ctx.repository.nextOrderNumber(ownerId);
+
+      expect(number).toBe('A-1001');
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      // The upsert is the concurrency guarantee: insert-once, increment after,
+      // in one statement PostgreSQL serializes on the counter row.
+      expect(ctx.orderCounter.upsert).toHaveBeenCalledWith({
+        where: { userId: ownerId },
+        create: { userId: ownerId, seq: 1 },
+        update: { seq: { increment: 1 } },
+        select: { seq: true },
+      });
+    });
+
+    it('never mints the same number for two concurrent creations', async () => {
+      const ctx = setup();
+      ctx.orderCounter.upsert
+        .mockResolvedValueOnce({ seq: 1 })
+        .mockResolvedValueOnce({ seq: 2 });
+
+      const first = await ctx.repository.nextOrderNumber(ownerId);
+      const second = await ctx.repository.nextOrderNumber(ownerId);
+
+      expect([first, second]).toEqual(['A-1001', 'A-1002']);
+      // Each allocation is an increment, never a read-then-write: there is no
+      // other delegate the number could have been derived from.
+      expect(ctx.orderCounter.upsert).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('create', () => {
+    it('writes the order, its lines and their option snapshots in one nested create', async () => {
+      const ctx = setup();
+      const created = storedOrder();
+      ctx.order.create.mockResolvedValue(created);
+
+      const result = await ctx.repository.create(createInput());
+
+      expect(result).toBe(created);
+      const args = (
+        ctx.order.create.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        data: Record<string, unknown> & {
+          items: {
+            create: {
+              sortOrder: number;
+              selectedOptions: {
+                create: { groupName: string; priceDelta: number }[];
+              };
+            }[];
+          };
+        };
+        include: Record<string, unknown>;
+      };
+      expect(args.data).toMatchObject({
+        userId: ownerId,
+        menuId,
+        orderNumber: 'A-1001',
+        type: 'dine_in',
+        status: 'pending',
+        source: 'qr',
+        cancelToken: 'token',
+        subtotal: 300000,
+        total: 300000,
+      });
+      // Child tables carry an explicit order — array position is not a thing
+      // in PostgreSQL.
+      expect(args.data.items.create).toHaveLength(1);
+      expect(args.data.items.create[0]).toMatchObject({
+        menuItemId: itemId,
+        nameSnapshot: 'برگر',
+        unitPriceSnapshot: 150000,
+        qty: 2,
+        lineTotal: 300000,
+        sortOrder: 0,
+      });
+      expect(args.data.items.create[0].selectedOptions.create).toEqual([
+        { groupName: 'Size', optionName: 'Large', priceDelta: 50000 },
+      ]);
+      // The order is born pending with no history: nothing is invented.
+      expect(args.data).not.toHaveProperty('statusHistory');
+      // Reads keep the frozen line order.
+      expect(args.include).toMatchObject({
+        items: { orderBy: { sortOrder: 'asc' } },
+      });
+    });
+
+    it('omits an absent cashier binding instead of writing nulls explicitly', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+
+      await ctx.repository.create(createInput());
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      expect(data).not.toHaveProperty('employeeId');
+      expect(data).not.toHaveProperty('cashRegisterId');
+      expect(data).not.toHaveProperty('paymentMethod');
+    });
+  });
+
+  describe('findById', () => {
+    it('treats a malformed id as absent without querying', async () => {
+      const ctx = setup();
+
+      await expect(ctx.repository.findById('nope')).resolves.toBeNull();
+      expect(ctx.order.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('reads the order with its child tables in their stored order', async () => {
+      const ctx = setup();
+      const row = storedOrder();
+      ctx.order.findUnique.mockResolvedValue(row);
+
+      const result = await ctx.repository.findById(orderId);
+
+      expect(result).toBe(row);
+      const args = (
+        ctx.order.findUnique.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+        include: Record<string, unknown>;
+      };
+      expect(args.where).toEqual({ id: orderId });
+      expect(args.include).toMatchObject({
+        items: {
+          orderBy: { sortOrder: 'asc' },
+          include: { selectedOptions: { orderBy: anyValue(Array) } },
+        },
+        statusHistory: { orderBy: anyValue(Array) },
+        stockDebit: { orderBy: { id: 'asc' } },
+      });
+    });
+
+    it('returns null for a well-formed unknown id', async () => {
+      const ctx = setup();
+      ctx.order.findUnique.mockResolvedValue(null);
+
+      await expect(ctx.repository.findById(randomUUID())).resolves.toBeNull();
+    });
+  });
+
+  describe('findOwnedById', () => {
+    it('puts the tenant filter in the where clause', async () => {
+      const ctx = setup();
+      ctx.order.findFirst.mockResolvedValue(storedOrder());
+
+      await ctx.repository.findOwnedById(ownerId, orderId);
+
+      const args = (
+        ctx.order.findFirst.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+      };
+      // A foreign order is absent: ownership is never a read-then-compare.
+      expect(args.where).toEqual({ id: orderId, userId: ownerId });
+    });
+
+    it('does not query at all when either id is malformed', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findOwnedById('nope', orderId),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findOwnedById(ownerId, 'nope'),
+      ).resolves.toBeNull();
+      expect(ctx.order.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('customer debt ledger (#152)', () => {
+    it('returns null for a malformed order id without touching the ledger', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findDebtByOrderId('nope'),
+      ).resolves.toBeNull();
+      expect(ctx.customerDebt.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('reads the single row by its unique order id', async () => {
+      const ctx = setup();
+      ctx.customerDebt.findUnique.mockResolvedValue(null);
+
+      await ctx.repository.findDebtByOrderId(orderId);
+
+      expect(ctx.customerDebt.findUnique).toHaveBeenCalledWith({
+        where: { orderId },
+      });
+    });
+
+    it('opens exactly one row per credit order', async () => {
+      const ctx = setup();
+      ctx.customerDebt.create.mockResolvedValue({
+        id: randomUUID(),
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 0,
+      });
+
+      await ctx.repository.createDebt({
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+      });
+
+      expect(ctx.customerDebt.create).toHaveBeenCalledWith({
+        data: {
+          userId: ownerId,
+          orderId,
+          customerPhone: '09123456789',
+          total: 360000,
+        },
+      });
+    });
+
+    it('returns the existing row when a raced hook loses the unique constraint', async () => {
+      const ctx = setup();
+      const existing = {
+        id: randomUUID(),
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 0,
+      };
+      ctx.customerDebt.create.mockRejectedValue({ code: 'P2002' });
+      ctx.customerDebt.findUnique.mockResolvedValue(existing);
+
+      const result = await ctx.repository.createDebt({
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+      });
+
+      expect(result).toBe(existing);
+      // The loser never inserts a second row: it reads the winner's row.
+      expect(ctx.customerDebt.create).toHaveBeenCalledTimes(1);
+      expect(ctx.customerDebt.findUnique).toHaveBeenCalledWith({
+        where: { orderId },
+      });
+    });
+
+    it('scopes the debt list to the owner, newest first, with pagination + join', async () => {
+      const ctx = setup();
+
+      await ctx.repository.listDebts(ownerId);
+
+      expect(ctx.customerDebt.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          // A cancelled order's row is void: it must not consume the window.
+          order: { status: { not: 'cancelled' } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: 0,
+        take: 20,
+        include: {
+          order: {
+            select: { customerName: true, orderNumber: true, status: true },
+          },
+        },
+      });
+    });
+
+    it('increments paid with one guarded, parameterized statement', async () => {
+      const ctx = setup();
+      const updated = {
+        id: randomUUID(),
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 150000,
+      };
+      ctx.$queryRaw.mockResolvedValue([updated]);
+
+      const result = await ctx.repository.incrementDebtPaid(
+        orderId,
+        ownerId,
+        50000,
+      );
+
+      expect(result).toBe(updated);
+      expect(ctx.$queryRaw).toHaveBeenCalledTimes(1);
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      // Tagged-template parameters: the amount and both ids are bind values,
+      // never interpolated into the statement.
+      expect(call.slice(1)).toEqual([50000, orderId, ownerId, 50000]);
+      // The guard also refuses to record a payment for a cancelled order.
+      const sql = (call[0] as string[]).join('?');
+      expect(sql).toContain('EXISTS');
+      expect(sql).toContain("o.status <> 'cancelled'");
+    });
+
+    it('refuses to run an unguarded increment for a malformed id or amount', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.incrementDebtPaid('nope', ownerId, 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementDebtPaid(orderId, 'nope', 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementDebtPaid(orderId, ownerId, 0),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementDebtPaid(orderId, ownerId, 10.5),
+      ).resolves.toBeNull();
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('returns null when the guarded update matches no row', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        ctx.repository.incrementDebtPaid(orderId, ownerId, 50000),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe('applyStatusChange', () => {
+    it('guards the status write with the read status, then writes history and debits', async () => {
+      const ctx = setup();
+      ctx.order.updateMany.mockResolvedValue({ count: 1 });
+      ctx.order.findUnique.mockResolvedValue(
+        storedOrder({ status: 'confirmed' }),
+      );
+
+      const result = await ctx.repository.applyStatusChange(orderId, ownerId, {
+        status: 'confirmed',
+        from: 'pending',
+        history: {
+          from: 'pending',
+          to: 'confirmed',
+          at: new Date('2026-01-01T10:00:00.000Z'),
+          by: ownerId,
+          note: 'ok',
+        },
+        appendDebits: [
+          {
+            inventoryItemId: randomUUID(),
+            batchId: randomUUID(),
+            qtyBase: 200,
+            unitCost: 0.1,
+            saleReferenceId: 'sale-1',
+          },
+        ],
+      });
+
+      const args = (
+        ctx.order.updateMany.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      };
+      // Ownership and the status the caller read are both in the write: a
+      // concurrent move matches nothing.
+      expect(args.where).toEqual({
+        id: orderId,
+        userId: ownerId,
+        status: 'pending',
+      });
+      expect(args.data.status).toBe('confirmed');
+      expect(ctx.orderStatusEntry.create).toHaveBeenCalledWith({
+        data: {
+          orderId,
+          from: 'pending',
+          to: 'confirmed',
+          at: new Date('2026-01-01T10:00:00.000Z'),
+          by: ownerId,
+          note: 'ok',
+        },
+      });
+      const debits = (
+        ctx.orderStockDebit.createMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown>[] };
+      expect(debits.data).toHaveLength(1);
+      expect(debits.data[0]).toMatchObject({
+        orderId,
+        qtyBase: 200,
+        unitCost: 0.1,
+        saleReferenceId: 'sale-1',
+      });
+      expect(ctx.order.update).not.toHaveBeenCalled();
+      expect(result?.status).toBe('confirmed');
+    });
+
+    it('clears every recorded debit only after a matched cancellation', async () => {
+      const ctx = setup();
+      ctx.order.updateMany.mockResolvedValue({ count: 1 });
+      ctx.order.findUnique.mockResolvedValue(
+        storedOrder({ status: 'cancelled' }),
+      );
+
+      await ctx.repository.applyStatusChange(orderId, ownerId, {
+        status: 'cancelled',
+        from: 'confirmed',
+        history: {
+          from: 'confirmed',
+          to: 'cancelled',
+          at: new Date(),
+          by: 'customer',
+          note: '',
+        },
+        cancelReason: 'wrong order',
+        clearDebits: true,
+      });
+
+      const args = (
+        ctx.order.updateMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown> };
+      expect(args.data).toMatchObject({
+        status: 'cancelled',
+        cancelReason: 'wrong order',
+      });
+      expect(args.data).not.toHaveProperty('stockDebit');
+      expect(ctx.orderStockDebit.deleteMany).toHaveBeenCalledWith({
+        where: { orderId },
+      });
+      expect(ctx.orderStockDebit.createMany).not.toHaveBeenCalled();
+    });
+
+    it('returns null and writes nothing when the status already moved', async () => {
+      const ctx = setup();
+      ctx.order.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        ctx.repository.applyStatusChange(orderId, ownerId, {
+          status: 'confirmed',
+          from: 'pending',
+          history: {
+            from: 'pending',
+            to: 'confirmed',
+            at: new Date(),
+            by: ownerId,
+            note: '',
+          },
+          appendDebits: [
+            {
+              inventoryItemId: randomUUID(),
+              batchId: randomUUID(),
+              qtyBase: 200,
+              unitCost: 0.1,
+              saleReferenceId: 'sale-1',
+            },
+          ],
+        }),
+      ).resolves.toBeNull();
+      // The loser must not record history, debits, or a read-back.
+      expect(ctx.orderStatusEntry.create).not.toHaveBeenCalled();
+      expect(ctx.orderStockDebit.createMany).not.toHaveBeenCalled();
+      expect(ctx.orderStockDebit.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.order.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('does not query for a malformed id', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.applyStatusChange('nope', ownerId, {
+          status: 'confirmed',
+          from: 'pending',
+          history: {
+            from: 'pending',
+            to: 'confirmed',
+            at: new Date(),
+            by: ownerId,
+            note: '',
+          },
+        }),
+      ).resolves.toBeNull();
+      expect(ctx.order.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findByUser', () => {
+    it('matches a search term literally on the four wire fields', async () => {
+      const ctx = setup();
+
+      // An unbalanced `(` used to throw inside `new RegExp` -> 500. With a
+      // parameterized `contains` it is just a character to match.
+      const result = await ctx.repository.findByUser(ownerId, {
+        search: '(',
+      });
+
+      expect(result).toEqual({ orders: [], total: 0 });
+      const args = (
+        ctx.order.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: { OR: Record<string, unknown>[] };
+      };
+      expect(args.where.OR).toEqual([
+        { orderNumber: { contains: '(', mode: 'insensitive' } },
+        { customerName: { contains: '(', mode: 'insensitive' } },
+        { customerPhone: { contains: '(', mode: 'insensitive' } },
+        { table: { contains: '(', mode: 'insensitive' } },
+      ]);
+      // No user-supplied string can become a pattern.
+      expect(JSON.stringify(args.where)).not.toContain('RegExp');
+    });
+
+    it('leaves the query untouched when no search term is given', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, { status: 'pending' });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where.OR).toBeUndefined();
+      expect(where.status).toBe('pending');
+      expect(where.userId).toBe(ownerId);
+      // The count must use the same filter, or the page metadata lies.
+      expect(ctx.order.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('filters by cash register, employee and payment method', async () => {
+      const ctx = setup();
+      const cashRegisterId = randomUUID();
+      const employeeId = randomUUID();
+
+      await ctx.repository.findByUser(ownerId, {
+        cashRegisterId,
+        employeeId,
+        paymentMethod: 'card',
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where).toMatchObject({
+        userId: ownerId,
+        cashRegisterId,
+        employeeId,
+        paymentMethod: 'card',
+      });
+    });
+
+    it('bounds the window with from/to, closing a bare date at local end of day', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, {
+        from: '2026-09-01',
+        to: '2026-09-30',
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: { createdAt: { gte: Date; lte: Date } };
+        }
+      ).where;
+      // Bare dates are LOCAL days, never UTC midnights.
+      expect(where.createdAt.gte).toEqual(new Date(2026, 8, 1, 0, 0, 0, 0));
+      expect(where.createdAt.lte).toEqual(
+        new Date(2026, 8, 30, 23, 59, 59, 999),
+      );
+    });
+
+    it('covers the whole local day when from and to are the same bare date', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, {
+        from: '2026-09-01',
+        to: '2026-09-01',
+      });
+
+      const { createdAt } = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: { createdAt: { gte: Date; lte: Date } };
+        }
+      ).where;
+      // The reported loss: an order placed at 00:30 local is inside the day.
+      expect(createdAt.gte.getTime()).toBeLessThanOrEqual(
+        new Date(2026, 8, 1, 0, 30).getTime(),
+      );
+      expect(createdAt.lte.getTime()).toBeGreaterThanOrEqual(
+        new Date(2026, 8, 1, 23, 30).getTime(),
+      );
+    });
+
+    it('keeps a full date-time bound as the exact instant', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, {
+        from: '2026-09-01T10:00:00.000Z',
+        to: '2026-09-01T12:00:00.000Z',
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: { createdAt: { gte: Date; lte: Date } };
+        }
+      ).where;
+      expect(where.createdAt.gte).toEqual(new Date('2026-09-01T10:00:00.000Z'));
+      expect(where.createdAt.lte).toEqual(new Date('2026-09-01T12:00:00.000Z'));
+    });
+
+    it('pages newest-first and never queries for a malformed owner', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, { skip: 10, limit: 5 });
+
+      expect(ctx.order.findMany).toHaveBeenCalledWith(
+        objectContaining({
+          orderBy: { createdAt: 'desc' },
+          skip: 10,
+          take: 5,
+        }),
+      );
+      await expect(ctx.repository.findByUser('nope', {})).resolves.toEqual({
+        orders: [],
+        total: 0,
+      });
+      expect(ctx.order.findMany).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('findAll', () => {
+    it('applies the optional owner filter only when it is a UUID', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findAll({ userId: ownerId });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where.userId).toBe(ownerId);
+    });
+
+    it('never widens to every tenant when the owner filter is malformed', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findAll({ userId: 'nope' });
+
+      expect(result).toEqual({ orders: [], total: 0 });
+      expect(ctx.order.findMany).not.toHaveBeenCalled();
+      expect(ctx.order.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findUpdatedSince', () => {
+    it('reads the owner delta newest-first with the id tie-breaker', async () => {
+      const ctx = setup();
+      const since = new Date('2026-01-01T00:00:00.000Z');
+
+      await ctx.repository.findUpdatedSince(ownerId, since, 20);
+
+      expect(ctx.order.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          // Inclusive: an order written during the previous read is not lost.
+          updatedAt: { gte: since },
+        },
+        // The id tie-breaker keeps two same-millisecond rows in a stable order,
+        // so a cursor client cannot walk past one of them forever.
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        // one probe row tells the caller there is more
+        take: 21,
+        // Only the nine scalars the feed serializes: the child tables are not
+        // read on a poll that throws the payload away (#251).
+        select: {
+          id: true,
+          orderNumber: true,
+          type: true,
+          table: true,
+          customerName: true,
+          status: true,
+          total: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+    });
+
+    it('asks for everything when there is no cursor yet', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findUpdatedSince(ownerId, undefined, 5);
+
+      const args = (
+        ctx.order.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+        take: number;
+      };
+      expect(args.where).toEqual({ userId: ownerId });
+      expect(args.take).toBe(6);
+    });
+  });
+
+  describe('countByStatus', () => {
+    it('maps the groupBy rows and counts today/active with local boundaries', async () => {
+      const ctx = setup();
+      ctx.order.groupBy.mockResolvedValue([
+        { status: 'pending', _count: { _all: 3 } },
+        { status: 'completed', _count: { _all: 7 } },
+      ]);
+      ctx.order.count.mockResolvedValueOnce(2).mockResolvedValueOnce(4);
+
+      const result = await ctx.repository.countByStatus(ownerId);
+
+      expect(result).toEqual({
+        byStatus: [
+          { _id: 'pending', count: 3 },
+          { _id: 'completed', count: 7 },
+        ],
+        today: 2,
+        active: 4,
+      });
+      expect(ctx.order.groupBy).toHaveBeenCalledWith({
+        by: ['status'],
+        where: { userId: ownerId },
+        _count: { _all: true },
+      });
+      const todayWhere = (
+        (ctx.order.count.mock.calls[0] as unknown as unknown[])[0] as {
+          where: { userId: string; createdAt: { gte: Date } };
+        }
+      ).where;
+      // Owner-local midnight, exactly as the old aggregation built it.
+      expect(todayWhere.createdAt.gte.getHours()).toBe(0);
+      const activeStatuses = (
+        (ctx.order.count.mock.calls[1] as unknown as unknown[])[0] as {
+          where: { status: { in: string[] } };
+        }
+      ).where.status.in;
+      expect(activeStatuses).toEqual([
+        'pending',
+        'confirmed',
+        'preparing',
+        'ready',
+        'served',
+      ]);
+    });
+  });
+
+  describe('revenueSummary', () => {
+    it('sums the three revenue slices with the same cancellation rule', async () => {
+      const ctx = setup();
+      ctx.order.aggregate
+        .mockResolvedValueOnce({ _sum: { total: 1000 } })
+        .mockResolvedValueOnce({ _sum: { total: 200 } })
+        .mockResolvedValueOnce({ _sum: { total: 300 } });
+
+      const result = await ctx.repository.revenueSummary(ownerId);
+
+      expect(result).toEqual({ total: 1000, today: 200, active: 300 });
+      const totalWhere = (
+        (ctx.order.aggregate.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      // A cancelled order is revenue that never happened.
+      expect(totalWhere).toEqual({
+        userId: ownerId,
+        status: { not: 'cancelled' },
+      });
+      const activeWhere = (
+        (ctx.order.aggregate.mock.calls[2] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(activeWhere).toMatchObject({
+        userId: ownerId,
+        status: {
+          in: ['pending', 'confirmed', 'preparing', 'ready', 'served'],
+        },
+      });
+    });
+
+    it('reads zero when no row matches', async () => {
+      const ctx = setup();
+      ctx.order.aggregate.mockResolvedValue({ _sum: { total: null } });
+
+      await expect(ctx.repository.revenueSummary(ownerId)).resolves.toEqual({
+        total: 0,
+        today: 0,
+        active: 0,
+      });
+    });
+  });
+
+  describe('topItems', () => {
+    it('groups non-cancelled order lines by the frozen name snapshot', async () => {
+      const ctx = setup();
+      ctx.orderItem.groupBy.mockResolvedValue([
+        { nameSnapshot: 'برگر', _sum: { qty: 4, lineTotal: 600000 } },
+      ]);
+
+      const result = await ctx.repository.topItems(ownerId, 5);
+
+      expect(result).toEqual([{ name: 'برگر', qty: 4, revenue: 600000 }]);
+      expect(ctx.orderItem.groupBy).toHaveBeenCalledWith({
+        by: ['nameSnapshot'],
+        where: {
+          order: { userId: ownerId, status: { not: 'cancelled' } },
+        },
+        _sum: { qty: true, lineTotal: true },
+        orderBy: { _sum: { qty: 'desc' } },
+        take: 5,
+      });
+    });
+  });
+
+  describe('findTrendRows', () => {
+    it('reads only the caller own non-cancelled orders', async () => {
+      const ctx = setup();
+      const from = new Date(2026, 0, 2, 0, 0, 0, 0);
+      const to = new Date(2026, 0, 16, 0, 0, 0, 0);
+
+      await ctx.repository.findTrendRows(ownerId, from, to);
+
+      const args = (
+        ctx.order.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+      };
+      // Tenant scope is in the filter, never applied afterwards: no other
+      // restaurant's order can reach a chart point.
+      expect(args.where).toEqual({
+        userId: ownerId,
+        // Byte-identical to `revenueSummary`: a cancelled order is revenue that
+        // never happened, so it must not be charted either.
+        status: { not: 'cancelled' },
+        // Half-open, in local midnights.
+        createdAt: { gte: from, lt: to },
+      });
+    });
+
+    it('projects only the three fields a day bucket needs', async () => {
+      const ctx = setup();
+      const createdAt = new Date(2026, 0, 12, 20, 15, 0, 0);
+      ctx.order.findMany.mockResolvedValue([
+        { createdAt, status: 'completed', total: 360000 },
+      ]);
+
+      const rows = await ctx.repository.findTrendRows(
+        ownerId,
+        new Date(2026, 0, 2),
+        new Date(2026, 0, 16),
+      );
+
+      // This read is the widest in the module and runs on every dashboard
+      // mount: `items`, `customerPhone` and `cancelToken` are never fetched.
+      expect(
+        (
+          (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+            select: unknown;
+          }
+        ).select,
+      ).toEqual({ createdAt: true, status: true, total: true });
+      expect(rows).toEqual([{ createdAt, status: 'completed', total: 360000 }]);
+      expect(rows[0]).not.toHaveProperty('items');
+      expect(rows[0]).not.toHaveProperty('cancelToken');
+    });
+  });
+});

@@ -1,0 +1,34 @@
+# تحلیل ایستای اپ موبایل — سخت‌گیرانه، مثل eslint بک‌اند.
+#
+# دروازه: `flutter analyze` باید بدون هیچ warning تمام شود
+# (همان سیاست دروازهٔ دستی: lint بدون --fix).
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  # فایل‌های تولیدی (l10n و هر codegen آینده) از تحلیل بیرون می‌مانند.
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "lib/l10n/gen/**"
+    - build/**
+    - android/**
+  language:
+    strict-casts: true      # بدون cast ضمنی از dynamic
+    strict-inference: true  # هیچ نوعی بی‌صدا infer نمی‌شود
+    strict-raw-types: true
+
+linter:
+  # خط پایهٔ flutter_lints + این‌ها. هر کدام معادل یک قاعدهٔ واقعی در
+  # backend/eslint.config.mjs یا frontend/.eslintrc است.
+  rules:
+    always_declare_return_types: true   # → @typescript-eslint/explicit-function-return-type
+    avoid_dynamic_calls: true          # → no-unsafe-call
+    avoid_print: true                  # → no-console
+    directives_ordering: true          # → import/order
+    omit_local_variable_types: true    # → @typescript-eslint/no-inferrable-types
+    prefer_final_locals: true          # → prefer-const (تا حد ممکن)
+    prefer_single_quotes: true         # → prettier singleQuote
+    require_trailing_commas: true      # → prettier trailingComma
+    sort_constructors_first: true      # → member-ordering
+    unawaited_futures: true            # → @typescript-eslint/no-floating-promises
+    unnecessary_lambdas: true

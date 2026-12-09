@@ -1,0 +1,125 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsUUID,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { MENU_LANGUAGES } from '../../menu/menu-languages';
+import { ORDER_TYPES } from '../order-status';
+
+function trim(value: unknown): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+export class OrderLineSelectionDto {
+  /**
+   * Must exactly match one option-group name on the item. The server
+   * resolves the price from the stored group — the client never sends money.
+   */
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(80)
+  @Transform(({ value }: { value: unknown }) => trim(value))
+  groupName: string;
+
+  /** Must exactly match one option name inside the named group. */
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(80)
+  @Transform(({ value }: { value: unknown }) => trim(value))
+  optionName: string;
+}
+
+export class PublicOrderLineDto {
+  @IsNotEmpty()
+  @IsUUID('all')
+  menuItemId: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  @Type(() => Number)
+  qty: number;
+
+  /**
+   * Single-select picks, at most one per group. Absent (or []) = no
+   * customisation. Required groups must each have exactly one pick, unknown
+   * group/option names and duplicate-group picks are rejected at creation.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => OrderLineSelectionDto)
+  selections?: OrderLineSelectionDto[];
+}
+
+export class CreatePublicOrderDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => PublicOrderLineDto)
+  items: PublicOrderLineDto[];
+
+  @IsIn([...ORDER_TYPES])
+  type: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  table?: string;
+
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(80)
+  customerName: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^09\d{9}$/, { message: 'user.phone_invalid' })
+  customerPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+
+  @IsOptional()
+  @IsString()
+  lang?: string;
+
+  // Pinned: the 'pos' source exists for cashier orders (#143) but must never
+  // arrive from the public storefront — it is set server-side only.
+  @IsOptional()
+  @IsIn(['qr', 'owner'])
+  source?: string;
+}
+
+export function normalizeOrderLang(
+  lang: unknown,
+  enabled: string[],
+  fallback: string,
+): string {
+  const lower = typeof lang === 'string' ? lang.trim().toLowerCase() : '';
+  if (lower && enabled.includes(lower)) return lower;
+  if (
+    lower &&
+    (MENU_LANGUAGES as readonly string[]).includes(lower) &&
+    !enabled.includes(lower)
+  ) {
+    return fallback;
+  }
+  return enabled.includes(lower) ? lower : fallback;
+}

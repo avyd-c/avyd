@@ -1,0 +1,77 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:avyd_mobile/app/app_shell.dart';
+import 'package:avyd_mobile/app/navigation.dart';
+import 'package:avyd_mobile/core/auth/session_controller.dart';
+import 'package:avyd_mobile/features/assistant/assistant_screen.dart';
+import 'package:avyd_mobile/features/auth/login_screen.dart';
+import 'package:avyd_mobile/features/auth/splash_page.dart';
+import 'package:avyd_mobile/features/orders/order_detail_screen.dart';
+import 'package:avyd_mobile/features/orders/orders_screen.dart';
+
+/// تنها جایی که مسیرها به صفحه‌ها وصل می‌شوند.
+///
+/// تصمیم مسیر در `navigation.dart` (تابع خالص و تست‌شده) است؛ این فایل فقط
+/// آن را به `GoRouter` می‌دهد و با هر تغییر وضعیت نشست، دوباره ارزیابی‌اش
+/// می‌کند. فاز ۱: دو شاخهٔ `StatefulShellRoute` با نوار پایین — سفارش‌ها خانه
+/// است و دستیار کنارش.
+final routerProvider = Provider<GoRouter>((ref) {
+  final router = GoRouter(
+    initialLocation: AppRoutes.splash,
+    redirect: (context, state) =>
+        redirectFor(state.matchedLocation, ref.read(sessionControllerProvider)),
+    routes: <RouteBase>[
+      GoRoute(
+        path: AppRoutes.splash,
+        builder: (context, state) => const SplashPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.login,
+        builder: (context, state) => const LoginScreen(),
+      ),
+      // سازگاری با لینک قدیمی فاز بیس.
+      GoRoute(
+        path: AppRoutes.shell,
+        redirect: (context, state) => AppRoutes.orders,
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            AppShell(navigationShell: navigationShell),
+        branches: <StatefulShellBranch>[
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.orders,
+                builder: (context, state) => const OrdersScreen(),
+                routes: <RouteBase>[
+                  GoRoute(
+                    path: ':id',
+                    builder: (context, state) => OrderDetailScreen(
+                      orderId: state.pathParameters['id'] ?? '',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.assistant,
+                builder: (context, state) => const AssistantScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+
+  // بدون این، کاربر بعد از ورود روی صفحهٔ ورود می‌ماند تا دستی برگردد.
+  ref.listen<SessionState>(sessionControllerProvider, (previous, next) {
+    router.refresh();
+  });
+
+  return router;
+});

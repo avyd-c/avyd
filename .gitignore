@@ -1,0 +1,8 @@
+# Single production env file — never commit real secrets.
+.env
+
+node_modules/
+
+# Local backup output (scripts/backup.sh default ./backups/). Archives can be
+# gigabytes; manifests are reproducible from the script + commit.
+backups/

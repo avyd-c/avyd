@@ -1,0 +1,1148 @@
+/**
+ * Every customer-facing string outside the dashboard, in the four menu
+ * languages.
+ *
+ * WHY A HAND-WRITTEN DICTIONARY: the backend already localises menu names and
+ * descriptions server-side (`localizeMenu`), but the page *chrome* — search box,
+ * category nav, cart bar, checkout form, order tracking, toasts — was Persian on
+ * every menu, so an English menu still read as a Persian page with an English
+ * menu inside it. This module is the missing half.
+ *
+ * `fa` IS THE SOURCE OF TRUTH. Every Persian value is the exact wording that was
+ * hardcoded before this module existed, copied verbatim — a Persian visitor sees
+ * no change. `en` / `ar` / `tr` are real translations of those same strings.
+ *
+ * Two rules keep the four columns honest:
+ *  - every locale is typed as the full `PublicStrings` interface, so a missing
+ *    key is a compile error rather than a blank label in production;
+ *  - interpolated text never concatenates — it goes through
+ *    {@link formatString} with `{name}` placeholders, because word order differs
+ *    per language and a Persian-style concatenation reads backwards in English.
+ *
+ * PURE BY DESIGN: no React, no `window`. `public-strings-context.tsx` is the
+ * React seam, and `libs/price.ts` / `features/order/constants.ts` import the
+ * helpers from here directly.
+ */
+
+export interface PublicStrings {
+  // ── menu (the public page, all three themes) ───────────────────────────
+  /** Classic + Garden search box placeholder. */
+  menu_search_placeholder: string;
+  /** Midnight's shorter search placeholder. */
+  menu_search_placeholder_short: string;
+  /** Search box `aria-label`. */
+  menu_search_aria: string;
+  /** Classic + Garden category nav `aria-label`. */
+  menu_categories_aria: string;
+  /** Midnight category filter row `aria-label`. */
+  menu_category_filter_aria: string;
+  /** Midnight's "no category selected" tab. */
+  menu_all_categories: string;
+  /** Nothing matched the search / category filter. */
+  menu_no_results: string;
+  /** The menu resolved but holds no items at all. */
+  menu_empty: string;
+  /** Per-category item tally. */
+  menu_items_count: string;
+  /** Garden hero category tally. */
+  menu_categories_count: string;
+  /** Banner when the menu has ordering switched off (free plan). */
+  menu_ordering_disabled: string;
+  /** Badge on an item the restaurant has switched off. */
+  menu_unavailable: string;
+  /** Midnight hero kicker. */
+  menu_digital_menu: string;
+  /** Classic footer. */
+  menu_footer_classic: string;
+  /** Midnight footer. */
+  menu_footer_midnight: string;
+  /** Garden footer. */
+  menu_footer_garden: string;
+  /** `document.title` suffix on the public menu page. */
+  menu_page_title: string;
+  menu_not_found_title: string;
+  menu_not_found_body: string;
+  menu_error_title: string;
+  menu_error_body: string;
+  /** Skeleton `aria-label` while the menu is being fetched. */
+  menu_loading_label: string;
+  /** Offline badge when the last-good cached menu is shown. */
+  menu_offline_badge: string;
+
+  // ── cart ───────────────────────────────────────────────────────────────
+  /** Stepper's add-to-cart button. */
+  cart_add: string;
+  cart_increase_qty: string;
+  cart_decrease_qty: string;
+  /** Checkout row's remove button. */
+  cart_remove: string;
+  /** Floating cart bar summary. */
+  cart_items_count: string;
+  cart_clear: string;
+  /** Armed state of the two-tap clear button. */
+  cart_clear_confirm: string;
+  cart_checkout: string;
+  cart_open_lines: string;
+  cart_close_lines: string;
+  /** Post-removal announcement in the reserved strip. */
+  cart_removed: string;
+  /** Cart bar line's remove button `aria-label`. */
+  cart_remove_item: string;
+  /** Toast when checkout is attempted with an empty cart. */
+  cart_empty_toast: string;
+  /** Checkout page's empty-cart state. */
+  cart_empty_short: string;
+
+  // ── item options ─────────────────────────────────────────────────────
+  /** Badge marking a required option group on a menu item. */
+  menu_option_required_badge: string;
+  /** Add-to-cart button on an item with options; `{label}` + `{price}` estimate. */
+  cart_add_with_price: string;
+  /** Blocked-add notice naming the missing required group (`{group}`). */
+  cart_option_required_notice: string;
+  /** One picked selection under a cart/checkout line (`{group}`, `{option}`). */
+  cart_selection_line: string;
+
+  // ── checkout ───────────────────────────────────────────────────────────
+  checkout_title: string;
+  checkout_cart_title: string;
+  checkout_total: string;
+  checkout_order_type: string;
+  checkout_name: string;
+  checkout_name_placeholder: string;
+  checkout_table: string;
+  checkout_table_placeholder: string;
+  checkout_phone: string;
+  checkout_notes: string;
+  checkout_notes_placeholder: string;
+  /** Hint under the form while the cart is still empty. */
+  checkout_empty_hint: string;
+  /** Submit button; `{type}` is the resolved order-type label. */
+  checkout_submit: string;
+  checkout_success_title: string;
+  checkout_success_body: string;
+  /** Collapsed disclosure holding the cross-device tracking token. */
+  checkout_tracking_token: string;
+  checkout_success_toast: string;
+  checkout_failed_toast: string;
+  checkout_loading: string;
+  /** Toast when the server reports a missing required option (400). */
+  checkout_required_option_missing: string;
+  /** Toast when the server rejects the submitted selections (400). */
+  checkout_invalid_option_selection: string;
+
+  // ── my orders ──────────────────────────────────────────────────────────
+  orders_my: string;
+  orders_loading: string;
+  orders_number_label: string;
+  /** "Placed {relative} — {absolute}"; both values are already formatted. */
+  orders_recorded_at: string;
+  orders_remove: string;
+  orders_empty_short: string;
+  orders_empty_body: string;
+  orders_list_subtitle: string;
+  orders_remove_note: string;
+  /** Explanation shown instead of a (broken) tracking link in history cards. */
+  orders_track_note: string;
+  // ── order tracking ─────────────────────────────────────────────────────
+  track_order: string;
+  track_loading: string;
+  track_not_found_title: string;
+  track_not_found_body: string;
+  /** `{status}` is a resolved status label. */
+  track_current_status: string;
+  /** Pill beside the active step in the progress rail. */
+  track_current_status_badge: string;
+  /** Heading above the progress rail on the tracking page. */
+  track_timeline_title: string;
+  /** `{status}` is the resolved label of the next step. */
+  track_next_step: string;
+  /** Per-step timestamp under a reached step; `{date}` is already formatted. */
+  track_timeline_step_at: string;
+  track_cancelled_notice: string;
+  track_items_title: string;
+  track_order_type_line: string;
+  /** Appended to the order-type line when a table was given. */
+  track_table_suffix: string;
+  track_customer_line: string;
+  track_created_at_line: string;
+  /** The customer's own note, shown back to them; `{note}` is verbatim. */
+  track_note_line: string;
+  /** `{minutes}` is already formatted in the menu's language. */
+  track_eta_line: string;
+  track_last_updated_line: string;
+  track_cancel_title: string;
+  track_cancel_reason_label: string;
+  track_cancel_reason_placeholder: string;
+  track_cancel_confirm: string;
+  track_cancel_unavailable: string;
+  track_cancel_success_toast: string;
+  track_cancel_failed_toast: string;
+  track_receipt_title: string;
+  track_print_receipt: string;
+
+  // ── item rating ────────────────────────────────────────────────────────
+  /** Aggregate line; `{average}` and `{count}` are already formatted. */
+  rating_summary: string;
+  /** Shown when the item has no visible ratings yet. */
+  rating_no_ratings: string;
+  /** Star picker label. */
+  rating_your_rating: string;
+  /** Per-star `aria-label`; `{stars}` is already formatted. */
+  rating_star_option: string;
+  /** Optional comment field. */
+  rating_comment_label: string;
+  rating_comment_placeholder: string;
+  /** Submit button. */
+  rating_submit: string;
+  /** Toast when the aggregate cannot be loaded. */
+  rating_load_failed_toast: string;
+  /** Toast fallbacks around the save. */
+  rating_saved_toast: string;
+  rating_failed_toast: string;
+  /** Loading line while the aggregate is being fetched. */
+  rating_loading: string;
+  /** Zod messages for the rating form. */
+  rating_stars_invalid: string;
+  rating_comment_too_long: string;
+
+  // ── recommendations ──────────────────────────────────────────────────
+  /** Heading above the context-aware picks strip. */
+  reco_title: string;
+  /** Strip badge for `morning_combo` picks. */
+  reco_reason_morning_combo: string;
+  /** Strip badge for `evening_drink` picks. */
+  reco_reason_evening_drink: string;
+  /** Strip badge for `history_repeat` picks. */
+  reco_reason_history_repeat: string;
+
+  // ── complaint (public form) ───────────────────────────────────────────
+  complaint_title: string;
+  complaint_subtitle: string;
+  complaint_loading: string;
+  complaint_type_label: string;
+  complaint_type_placeholder: string;
+  complaint_type_food_quality: string;
+  complaint_type_service: string;
+  complaint_type_hygiene: string;
+  complaint_type_delivery: string;
+  complaint_type_other: string;
+  complaint_text_label: string;
+  complaint_text_placeholder: string;
+  complaint_text_max: string;
+  complaint_contact_label: string;
+  complaint_contact_placeholder: string;
+  complaint_order_id_label: string;
+  complaint_order_id_placeholder: string;
+  complaint_submit: string;
+  complaint_success_title: string;
+  complaint_success_body: string;
+  complaint_success_again: string;
+  complaint_menu_link: string;
+
+  // ── common ─────────────────────────────────────────────────────────────
+  common_optional: string;
+  common_back_home: string;
+  common_back_to_menu: string;
+  common_retry: string;
+  common_cancel: string;
+  common_select: string;
+  common_please_wait: string;
+
+  // ── zod validation messages ────────────────────────────────────────────
+  checkout_type_required: string;
+  checkout_table_too_long: string;
+  checkout_name_min: string;
+  checkout_name_too_long: string;
+  checkout_phone_invalid: string;
+  checkout_notes_too_long: string;
+  checkout_table_required: string;
+  track_cancel_reason_too_long: string;
+
+  // ── order status / type ────────────────────────────────────────────────
+  // `ORDER_STATUS_FA` / `ORDER_TYPE_FA` stay the dashboard's Persian source; these
+  // are the per-language copies the public pages read.
+  order_status_pending: string;
+  order_status_confirmed: string;
+  order_status_preparing: string;
+  order_status_ready: string;
+  order_status_served: string;
+  order_status_completed: string;
+  order_status_cancelled: string;
+  order_type_dine_in: string;
+  order_type_takeaway: string;
+  order_type_delivery: string;
+}
+
+/**
+ * The four menu languages, each a complete `PublicStrings`. Typed as the full
+ * interface on purpose: dropping a key from one locale fails the build instead of
+ * shipping a blank label.
+ */
+export const PUBLIC_STRINGS: Record<
+  "fa" | "en" | "ar" | "tr",
+  PublicStrings
+> = {
+  fa: {
+    menu_search_placeholder: "جستجو در غذاها...",
+    menu_search_placeholder_short: "جستجو...",
+    menu_search_aria: "جستجو در آیتم‌های منو",
+    menu_categories_aria: "دسته‌بندی‌ها",
+    menu_category_filter_aria: "فیلتر دسته‌بندی",
+    menu_all_categories: "همه",
+    menu_no_results: "موردی پیدا نشد.",
+    menu_empty: "هنوز آیتمی در این منو ثبت نشده است.",
+    menu_items_count: "{count} آیتم",
+    menu_categories_count: "{count} دسته‌بندی",
+    menu_ordering_disabled: "ثبت سفارش آنلاین در این منو فعال نیست.",
+    menu_unavailable: "ناموجود",
+    menu_digital_menu: "منوی دیجیتال",
+    menu_footer_classic: "{name} — برای سفارش به صندوق مراجعه کنید",
+    menu_footer_midnight: "{name} — تجربه‌ای متفاوت",
+    menu_footer_garden: "{name} — سفارش آنلاین، بدون انتظار در صف",
+    menu_page_title: "{name} | منوی دیجیتال آوید",
+    menu_not_found_title: "منو پیدا نشد",
+    menu_not_found_body:
+      "نشانی واردشده معتبر نیست یا منو حذف شده است. لطفاً نشانی را بررسی کنید یا از رستوران بخواهید لینک جدید بدهد.",
+    menu_error_title: "خطا در دریافت منو",
+    menu_error_body: "اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
+    menu_loading_label: "در حال بارگذاری منو",
+    menu_offline_badge: "شما آفلاین هستید — نسخه ذخیره‌شده منو نمایش داده می‌شود",
+
+    cart_add: "افزودن",
+    cart_increase_qty: "افزایش تعداد",
+    cart_decrease_qty: "کاهش تعداد",
+    cart_remove: "حذف",
+    cart_items_count: "{count} آیتم",
+    cart_clear: "خالی کردن",
+    cart_clear_confirm: "برای تأیید دوباره بزنید",
+    cart_checkout: "تسویه حساب",
+    cart_open_lines: "باز کردن فهرست سبد",
+    cart_close_lines: "بستن فهرست سبد",
+    cart_removed: "«{name}» از سبد حذف شد",
+    cart_remove_item: "حذف آیتم",
+    cart_empty_toast: "سبد خرید خالی است",
+    cart_empty_short: "سبد خرید خالی است.",
+
+    menu_option_required_badge: "ضروری",
+    cart_add_with_price: "{label} · {price}",
+    cart_option_required_notice: "لطفاً «{group}» را انتخاب کنید",
+    cart_selection_line: "{group}: {option}",
+
+    checkout_title: "تسویه حساب",
+    checkout_cart_title: "سبد خرید",
+    checkout_total: "مبلغ کل",
+    checkout_order_type: "نوع سفارش",
+    checkout_name: "نام شما",
+    checkout_name_placeholder: "مثلاً علی رضایی",
+    checkout_table: "شماره میز",
+    checkout_table_placeholder: "مثلاً ۵",
+    checkout_phone: "شماره تماس",
+    checkout_notes: "یادداشت",
+    checkout_notes_placeholder: "مثلاً بدون پیاز",
+    checkout_empty_hint:
+      "برای ثبت سفارش ابتدا از منو دست‌کم یک آیتم به سبد اضافه کنید.",
+    checkout_submit: "ثبت سفارش ({type})",
+    checkout_success_title: "سفارش شما ثبت شد",
+    checkout_success_body:
+      "سفارش شما ثبت شد. این شماره را نگه دارید تا بتوانید سفارش را پیگیری کنید.",
+    checkout_tracking_token: "توکن پیگیری (برای پیگیری از دستگاه دیگر)",
+    checkout_success_toast: "سفارش ثبت شد",
+    checkout_failed_toast: "ثبت سفارش انجام نشد",
+    checkout_loading: "در حال بارگذاری...",
+    checkout_required_option_missing:
+      "یک گزینه ضروری انتخاب نشده است؛ لطفاً انتخاب‌ها را بررسی کنید",
+    checkout_invalid_option_selection:
+      "برخی گزینه‌ها معتبر نیستند؛ لطفاً دوباره انتخاب کنید",
+
+    orders_my: "سفارشات من",
+    orders_loading: "در حال بارگذاری سفارشات...",
+    orders_number_label: "شماره سفارش",
+    orders_recorded_at: "ثبت‌شده {relative} — {absolute}",
+    orders_remove: "حذف از فهرست",
+    orders_empty_short: "هنوز سفارشی ثبت نکرده‌اید",
+    orders_empty_body:
+      "سفارش‌هایی که از همین مرورگر ثبت می‌کنید اینجا نگه داشته می‌شوند تا بتوانید پیگیری‌شان کنید.",
+    orders_list_subtitle: "سفارش‌هایی که از این مرورگر ثبت شده‌اند",
+    orders_remove_note:
+      "حذف یک سفارش از این فهرست، سفارش را در رستوران لغو نمی‌کند.",
+    orders_track_note:
+      "لینک پیگیری فقط هنگام ثبت سفارش نمایش داده می‌شود و برای امنیت ذخیره نمی‌گردد.",
+
+    track_order: "پیگیری سفارش",
+    track_loading: "در حال دریافت وضعیت سفارش...",
+    track_not_found_title: "سفارش پیدا نشد",
+    track_not_found_body: "لینک پیگیری معتبر نیست یا توکن اشتباه است.",
+    track_current_status: "وضعیت فعلی: {status}",
+    track_current_status_badge: "وضعیت فعلی",
+    track_timeline_title: "مراحل سفارش",
+    track_next_step: "مرحله بعدی: {status}",
+    track_timeline_step_at: "زمان انجام: {date}",
+    track_cancelled_notice: "این سفارش لغو شده است.",
+    track_items_title: "اقلام سفارش",
+    track_order_type_line: "نوع سفارش: {type}",
+    track_table_suffix: " — میز {table}",
+    track_customer_line: "ثبت‌کننده: {name}",
+    track_note_line: "یادداشت شما: {note}",
+    track_created_at_line: "زمان ثبت: {date}",
+    track_eta_line: "زمان تقریبی آماده‌سازی: {minutes} دقیقه",
+    track_last_updated_line: "آخرین بروزرسانی وضعیت: {relative}",
+    track_cancel_title: "لغو سفارش",
+    track_cancel_reason_label: "دلیل لغو سفارش (اختیاری)",
+    track_cancel_reason_placeholder: "مثلاً سفارش به‌اشتباه ثبت شده است",
+    track_cancel_confirm: "بله، سفارش را لغو کن",
+    track_cancel_unavailable: "در این مرحله دیگر امکان لغو سفارش وجود ندارد.",
+    track_cancel_success_toast: "سفارش لغو شد",
+    track_cancel_failed_toast: "لغو سفارش انجام نشد",
+    track_receipt_title: "رسید سفارش",
+    track_print_receipt: "چاپ رسید",
+
+    rating_summary: "{average} از ۵ · {count} نظر",
+    rating_no_ratings: "هنوز امتیازی ثبت نشده است",
+    rating_your_rating: "امتیاز شما",
+    rating_star_option: "امتیاز {stars}",
+    rating_comment_label: "نظر شما",
+    rating_comment_placeholder: "مثلاً طعم عالی بود",
+    rating_submit: "ثبت امتیاز",
+    rating_load_failed_toast: "دریافت امتیازها انجام نشد",
+    rating_saved_toast: "امتیاز شما ثبت شد",
+    rating_failed_toast: "ثبت امتیاز انجام نشد",
+    rating_loading: "در حال دریافت امتیازها...",
+    rating_stars_invalid: "امتیاز باید بین ۱ تا ۵ باشد",
+    rating_comment_too_long: "نظر حداکثر ۵۰۰ حرف باشد",
+
+    reco_title: "پیشنهادهای ما",
+    reco_reason_morning_combo: "ترکیب پیشنهادی صبحانه",
+    reco_reason_evening_drink: "نوشیدنی پیشنهادی عصر",
+    reco_reason_history_repeat: "بر اساس بازدید قبلی شما",
+
+    complaint_title: "ثبت شکایت",
+    complaint_subtitle:
+      "نظر شما درباره منوی {slug} برای ما مهم است؛ مشکل را بنویسید تا پیگیری کنیم.",
+    complaint_loading: "در حال دریافت...",
+    complaint_type_label: "نوع شکایت",
+    complaint_type_placeholder: "نوع شکایت را انتخاب کنید",
+    complaint_type_food_quality: "کیفیت غذا",
+    complaint_type_service: "خدمات",
+    complaint_type_hygiene: "بهداشت",
+    complaint_type_delivery: "تحویل و ارسال",
+    complaint_type_other: "سایر",
+    complaint_text_label: "متن شکایت",
+    complaint_text_placeholder:
+      "لطفاً مشکل را با جزئیات بنویسید (حداقل ۱۰ حرف)...",
+    complaint_text_max: "حداکثر ۲۰۰۰ حرف",
+    complaint_contact_label: "راه ارتباطی",
+    complaint_contact_placeholder: "شماره تماس یا ایمیل (اختیاری)",
+    complaint_order_id_label: "شماره پیگیری سفارش",
+    complaint_order_id_placeholder: "اختیاری — در صورت مرتبط بودن با سفارش",
+    complaint_submit: "ثبت شکایت",
+    complaint_success_title: "شکایت شما ثبت شد",
+    complaint_success_body:
+      "از اینکه نظرتان را با ما در میان گذاشتید سپاسگزاریم. نتیجه بررسی از همین‌جا به اطلاع شما می‌رسد.",
+    complaint_success_again: "ثبت شکایت دیگر",
+    complaint_menu_link: "ثبت شکایت",
+
+    common_optional: "(اختیاری)",
+    common_back_home: "بازگشت به خانه",
+    common_back_to_menu: "بازگشت به منو",
+    common_retry: "تلاش مجدد",
+    common_cancel: "انصراف",
+    common_select: "انتخاب کنید",
+    common_please_wait: "لطفا صبر کنید...",
+
+    checkout_type_required: "نوع سفارش را انتخاب کنید",
+    checkout_table_too_long: "شماره میز طولانی است",
+    checkout_name_min: "نام باید حداقل ۲ حرف باشد",
+    checkout_name_too_long: "نام طولانی است",
+    checkout_phone_invalid: "شماره موبایل معتبر نیست (مثل 09123456789)",
+    checkout_notes_too_long: "یادداشت طولانی است",
+    checkout_table_required: "برای سفارش حضوری، شماره میز الزامی است",
+    track_cancel_reason_too_long: "دلیل طولانی است",
+
+    order_status_pending: "در انتظار تایید",
+    order_status_confirmed: "تایید شده",
+    order_status_preparing: "در حال آماده‌سازی",
+    order_status_ready: "آماده",
+    order_status_served: "سرو شد",
+    order_status_completed: "تکمیل شد",
+    order_status_cancelled: "لغو شد",
+    order_type_dine_in: "حضوری",
+    order_type_takeaway: "بیرون‌بر",
+    order_type_delivery: "ارسال",
+  },
+
+  en: {
+    menu_search_placeholder: "Search dishes...",
+    menu_search_placeholder_short: "Search...",
+    menu_search_aria: "Search menu items",
+    menu_categories_aria: "Categories",
+    menu_category_filter_aria: "Category filter",
+    menu_all_categories: "All",
+    menu_no_results: "Nothing found.",
+    menu_empty: "No items have been added to this menu yet.",
+    menu_items_count: "{count} items",
+    menu_categories_count: "{count} categories",
+    menu_ordering_disabled: "Online ordering is not enabled for this menu.",
+    menu_unavailable: "Unavailable",
+    menu_digital_menu: "Digital menu",
+    menu_footer_classic: "{name} — please place your order at the counter",
+    menu_footer_midnight: "{name} — a different experience",
+    menu_footer_garden: "{name} — order online, no queue",
+    menu_page_title: "{name} | Avid digital menu",
+    menu_not_found_title: "Menu not found",
+    menu_not_found_body:
+      "The address you entered is not valid, or the menu has been removed. Please check the address or ask the restaurant for a new link.",
+    menu_error_title: "Error loading the menu",
+    menu_error_body: "Check your internet connection and try again.",
+    menu_loading_label: "Loading the menu",
+    menu_offline_badge: "You are offline — showing the saved copy of the menu",
+
+    cart_add: "Add",
+    cart_increase_qty: "Increase quantity",
+    cart_decrease_qty: "Decrease quantity",
+    cart_remove: "Remove",
+    cart_items_count: "{count} items",
+    cart_clear: "Clear",
+    cart_clear_confirm: "Tap again to confirm",
+    cart_checkout: "Checkout",
+    cart_open_lines: "Open the cart list",
+    cart_close_lines: "Close the cart list",
+    cart_removed: "«{name}» was removed from the cart",
+    cart_remove_item: "Remove item",
+    cart_empty_toast: "Your cart is empty",
+    cart_empty_short: "Your cart is empty.",
+
+    menu_option_required_badge: "Required",
+    cart_add_with_price: "{label} · {price}",
+    cart_option_required_notice: "Please select an option for «{group}»",
+    cart_selection_line: "{group}: {option}",
+
+    checkout_title: "Checkout",
+    checkout_cart_title: "Cart",
+    checkout_total: "Total",
+    checkout_order_type: "Order type",
+    checkout_name: "Your name",
+    checkout_name_placeholder: "e.g. Alex Rivera",
+    checkout_table: "Table number",
+    checkout_table_placeholder: "e.g. 5",
+    checkout_phone: "Phone number",
+    checkout_notes: "Note",
+    checkout_notes_placeholder: "e.g. without onions",
+    checkout_empty_hint:
+      "Add at least one item from the menu to your cart before placing the order.",
+    checkout_submit: "Place order ({type})",
+    checkout_success_title: "Your order has been placed",
+    checkout_success_body:
+      "Your order has been placed. Keep this number so you can track the order.",
+    checkout_tracking_token: "Tracking token (to track from another device)",
+    checkout_success_toast: "Order placed",
+    checkout_failed_toast: "The order could not be placed",
+    checkout_loading: "Loading...",
+    checkout_required_option_missing:
+      "A required option is missing — please review your selections",
+    checkout_invalid_option_selection:
+      "Some selections are invalid — please choose again",
+
+    orders_my: "My orders",
+    orders_loading: "Loading your orders...",
+    orders_number_label: "Order number",
+    orders_recorded_at: "Placed {relative} — {absolute}",
+    orders_remove: "Remove from the list",
+    orders_empty_short: "You have not placed any orders yet",
+    orders_empty_body:
+      "Orders placed from this browser are kept here so you can track them.",
+    orders_list_subtitle: "Orders placed from this browser",
+    orders_remove_note:
+      "Removing an order from this list does not cancel it at the restaurant.",
+    orders_track_note:
+      "The tracking link is shown only when placing the order and is not stored for security reasons.",
+
+    track_order: "Track order",
+    track_loading: "Loading the order status...",
+    track_not_found_title: "Order not found",
+    track_not_found_body:
+      "The tracking link is not valid, or the token is wrong.",
+    track_current_status: "Current status: {status}",
+    track_current_status_badge: "Current",
+    track_timeline_title: "Order progress",
+    track_next_step: "Next step: {status}",
+    track_timeline_step_at: "Completed at: {date}",
+    track_cancelled_notice: "This order has been cancelled.",
+    track_items_title: "Order items",
+    track_order_type_line: "Order type: {type}",
+    track_table_suffix: " — table {table}",
+    track_customer_line: "Placed by: {name}",
+    track_note_line: "Your note: {note}",
+    track_created_at_line: "Placed at: {date}",
+    track_eta_line: "Estimated prep time: {minutes} min",
+    track_last_updated_line: "Last status update: {relative}",
+    track_cancel_title: "Cancel order",
+    track_cancel_reason_label: "Reason for cancelling (optional)",
+    track_cancel_reason_placeholder: "e.g. the order was placed by mistake",
+    track_cancel_confirm: "Yes, cancel the order",
+    track_cancel_unavailable:
+      "The order can no longer be cancelled at this stage.",
+    track_cancel_success_toast: "Order cancelled",
+    track_cancel_failed_toast: "The order could not be cancelled",
+    track_receipt_title: "Order receipt",
+    track_print_receipt: "Print receipt",
+
+    rating_summary: "{average} out of 5 · {count} reviews",
+    rating_no_ratings: "No ratings yet",
+    rating_your_rating: "Your rating",
+    rating_star_option: "{stars} stars",
+    rating_comment_label: "Your review",
+    rating_comment_placeholder: "e.g. the taste was excellent",
+    rating_submit: "Submit rating",
+    rating_load_failed_toast: "Could not load the ratings",
+    rating_saved_toast: "Your rating was saved",
+    rating_failed_toast: "The rating could not be saved",
+    rating_loading: "Loading the ratings...",
+    rating_stars_invalid: "The rating must be between 1 and 5",
+    rating_comment_too_long: "The review must be at most 500 characters",
+
+    reco_title: "Our picks for you",
+    reco_reason_morning_combo: "Morning combo pick",
+    reco_reason_evening_drink: "Evening drink pick",
+    reco_reason_history_repeat: "Based on what you viewed",
+
+    complaint_title: "Submit a complaint",
+    complaint_subtitle:
+      "Your feedback about menu {slug} matters to us; write the issue so we can follow up.",
+    complaint_loading: "Loading...",
+    complaint_type_label: "Complaint type",
+    complaint_type_placeholder: "Choose a complaint type",
+    complaint_type_food_quality: "Food quality",
+    complaint_type_service: "Service",
+    complaint_type_hygiene: "Hygiene",
+    complaint_type_delivery: "Delivery",
+    complaint_type_other: "Other",
+    complaint_text_label: "Complaint text",
+    complaint_text_placeholder:
+      "Please describe the issue in detail (at least 10 characters)...",
+    complaint_text_max: "Maximum 2000 characters",
+    complaint_contact_label: "Contact",
+    complaint_contact_placeholder: "Phone or email (optional)",
+    complaint_order_id_label: "Order tracking number",
+    complaint_order_id_placeholder: "Optional — if related to an order",
+    complaint_submit: "Submit complaint",
+    complaint_success_title: "Your complaint has been submitted",
+    complaint_success_body:
+      "Thank you for sharing your feedback. We will let you know the outcome here.",
+    complaint_success_again: "Submit another complaint",
+    complaint_menu_link: "Submit a complaint",
+
+    common_optional: "(optional)",
+    common_back_home: "Back to home",
+    common_back_to_menu: "Back to the menu",
+    common_retry: "Try again",
+    common_cancel: "Go back",
+    common_select: "Select",
+    common_please_wait: "Please wait...",
+
+    checkout_type_required: "Choose an order type",
+    checkout_table_too_long: "The table number is too long",
+    checkout_name_min: "The name must be at least 2 characters",
+    checkout_name_too_long: "The name is too long",
+    checkout_phone_invalid: "The mobile number is not valid (e.g. 09123456789)",
+    checkout_notes_too_long: "The note is too long",
+    checkout_table_required: "A table number is required for a dine-in order",
+    track_cancel_reason_too_long: "The reason is too long",
+
+    order_status_pending: "Awaiting confirmation",
+    order_status_confirmed: "Confirmed",
+    order_status_preparing: "Being prepared",
+    order_status_ready: "Ready",
+    order_status_served: "Served",
+    order_status_completed: "Completed",
+    order_status_cancelled: "Cancelled",
+    order_type_dine_in: "Dine in",
+    order_type_takeaway: "Takeaway",
+    order_type_delivery: "Delivery",
+  },
+
+  ar: {
+    menu_search_placeholder: "ابحث في الأطباق...",
+    menu_search_placeholder_short: "ابحث...",
+    menu_search_aria: "البحث في عناصر القائمة",
+    menu_categories_aria: "الأقسام",
+    menu_category_filter_aria: "تصفية حسب القسم",
+    menu_all_categories: "الكل",
+    menu_no_results: "لم يتم العثور على أي شيء.",
+    menu_empty: "لم تتم إضافة أي عناصر إلى هذه القائمة بعد.",
+    menu_items_count: "{count} عنصر",
+    menu_categories_count: "{count} أقسام",
+    menu_ordering_disabled: "الطلب عبر الإنترنت غير مفعّل في هذه القائمة.",
+    menu_unavailable: "غير متوفر",
+    menu_digital_menu: "قائمة رقمية",
+    menu_footer_classic: "{name} — يرجى تقديم الطلبات عند الصندوق",
+    menu_footer_midnight: "{name} — تجربة مختلفة",
+    menu_footer_garden: "{name} — اطلب عبر الإنترنت دون انتظار في الطابور",
+    menu_page_title: "{name} | قائمة آوید الرقمية",
+    menu_not_found_title: "لم يتم العثور على القائمة",
+    menu_not_found_body:
+      "العنوان الذي أدخلته غير صالح أو تم حذف القائمة. يرجى التحقق من العنوان أو مطالبة المطعم برابط جديد.",
+    menu_error_title: "خطأ في تحميل القائمة",
+    menu_error_body: "يرجى التحقق من اتصالك بالإنترنت والمحاولة مرة أخرى.",
+    menu_loading_label: "جارٍ تحميل القائمة",
+    menu_offline_badge: "أنت غير متصل — يتم عرض النسخة المحفوظة من القائمة",
+
+    cart_add: "إضافة",
+    cart_increase_qty: "زيادة الكمية",
+    cart_decrease_qty: "إنقاص الكمية",
+    cart_remove: "إزالة",
+    cart_items_count: "{count} عنصر",
+    cart_clear: "إفراغ",
+    cart_clear_confirm: "اضغط مرة أخرى للتأكيد",
+    cart_checkout: "إتمام الطلب",
+    cart_open_lines: "فتح قائمة السلة",
+    cart_close_lines: "إغلاق قائمة السلة",
+    cart_removed: "تمت إزالة «{name}» من السلة",
+    cart_remove_item: "إزالة العنصر",
+    cart_empty_toast: "سلة التسوق فارغة",
+    cart_empty_short: "سلة التسوق فارغة.",
+
+    menu_option_required_badge: "مطلوب",
+    cart_add_with_price: "{label} · {price}",
+    cart_option_required_notice: "يرجى اختيار «{group}»",
+    cart_selection_line: "{group}: {option}",
+
+    checkout_title: "إتمام الطلب",
+    checkout_cart_title: "سلة التسوق",
+    checkout_total: "الإجمالي",
+    checkout_order_type: "نوع الطلب",
+    checkout_name: "اسمك",
+    checkout_name_placeholder: "مثلاً علي حسن",
+    checkout_table: "رقم الطاولة",
+    checkout_table_placeholder: "مثلاً ٥",
+    checkout_phone: "رقم الهاتف",
+    checkout_notes: "ملاحظة",
+    checkout_notes_placeholder: "مثلاً بدون بصل",
+    checkout_empty_hint: "أضف عنصراً واحداً على الأقل من القائمة إلى السلة قبل تقديم الطلب.",
+    checkout_submit: "تأكيد الطلب ({type})",
+    checkout_success_title: "تم تسجيل طلبك",
+    checkout_success_body:
+      "تم تسجيل طلبك. احتفظ بهذا الرقم حتى تتمكن من متابعة الطلب.",
+    checkout_tracking_token: "رمز التتبع (للمتابعة من جهاز آخر)",
+    checkout_success_toast: "تم تسجيل الطلب",
+    checkout_failed_toast: "لم يتم تسجيل الطلب",
+    checkout_loading: "جارٍ التحميل...",
+    checkout_required_option_missing:
+      "يوجد خيار مطلوب غير محدد؛ يرجى مراجعة اختياراتك",
+    checkout_invalid_option_selection:
+      "بعض الخيارات غير صالحة؛ يرجى الاختيار مرة أخرى",
+
+    orders_my: "طلباتي",
+    orders_loading: "جارٍ تحميل الطلبات...",
+    orders_number_label: "رقم الطلب",
+    orders_recorded_at: "تم التسجيل {relative} — {absolute}",
+    orders_remove: "إزالة من القائمة",
+    orders_empty_short: "لم تقم بأي طلب حتى الآن",
+    orders_empty_body:
+      "تُحفظ هنا الطلبات التي تم تقديمها من هذا المتصفح حتى تتمكن من متابعتها.",
+    orders_list_subtitle: "الطلبات التي تم تقديمها من هذا المتصفح",
+    orders_remove_note: "إزالة الطلب من هذه القائمة لا تلغي الطلب في المطعم.",
+    orders_track_note:
+      "يظهر رابط المتابعة فقط عند تقديم الطلب ولا يُحفظ لأسباب أمنية.",
+
+    track_order: "متابعة الطلب",
+    track_loading: "جارٍ تحميل حالة الطلب...",
+    track_not_found_title: "لم يتم العثور على الطلب",
+    track_not_found_body: "رابط المتابعة غير صالح أو الرمز غير صحيح.",
+    track_current_status: "الحالة الحالية: {status}",
+    track_current_status_badge: "الحالية",
+    track_timeline_title: "مراحل الطلب",
+    track_next_step: "الخطوة التالية: {status}",
+    track_timeline_step_at: "وقت الإنجاز: {date}",
+    track_cancelled_notice: "تم إلغاء هذا الطلب.",
+    track_items_title: "عناصر الطلب",
+    track_order_type_line: "نوع الطلب: {type}",
+    track_table_suffix: " — الطاولة {table}",
+    track_customer_line: "تم تقديم الطلب بواسطة: {name}",
+    track_note_line: "ملاحظتك: {note}",
+    track_created_at_line: "وقت تقديم الطلب: {date}",
+    track_eta_line: "وقت التحضير التقريبي: {minutes} دقيقة",
+    track_last_updated_line: "آخر تحديث للحالة: {relative}",
+    track_cancel_title: "إلغاء الطلب",
+    track_cancel_reason_label: "سبب الإلغاء (اختياري)",
+    track_cancel_reason_placeholder: "مثلاً تم تقديم الطلب عن طريق الخطأ",
+    track_cancel_confirm: "نعم، إلغاء الطلب",
+    track_cancel_unavailable: "لم يعد من الممكن إلغاء الطلب في هذه المرحلة.",
+    track_cancel_success_toast: "تم إلغاء الطلب",
+    track_cancel_failed_toast: "لم يتم إلغاء الطلب",
+    track_receipt_title: "إيصال الطلب",
+    track_print_receipt: "طباعة الإيصال",
+
+    rating_summary: "{average} من ٥ · {count} تقييم",
+    rating_no_ratings: "لا توجد تقييمات بعد",
+    rating_your_rating: "تقييمك",
+    rating_star_option: "تقييم {stars}",
+    rating_comment_label: "رأيك",
+    rating_comment_placeholder: "مثلاً الطعم كان ممتازاً",
+    rating_submit: "إرسال التقييم",
+    rating_load_failed_toast: "تعذّر تحميل التقييمات",
+    rating_saved_toast: "تم حفظ تقييمك",
+    rating_failed_toast: "تعذّر حفظ التقييم",
+    rating_loading: "جارٍ تحميل التقييمات...",
+    rating_stars_invalid: "يجب أن يكون التقييم بين ١ و ٥",
+    rating_comment_too_long: "يجب ألا يتجاوز الرأي ٥٠٠ حرف",
+
+    reco_title: "مختاراتنا لك",
+    reco_reason_morning_combo: "تركيبة الصباح المقترحة",
+    reco_reason_evening_drink: "مشروب المساء المقترح",
+    reco_reason_history_repeat: "بناءً على ما شاهدته",
+
+    complaint_title: "تقديم شكوى",
+    complaint_subtitle:
+      "ملاحظاتك حول القائمة {slug} مهمة لنا؛ اكتب المشكلة حتى نتابعها.",
+    complaint_loading: "جارٍ التحميل...",
+    complaint_type_label: "نوع الشكوى",
+    complaint_type_placeholder: "اختر نوع الشكوى",
+    complaint_type_food_quality: "جودة الطعام",
+    complaint_type_service: "الخدمة",
+    complaint_type_hygiene: "النظافة",
+    complaint_type_delivery: "التوصيل",
+    complaint_type_other: "أخرى",
+    complaint_text_label: "نص الشكوى",
+    complaint_text_placeholder: "يرجى وصف المشكلة بالتفصيل (10 أحرف على الأقل)...",
+    complaint_text_max: "الحد الأقصى 2000 حرف",
+    complaint_contact_label: "وسيلة التواصل",
+    complaint_contact_placeholder: "رقم الهاتف أو البريد (اختياري)",
+    complaint_order_id_label: "رقم تتبع الطلب",
+    complaint_order_id_placeholder: "اختياري — في حال الارتباط بطلب",
+    complaint_submit: "تقديم الشكوى",
+    complaint_success_title: "تم تقديم شكواك",
+    complaint_success_body: "شكراً لمشاركة ملاحظاتك. سنُعلمك بالنتيجة هنا.",
+    complaint_success_again: "تقديم شكوى أخرى",
+    complaint_menu_link: "تقديم شكوى",
+
+    common_optional: "(اختياري)",
+    common_back_home: "العودة إلى الرئيسية",
+    common_back_to_menu: "العودة إلى القائمة",
+    common_retry: "إعادة المحاولة",
+    common_cancel: "تراجع",
+    common_select: "اختر",
+    common_please_wait: "يرجى الانتظار...",
+
+    checkout_type_required: "يرجى اختيار نوع الطلب",
+    checkout_table_too_long: "رقم الطاولة طويل جدًا",
+    checkout_name_min: "يجب أن يكون الاسم حرفين على الأقل",
+    checkout_name_too_long: "الاسم طويل جدًا",
+    checkout_phone_invalid: "رقم الجوال غير صالح (مثل 09123456789)",
+    checkout_notes_too_long: "الملاحظة طويلة جدًا",
+    checkout_table_required: "رقم الطاولة مطلوب لطلبات داخل المطعم",
+    track_cancel_reason_too_long: "السبب طويل جدًا",
+
+    order_status_pending: "في انتظار التأكيد",
+    order_status_confirmed: "تم التأكيد",
+    order_status_preparing: "قيد التحضير",
+    order_status_ready: "جاهز",
+    order_status_served: "تم التقديم",
+    order_status_completed: "مكتمل",
+    order_status_cancelled: "ملغى",
+    order_type_dine_in: "داخل المطعم",
+    order_type_takeaway: "سفري",
+    order_type_delivery: "توصيل",
+  },
+
+  tr: {
+    menu_search_placeholder: "Yemeklerde ara...",
+    menu_search_placeholder_short: "Ara...",
+    menu_search_aria: "Menü öğelerinde ara",
+    menu_categories_aria: "Kategoriler",
+    menu_category_filter_aria: "Kategori filtresi",
+    menu_all_categories: "Tümü",
+    menu_no_results: "Hiçbir şey bulunamadı.",
+    menu_empty: "Bu menüye henüz hiçbir ürün eklenmedi.",
+    menu_items_count: "{count} ürün",
+    menu_categories_count: "{count} kategori",
+    menu_ordering_disabled: "Bu menüde çevrimiçi sipariş kapalı.",
+    menu_unavailable: "Tükendi",
+    menu_digital_menu: "Dijital menü",
+    menu_footer_classic: "{name} — siparişinizi kasada verin",
+    menu_footer_midnight: "{name} — farklı bir deneyim",
+    menu_footer_garden: "{name} — sıra beklemeden online sipariş",
+    menu_page_title: "{name} | Avid dijital menüsü",
+    menu_not_found_title: "Menü bulunamadı",
+    menu_not_found_body:
+      "Girdiğiniz adres geçerli değil veya menü kaldırılmış. Lütfen adresi kontrol edin ya da restorandan yeni bir bağlantı isteyin.",
+    menu_error_title: "Menü yüklenirken hata oluştu",
+    menu_error_body: "İnternet bağlantınızı kontrol edip tekrar deneyin.",
+    menu_loading_label: "Menü yükleniyor",
+    menu_offline_badge: "Çevrimdışısınız — menünün kaydedilmiş kopyası gösteriliyor",
+
+    cart_add: "Ekle",
+    cart_increase_qty: "Adedi artır",
+    cart_decrease_qty: "Adedi azalt",
+    cart_remove: "Kaldır",
+    cart_items_count: "{count} ürün",
+    cart_clear: "Temizle",
+    cart_clear_confirm: "Onaylamak için tekrar dokunun",
+    cart_checkout: "Ödemeye geç",
+    cart_open_lines: "Sepet listesini aç",
+    cart_close_lines: "Sepet listesini kapat",
+    cart_removed: "«{name}» sepettekten kaldırıldı",
+    cart_remove_item: "Ürünü kaldır",
+    cart_empty_toast: "Sepetiniz boş",
+    cart_empty_short: "Sepetiniz boş.",
+
+    menu_option_required_badge: "Zorunlu",
+    cart_add_with_price: "{label} · {price}",
+    cart_option_required_notice: "Lütfen «{group}» için bir seçenek belirleyin",
+    cart_selection_line: "{group}: {option}",
+
+    checkout_title: "Ödeme",
+    checkout_cart_title: "Sepet",
+    checkout_total: "Toplam",
+    checkout_order_type: "Sipariş türü",
+    checkout_name: "Adınız",
+    checkout_name_placeholder: "örn. Deniz Yılmaz",
+    checkout_table: "Masa numarası",
+    checkout_table_placeholder: "örn. 5",
+    checkout_phone: "Telefon numarası",
+    checkout_notes: "Not",
+    checkout_notes_placeholder: "örn. soğansız",
+    checkout_empty_hint:
+      "Siparişi vermeden önce menüden en az bir ürünü sepete ekleyin.",
+    checkout_submit: "Siparişi onayla ({type})",
+    checkout_success_title: "Siparişiniz alındı",
+    checkout_success_body:
+      "Siparişiniz alındı. Siparişi takip edebilmek için bu numarayı saklayın.",
+    checkout_tracking_token: "Takip anahtarı (başka bir cihazdan takip etmek için)",
+    checkout_success_toast: "Sipariş kaydedildi",
+    checkout_failed_toast: "Sipariş oluşturulamadı",
+    checkout_loading: "Yükleniyor...",
+    checkout_required_option_missing:
+      "Zorunlu bir seçenek eksik; lütfen seçimlerinizi gözden geçirin",
+    checkout_invalid_option_selection:
+      "Bazı seçimler geçersiz; lütfen yeniden seçin",
+
+    orders_my: "Siparişlerim",
+    orders_loading: "Siparişler yükleniyor...",
+    orders_number_label: "Sipariş numarası",
+    orders_recorded_at: "{relative} tarihinde verildi — {absolute}",
+    orders_remove: "Listeden kaldır",
+    orders_empty_short: "Henüz hiçbir sipariş vermediniz",
+    orders_empty_body:
+      "Bu tarayıcıdan verilen siparişler, takip edebilmeniz için burada saklanır.",
+    orders_list_subtitle: "Bu tarayıcıdan verilen siparişler",
+    orders_remove_note:
+      "Bir siparişi bu listeden kaldırmak, restorandaki siparişi iptal etmez.",
+    orders_track_note:
+      "Takip bağlantısı yalnızca sipariş verilirken gösterilir ve güvenlik nedeniyle saklanmaz.",
+
+    track_order: "Siparişi takip et",
+    track_loading: "Sipariş durumu yükleniyor...",
+    track_not_found_title: "Sipariş bulunamadı",
+    track_not_found_body: "Takip bağlantısı geçerli değil ya da anahtar hatalı.",
+    track_current_status: "Mevcut durum: {status}",
+    track_current_status_badge: "Mevcut",
+    track_timeline_title: "Sipariş aşamaları",
+    track_next_step: "Sonraki adım: {status}",
+    track_timeline_step_at: "Tamamlanma: {date}",
+    track_cancelled_notice: "Bu sipariş iptal edildi.",
+    track_items_title: "Sipariş öğeleri",
+    track_order_type_line: "Sipariş türü: {type}",
+    track_table_suffix: " — masa {table}",
+    track_customer_line: "Siparişi veren: {name}",
+    track_note_line: "Notunuz: {note}",
+    track_created_at_line: "Sipariş zamanı: {date}",
+    track_eta_line: "Tahmini hazırlık süresi: {minutes} dk",
+    track_last_updated_line: "Son durum güncellemesi: {relative}",
+    track_cancel_title: "Siparişi iptal et",
+    track_cancel_reason_label: "İptal nedeni (isteğe bağlı)",
+    track_cancel_reason_placeholder: "örn. sipariş yanlışlıkla verildi",
+    track_cancel_confirm: "Evet, siparişi iptal et",
+    track_cancel_unavailable: "Bu aşamada sipariş artık iptal edilemez.",
+    track_cancel_success_toast: "Sipariş iptal edildi",
+    track_cancel_failed_toast: "Sipariş iptal edilemedi",
+    track_receipt_title: "Sipariş fişi",
+    track_print_receipt: "Fişi yazdır",
+
+    rating_summary: "5 üzerinden {average} · {count} değerlendirme",
+    rating_no_ratings: "Henüz değerlendirme yok",
+    rating_your_rating: "Puanınız",
+    rating_star_option: "{stars} puan",
+    rating_comment_label: "Yorumunuz",
+    rating_comment_placeholder: "örn. tadı mükemmeldi",
+    rating_submit: "Puanı gönder",
+    rating_load_failed_toast: "Puanlar yüklenemedi",
+    rating_saved_toast: "Puanınız kaydedildi",
+    rating_failed_toast: "Puan kaydedilemedi",
+    rating_loading: "Puanlar yükleniyor...",
+    rating_stars_invalid: "Puan 1 ile 5 arasında olmalıdır",
+    rating_comment_too_long: "Yorum en fazla 500 karakter olabilir",
+
+    reco_title: "Size önerilerimiz",
+    reco_reason_morning_combo: "Sabah kombosu önerisi",
+    reco_reason_evening_drink: "Akşam içeceği önerisi",
+    reco_reason_history_repeat: "Görüntülediklerinize göre",
+
+    complaint_title: "Şikayet oluştur",
+    complaint_subtitle:
+      "{slug} menüsü hakkındaki geri bildiriminiz bizim için önemli; takip edebilmemiz için sorunu yazın.",
+    complaint_loading: "Yükleniyor...",
+    complaint_type_label: "Şikayet türü",
+    complaint_type_placeholder: "Bir şikayet türü seçin",
+    complaint_type_food_quality: "Yemek kalitesi",
+    complaint_type_service: "Hizmet",
+    complaint_type_hygiene: "Hijyen",
+    complaint_type_delivery: "Teslimat",
+    complaint_type_other: "Diğer",
+    complaint_text_label: "Şikayet metni",
+    complaint_text_placeholder: "Lütfen sorunu ayrıntılı yazın (en az 10 karakter)...",
+    complaint_text_max: "En fazla 2000 karakter",
+    complaint_contact_label: "İletişim",
+    complaint_contact_placeholder: "Telefon veya e-posta (isteğe bağlı)",
+    complaint_order_id_label: "Sipariş takip numarası",
+    complaint_order_id_placeholder: "İsteğe bağlı — bir siparişle ilgiliyse",
+    complaint_submit: "Şikayeti gönder",
+    complaint_success_title: "Şikayetiniz gönderildi",
+    complaint_success_body:
+      "Geri bildiriminizi paylaştığınız için teşekkürler. Sonucu buradan bildireceğiz.",
+    complaint_success_again: "Başka bir şikayet gönder",
+    complaint_menu_link: "Şikayet oluştur",
+
+    common_optional: "(isteğe bağlı)",
+    common_back_home: "Ana sayfaya dön",
+    common_back_to_menu: "Menüye dön",
+    common_retry: "Tekrar dene",
+    common_cancel: "Vazgeç",
+    common_select: "Seçiniz",
+    common_please_wait: "Lütfen bekleyin...",
+
+    checkout_type_required: "Bir sipariş türü seçin",
+    checkout_table_too_long: "Masa numarası çok uzun",
+    checkout_name_min: "Ad en az 2 karakter olmalıdır",
+    checkout_name_too_long: "Ad çok uzun",
+    checkout_phone_invalid: "Cep numarası geçerli değil (örn. 09123456789)",
+    checkout_notes_too_long: "Not çok uzun",
+    checkout_table_required: "Restoranda siparişler için masa numarası gereklidir",
+    track_cancel_reason_too_long: "Neden çok uzun",
+
+    order_status_pending: "Onay bekleniyor",
+    order_status_confirmed: "Onaylandı",
+    order_status_preparing: "Hazırlanıyor",
+    order_status_ready: "Hazır",
+    order_status_served: "Servis edildi",
+    order_status_completed: "Tamamlandı",
+    order_status_cancelled: "İptal edildi",
+    order_type_dine_in: "Restoranda",
+    order_type_takeaway: "Gel al",
+    order_type_delivery: "Teslimat",
+  },
+};
+
+/**
+ * Strings for `lang`, falling back to Persian.
+ *
+ * The fallback is deliberate on both ends: a menu whose `lang` is missing, or a
+ * stored order from before this feature existed (`localStorage` entries carry
+ * whatever `order.lang` held), still has to render — in the language the rest of
+ * the app has always used.
+ */
+export function publicStrings(lang: string | null | undefined): PublicStrings {
+  if (!lang) return PUBLIC_STRINGS.fa;
+  const found = PUBLIC_STRINGS[lang as keyof typeof PUBLIC_STRINGS];
+  return found ?? PUBLIC_STRINGS.fa;
+}
+
+/**
+ * Replace `{name}` placeholders in a template.
+ *
+ * The only interpolation used on the public surfaces, and deliberately not a
+ * concatenation: word order is not the same across the four languages, so a
+ * template with a fixed noun order ("{count} items" vs "{count} عنصر" vs
+ * "{count} ürün") is the only way one string covers all four. A placeholder with
+ * no matching key is left as-is rather than blanked, so a typo shows up instead
+ * of disappearing.
+ */
+export function formatString(
+  template: string,
+  values: Record<string, string | number>
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => {
+    const value = values[key];
+    return value === undefined || value === null ? match : String(value);
+  });
+}
+
+/**
+ * The two backend option-validation failures the checkout can hit (HTTP 400,
+ * thrown before the stock gate — see `CreatePublicOrderDto.selections`).
+ */
+export type OptionOrderError =
+  | "order.required_option_missing"
+  | "order.invalid_option_selection";
+
+/*
+ * Match a failed order submit to one of the backend option error keys.
+ *
+ * WHY SIGNATURES AND NOT CODES: the backend throws a plain
+ * `BadRequestException(key)` here, and `AllExceptionsFilter` translates the
+ * key into the request language — so the wire `message` is translated text,
+ * not the key, and there is no `errors[].code` to read (unlike DTO
+ * validation failures). The table below pairs each key with the exact
+ * translations the backend ships today (`backend/src/i18n/fa|en/order.json`);
+ * if the backend rewords one, this matcher misses and the caller falls back
+ * to its generic toast — never to a wrong message. The key itself is matched
+ * too, for the case where i18n echoes an unknown key verbatim.
+ *
+ * PURE BY DESIGN (same as the rest of this module): no React, no `window`.
+ * Lives here rather than in `CheckoutClient` because the customer-scope spec
+ * forbids hardcoded Persian in that file, and these signatures are Persian.
+ */
+const OPTION_ERROR_SIGNATURES: Record<OptionOrderError, string[]> = {
+  "order.required_option_missing": [
+    "order.required_option_missing",
+    "انتخاب گزینه برای این گروه الزامی است.",
+    "A selection for this option group is required.",
+  ],
+  "order.invalid_option_selection": [
+    "order.invalid_option_selection",
+    "گزینه انتخاب‌شده معتبر نیست.",
+    "The selected option is invalid.",
+  ],
+};
+
+function envelopeTexts(err: unknown): string[] {
+  const texts: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) texts.push(value);
+  };
+  if (typeof err === "object" && err !== null) {
+    const bare = err as { message?: unknown };
+    push(bare.message);
+    const nested = (err as { response?: { data?: unknown } }).response?.data;
+    if (typeof nested === "object" && nested !== null) {
+      push((nested as { message?: unknown }).message);
+      const fieldErrors = (nested as { errors?: unknown }).errors;
+      if (Array.isArray(fieldErrors)) {
+        for (const entry of fieldErrors) {
+          if (typeof entry === "object" && entry !== null) {
+            push((entry as { code?: unknown }).code);
+            push((entry as { message?: unknown }).message);
+          }
+        }
+      }
+    }
+  }
+  return texts;
+}
+
+/**
+ * Return which backend option error `err` is, or `null` when it is anything
+ * else. Accepts both the bare envelope thunks reject with and the axios
+ * error wrapper, so callers pass the caught value straight in.
+ */
+export function matchOptionOrderError(err: unknown): OptionOrderError | null {
+  const texts = envelopeTexts(err);
+  if (texts.length === 0) return null;
+  const keys = Object.keys(OPTION_ERROR_SIGNATURES) as OptionOrderError[];
+  for (const key of keys) {
+    for (const signature of OPTION_ERROR_SIGNATURES[key]) {
+      if (texts.some((text) => text.includes(signature))) return key;
+    }
+  }
+  return null;
+}

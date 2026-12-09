@@ -1,0 +1,6 @@
+{
+  "message_created": "Message created successfully.",
+  "message_updated": "Message updated successfully.",
+  "message_deleted": "Message deleted successfully.",
+  "message_not_found": "Message not found."
+}

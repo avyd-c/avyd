@@ -1,0 +1,364 @@
+import api from "@/libs/axios";
+import { createAsyncThunk } from "@reduxjs/toolkit";
+import { ErrorResponse, handleError } from "../handleError";
+
+/**
+ * One single-select pick on an order line. Must exactly match a group and an
+ * option name on the item — the server resolves the priceDelta, so the client
+ * never sends money for these. At most one pick per group, max 10 picks.
+ */
+export interface OrderLineSelection {
+  groupName: string;
+  optionName: string;
+}
+
+export interface PublicOrderLine {
+  menuItemId: string;
+  qty: number;
+  selections?: OrderLineSelection[];
+}
+
+export interface CreatePublicOrderBody {
+  items: PublicOrderLine[];
+  type: string;
+  table?: string;
+  customerName: string;
+  customerPhone?: string;
+  notes?: string;
+  lang?: string;
+  source?: string;
+}
+
+export interface CreateManualOrderBody {
+  menuId?: string;
+  slug?: string;
+  items: { menuItemId: string; qty: number }[];
+  type: string;
+  table?: string;
+  customerName: string;
+  customerPhone?: string;
+  notes?: string;
+  lang?: string;
+  source?: string;
+  /**
+   * Cash contract (#143/#144, locked):
+   * - role=employee: `paymentMethod` REQUIRED, `cashRegisterId` must NOT be
+   *   sent (the server resolves it from the employee's own open shift and
+   *   answers 400 `shift.no_open_shift` with source `pos` when there is none).
+   * - role=user/admin: `cashRegisterId` optional (must be an owned active
+   *   register, else 404), `paymentMethod` optional (`credit` needs a phone),
+   *   source `owner`.
+   */
+  cashRegisterId?: string;
+  paymentMethod?: "cash" | "card" | "credit";
+}
+
+export const MANUAL_ORDER_PAYMENT_METHODS = ["cash", "card", "credit"] as const;
+
+export type ManualOrderPaymentMethod =
+  (typeof MANUAL_ORDER_PAYMENT_METHODS)[number];
+
+export interface BuildManualOrderInput {
+  /** `true` for role=employee — the register is server-resolved, never sent. */
+  isEmployee: boolean;
+  menuId?: string;
+  slug?: string;
+  items: { menuItemId: string; qty: number }[];
+  type: string;
+  table?: string;
+  customerName: string;
+  customerPhone?: string;
+  notes?: string;
+  lang?: string;
+  source?: string;
+  cashRegisterId?: string;
+  paymentMethod?: string;
+}
+
+export interface BuildManualOrderResult {
+  body?: CreateManualOrderBody;
+  /** Persian, display-ready — the caller shows it verbatim. */
+  error?: string;
+}
+
+function trimOrUndefined(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Pure request-body builder for `POST /order/create` (cash contract).
+ * No I/O, no DOM — safe for vitest.
+ *
+ * Guards (all Persian):
+ * - empty cart / blank customer name are rejected for every role;
+ * - employee calls require `paymentMethod` and never carry `cashRegisterId`;
+ * - `credit` requires a customer phone for every role (owner source included);
+ * - blank optionals (`table`, `customerPhone`, `notes`, `cashRegisterId`,
+ *   `paymentMethod`) are omitted, never sent as `""` (whitelist 400).
+ */
+export function buildManualOrderBody(
+  input: BuildManualOrderInput
+): BuildManualOrderResult {
+  const lines = Array.isArray(input.items)
+    ? input.items.filter(
+        (line) =>
+          line &&
+          typeof line.menuItemId === "string" &&
+          line.menuItemId.trim() !== "" &&
+          Number.isFinite(line.qty) &&
+          line.qty > 0
+      )
+    : [];
+  if (lines.length === 0) {
+    return { error: "سبد خالی است — حداقل یک آیتم اضافه کن." };
+  }
+  const customerName = trimOrUndefined(input.customerName);
+  if (!customerName) {
+    return { error: "نام مشتری الزامی است." };
+  }
+  const type = trimOrUndefined(input.type);
+  if (!type) {
+    return { error: "نوع سفارش را انتخاب کن." };
+  }
+  const paymentMethod = trimOrUndefined(input.paymentMethod);
+  if (
+    paymentMethod &&
+    !(MANUAL_ORDER_PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
+  ) {
+    return { error: "روش پرداخت نامعتبر است." };
+  }
+  if (input.isEmployee && !paymentMethod) {
+    return { error: "روش پرداخت را انتخاب کن." };
+  }
+  const customerPhone = trimOrUndefined(input.customerPhone);
+  if (paymentMethod === "credit" && !customerPhone) {
+    return { error: "برای فروش اعتباری شماره تلفن الزامی است." };
+  }
+  const table = trimOrUndefined(input.table);
+  const notes = trimOrUndefined(input.notes);
+  const menuId = trimOrUndefined(input.menuId);
+  const slug = trimOrUndefined(input.slug);
+  const lang = trimOrUndefined(input.lang);
+  const source = trimOrUndefined(input.source);
+  // Employee calls never carry a register: the server resolves it from the
+  // caller's own open shift. An owner call carries it only when picked.
+  const cashRegisterId = input.isEmployee
+    ? undefined
+    : trimOrUndefined(input.cashRegisterId);
+
+  const body: CreateManualOrderBody = {
+    ...(menuId ? { menuId } : {}),
+    ...(slug ? { slug } : {}),
+    items: lines.map((line) => ({
+      menuItemId: line.menuItemId.trim(),
+      qty: line.qty,
+    })),
+    type,
+    ...(table ? { table } : {}),
+    customerName,
+    ...(customerPhone ? { customerPhone } : {}),
+    ...(notes ? { notes } : {}),
+    ...(lang ? { lang } : {}),
+    ...(source ? { source } : {}),
+    ...(cashRegisterId ? { cashRegisterId } : {}),
+    ...(paymentMethod
+      ? { paymentMethod: paymentMethod as ManualOrderPaymentMethod }
+      : {}),
+  };
+  return { body };
+}
+
+export interface CancelPublicOrderBody {
+  orderId: string;
+  cancelToken: string;
+  reason?: string;
+}
+
+export interface ChangeOrderStatusBody {
+  orderId: string;
+  to: string;
+  note?: string;
+  /** Optional prep estimate in minutes (#122). */
+  etaMinutes?: number;
+}
+
+export interface OrdersListParams {
+  status?: string;
+  type?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface OrdersFeedParams {
+  /** Watermark from the previous response, sent back verbatim. */
+  since?: string;
+  limit?: number;
+}
+
+export interface OrdersTrendParams {
+  /**
+   * Length of the window in days (1..30). Always a number on the wire — an
+   * omitted value is the server's default of 7, never an empty `days`.
+   */
+  days?: number;
+}
+
+/**
+ * The window `GET /orders/trend` serves when the caller sends no `days`. It
+ * mirrors the backend DTO's own default so the slice can recognise which request
+ * a response belongs to without being told twice.
+ */
+export const TREND_DEFAULT_DAYS = 7;
+
+// Public thunks never log the visitor out (no session exists here).
+const rejectPublic = (error: unknown, ThunkAPI: { rejectWithValue: (v: unknown) => unknown }) => {
+  const err = error as ErrorResponse;
+  return ThunkAPI.rejectWithValue(
+    err.response?.data || "خطای ناشناخته رخ داد."
+  );
+};
+
+export const createPublicOrder = createAsyncThunk(
+  "order/createPublicOrder",
+  async ({ slug, body }: { slug: string; body: CreatePublicOrderBody }, ThunkAPI) => {
+    try {
+      const response = await api.post(
+        `/order/public/${encodeURIComponent(slug)}`,
+        body
+      );
+      return response.data;
+    } catch (error) {
+      return rejectPublic(error, ThunkAPI);
+    }
+  }
+);
+
+export const createManualOrder = createAsyncThunk(
+  "order/createManualOrder",
+  async (body: CreateManualOrderBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/create", body);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+export const cancelPublicOrder = createAsyncThunk(
+  "order/cancelPublicOrder",
+  async (body: CancelPublicOrderBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/public/cancel", body);
+      return response.data;
+    } catch (error) {
+      return rejectPublic(error, ThunkAPI);
+    }
+  }
+);
+
+export const trackPublicOrder = createAsyncThunk(
+  "order/trackPublicOrder",
+  async ({ id, token }: { id: string; token: string }, ThunkAPI) => {
+    try {
+      const response = await api.get(
+        `/order/public/track/${encodeURIComponent(id)}`,
+        { params: { token } }
+      );
+      return response.data;
+    } catch (error) {
+      return rejectPublic(error, ThunkAPI);
+    }
+  }
+);
+
+export const getOrders = createAsyncThunk(
+  "order/getOrders",
+  async (params: OrdersListParams, ThunkAPI) => {
+    try {
+      const response = await api.get("/orders", { params });
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * Lightweight change feed for the owner board — the poll that replaced the
+ * full-list `getOrders()` poll. `since` is the `serverTime` of the previous
+ * response, verbatim; the answer is the changed rows (not an `OrderType`, a
+ * nine-field projection), the counters, and the next watermark. Authenticated,
+ * so a 401 goes through `handleError` rather than a local reject.
+ */
+export const getOrdersFeed = createAsyncThunk(
+  "order/getOrdersFeed",
+  async (params: OrdersFeedParams, ThunkAPI) => {
+    try {
+      const response = await api.get("/orders/feed", { params });
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+export const getOrder = createAsyncThunk(
+  "order/getOrder",
+  async (id: string, ThunkAPI) => {
+    try {
+      const response = await api.get(`/order/${encodeURIComponent(id)}`);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+export const changeOrderStatus = createAsyncThunk(
+  "order/changeOrderStatus",
+  async (body: ChangeOrderStatusBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/status", body);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+export const getOrdersSummary = createAsyncThunk(
+  "order/getOrdersSummary",
+  async (_: void, ThunkAPI) => {
+    try {
+      const response = await api.get("/orders/summary");
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * `GET /orders/trend?days=N` — the owner's sales series. The answer is
+ * `days` zero-filled ascending local-day buckets plus a `totals` /`previous`
+ * pair, so the client draws the window as-is: no re-zero-filling, no rebuilding
+ * of the date axis. `previous` is the equal-length window just before `from` and
+ * is the only honest basis for a period-over-period percentage.
+ *
+ * Authenticated, so a 401 goes through `handleError` like the rest of the board.
+ */
+export const getOrdersTrend = createAsyncThunk(
+  "order/getOrdersTrend",
+  async (params: OrdersTrendParams, ThunkAPI) => {
+    try {
+      const response = await api.get("/orders/trend", { params });
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);

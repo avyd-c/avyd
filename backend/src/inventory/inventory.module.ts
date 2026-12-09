@@ -1,0 +1,31 @@
+import { forwardRef, Module } from '@nestjs/common';
+import { menuModule } from '../menu/menu.module';
+import { InventoryService } from './services/inventory.service';
+import { RecipeService } from './services/recipe.service';
+import { FifoService } from './services/fifo.service';
+import { UnitConversionService } from './services/unit-conversion.service';
+import { InventoryController } from './controller/inventory.controller';
+import { RecipeController } from './controller/recipe.controller';
+import { CommonModule } from '../common/Common.module';
+import { SubscriptionModule } from '../subscription/subscription.module';
+
+@Module({
+  imports: [
+    // Forwarded because MenuModule imports this module back for the inline
+    // recipe on item create/update.
+    forwardRef(() => menuModule),
+    CommonModule,
+    // `PlanLimitsService`, so a free-plan tenant cannot reach the warehouse or
+    // post a goods-receiving receipt.
+    SubscriptionModule,
+  ],
+  providers: [
+    InventoryService,
+    RecipeService,
+    FifoService,
+    UnitConversionService,
+  ],
+  controllers: [InventoryController, RecipeController],
+  exports: [InventoryService, RecipeService],
+})
+export class InventoryModule {}

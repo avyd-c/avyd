@@ -1,0 +1,12 @@
+{
+  "user_not_found": "کاربر یافت نشد.",
+  "no_items_updated": "هیچ یک از آیتم‌ها بروزرسانی نشدند.",
+  "invalid_or_expired_otp": "کد وارد شده نامعتبر یا منقضی شده است.",
+  "phone_already_exists": "کاربری با این شماره تلفن از قبل وجود دارد.",
+  "email_already_exists": "کاربری با این ایمیل از قبل وجود دارد.",
+  "email_changed_successfully": "ایمیل با موفقیت تغییر یافت.",
+  "phone_changed_successfully": "شماره تلفن با موفقیت تغییر یافت.",
+  "info_sent_successfully": "اطلاعات با موفقیت ارسال شد.",
+  "info_updated_successfully": "اطلاعات با موفقیت بروزرسانی شد.",
+  "phone_invalid": "شماره تلفن معتبر نیست."
+}

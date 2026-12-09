@@ -1,0 +1,10 @@
+{
+  "media_not_found": "Media not found.",
+  "media_in_use": "This file is currently in use and cannot be deleted.",
+  "file_required": "No file was uploaded.",
+  "storage_quota_exceeded": "Your storage quota is full. Delete a file or upgrade your plan to upload more.",
+  "created": "File uploaded successfully.",
+  "updated": "File updated successfully.",
+  "deleted": "File deleted successfully.",
+  "deleted_many": "Selected files were deleted successfully."
+}

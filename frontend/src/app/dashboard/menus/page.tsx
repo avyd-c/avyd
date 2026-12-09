@@ -1,0 +1,268 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { Edit, Trash2, Search, Plus, Eye, Copy, Check, QrCode } from "lucide-react";
+import Link from "next/link";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import Pagination from "@/components/dashboard/Pagination";
+import { Badge } from "@/components/Badge";
+import { Card } from "@/components/Card";
+import { paginate } from "@/features/order/board";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { deleteMenu, getMenus } from "@/store/menu/action";
+import { notifySuccess, notifyError } from "@/libs/toast";
+import { isLimitReached } from "@/store/subscription/format";
+import { formatNumber } from "@/libs/price";
+import { getPublicMenuUrl } from "@/libs/menu-image";
+import { MENU_THEME_OPTIONS, normalizeMenuTheme } from "@/features/menu/themes";
+
+const PAGE_SIZE = 8;
+
+export default function MenuList() {
+  const menus = useAppSelector((state) => state.menu.menus ?? []);
+  const menusTotal = useAppSelector((state) => state.menu.menusTotal ?? 0);
+  const pending = useAppSelector((state) => state.menu.pending);
+  const currentPlan = useAppSelector((state) => state.subscription.current);
+  const dispatch = useAppDispatch();
+  const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 400);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch]);
+
+  useEffect(() => {
+    dispatch(
+      getMenus({
+        page: currentPage,
+        limit: PAGE_SIZE,
+        search: debouncedSearch || undefined,
+      })
+    );
+  }, [dispatch, currentPage, debouncedSearch]);
+
+  const themeLabel = (theme: string) =>
+    MENU_THEME_OPTIONS.find((t) => t.id === normalizeMenuTheme(theme))
+      ?.label ?? "—";
+
+  const copyPublicLink = async (menuId: string, slug: string) => {
+    if (!slug) {
+      notifyError("این منو هنوز نشانی عمومی ندارد");
+      return;
+    }
+    const href = getPublicMenuUrl(slug);
+    const absolute =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${href}`
+        : href;
+    try {
+      await navigator.clipboard.writeText(absolute);
+      setCopiedId(menuId);
+      notifySuccess("لینک عمومی منو کپی شد");
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      notifyError("کپی لینک ناموفق بود");
+    }
+  };
+
+  const { totalPages, safePage } = paginate(
+    menusTotal,
+    currentPage,
+    PAGE_SIZE
+  );
+
+  const menuLimit = currentPlan?.plan.limits.menus ?? null;
+  const usedMenus = currentPlan?.usage.menus ?? 0;
+  const menuLimitReached = isLimitReached(menuLimit, usedMenus);
+
+  useEffect(() => {
+    if (safePage !== currentPage) setCurrentPage(safePage);
+  }, [safePage, currentPage]);
+
+  const confirmDelete = () => {
+    if (selectedMenuId)
+      dispatch(deleteMenu(selectedMenuId))
+        .unwrap()
+        .then((res) => {
+          notifySuccess(res.message, "منو حذف شد");
+        })
+        .catch((err) => {
+          notifyError(err);
+        })
+        .finally(() => {
+          setSelectedMenuId(null);
+        });
+  };
+
+  return (
+    <>
+      <ConfirmDialog
+        isOpen={!!selectedMenuId}
+        title="حذف منو"
+        description="آیا مطمئن هستید که می‌خواهید این منو را حذف کنید؟"
+        confirmText="بله، حذف کن"
+        cancelText="لغو"
+        onConfirm={confirmDelete}
+        onCancel={() => setSelectedMenuId(null)}
+      />
+      <Card>
+        {menuLimitReached && (
+          <div className="mb-6">
+            <PlanUpgradePrompt
+              title="سقف منوهای پلن فعلی پر شده است"
+              description="برای ایجاد منوی جدید، پلن اشتراک خود را ارتقا دهید."
+            />
+          </div>
+        )}
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+            مدیریت منوها
+          </h2>
+
+          {menuLimitReached ? (
+            <span
+              title="برای ایجاد منوی جدید پلن خود را ارتقا دهید"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-stone-200 dark:bg-white/10 text-stone-500 dark:text-stone-400 text-sm cursor-not-allowed"
+            >
+              <Plus size={18} />
+              ایجاد منوی جدید (سقف پلن)
+            </span>
+          ) : (
+            <Link
+              href="/dashboard/menu/create"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-ember-500 hover:bg-ember-600 text-white text-sm font-medium transition motion-reduce:transition-none cursor-pointer"
+            >
+              <Plus size={18} />
+              ایجاد منوی جدید
+            </Link>
+          )}
+        </div>
+
+        {/* Controls */}
+        <div className="flex flex-wrap gap-2 mb-4">
+          <div className="relative w-full sm:w-1/2">
+            <Search
+              size={18}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 dark:text-stone-500"
+            />
+            <input
+              type="text"
+              placeholder="جستجو در منوها..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
+            />
+          </div>
+        </div>
+
+        {menus.length === 0 ? (
+          <p className="text-center py-6 text-stone-500 dark:text-stone-400">
+            {pending ? "در حال دریافت..." : "منویی پیدا نشد"}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {menus.map((menu) => (
+              <div
+                key={menu.id}
+                className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                      {menu.name}
+                    </h3>
+                    {menu.slug && (
+                      <span
+                        dir="ltr"
+                        className="block text-xs text-stone-500 dark:text-stone-400 truncate"
+                      >
+                        /menu/{menu.slug}
+                      </span>
+                    )}
+                  </div>
+                  <Badge tone="info" className="shrink-0">
+                    {themeLabel(menu.theme)}
+                  </Badge>
+                </div>
+                <p className="mt-3 text-sm text-stone-600 dark:text-stone-300">
+                  {formatNumber(menu.categoriesCount)} دسته ·{" "}
+                  {formatNumber(menu.itemsCount)} آیتم
+                </p>
+                <div className="mt-4 flex items-center gap-1 border-t border-stone-100 dark:border-white/5 pt-3">
+                  {menu.slug && (
+                    <>
+                      <Link
+                        href={getPublicMenuUrl(menu.slug)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none"
+                        aria-label="مشاهده منوی عمومی"
+                        title="مشاهده منوی عمومی"
+                      >
+                        <Eye size={18} />
+                      </Link>
+                      <button
+                        type="button"
+                        className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer"
+                        onClick={() => copyPublicLink(menu.id, menu.slug)}
+                        aria-label="کپی لینک عمومی"
+                        title="کپی لینک عمومی"
+                      >
+                        {copiedId === menu.id ? (
+                          <Check size={18} />
+                        ) : (
+                          <Copy size={18} />
+                        )}
+                      </button>
+                    </>
+                  )}
+                  <Link
+                    href={`/dashboard/menus/${menu.id}/qr`}
+                    className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none"
+                    aria-label="QR میزها"
+                    title="QR میزها"
+                  >
+                    <QrCode size={18} />
+                  </Link>
+                  <Link
+                    href={`/dashboard/menus/${menu.id}`}
+                    className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none"
+                    aria-label="ویرایش منو"
+                    title="ویرایش"
+                  >
+                    <Edit size={18} />
+                  </Link>
+                  <button
+                    type="button"
+                    className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                    onClick={() => setSelectedMenuId(menu.id)}
+                    aria-label="حذف منو"
+                    title="حذف"
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <Pagination
+          currentPage={safePage}
+          totalPages={totalPages}
+          onPageChange={(p) => setCurrentPage(p)}
+        />
+      </Card>
+    </>
+  );
+}

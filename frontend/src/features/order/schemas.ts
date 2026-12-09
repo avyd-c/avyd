@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { publicStrings, type PublicStrings } from "@/features/i18n/public-strings";
+
+/**
+ * The backend's mobile-number rule, unchanged: an Iranian `09xxxxxxxxx`. It is
+ * the wire contract, not a locale setting, so it is the one string in this file
+ * that is not translated — an English menu still orders from an Iranian phone
+ * number. The *message* around it is translated, and keeps the same example so
+ * the shape is recognisable in every language.
+ */
+const phoneRegex = /^09\d{9}$/;
+
+/**
+ * Checkout validation in the visitor's language.
+ *
+ * A factory rather than a constant because the messages are part of the public
+ * surface: an English menu that rejects a form in Persian reads as broken. The
+ * *rules* are identical in every language — only the wording moves.
+ *
+ * `checkoutSchema` below is the Persian instance of this, kept as a named export
+ * so every existing importer keeps compiling unchanged.
+ */
+export function createCheckoutSchema(s: PublicStrings) {
+  return z
+    .object({
+      type: z.enum(["dine_in", "takeaway"], {
+        error: s.checkout_type_required,
+      }),
+      table: z.string().max(40, s.checkout_table_too_long),
+      customerName: z
+        .string()
+        .min(2, s.checkout_name_min)
+        .max(80, s.checkout_name_too_long),
+      customerPhone: z
+        .string()
+        .refine((v) => !v || phoneRegex.test(v), s.checkout_phone_invalid),
+      notes: z.string().max(500, s.checkout_notes_too_long),
+    })
+    .refine((v) => v.type !== "dine_in" || v.table?.trim(), {
+      message: s.checkout_table_required,
+      path: ["table"],
+    });
+}
+
+/** Persian instance, for callers with no menu language in hand. */
+export const checkoutSchema = createCheckoutSchema(publicStrings("fa"));
+
+export type CheckoutValues = z.infer<typeof checkoutSchema>;
+
+/** Cancel-reason validation in the visitor's language. */
+export function createCancelOrderSchema(s: PublicStrings) {
+  return z.object({
+    reason: z.string().max(500, s.track_cancel_reason_too_long),
+  });
+}
+
+/** Persian instance, for callers with no menu language in hand. */
+export const cancelOrderSchema = createCancelOrderSchema(publicStrings("fa"));
+
+export type CancelOrderValues = z.infer<typeof cancelOrderSchema>;

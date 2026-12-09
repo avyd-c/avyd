@@ -1,0 +1,17 @@
+{
+  "clocked_in": "Shift started.",
+  "clocked_out": "Shift ended.",
+  "not_found": "Shift not found.",
+  "already_open": "An open shift already exists; close it first.",
+  "already_closed": "This shift is already closed.",
+  "register_already_open": "This cash register already has an open shift; close it first.",
+  "not_owner": "This shift does not belong to you.",
+  "register_not_assigned": "This cash register is not assigned to this employee.",
+  "no_open_shift": "This employee has no open shift.",
+  "employee_required": "Employee id is required.",
+  "open_fetched": "Open shift fetched.",
+  "list_fetched": "Shift list fetched.",
+  "performance_fetched": "Performance report fetched.",
+  "report_fetched": "Cash register report fetched.",
+  "fetched": "Shift fetched."
+}

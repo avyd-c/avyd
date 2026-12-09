@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* DS v4 — Espresso / Cream / Caramel cafe identity.
+   Brand accent: Espresso (deep roast brown) with Caramel highlights on a warm
+   cream/beige page; night surfaces are dark espresso, not slate.
+   The legacy Ember/Ink/Sand/Night/Stone/Porcelain/Beige/Palm/Carbon/Onyx names
+   are kept as aliases so existing utilities do not churn; only their values changed.
+   Single source of truth — change colors here, never in component code. */
+@theme {
+  /* The palette, usable directly. */
+  --color-porcelain: #f6efe4;
+  --color-beige: #f4ebdd;
+  --color-palm: #6f4a32;
+  --color-carbon: #2b1b13;
+  --color-onyx: #1a110c;
+
+  /* Cream/beige light surfaces and the warm latte/caramel accents. */
+  --color-cream-50: #fbf7f1;
+  --color-cream-100: #f4ebdd;
+  --color-cream-200: #eadcc8;
+  --color-sand-50: #f6efe4;
+  --color-latte-300: #d8c4ac;
+  --color-latte-400: #c4ab8e;
+
+  /* Espresso brand scale (was Orange). */
+  --color-espresso-50: #f2e8db;
+  --color-espresso-100: #e6d5c0;
+  --color-espresso-200: #d3b99c;
+  --color-espresso-300: #b08d6b;
+  --color-espresso-400: #8a6247;
+  --color-espresso-500: #6f4a32;
+  --color-espresso-600: #5c3d29;
+  --color-espresso-700: #4a3020;
+  --color-espresso-800: #2b1b13;
+  --color-espresso-900: #1f140e;
+
+  /* Caramel/terracotta accents. */
+  --color-caramel-300: #e2bc8c;
+  --color-caramel-400: #d2a169;
+  --color-caramel-500: #b98045;
+  --color-caramel-600: #9a6634;
+  --color-terracotta-500: #a85a3c;
+  --color-olive-500: #7d7a52;
+
+  /* Honey + clay — warm earth companions for caramel highlights. */
+  --color-honey-400: #d9a85e;
+  --color-honey-500: #c08a3e;
+  --color-clay-500: #8c5a3b;
+
+  /* Dark surface — dark espresso (was slate). */
+  --color-night-800: #241811;
+  --color-night-900: #1a110c;
+
+  /* Legacy brand slice — Ember now carries the espresso values. */
+  --color-ember-50: #faf3e9;
+  --color-ember-100: #f0e1ce;
+  --color-ember-200: #e3cbb2;
+  --color-ember-500: #6f4a32;
+  --color-ember-600: #5c3d29;
+  --color-ember-700: #4a3020;
+
+  /* Legacy trust slice — Ink now carries the dark espresso values. */
+  --color-ink-500: #2b1b13;
+  --color-ink-800: #2b1b13;
+  --color-ink-900: #1f140e;
+  --color-pesteh-500: #b98045;
+
+  /* Neutrals — warm Stone scale (was cool slate). */
+  --color-stone-50: #fbf7f1;
+  --color-stone-100: #f5eee4;
+  --color-stone-200: #e9ddcd;
+  --color-stone-300: #d8c6b1;
+  --color-stone-400: #a08b76;
+  --color-stone-500: #7a6350;
+  --color-stone-600: #6e5947;
+  --color-stone-700: #513f31;
+  --color-stone-800: #36281e;
+  --color-stone-900: #241a13;
+}
+
+.input-style {
+  @apply w-full p-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:outline-none focus:ring-2 focus:ring-ember-500 transition motion-reduce:transition-none;
+}
+
+.btn-primary {
+  @apply w-full bg-ember-500 hover:bg-ember-600 dark:bg-ember-500 dark:hover:bg-ember-600 text-white rounded-lg py-3 mt-2 transition disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer motion-reduce:transition-none;
+}
+
+@layer base {
+  body {
+    @apply bg-sand-50 text-stone-900 dark:bg-night-900 dark:text-stone-100;
+  }
+}
+
+/* اسکرول‌بار بدون پس‌زمینه سفارشی: از استایل بومی مرورگر استفاده می‌شود تا
+   سبک، سریع و سازگار با تم سیستم و حالت کاهش حرکت باقی بماند. */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* zaman (Jalali/Shamsi) date picker renders its calendar in a portal. By default
+   its stacking context sits below app modals (z-50), so the calendar is hidden
+   behind the modal and cannot be picked. Raise every zaman portal above modals. */
+.rdp__modal {
+  z-index: 10000 !important;
+}
+body > div:has(.zm-DaysButton) {
+  z-index: 10000 !important;
+}

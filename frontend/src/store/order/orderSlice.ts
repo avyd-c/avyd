@@ -1,0 +1,445 @@
+import { createSlice, SerializedError } from "@reduxjs/toolkit";
+import {
+  cancelPublicOrder,
+  changeOrderStatus,
+  createPublicOrder,
+  createManualOrder,
+  getOrder,
+  getOrders,
+  getOrdersFeed,
+  getOrdersSummary,
+  getOrdersTrend,
+  trackPublicOrder,
+  TREND_DEFAULT_DAYS,
+} from "./action";
+
+export type OrderItemSnapshotType = {
+  menuItemId: string;
+  nameSnapshot: string;
+  unitPriceSnapshot: number;
+  qty: number;
+  lineTotal: number;
+};
+
+export type OrderStatusEntryType = {
+  from: string;
+  to: string;
+  at: string;
+  by: string;
+  note: string;
+};
+
+export type OrderType = {
+  id: string;
+  userId?: string;
+  menuId?: string;
+  orderNumber: string;
+  type: string;
+  table: string;
+  customerName: string;
+  customerPhone: string;
+  lang: string;
+  items: OrderItemSnapshotType[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  status: string;
+  statusHistory: OrderStatusEntryType[];
+  notes: string;
+  source: string;
+  cancelReason: string;
+  /** Register the order is attributed to; absent on legacy unlinked orders. */
+  cashRegisterId?: string;
+  /** Cashier who created/handled the order; absent for owner and QR orders. */
+  employeeId?: string;
+  /** Locked at creation by the cashier flow; absent otherwise. */
+  paymentMethod?: string;
+  /** Optional prep estimate in minutes (#122); absent means unknown. */
+  etaMinutes?: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type OrderCreateResultType = OrderType & {
+  cancelToken: string;
+};
+
+export type OrdersSummaryType = {
+  byStatus: Record<string, number>;
+  today: number;
+  active: number;
+  revenue: { total: number; today: number; active: number };
+  topItems: Array<{ name: string; qty: number; revenue: number }>;
+};
+
+/** One zero-filled local calendar day of `GET /orders/trend`. */
+export type OrderTrendPointType = {
+  /** `YYYY-MM-DD`, owner-local. Never parsed as UTC — see `trendDayLabel`. */
+  date: string;
+  orders: number;
+  /** Sum of `Order.total` for the day, in the same unit as `Item.price`. */
+  revenue: number;
+};
+
+/** `GET /orders/trend` — exactly `days` points plus the two windows. */
+export type OrderTrendType = {
+  days: number;
+  /** First bucket, inclusive. */
+  from: string;
+  /** Last bucket = today, owner-local. */
+  to: string;
+  points: OrderTrendPointType[];
+  totals: { orders: number; revenue: number };
+  /** The equal-length window just before `from`. */
+  previous: { orders: number; revenue: number };
+};
+
+/**
+ * The projection `GET /orders/feed` returns per changed row. It is deliberately
+ * **not** an `OrderType`: no line items, no status history, no phone. A feed row
+ * only patches the nine fields it carries onto the row the list already loaded.
+ */
+export type OrderFeedItemType = {
+  id: string;
+  orderNumber: string;
+  type: string;
+  table: string;
+  customerName: string;
+  status: string;
+  total: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type OrdersFeedType = {
+  /** Watermark: send it back verbatim as the next `since`. */
+  serverTime: string;
+  hasChanges: boolean;
+  updated: OrderFeedItemType[];
+  /** The change set was cut short by `limit` — do not advance the watermark. */
+  hasMore: boolean;
+  summary: OrdersSummaryType | null;
+};
+
+export type OrderFeedStateType = {
+  serverTime: string | null;
+  hasChanges: boolean;
+  hasMore: boolean;
+};
+
+export interface OrderState {
+  orders: OrderType[];
+  ordersTotal: number;
+  ordersPage: number;
+  ordersLimit: number;
+  current: OrderType | null;
+  tracked: OrderType | null;
+  lastCreated: OrderCreateResultType | null;
+  summary: OrdersSummaryType | null;
+  /** `GET /orders/trend` for the window the page last asked for. */
+  trend: OrderTrendType | null;
+  /** Watermark + flags of the last feed response; the board reads them. */
+  feed: OrderFeedStateType;
+  // The feed has its own loading flags: it polls on a timer beside the list
+  // requests, and sharing `pending` would spin the refresh button every 30s.
+  feedPending: boolean;
+  feedError: SerializedError | null;
+  // The trend is the same story: the home page re-reads it whenever the owner
+  // switches the day window, and it must never drag the board's own flags with
+  // it. Kept out of the `all` loop below for exactly that reason.
+  trendPending: boolean;
+  trendError: SerializedError | null;
+  /**
+   * Window of the most recent trend request, `null` when none is in flight.
+   * A response whose `days` disagrees with it answered a window the owner has
+   * already left, so the reducer drops it instead of overwriting the current one.
+   */
+  trendRequestDays: number | null;
+  pending: boolean;
+  error: SerializedError | null;
+}
+
+const initialState: OrderState = {
+  orders: [],
+  ordersTotal: 0,
+  ordersPage: 1,
+  ordersLimit: 20,
+  current: null,
+  tracked: null,
+  lastCreated: null,
+  summary: null,
+  trend: null,
+  feed: { serverTime: null, hasChanges: false, hasMore: false },
+  feedPending: false,
+  feedError: null,
+  trendPending: false,
+  trendError: null,
+  trendRequestDays: null,
+  pending: false,
+  error: null,
+};
+
+function setPending(state: OrderState) {
+  state.pending = true;
+  state.error = null;
+}
+
+function setRejected(state: OrderState, error: SerializedError) {
+  state.pending = false;
+  state.error = error;
+}
+
+function setDone(state: OrderState) {
+  state.pending = false;
+  state.error = null;
+}
+
+const dataOf = <T>(payload: unknown): T =>
+  (payload as { data?: T })?.data as T;
+
+const metaOf = (payload: unknown) =>
+  (payload as { meta?: { total: number; page: number; limit: number } })
+    ?.meta;
+
+/**
+ * A brand-new board row built from a feed item. The nine feed fields are real;
+ * everything the feed does not carry is an empty placeholder, and the next
+ * `getOrders()` replaces the whole row. Rendering a placeholder row is the
+ * point — a new order shows up in the board immediately instead of waiting for
+ * the full list to come back.
+ */
+function feedItemToOrder(item: OrderFeedItemType): OrderType {
+  return {
+    id: item.id,
+    orderNumber: item.orderNumber,
+    type: item.type,
+    table: item.table ?? "",
+    customerName: item.customerName,
+    customerPhone: "",
+    lang: "fa",
+    items: [],
+    subtotal: 0,
+    discount: 0,
+    total: item.total,
+    status: item.status,
+    statusHistory: [],
+    notes: "",
+    source: "",
+    cancelReason: "",
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+/**
+ * Overwrite **only** the nine fields the feed carries. `items`,
+ * `statusHistory`, `customerPhone`, `notes` and the rest are the ones a status
+ * change would otherwise blank, so they are spread through untouched.
+ */
+function mergeFeedItem(order: OrderType, item: OrderFeedItemType): OrderType {
+  return {
+    ...order,
+    orderNumber: item.orderNumber,
+    type: item.type,
+    table: item.table ?? order.table,
+    customerName: item.customerName,
+    status: item.status,
+    total: item.total,
+    createdAt: item.createdAt ?? order.createdAt,
+    updatedAt: item.updatedAt ?? order.updatedAt,
+  };
+}
+
+const orderSlice = createSlice({
+  name: "order",
+  initialState,
+  reducers: {
+    clearCurrent(state) {
+      state.current = null;
+    },
+    clearTracked(state) {
+      state.tracked = null;
+    },
+    clearLastCreated(state) {
+      state.lastCreated = null;
+    },
+  },
+  extraReducers(builder) {
+    const all = [
+      createPublicOrder,
+      createManualOrder,
+      cancelPublicOrder,
+      trackPublicOrder,
+      getOrders,
+      getOrder,
+      changeOrderStatus,
+      getOrdersSummary,
+    ];
+    for (const thunk of all) {
+      builder.addCase(thunk.pending, setPending);
+      builder.addCase(thunk.rejected, (state, action) =>
+        setRejected(state, action.error)
+      );
+    }
+
+    builder.addCase(createPublicOrder.fulfilled, (state, action) => {
+      setDone(state);
+      state.lastCreated = dataOf<OrderCreateResultType>(action.payload);
+    });
+
+    builder.addCase(createManualOrder.fulfilled, (state, action) => {
+      setDone(state);
+      state.lastCreated = dataOf<OrderCreateResultType>(action.payload);
+    });
+
+    builder.addCase(cancelPublicOrder.fulfilled, (state, action) => {
+      setDone(state);
+      state.tracked = dataOf<OrderType>(action.payload);
+    });
+
+    builder.addCase(trackPublicOrder.fulfilled, (state, action) => {
+      setDone(state);
+      state.tracked = dataOf<OrderType>(action.payload);
+    });
+
+    builder.addCase(getOrders.fulfilled, (state, action) => {
+      setDone(state);
+      // `GET /orders` answers `data: Order[]` plus pagination `meta`.
+      const data = dataOf<OrderType[]>(action.payload);
+      const meta = metaOf(action.payload);
+      state.orders = data ?? [];
+      state.ordersTotal = meta?.total ?? 0;
+      state.ordersPage = meta?.page ?? 1;
+      state.ordersLimit = meta?.limit ?? 20;
+    });
+
+    builder.addCase(getOrder.fulfilled, (state, action) => {
+      setDone(state);
+      state.current = dataOf<OrderType>(action.payload);
+    });
+
+    /*
+      The feed is deliberately kept out of the `all` loop above: it fires on a
+      timer next to the list requests, so it carries its own pending/error and
+      must never clear (or set) the shared flags the page reads.
+    */
+    builder.addCase(getOrdersFeed.pending, (state) => {
+      state.feedPending = true;
+      state.feedError = null;
+    });
+
+    builder.addCase(getOrdersFeed.rejected, (state, action) => {
+      state.feedPending = false;
+      state.feedError = action.error;
+    });
+
+    builder.addCase(getOrdersFeed.fulfilled, (state, action) => {
+      state.feedPending = false;
+      state.feedError = null;
+
+      // `GET /orders/feed` answers one `data` block — watermark, changed rows
+      // and counters. It is not a paginated list, so there is no `meta`.
+      const data = dataOf<OrdersFeedType>(action.payload);
+      if (!data) return;
+
+      state.feed.hasChanges = !!data.hasChanges;
+      state.feed.hasMore = !!data.hasMore;
+      if (data.serverTime) state.feed.serverTime = data.serverTime;
+      if (data.summary) state.summary = data.summary;
+
+      // Nothing moved: the watermark and the counters are the whole payload.
+      if (!data.hasChanges) return;
+
+      /*
+        A response to a poll that carried no `since` is not a delta — the server
+        answered "your newest rows", an arbitrary slice of the board rather than
+        a set of changes. Pushing those into the list would inject rows that do
+        not belong on the page being looked at (a status filter is active, or the
+        owner is on page 3), so that one response only moves the watermark; the
+        full reload the poller fires on `hasChanges` fills the board properly.
+      */
+      if (!action.meta.arg?.since) return;
+
+      const updated = Array.isArray(data.updated) ? data.updated : [];
+      if (updated.length === 0) return;
+
+      const merged = new Map<string, OrderType>();
+      for (const order of state.orders) merged.set(order.id, order);
+      const fresh: OrderType[] = [];
+      const freshIds = new Set<string>();
+
+      for (const item of updated) {
+        if (!item?.id) continue;
+        // The `since` boundary is inclusive, so the same row can arrive twice;
+        // merging by id is what keeps it one row.
+        const existing = merged.get(item.id);
+        if (existing) {
+          merged.set(item.id, mergeFeedItem(existing, item));
+          continue;
+        }
+        if (freshIds.has(item.id)) continue;
+        freshIds.add(item.id);
+        fresh.push(feedItemToOrder(item));
+      }
+
+      // `Map` keeps insertion order, so the list keeps its own ordering and the
+      // brand-new rows land in front of it, in feed order.
+      state.orders = [...fresh, ...merged.values()];
+    });
+
+    builder.addCase(changeOrderStatus.fulfilled, (state, action) => {
+      setDone(state);
+      const updated = dataOf<OrderType>(action.payload);
+      if (updated) {
+        state.current = updated;
+        state.orders = state.orders.map((o) =>
+          o.id === updated.id ? updated : o
+        );
+      }
+    });
+
+    builder.addCase(getOrdersSummary.fulfilled, (state, action) => {
+      setDone(state);
+      state.summary = dataOf<OrdersSummaryType>(action.payload);
+    });
+
+    /*
+      The trend is deliberately kept out of the `all` loop as well: it is
+      re-read every time the owner picks another day window, and folding it into
+      the shared flags would light the board's spinner for a chart refresh.
+    */
+    builder.addCase(getOrdersTrend.pending, (state, action) => {
+      state.trendPending = true;
+      state.trendError = null;
+      state.trendRequestDays = action.meta.arg?.days ?? TREND_DEFAULT_DAYS;
+    });
+
+    builder.addCase(getOrdersTrend.rejected, (state, action) => {
+      state.trendPending = false;
+      state.trendError = action.error;
+      state.trendRequestDays = null;
+    });
+
+    builder.addCase(getOrdersTrend.fulfilled, (state, action) => {
+      state.trendPending = false;
+      state.trendError = null;
+      // `points` is drawn as sent — the server already zero-filled the window.
+      const data = dataOf<OrderTrendType>(action.payload);
+      if (!data) return;
+      /*
+        A response for a window the owner has already navigated away from is
+        dropped, not stored. Switching 7 → 30 → 7 fast enough for the 30-day
+        answer to land last used to leave `trend` holding a payload for a window
+        nobody is looking at, with no request in flight — and the page, which only
+        draws a payload whose `days` matches its selection, sat in its loading
+        state forever.
+      */
+      if (data.days !== state.trendRequestDays) return;
+      state.trend = data;
+    });
+  },
+});
+
+export const { clearCurrent, clearTracked, clearLastCreated } =
+  orderSlice.actions;
+export default orderSlice.reducer;

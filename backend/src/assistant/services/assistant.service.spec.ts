@@ -1,0 +1,3641 @@
+import {
+  BadGatewayException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { AssistantService, ExecuteAssistantResult } from './assistant.service';
+import {
+  ASSISTANT_ACTION_TTL_MS,
+  ASSISTANT_CONFIRMATION_TEXT,
+  ASSISTANT_READ_TOOLS,
+  buildSalesReport,
+  canonicalArgsHash,
+  canonicalRecipeHash,
+  recipeTriples,
+  salesReportInputFromOverview,
+} from './assistant-tools';
+import { ASSISTANT_EXECUTABLE_TOOLS } from '../dto/execute-assistant.dto';
+import { ReportsService } from '../../reports/reports.service';
+import { ReportsModule } from '../../reports/reports.module';
+import { OrderModule } from '../../order/order.module';
+import { AssistantModule } from '../assistant.module';
+import { PlanLimitExceededException } from '../../subscription/exceptions/plan-limit-exceeded.exception';
+
+const ownerId = randomUUID();
+const categoryId = randomUUID();
+const itemA = randomUUID();
+const itemB = randomUUID();
+const inventoryItemId = randomUUID();
+const createdIngredientId = randomUUID();
+const createdMenuItemId = randomUUID();
+const conversationId = randomUUID();
+const menuId = randomUUID();
+const proposalActionId = randomUUID();
+
+/** The env a deployment gets unless the operator changed it. */
+const ENV = {
+  AI_BASE_URL: 'https://api.example.test/v1',
+  AI_API_KEY: 'sk-test',
+  AI_MODEL: 'gapgpt-agent',
+  AI_TIMEOUT_MS: '30000',
+} as Record<string, string>;
+
+/** One upstream `tool_calls` answer. */
+function toolReply(name: string, args: unknown, content = '') {
+  return {
+    model: 'gapgpt-agent',
+    choices: [
+      {
+        message: {
+          role: 'assistant',
+          content,
+          tool_calls: [
+            {
+              id: 'c1',
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) },
+            },
+          ],
+        },
+      },
+    ],
+    usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 },
+  };
+}
+
+function proseReply(text: string) {
+  return {
+    model: 'gapgpt-agent',
+    choices: [{ message: { role: 'assistant', content: text } }],
+    usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+  };
+}
+
+function jsonReply(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: jest.fn().mockResolvedValue(body),
+  };
+}
+
+/** What the service actually posted to the vendor, parsed back. */
+interface PostedUpstream {
+  url: string;
+  model: string;
+  messages: { role: string; content: string }[];
+  tools: { type: string; function: { name: string } }[];
+}
+
+function posted(fetchMock: jest.Mock, call = 0): PostedUpstream {
+  const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
+  const raw = typeof init.body === 'string' ? init.body : '';
+  const body = JSON.parse(raw) as Omit<PostedUpstream, 'url'>;
+  return { url, ...body };
+}
+
+function menuItem(id: string, name: string, price: number) {
+  return {
+    _id: id,
+    id,
+    name,
+    price,
+    available: true,
+    description: '',
+    image: `./uploads/${id}.jpg`,
+    menu: { _id: randomUUID(), userId: ownerId },
+  };
+}
+
+/**
+ * A menu tree holding `categoryId`, owned by `menuOwnerId`.
+ *
+ * `menuOwnerId` is what makes the ownership test possible: the owner list is
+ * scoped by the repository query, but the service re-checks the populated tree,
+ * so a category that only ever came back from another owner's menu is refused.
+ */
+function menuTree(menuOwnerId: string, categoryNames: [string, string][]) {
+  return {
+    id: randomUUID(),
+    userId: menuOwnerId,
+    name: 'منوی کافه',
+    categories: categoryNames.map(([id, name]) => ({ id, name, items: [] })),
+  };
+}
+
+/** A reports overview whose all-time summary deliberately differs from its trend. */
+function reportsOverview() {
+  return {
+    range: { from: null, to: null, trendDays: 7, truncated: false },
+    sales: {
+      summary: { revenue: { total: 9_999_999 } },
+      trend: {
+        days: 7,
+        from: '2026-10-10',
+        to: '2026-10-16',
+        points: [
+          { date: '2026-10-15', orders: 2, revenue: 200000 },
+          { date: '2026-10-16', orders: 1, revenue: 50000 },
+        ],
+        totals: { orders: 3, revenue: 250000 },
+        previous: { orders: 2, revenue: 100000 },
+      },
+    },
+    breakdowns: {
+      topItems: [{ name: 'برگر', qty: 2, revenue: 200000 }],
+    },
+    inventory: {
+      totalValue: 12500000,
+      itemCount: 7,
+      consumedValue: 0,
+      lowStockCount: 2,
+      expiringCount: 2,
+      lowStock: [
+        {
+          id: randomUUID(),
+          name: 'برنج',
+          currentStock: 1,
+          minStock: 5,
+          baseUnit: 'kg',
+        },
+        {
+          id: randomUUID(),
+          name: 'گوشت',
+          currentStock: 0.5,
+          minStock: 3,
+          baseUnit: 'kg',
+        },
+      ],
+      expiring: [],
+    },
+  };
+}
+
+function reportsInsight() {
+  return {
+    days: 30,
+    from: '2026-09-17',
+    to: '2026-10-16',
+    activeCustomers: 2,
+    returningCustomers: 1,
+    revenue: 400000,
+    previousActiveCustomers: 1,
+    previousRevenue: 100000,
+    topCustomers: [
+      { label: 'علی', value: 300000 },
+      { label: 'مریم', value: 100000 },
+    ],
+  };
+}
+
+function setup(env: Record<string, string> = ENV) {
+  const config = { get: jest.fn((key: string) => env[key]) };
+  const i18n = { t: jest.fn((key: string) => key.replace(/_/g, ' ')) };
+
+  const orderService = { listOrders: jest.fn() };
+  // W0-05: analytics cards read through ReportsService, never through the
+  // order/inventory services the other tools still use.
+  const reportsService = {
+    getOverview: jest.fn(),
+    getCustomerInsight: jest.fn(),
+  };
+  const inventoryService = {
+    getLowStock: jest.fn(),
+    getExpiring: jest.fn(),
+    getValuation: jest.fn(),
+    listItems: jest.fn(),
+    createItem: jest.fn(),
+    getItemDetail: jest.fn(),
+    stockIn: jest.fn(),
+    adjust: jest.fn(),
+  };
+  const itemRepository = {
+    findOwnedItemById: jest.fn(),
+    updateItem: jest.fn(),
+    createItem: jest.fn(),
+  };
+  const menuRepository = {
+    findMenusByUserId: jest.fn(),
+    findMenuById: jest.fn(),
+  };
+  const menuService = {
+    createMenu: jest.fn(),
+    createCategory: jest.fn(),
+    updateMenu: jest.fn(),
+    getMenusByUserId: jest.fn(),
+    getMenuById: jest.fn(),
+    // W0-04: confirmed writes go through the menu module, never through its
+    // repository. Defaults mirror a successful one-item write so a test only
+    // states what it changes.
+    repriceItems: jest.fn(),
+    createItemCore: jest.fn(),
+  };
+  const recipeService = {
+    upsertRecipe: jest.fn(),
+    getRecipeByMenuItem: jest.fn(),
+    getRecipeCost: jest.fn(),
+  };
+  const conversationService = {
+    ensure: jest.fn(),
+    findProposalBinding: jest.fn(),
+    appendTurn: jest.fn(),
+    markAction: jest.fn(),
+    claimAction: jest.fn(),
+    releaseAction: jest.fn(),
+  };
+
+  // Defaults, so a test only has to state what it changes.
+  orderService.listOrders.mockResolvedValue({ items: [], total: 0 });
+  reportsService.getOverview.mockResolvedValue(reportsOverview());
+  reportsService.getCustomerInsight.mockResolvedValue(reportsInsight());
+  inventoryService.getLowStock.mockResolvedValue([]);
+  inventoryService.getExpiring.mockResolvedValue([]);
+  inventoryService.getValuation.mockResolvedValue({
+    totalValue: 0,
+    lines: [],
+  });
+  inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+  inventoryService.createItem.mockResolvedValue({
+    _id: createdIngredientId,
+  });
+  inventoryService.getItemDetail.mockResolvedValue({});
+  // The post-write read-back always echoes the item the core was asked to
+  // create, so a test about the recipe step never fails on the verification.
+  let createdItem: { name: string; price: number } | undefined;
+  itemRepository.findOwnedItemById.mockImplementation(
+    (_userId: string, id: string) =>
+      Promise.resolve(
+        id === createdMenuItemId && createdItem
+          ? menuItem(id, createdItem.name, createdItem.price)
+          : null,
+      ),
+  );
+  itemRepository.updateItem.mockResolvedValue(null);
+  itemRepository.createItem.mockResolvedValue({
+    _id: createdMenuItemId,
+  });
+  menuService.repriceItems.mockImplementation(
+    (
+      _userId: string,
+      writeRows: { itemId: string; price: number }[],
+    ): Promise<unknown> =>
+      Promise.resolve(
+        writeRows.map((row) => ({
+          itemId: row.itemId,
+          before: 100000,
+          after: row.price,
+          slug: 'cafe',
+          verified: true,
+        })),
+      ),
+  );
+  menuService.createItemCore.mockImplementation(
+    (_userId: string, dto: { name: string; price: number }) => {
+      createdItem = { name: dto.name, price: dto.price };
+      return Promise.resolve({ id: createdMenuItemId, slug: 'cafe' });
+    },
+  );
+  menuRepository.findMenusByUserId.mockResolvedValue({
+    items: [{ id: randomUUID(), name: 'منوی کافه' }],
+    total: 1,
+  });
+  menuRepository.findMenuById.mockResolvedValue(null);
+  menuService.getMenusByUserId.mockResolvedValue({
+    items: [{ id: menuId, name: 'منوی کافه' }],
+    total: 1,
+  });
+  menuService.getMenuById.mockResolvedValue({ id: menuId, userId: ownerId });
+  // A successful service call hands back the id the audit row needs; an empty
+  // id is a committed write we cannot trace and is a separate failure path.
+  menuService.createMenu.mockResolvedValue({ id: randomUUID() });
+  menuService.createCategory.mockImplementation(
+    (_userId: string, dto: { name?: string }) =>
+      Promise.resolve({ categories: [{ id: randomUUID(), name: dto.name }] }),
+  );
+  recipeService.upsertRecipe.mockResolvedValue({ recipeId: 'r1' });
+  recipeService.getRecipeByMenuItem.mockResolvedValue(null);
+  recipeService.getRecipeCost.mockResolvedValue({ lines: [], totalCost: 0 });
+  // One stored thread, and `appendTurn` answers with the turns it now holds so
+  // the turn index `execute` marks is the real one.
+  conversationService.ensure.mockImplementation(
+    (_userId: string, id?: string) => ({
+      id: id ?? conversationId,
+      title: '',
+      messageCount: 0,
+      messages: [],
+      createdAt: '',
+      updatedAt: '',
+    }),
+  );
+  conversationService.appendTurn.mockImplementation(
+    (_userId: string, id: string, turn: unknown) => ({
+      id,
+      title: '',
+      messageCount: 1,
+      messages: [turn],
+      createdAt: '',
+      updatedAt: '',
+    }),
+  );
+  conversationService.claimAction.mockResolvedValue(true);
+  conversationService.releaseAction.mockResolvedValue(undefined);
+
+  const fetchMock = jest.fn();
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+  const warn = jest
+    .spyOn(Logger.prototype, 'warn')
+    .mockImplementation(() => undefined);
+  const error = jest
+    .spyOn(Logger.prototype, 'error')
+    .mockImplementation(() => undefined);
+  // A real signal so the service always gets one, with the vendor timer swapped
+  // for a no-op: nothing is dialled here, and a real 30s timer per call would
+  // outlive the test file.
+  const timeout = jest
+    .spyOn(AbortSignal, 'timeout')
+    .mockReturnValue(new AbortController().signal);
+
+  // A stub, not a real quota: the counter is another service's contract, and
+  // every test here states what the quota answers.
+  const planLimits = {
+    assertFeatureAllowed: jest.fn(),
+    consumeAiQuota: jest.fn(),
+    refundAiQuota: jest.fn(),
+  };
+
+  const auditService = {
+    record: jest
+      .fn()
+      .mockImplementation(() => Promise.resolve({ id: randomUUID() })),
+  };
+
+  const service = new AssistantService(
+    config as never,
+    i18n as never,
+    orderService as never,
+    inventoryService as never,
+    itemRepository as never,
+    menuRepository as never,
+    planLimits as never,
+    conversationService as never,
+    menuService as never,
+    recipeService as never,
+    undefined as never,
+    auditService as never,
+    reportsService as never,
+  );
+
+  return {
+    service,
+    config,
+    i18n,
+    orderService,
+    reportsService,
+    inventoryService,
+    planLimits,
+    itemRepository,
+    menuRepository,
+    menuService,
+    recipeService,
+    conversationService,
+    auditService,
+    fetch: fetchMock,
+    restore: () => {
+      globalThis.fetch = previousFetch;
+      warn.mockRestore();
+      error.mockRestore();
+      timeout.mockRestore();
+    },
+  };
+}
+
+/**
+ * The stored proposal a strict-path confirmation is checked against.
+ *
+ * Write tests are about the write: they hand the helper the exact args they are
+ * confirming, so the binding checks pass for the right reason and the write
+ * assertions stay unchanged from before the binding existed.
+ */
+function withBinding(
+  t: ReturnType<typeof setup>,
+  dto: Record<string, unknown>,
+): void {
+  const args = (dto.args ?? {}) as Record<string, unknown>;
+  const raw = args.recipe;
+  const recipe =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : undefined;
+  const ingredients = recipe ? recipeTriples(recipe.ingredients) : [];
+  t.conversationService.findProposalBinding.mockResolvedValue({
+    turnIndex: 0,
+    argsHash: canonicalArgsHash(args),
+    recipeHash: recipe ? canonicalRecipeHash(ingredients) : null,
+    riskLevel: 1,
+    expiresAt: new Date(Date.now() + ASSISTANT_ACTION_TTL_MS),
+    actionStatus: null,
+    action: {
+      tool: dto.tool,
+      args,
+      ...(recipe ? { recipe: { ingredients } } : {}),
+    },
+  });
+}
+
+function executeConfirmed(
+  t: ReturnType<typeof setup>,
+  dto: Record<string, unknown>,
+): Promise<ExecuteAssistantResult> {
+  withBinding(t, dto);
+  return t.service.execute(ownerId, {
+    ...dto,
+    actionId: proposalActionId,
+  } as never);
+}
+
+let restoreAll: () => void = () => undefined;
+afterEach(() => restoreAll());
+
+describe('AssistantService', () => {
+  describe('message', () => {
+    it('answers with the model prose, the model id and the token usage', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(proseReply('فروش این هفته خوب بود.')),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'این هفته چطور بود؟',
+      } as never);
+
+      expect(result.text).toBe('فروش این هفته خوب بود.');
+      expect(result.model).toBe('gapgpt-agent');
+      expect(result.usage).toEqual({
+        promptTokens: 9,
+        completionTokens: 3,
+        totalTokens: 12,
+      });
+      expect(result.report).toBeUndefined();
+      expect(result.action).toBeUndefined();
+    });
+
+    it('posts to the OpenAI chat completions path with all fourteen tools attached', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+
+      await t.service.message(ownerId, { prompt: 'سلام' } as never);
+
+      const request = posted(t.fetch);
+      expect(request.url).toBe('https://api.example.test/v1/chat/completions');
+      expect(request.model).toBe('gapgpt-agent');
+      expect(request.tools).toHaveLength(14);
+      expect(request.tools[0].type).toBe('function');
+      const [, init] = t.fetch.mock.calls[0] as [string, RequestInit];
+      expect(init.method).toBe('POST');
+      expect((init.headers as Record<string, string>).Authorization).toBe(
+        'Bearer sk-test',
+      );
+    });
+
+    it('maps the replayed history onto upstream content turns, oldest first', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+
+      await t.service.message(ownerId, {
+        prompt: 'ادامه',
+        history: [
+          { role: 'user', text: 'سلام' },
+          { role: 'assistant', text: 'سلام!' },
+        ],
+      } as never);
+
+      expect(posted(t.fetch).messages).toEqual([
+        expect.objectContaining({ role: 'system' }),
+        { role: 'user', content: 'سلام' },
+        { role: 'assistant', content: 'سلام!' },
+        { role: 'user', content: 'ادامه' },
+      ]);
+    });
+
+    it('refuses to reach the vendor at all when no API key is configured', async () => {
+      const t = setup({ ...ENV, AI_API_KEY: '' });
+      restoreAll = t.restore;
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow(ServiceUnavailableException);
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_not_configured');
+      expect(t.fetch).not.toHaveBeenCalled();
+    });
+
+    it('maps an unreachable vendor to assistant.ai_upstream_error', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockRejectedValue(
+        Object.assign(new Error('boom'), { code: 'ECONNREFUSED' }),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow(BadGatewayException);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('maps a rejected vendor answer to assistant.ai_upstream_error', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply({ error: 'rate limit' }, 429));
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_upstream_error');
+    });
+
+    it('maps a 200 whose body is not a chat completion to assistant.ai_upstream_error', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply({ nope: true }));
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_upstream_error');
+    });
+
+    it('refuses to return an answer that is empty text and no tool result', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('   ')));
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_upstream_error');
+    });
+
+    it('routes a sales question to one ReportsService overview, never an order walk', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('sales_report', { days: 7 })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      expect(result.report).toBeDefined();
+      // The all-time summary says 9,999,999; the card carries the trend sum.
+      expect(result.report?.metrics[0].value).toBe('250,000');
+      expect(result.report?.rows?.[0]).toEqual({
+        label: 'برگر',
+        value: '200,000',
+        share: 100,
+      });
+      expect(result.report?.generatedAt).toEqual(expect.any(String));
+      expect(Number.isNaN(Date.parse(result.report!.generatedAt))).toBe(false);
+      expect(t.reportsService.getOverview).toHaveBeenCalledTimes(1);
+      expect(t.reportsService.getOverview).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ include: ['sales', 'breakdowns'] }),
+      );
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+      expect(t.inventoryService.getLowStock).not.toHaveBeenCalled();
+      expect(result.action).toBeUndefined();
+      expect(result.text.trim()).not.toBe('');
+    });
+
+    it('resolves days=7 as seven local calendar days, not seven times 24 hours', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(2026, 0, 15, 9, 0, 0, 0));
+      try {
+        const t = setup();
+        restoreAll = t.restore;
+        t.fetch.mockResolvedValue(
+          jsonReply(toolReply('sales_report', { days: 7 })),
+        );
+
+        await t.service.message(ownerId, { prompt: 'فروش' } as never);
+
+        expect(t.reportsService.getOverview).toHaveBeenCalledTimes(1);
+        expect(t.reportsService.getOverview).toHaveBeenCalledWith(ownerId, {
+          from: '2026-01-09',
+          to: '2026-01-15',
+          include: ['sales', 'breakdowns'],
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('forwards explicit ISO from/to to the sales report', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('sales_report', { from: '2026-01-01', to: '2026-01-07' }),
+        ),
+      );
+
+      await t.service.message(ownerId, { prompt: 'فروش' } as never);
+
+      expect(t.reportsService.getOverview).toHaveBeenCalledWith(ownerId, {
+        from: '2026-01-01',
+        to: '2026-01-07',
+        include: ['sales', 'breakdowns'],
+      });
+    });
+
+    it('forwards explicit ISO from/to to the customer insight', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('customer_insight', {
+            from: '2026-02-01',
+            to: '2026-02-07',
+          }),
+        ),
+      );
+
+      await t.service.message(ownerId, { prompt: 'مشتری' } as never);
+
+      expect(t.reportsService.getCustomerInsight).toHaveBeenCalledWith(
+        ownerId,
+        { from: '2026-02-01', to: '2026-02-07' },
+      );
+    });
+
+    it('surfaces a 400 reports.invalid_range without walking any orders', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.reportsService.getOverview.mockRejectedValue(
+        new BadRequestException('reports.invalid_range'),
+      );
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('sales_report', { from: '2026-02-01', to: '2026-01-01' }),
+        ),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'فروش' } as never),
+      ).rejects.toThrow('reports.invalid_range');
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+      // Only the user's turn was stored; no card was rendered on a bad range.
+      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it('routes a stock question to one inventory overview read, with no direct inventory call', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('stock_audit', {})));
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'موجودی',
+      } as never);
+
+      expect(result.report?.metrics[0].value).toBe('12,500,000');
+      expect(result.report?.metrics[1].value).toBe('2');
+      // "Stocked items" is the pantry total, not a repeat of "running out".
+      expect(result.report?.metrics[2].value).toBe('7');
+      // Most urgent first: the smallest relative stock is what has to be
+      // reordered today, and the bars still scale against the largest row.
+      expect(result.report?.rows?.map((r) => r.label)).toEqual([
+        'گوشت',
+        'برنج',
+      ]);
+      expect(result.report?.rows?.map((r) => r.share)).toEqual([50, 100]);
+      expect(result.report?.generatedAt).toEqual(expect.any(String));
+      expect(t.reportsService.getOverview).toHaveBeenCalledTimes(1);
+      expect(t.reportsService.getOverview).toHaveBeenCalledWith(ownerId, {
+        include: ['inventory'],
+      });
+      expect(t.inventoryService.getLowStock).not.toHaveBeenCalled();
+      expect(t.inventoryService.getExpiring).not.toHaveBeenCalled();
+      expect(t.inventoryService.getValuation).not.toHaveBeenCalled();
+    });
+
+    it('routes a customer question to one ReportsService customer insight', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('customer_insight', { days: 30 })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'مشتری‌ها',
+      } as never);
+
+      expect(result.report?.metrics[0].value).toBe('2');
+      // The phone that appears in both windows is a returning customer.
+      expect(result.report?.metrics[1].value).toBe('1');
+      expect(result.report?.generatedAt).toEqual(expect.any(String));
+      expect(t.reportsService.getCustomerInsight).toHaveBeenCalledTimes(1);
+      expect(t.reportsService.getCustomerInsight).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          from: expect.any(String) as unknown as string,
+          to: expect.any(String) as unknown as string,
+        }),
+      );
+      expect(t.reportsService.getOverview).not.toHaveBeenCalled();
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('renders a zeroed sales card for an empty window instead of crashing', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const empty = reportsOverview();
+      empty.sales.trend.points = [];
+      empty.sales.trend.totals = { orders: 0, revenue: 0 };
+      empty.sales.trend.previous = { orders: 0, revenue: 0 };
+      empty.breakdowns.topItems = [];
+      t.reportsService.getOverview.mockResolvedValue(empty);
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('sales_report', { days: 7 })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      expect(result.report?.metrics.map((metric) => metric.value)).toEqual([
+        '0',
+        '0',
+        '0',
+      ]);
+      expect(result.report?.rows).toBeUndefined();
+      expect(result.report?.generatedAt).toEqual(expect.any(String));
+    });
+
+    it('never writes anything while answering a read-only question', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('stock_audit', {})));
+
+      await t.service.message(ownerId, { prompt: 'موجودی' } as never);
+
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+    });
+
+    it('returns a price action whose args can be echoed straight back to /execute', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 15,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      expect(result.action?.tool).toBe('price_update');
+      expect(result.action?.args).toEqual({
+        itemIds: [itemA],
+        percent: 15,
+        direction: 'increase',
+      });
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '115,000' },
+      ]);
+      // The proposal is a proposal: nothing was repriced.
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('stores the binding columns with the draft the owner saw', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const args = {
+        itemIds: [itemA],
+        percent: 15,
+        direction: 'increase',
+      };
+      t.fetch.mockResolvedValue(jsonReply(toolReply('price_update', args)));
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+      const turns = t.conversationService.appendTurn.mock.calls.map(
+        (call) => (call as unknown[])[2] as Record<string, unknown>,
+      );
+
+      expect(turns[1].argsHash).toBe(canonicalArgsHash(result.action!.args));
+      expect(turns[1].riskLevel).toBe(result.action!.risk);
+      expect(turns[1].expiresAt).toEqual(new Date(result.action!.expiresAt));
+      expect(turns[1].recipeHash).toBeUndefined();
+    });
+
+    it('hashes a proposed recipe separately from its args', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const ingredients = [{ name: 'شیر', qty: 200, unit: 'ml' }];
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('menu_item', {
+            categoryId,
+            name: 'لاته',
+            price: 60000,
+            recipe: { suggested: true, ingredients },
+          }),
+        ),
+      );
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'لاته با رسپی',
+      } as never);
+      const draft = t.conversationService.appendTurn.mock.calls[1] as unknown[];
+      const stored = draft[2] as Record<string, unknown>;
+
+      const echoed = result.action!.args;
+      const withoutRecipe = { ...echoed };
+      delete withoutRecipe.recipe;
+      expect(stored.recipeHash).toBe(canonicalRecipeHash(ingredients));
+      expect(stored.argsHash).toBe(canonicalArgsHash(withoutRecipe));
+      // Echoing the recipe does not change the args hash: only the separate
+      // recipe hash binds what the owner ticks.
+      expect(stored.argsHash).toBe(canonicalArgsHash(echoed));
+    });
+
+    it('recomputes the proposed price from the stored row, never from the arguments', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 50,
+            direction: 'decrease',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 200000),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'تخفیف',
+      } as never);
+
+      expect(result.action?.changes[0].to).toBe('100,000');
+    });
+
+    it('returns a menu_item action naming the category the owner owns', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('menu_item', { categoryId, name: 'لاته', price: 60000 }),
+        ),
+      );
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [
+          [categoryId, 'نوشیدنی‌ها'],
+          [randomUUID(), 'غذاها'],
+        ]),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'آیتم جدید',
+      } as never);
+
+      expect(result.action?.tool).toBe('menu_item');
+      expect(result.action?.description).toContain('نوشیدنی‌ها');
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+    });
+
+    it('refuses a tool the registry does not publish', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('drop_database', {})));
+
+      await expect(
+        t.service.message(ownerId, { prompt: '...' } as never),
+      ).rejects.toThrow(BadRequestException);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('refuses tool arguments the tool never declared', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('sales_report', { days: 7, dropEverything: true })),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: '...' } as never),
+      ).rejects.toThrow('assistant.invalid_tool_args');
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('reports another owner item as missing rather than pricing it', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(null);
+
+      await expect(
+        t.service.message(ownerId, { prompt: '...' } as never),
+      ).rejects.toThrow(NotFoundException);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('write tool dispatch', () => {
+    const WRITE_CASES: { tool: string; args: Record<string, unknown> }[] = [
+      {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+      },
+      { tool: 'menu_item', args: { categoryId, name: 'لاته', price: 60000 } },
+      { tool: 'menu_create', args: { name: 'منوی صبحانه', theme: 'garden' } },
+      { tool: 'category_create', args: { menuId, name: 'نوشیدنی‌ها' } },
+      { tool: 'theme_apply', args: { menuId, theme: 'midnight' } },
+      { tool: 'inventory_create', args: { name: 'برنج', unit: 'kg' } },
+      {
+        tool: 'stock_in',
+        args: {
+          itemId: inventoryItemId,
+          qty: 5,
+          unit: 'kg',
+          unitPrice: 120000,
+        },
+      },
+      {
+        tool: 'stock_adjust',
+        args: { itemId: inventoryItemId, delta: 3, unit: 'kg' },
+      },
+    ];
+
+    /** The two builders that resolve a stored row before building their card. */
+    function primeDraftReads(t: ReturnType<typeof setup>, tool: string) {
+      if (tool === 'price_update') {
+        t.itemRepository.findOwnedItemById.mockResolvedValue(
+          menuItem(itemA, 'برگر', 100000),
+        );
+      }
+      if (tool === 'menu_item') {
+        t.menuRepository.findMenuById.mockResolvedValue(
+          menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+        );
+      }
+    }
+
+    it('covers every executable tool exactly once', () => {
+      expect(WRITE_CASES.map((entry) => entry.tool).sort()).toEqual(
+        [...ASSISTANT_EXECUTABLE_TOOLS].sort(),
+      );
+    });
+
+    it('proposes a real draft for every write tool and never the stock report', async () => {
+      for (const entry of WRITE_CASES) {
+        const t = setup();
+        restoreAll = t.restore;
+        t.fetch.mockResolvedValue(jsonReply(toolReply(entry.tool, entry.args)));
+        primeDraftReads(t, entry.tool);
+
+        const result = await t.service.message(ownerId, {
+          prompt: 'این تغییر را انجام بده',
+        } as never);
+
+        expect(result.action?.tool).toBe(entry.tool);
+        expect(result.action?.args).toEqual(entry.args);
+        expect(result.report).toBeUndefined();
+        expect(result.action?.risk).toBeGreaterThanOrEqual(1);
+        expect(result.action?.expiresAt).toBeDefined();
+        // A proposal is a proposal: no write repository is touched.
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+        expect(t.inventoryService.createItem).not.toHaveBeenCalled();
+        expect(t.inventoryService.stockIn).not.toHaveBeenCalled();
+        expect(t.inventoryService.adjust).not.toHaveBeenCalled();
+        expect(t.menuService.createMenu).not.toHaveBeenCalled();
+        expect(t.menuService.createCategory).not.toHaveBeenCalled();
+        expect(t.menuService.updateMenu).not.toHaveBeenCalled();
+        // And no write falls into the stock report.
+        expect(t.inventoryService.getLowStock).not.toHaveBeenCalled();
+        expect(t.orderService.listOrders).not.toHaveBeenCalled();
+
+        t.restore();
+        restoreAll = () => undefined;
+      }
+    });
+
+    it('never falls back to the stock report for menu_create', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('menu_create', { name: 'منوی صبحانه' })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'منوی جدید بساز',
+      } as never);
+
+      expect(result.action?.tool).toBe('menu_create');
+      expect(result.report).toBeUndefined();
+      expect(t.inventoryService.getLowStock).not.toHaveBeenCalled();
+      expect(t.inventoryService.getExpiring).not.toHaveBeenCalled();
+      expect(t.inventoryService.getValuation).not.toHaveBeenCalled();
+    });
+
+    it('marks a negative stock_adjust as L3 on the message path', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('stock_adjust', {
+            itemId: inventoryItemId,
+            delta: -2,
+            unit: 'kg',
+          }),
+        ),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'دو کیلو از موجودی کم کن',
+      } as never);
+
+      expect(result.action?.tool).toBe('stock_adjust');
+      expect(result.action?.risk).toBe(3);
+      expect(result.action?.confirmationText).toBe('تأیید می‌کنم');
+      expect(result.action?.expiresAt).toBeDefined();
+      expect(result.report).toBeUndefined();
+    });
+  });
+
+  describe('read tool dispatch', () => {
+    const READ_CASES: { tool: string; args: Record<string, unknown> }[] = [
+      { tool: 'sales_report', args: {} },
+      { tool: 'stock_audit', args: {} },
+      { tool: 'customer_insight', args: {} },
+      { tool: 'inventory_search', args: {} },
+      { tool: 'recipe_lookup', args: { menuItemId: itemA } },
+      { tool: 'theme_suggest', args: {} },
+    ];
+
+    /** The reads each report needs; a read tool never touches a write mock. */
+    function primeReportReads(t: ReturnType<typeof setup>, tool: string) {
+      if (tool === 'inventory_search') {
+        t.inventoryService.listItems.mockResolvedValue({
+          items: [
+            {
+              _id: inventoryItemId,
+              name: 'برنج',
+              currentStock: 4000,
+              minStock: 500,
+              baseUnit: 'g',
+            },
+          ],
+          total: 1,
+        });
+      }
+      if (tool === 'recipe_lookup') {
+        t.itemRepository.findOwnedItemById.mockResolvedValue(
+          menuItem(itemA, 'برگر', 100000),
+        );
+        t.recipeService.getRecipeByMenuItem.mockResolvedValue({
+          recipe: {
+            ingredients: [{ inventoryItemId, qty: 150, unit: 'g' }],
+          },
+          ingredients: [
+            {
+              inventoryItemId,
+              name: 'گوشت',
+              qtyBase: 150,
+              totalCost: 0,
+              feasible: true,
+              availableQty: 5000,
+            },
+          ],
+        });
+        t.recipeService.getRecipeCost.mockResolvedValue({
+          lines: [{ inventoryItemId, totalCost: 45000 }],
+          totalCost: 45000,
+        });
+      }
+    }
+
+    it('covers every read tool exactly once', () => {
+      expect(READ_CASES.map((entry) => entry.tool).sort()).toEqual(
+        [...ASSISTANT_READ_TOOLS].sort(),
+      );
+    });
+
+    it('answers every read tool with a report and never with an action', async () => {
+      for (const entry of READ_CASES) {
+        const t = setup();
+        restoreAll = t.restore;
+        t.fetch.mockResolvedValue(jsonReply(toolReply(entry.tool, entry.args)));
+        primeReportReads(t, entry.tool);
+
+        const result = await t.service.message(ownerId, {
+          prompt: 'این را گزارش بده',
+        } as never);
+
+        expect(result.report).toBeDefined();
+        expect(result.action).toBeUndefined();
+        // The read path must never reach a write repository.
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+        expect(t.inventoryService.createItem).not.toHaveBeenCalled();
+        expect(t.inventoryService.stockIn).not.toHaveBeenCalled();
+        expect(t.inventoryService.adjust).not.toHaveBeenCalled();
+        expect(t.menuService.createMenu).not.toHaveBeenCalled();
+        expect(t.menuService.createCategory).not.toHaveBeenCalled();
+        expect(t.menuService.updateMenu).not.toHaveBeenCalled();
+        expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+
+        t.restore();
+        restoreAll = () => undefined;
+      }
+    });
+  });
+
+  describe('execute', () => {
+    it('refuses to run anything without an explicit confirmation', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: false,
+        } as never),
+      ).rejects.toThrow('assistant.confirmation_required');
+      expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('refuses a read-only tool on the confirmation channel', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'sales_report',
+          args: { days: 7 },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.invalid_tool');
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('refuses arguments outside the tool schema', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 900, direction: 'increase' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.invalid_tool_args');
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('reprices every target through MenuService and records one audit per item', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById
+        .mockResolvedValueOnce(menuItem(itemA, 'برگر', 100000))
+        .mockResolvedValueOnce(menuItem(itemB, 'لاته', 50000));
+      t.menuService.repriceItems.mockResolvedValue([
+        {
+          itemId: itemA,
+          before: 100000,
+          after: 110000,
+          slug: 'cafe',
+          verified: true,
+        },
+        {
+          itemId: itemB,
+          before: 50000,
+          after: 55000,
+          slug: 'cafe',
+          verified: true,
+        },
+      ]);
+
+      const result = await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA, itemB], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.repriceItems).toHaveBeenCalledWith(ownerId, [
+        { itemId: itemA, price: 110000 },
+        { itemId: itemB, price: 55000 },
+      ]);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.auditService.record).toHaveBeenCalledTimes(2);
+      expect(t.auditService.record).toHaveBeenNthCalledWith(1, {
+        actorId: ownerId,
+        action: 'assistant.price_update',
+        targetType: 'item',
+        targetId: itemA,
+        conversationId,
+        requestId: result.requestId,
+        source: 'assistant',
+        details: {
+          before: { price: 100000 },
+          after: { price: 110000 },
+          conversationId,
+          actionId: proposalActionId,
+          requestId: result.requestId,
+          source: 'assistant',
+        },
+      });
+      expect(t.auditService.record).toHaveBeenNthCalledWith(2, {
+        actorId: ownerId,
+        action: 'assistant.price_update',
+        targetType: 'item',
+        targetId: itemB,
+        conversationId,
+        requestId: result.requestId,
+        source: 'assistant',
+        details: expect.objectContaining({
+          before: { price: 50000 },
+          after: { price: 55000 },
+          requestId: result.requestId,
+          source: 'assistant',
+        }) as unknown as Record<string, unknown>,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.message).toBe(t.i18n.t('assistant.action_executed'));
+      expect(result.requestId).toEqual(expect.any(String));
+      expect(result.auditId).toEqual(expect.any(String));
+      expect(result.result).toMatchObject({
+        tool: 'price_update',
+        verifiedAt: expect.any(String) as unknown as string,
+        before: { [itemA]: 100000, [itemB]: 50000 },
+        after: { [itemA]: 110000, [itemB]: 55000 },
+      });
+      expect(new Date(result.result?.verifiedAt ?? '').toISOString()).toBe(
+        result.result?.verifiedAt,
+      );
+    });
+
+    it('reprices at execution time, not from the price echoed in the arguments', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      // The draft was priced at 100000; the row has moved to 120000 since.
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 120000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.repriceItems).toHaveBeenCalledWith(ownerId, [
+        { itemId: itemA, price: 132000 },
+      ]);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when one target belongs to another owner', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById
+        .mockResolvedValueOnce(menuItem(itemA, 'برگر', 100000))
+        .mockResolvedValueOnce(null);
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA, itemB], percent: 10, direction: 'increase' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      // The first target resolved fine — it must still not be written.
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
+      expect(t.conversationService.markAction).not.toHaveBeenCalled();
+    });
+
+    it('never lets a large decrease drive a price below zero', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 10),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 90, direction: 'decrease' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.repriceItems).toHaveBeenCalledWith(ownerId, [
+        { itemId: itemA, price: 1 },
+      ]);
+    });
+
+    it('passes the acting owner into every price write', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      // The menu service scopes the write by its first argument, so a call
+      // shaped otherwise is a write to a row nobody proved ownership of.
+      expect(t.menuService.repriceItems).toHaveBeenCalledTimes(1);
+      expect((t.menuService.repriceItems.mock.calls[0] as unknown[])[0]).toBe(
+        ownerId,
+      );
+    });
+
+    it('prices every item of the named category, not the whole menu', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const otherCategoryId = randomUUID();
+      t.menuRepository.findMenuById.mockResolvedValue({
+        id: randomUUID(),
+        userId: ownerId,
+        name: 'منوی کافه',
+        categories: [
+          {
+            id: categoryId,
+            name: 'نوشیدنی‌ها',
+            items: [{ id: itemA, name: 'برگر', price: 100000 }],
+          },
+          {
+            id: otherCategoryId,
+            name: 'غذاها',
+            items: [{ id: itemB, name: 'پاستا', price: 90000 }],
+          },
+        ],
+      });
+      t.itemRepository.findOwnedItemById.mockImplementation(
+        (_user: string, id: string) => menuItem(id, 'برگر', 100000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { categoryId, percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(1);
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledWith(
+        ownerId,
+        itemA,
+      );
+    });
+
+    it('creates the menu item inside a category the owner owns', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+      );
+
+      const result = await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          categoryId,
+          name: 'لاته',
+          price: 60000,
+          image: './uploads/latte.jpg',
+        },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.createItemCore).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          categoryId,
+          name: 'لاته',
+          price: 60000,
+          image: './uploads/latte.jpg',
+          available: true,
+        }),
+      );
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+      expect(result.ok).toBe(true);
+      expect(result.result).toMatchObject({
+        tool: 'menu_item',
+        verifiedAt: expect.any(String) as unknown as string,
+        after: { name: 'لاته', price: 60000 },
+      });
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.auditService.record).toHaveBeenCalledWith({
+        actorId: ownerId,
+        action: 'assistant.menu_item',
+        targetType: 'item',
+        targetId: createdMenuItemId,
+        conversationId,
+        requestId: result.requestId,
+        source: 'assistant',
+        details: expect.objectContaining({
+          before: expect.objectContaining({
+            categoryId,
+          }) as unknown as Record<string, unknown>,
+          after: expect.objectContaining({
+            name: 'لاته',
+            price: 60000,
+            categoryId,
+          }) as unknown as Record<string, unknown>,
+          conversationId,
+          actionId: proposalActionId,
+          requestId: result.requestId,
+          source: 'assistant',
+        }) as unknown as Record<string, unknown>,
+      });
+    });
+
+    it('creates a menu item without an image, because the assistant cannot upload one', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+      );
+
+      const result = await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: { categoryId, name: 'لاته', price: 60000 },
+        confirmation: true,
+      } as never);
+
+      // An imageless row is legitimate: the owner adds the photo later.
+      expect(t.menuService.createItemCore).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ image: '' }),
+      );
+      expect(result.ok).toBe(true);
+    });
+
+    it('refuses a menu item in a category that is not the owner own', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      // Ownership now lives in MenuService: a foreign category is refused
+      // there, before the assistant has any id to audit or verify.
+      t.menuService.createItemCore.mockRejectedValue(
+        new NotFoundException('menu.category_not_found'),
+      );
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'menu_item',
+          args: {
+            categoryId,
+            name: 'لاته',
+            price: 60000,
+            image: './uploads/latte.jpg',
+          },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('never claims success when the repriced row reads back differently', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.menuService.repriceItems.mockResolvedValue([
+        {
+          itemId: itemA,
+          before: 100000,
+          after: 110000,
+          slug: 'cafe',
+          verified: false,
+        },
+      ]);
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.post_verify_failed');
+
+      // The transaction committed: the claim stays applied and the audit row
+      // is still written. A retry replays instead of repricing twice.
+      expect(t.conversationService.releaseAction).not.toHaveBeenCalled();
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      expect(t.conversationService.markAction).not.toHaveBeenCalled();
+    });
+
+    it('never claims success when the created item cannot be read back', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(null);
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'menu_item',
+          args: { categoryId, name: 'لاته', price: 60000 },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.post_verify_failed');
+
+      expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+      // The item was committed: it is audited and the proposal stays claimed.
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.releaseAction).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+    });
+
+    it('keeps the claim when the write stands but its audit row cannot be recorded', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('audit store down');
+
+      expect(t.menuService.repriceItems).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.releaseAction).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+    });
+
+    it('reports a partial item when the recipe step fails, keeping the claim', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.recipeService.upsertRecipe.mockRejectedValue(
+        new BadRequestException('inventory.recipe_empty_ingredients'),
+      );
+
+      const result = await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          categoryId,
+          name: 'لاته',
+          price: 60000,
+          recipe: {
+            create: true,
+            ingredients: [
+              { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+            ],
+          },
+        },
+        confirmation: true,
+      } as never);
+
+      expect(result.ok).toBe(false);
+      expect(result.message).toBe(t.i18n.t('assistant.action_partial'));
+      expect(result.partial).toEqual({
+        step: 'recipe',
+        itemId: createdMenuItemId,
+      });
+      expect(result.result).toMatchObject({
+        tool: 'menu_item',
+        verifiedAt: expect.any(String) as unknown as string,
+      });
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'assistant.menu_item' }),
+      );
+      expect(t.conversationService.releaseAction).not.toHaveBeenCalled();
+      expect(t.conversationService.markAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
+        'applied',
+      );
+      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it('never reports success when the recipe write returns no id', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.recipeService.upsertRecipe.mockResolvedValue({});
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'menu_item',
+          args: {
+            categoryId,
+            name: 'لاته',
+            price: 60000,
+            recipe: {
+              create: true,
+              ingredients: [
+                { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+              ],
+            },
+          },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.post_verify_failed');
+
+      // Both committed steps are audited and the claim is retained.
+      expect(t.auditService.record).toHaveBeenCalledTimes(2);
+      expect(t.conversationService.releaseAction).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('actionId idempotency', () => {
+    const actionId = randomUUID();
+    const priceArgs = {
+      itemIds: [itemA],
+      percent: 10,
+      direction: 'increase',
+    };
+
+    /** A stored binding with every check passing, ready to be overridden. */
+    function strictBinding(
+      overrides: Record<string, unknown> = {},
+      tool = 'price_update',
+      args: Record<string, unknown> = priceArgs,
+    ) {
+      return {
+        turnIndex: 0,
+        argsHash: canonicalArgsHash(args),
+        recipeHash: null,
+        riskLevel: 1,
+        expiresAt: new Date(Date.now() + ASSISTANT_ACTION_TTL_MS),
+        actionStatus: null,
+        action: { tool, args },
+        ...overrides,
+      };
+    }
+
+    /** A stored proposal turn carrying `actionId`, the one a reload shows. */
+    function withProposal(t: ReturnType<typeof setup>) {
+      t.conversationService.ensure.mockResolvedValue({
+        id: conversationId,
+        title: '',
+        messageCount: 1,
+        createdAt: '',
+        updatedAt: '',
+        messages: [
+          {
+            role: 'assistant',
+            text: 'پیشنهاد تغییر قیمت',
+            createdAt: '2026-03-08T10:00:00.000Z',
+            action: {
+              actionId,
+              tool: 'price_update',
+              args: {
+                itemIds: [itemA],
+                percent: 10,
+                direction: 'increase',
+              },
+            },
+          },
+        ],
+      });
+    }
+
+    it('claims the stored proposal before running the confirmed write', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      const result = await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId,
+      } as never);
+
+      expect(t.conversationService.claimAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
+      );
+      expect(t.menuService.repriceItems).toHaveBeenCalledTimes(1);
+      expect(result.ok).toBe(true);
+      expect(result.conversationId).toBe(conversationId);
+      expect(result.replayed).toBeUndefined();
+    });
+
+    it('answers 200 without a write or a new turn when the claim is already taken', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.conversationService.claimAction.mockResolvedValue(false);
+
+      const result = await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId,
+      } as never);
+
+      expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        ok: true,
+        message: t.i18n.t('assistant.action_executed'),
+        conversationId,
+        replayed: true,
+      });
+    });
+
+    it('refuses an actionId that is not a proposal in the conversation', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.conversationService.findProposalBinding.mockResolvedValue(null);
+
+      await expect(
+        t.service.execute(ownerId, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never),
+      ).rejects.toThrow('assistant.action_not_found');
+      expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('releases the claim when the write itself fails', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.itemRepository.findOwnedItemById.mockResolvedValue(null);
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(t.conversationService.releaseAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
+      );
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      expect(t.conversationService.markAction).not.toHaveBeenCalled();
+    });
+
+    describe('proposal binding', () => {
+      it('refuses different args with zero writes', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue(
+          strictBinding(),
+        );
+        t.itemRepository.findOwnedItemById.mockResolvedValue(
+          menuItem(itemA, 'برگر', 100000),
+        );
+
+        await expect(
+          t.service.execute(ownerId, {
+            tool: 'price_update',
+            args: { ...priceArgs, percent: 20 },
+            confirmation: true,
+            conversationId,
+            actionId,
+          } as never),
+        ).rejects.toThrow('assistant.proposal_mismatch');
+
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      });
+
+      it('requires an actionId by default', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+
+        await expect(
+          t.service.execute(ownerId, {
+            tool: 'price_update',
+            args: priceArgs,
+            confirmation: true,
+            conversationId,
+          } as never),
+        ).rejects.toThrow('assistant.action_required');
+
+        expect(
+          t.conversationService.findProposalBinding,
+        ).not.toHaveBeenCalled();
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      });
+
+      it('refuses an expired proposal before claiming it', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue(
+          strictBinding({ expiresAt: new Date(Date.now() - 1000) }),
+        );
+
+        await expect(
+          t.service.execute(ownerId, {
+            tool: 'price_update',
+            args: priceArgs,
+            confirmation: true,
+            conversationId,
+            actionId,
+          } as never),
+        ).rejects.toThrow('assistant.proposal_expired');
+
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      });
+
+      it('replays a decided proposal without a write or a new turn', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue(
+          strictBinding({ actionStatus: 'applied' }),
+        );
+
+        const result = await t.service.execute(ownerId, {
+          tool: 'price_update',
+          args: priceArgs,
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never);
+
+        expect(result).toEqual({
+          ok: true,
+          message: t.i18n.t('assistant.action_executed'),
+          conversationId,
+          replayed: true,
+        });
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      });
+
+      const proposedRecipe = {
+        categoryId,
+        name: 'لاته',
+        price: 60000,
+        recipe: {
+          suggested: true,
+          ingredients: [{ name: 'شیر', qty: 200, unit: 'ml' }],
+        },
+      };
+
+      it.each([
+        [
+          'a changed quantity',
+          {
+            ...proposedRecipe,
+            recipe: {
+              create: true,
+              ingredients: [
+                { name: 'شیر', qty: 300, unit: 'ml', inventoryItemId },
+              ],
+            },
+          },
+        ],
+        [
+          'an ingredient the owner never approved',
+          {
+            ...proposedRecipe,
+            recipe: {
+              create: true,
+              ingredients: [
+                { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+                { name: 'یخ', qty: 3, unit: 'عدد', createIfMissing: true },
+              ],
+            },
+          },
+        ],
+        [
+          'an approved ingredient echoed twice',
+          {
+            ...proposedRecipe,
+            recipe: {
+              create: true,
+              ingredients: [
+                { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+                { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+              ],
+            },
+          },
+        ],
+      ])('refuses %s in the recipe', async (_label, args) => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue({
+          ...strictBinding({}, 'menu_item', proposedRecipe),
+          recipeHash: canonicalRecipeHash(proposedRecipe.recipe.ingredients),
+          action: {
+            tool: 'menu_item',
+            args: proposedRecipe,
+            recipe: {
+              ingredients: [{ name: 'شیر', qty: 200, unit: 'ml' }],
+            },
+          },
+        });
+
+        await expect(
+          t.service.execute(ownerId, {
+            tool: 'menu_item',
+            args,
+            confirmation: true,
+            conversationId,
+            actionId,
+          } as never),
+        ).rejects.toThrow('assistant.proposal_mismatch');
+
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+        expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      });
+
+      it('allows the owner to deselect one proposed ingredient', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.menuRepository.findMenuById.mockResolvedValue(
+          menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+        );
+        const proposedIngredients = [
+          { name: 'شیر', qty: 200, unit: 'ml' },
+          { name: 'یخ', qty: 3, unit: 'عدد' },
+        ];
+        const proposedWithTwo = {
+          ...proposedRecipe,
+          recipe: { suggested: true, ingredients: proposedIngredients },
+        };
+        t.conversationService.findProposalBinding.mockResolvedValue({
+          ...strictBinding({}, 'menu_item', proposedWithTwo),
+          recipeHash: canonicalRecipeHash(proposedIngredients),
+          action: {
+            tool: 'menu_item',
+            args: proposedWithTwo,
+            recipe: { ingredients: proposedIngredients },
+          },
+        });
+
+        await t.service.execute(ownerId, {
+          tool: 'menu_item',
+          args: {
+            ...proposedRecipe,
+            recipe: {
+              create: true,
+              ingredients: [
+                { name: 'شیر', qty: 200, unit: 'ml', inventoryItemId },
+              ],
+            },
+          },
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never);
+
+        expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+        expect(t.recipeService.upsertRecipe).toHaveBeenCalledTimes(1);
+        expect(t.recipeService.upsertRecipe).toHaveBeenCalledWith(ownerId, {
+          menuItemId: createdMenuItemId,
+          ingredients: [{ inventoryItemId, qty: 200, unit: 'ml' }],
+          notes: '',
+        });
+      });
+
+      it('allows the owner to decline the whole recipe', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.menuRepository.findMenuById.mockResolvedValue(
+          menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
+        );
+        t.conversationService.findProposalBinding.mockResolvedValue({
+          ...strictBinding({}, 'menu_item', proposedRecipe),
+          recipeHash: canonicalRecipeHash(proposedRecipe.recipe.ingredients),
+          action: {
+            tool: 'menu_item',
+            args: proposedRecipe,
+            recipe: {
+              ingredients: [{ name: 'شیر', qty: 200, unit: 'ml' }],
+            },
+          },
+        });
+
+        await t.service.execute(ownerId, {
+          tool: 'menu_item',
+          args: { categoryId, name: 'لاته', price: 60000 },
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never);
+
+        expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+        expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+      });
+
+      const adjustArgs = {
+        itemId: inventoryItemId,
+        delta: -2,
+        unit: 'kg',
+      };
+
+      it('requires the exact phrase for an L3 write', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue(
+          strictBinding({ riskLevel: 3 }, 'stock_adjust', adjustArgs),
+        );
+
+        await expect(
+          t.service.execute(ownerId, {
+            tool: 'stock_adjust',
+            args: adjustArgs,
+            confirmation: true,
+            conversationId,
+            actionId,
+          } as never),
+        ).rejects.toThrow('assistant.confirmation_text_required');
+        expect(t.inventoryService.adjust).not.toHaveBeenCalled();
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+
+        await t.service.execute(ownerId, {
+          tool: 'stock_adjust',
+          args: adjustArgs,
+          confirmation: true,
+          confirmationText: ASSISTANT_CONFIRMATION_TEXT,
+          conversationId,
+          actionId,
+        } as never);
+        expect(t.inventoryService.adjust).toHaveBeenCalledWith(
+          ownerId,
+          adjustArgs,
+        );
+      });
+
+      it('keeps the legacy path when the operator opts in', async () => {
+        const t = setup({
+          ...ENV,
+          ASSISTANT_LEGACY_EXECUTE: 'true',
+        });
+        restoreAll = t.restore;
+        t.itemRepository.findOwnedItemById.mockResolvedValue(
+          menuItem(itemA, 'برگر', 100000),
+        );
+
+        await t.service.execute(ownerId, {
+          tool: 'price_update',
+          args: priceArgs,
+          confirmation: true,
+          conversationId,
+        } as never);
+
+        expect(
+          t.conversationService.findProposalBinding,
+        ).not.toHaveBeenCalled();
+        expect(t.menuService.repriceItems).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  describe('plan entitlement', () => {
+    function quotaSpent(t: ReturnType<typeof setup>) {
+      t.planLimits.consumeAiQuota.mockRejectedValue(
+        new ForbiddenException('subscription.ai_quota_exhausted'),
+      );
+    }
+
+    it('charges one unit of the monthly quota for a question', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+
+      await t.service.message(ownerId, { prompt: 'سلام' } as never);
+
+      expect(t.planLimits.consumeAiQuota).toHaveBeenCalledWith(ownerId);
+      // The quota is the gate: the on/off AI flag is never consulted here, or
+      // a paid tenant would be charged without the plan ever being checked.
+      expect(t.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+    });
+
+    it('charges the same monthly quota for a confirmed action', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 150000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      // An action is an AI request too: it is metered on the same monthly
+      // counter as the question that proposed it.
+      expect(t.planLimits.consumeAiQuota).toHaveBeenCalledWith(ownerId);
+      expect(t.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+    });
+
+    it('refuses a question once the month quota is spent, before the vendor', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+      quotaSpent(t);
+
+      const failure = t.service.message(ownerId, { prompt: 'سلام' } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(failure).rejects.toThrow('subscription.ai_quota_exhausted');
+      expect(t.fetch).not.toHaveBeenCalled();
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('refuses a confirmed action once the quota is spent, writing nothing', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      quotaSpent(t);
+
+      const failure = executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(failure).rejects.toThrow('subscription.ai_quota_exhausted');
+      expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+      expect(t.menuRepository.findMenusByUserId).not.toHaveBeenCalled();
+    });
+
+    it('does not charge the quota when the assistant is not configured', async () => {
+      const t = setup({ ...ENV, AI_API_KEY: '' });
+      restoreAll = t.restore;
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_not_configured');
+
+      // W0-09: an unconfigured server rendered no service, so the request is
+      // free — settings are read before the charge.
+      expect(t.planLimits.consumeAiQuota).not.toHaveBeenCalled();
+      expect(t.fetch).not.toHaveBeenCalled();
+    });
+
+    it('refunds the charge when the vendor fails', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue({ ok: false, status: 502 } as never);
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow('assistant.ai_upstream_error');
+
+      expect(t.planLimits.consumeAiQuota).toHaveBeenCalledWith(ownerId);
+      expect(t.planLimits.refundAiQuota).toHaveBeenCalledWith(ownerId);
+    });
+
+    it('does not charge a replayed confirmation', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.conversationService.findProposalBinding.mockResolvedValue({
+        turnIndex: 2,
+        argsHash: null,
+        recipeHash: null,
+        riskLevel: null,
+        expiresAt: null,
+        actionStatus: 'applied',
+        action: { actionId: randomUUID(), tool: 'price_update' },
+      });
+
+      await t.service.execute(ownerId, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId: randomUUID(),
+      } as never);
+
+      expect(t.planLimits.consumeAiQuota).not.toHaveBeenCalled();
+      expect(t.planLimits.refundAiQuota).not.toHaveBeenCalled();
+    });
+
+    it('does not charge a refused confirmation', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await expect(
+        t.service.execute(ownerId, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: false,
+          conversationId,
+        } as never),
+      ).rejects.toThrow('assistant.confirmation_required');
+
+      expect(t.planLimits.consumeAiQuota).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('name resolution (W0-11)', () => {
+    it('resolves a menu item name to an owned id before writing the draft', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemName: 'لاته',
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.menuRepository.findMenuById.mockResolvedValue({
+        id: menuId,
+        userId: ownerId,
+        name: 'منوی کافه',
+        categories: [
+          {
+            id: categoryId,
+            name: 'نوشیدنی',
+            translations: [],
+            items: [{ ...menuItem(itemA, 'لاته', 100000), translations: [] }],
+          },
+        ],
+      } as never);
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'لاته', 100000),
+      );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'لاته',
+      } as never);
+
+      expect(reply.action?.args.itemIds).toEqual([itemA]);
+      expect(reply.action?.args.itemName).toBeUndefined();
+      expect(reply.action?.tool).toBe('price_update');
+    });
+
+    it('refuses an ambiguous name with the candidate names and no draft', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('stock_adjust', {
+            itemName: 'چای',
+            delta: -2,
+            unit: 'kg',
+          }),
+        ),
+      );
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          { _id: itemA, name: 'چای' },
+          { _id: itemB, name: 'چای' },
+        ],
+        total: 2,
+      });
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'چای' } as never),
+      ).rejects.toThrow(t.i18n.t('assistant.ambiguous_target'));
+      expect(t.inventoryService.adjust).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a name with no owned match as not found', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('recipe_lookup', { itemName: 'کیکی که نیست' })),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'رسپی' } as never),
+      ).rejects.toThrow('assistant.target_not_found');
+      expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+    });
+
+    it('refuses more targets than the confirmation card can show', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const itemIds = Array.from({ length: 21 }, () => randomUUID());
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds,
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'همه' } as never),
+      ).rejects.toThrow('assistant.too_many_targets');
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+    });
+
+    it('answers a tool blocked by the plan in prose, not a 403', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('stock_audit', {})));
+      t.reportsService.getOverview.mockRejectedValue(
+        new PlanLimitExceededException('plus'),
+      );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'موجودی',
+      } as never);
+
+      expect(reply.text).toBe(t.i18n.t('assistant.tool_not_available_on_plan'));
+      expect(reply.report).toBeUndefined();
+      expect(reply.action).toBeUndefined();
+    });
+  });
+
+  describe('inventory_search', () => {
+    it('answers with the pantry rows and their own units', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            name: 'برنج',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+          {
+            _id: randomUUID(),
+            name: 'گوشت',
+            currentStock: 200,
+            minStock: 1000,
+            baseUnit: 'g',
+          },
+        ],
+        total: 2,
+      });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'انبار',
+      } as never);
+
+      expect(result.report?.title).toBe('جست‌وجوی انبار');
+      expect(result.report?.metrics[0].value).toBe('2');
+      // One of the two rows is at or under its reorder point.
+      expect(result.report?.metrics[1].value).toBe('1');
+      const labels = result.report?.rows?.map((r) => r.label);
+
+      expect(labels).toEqual(['برنج', 'گوشت']);
+      expect(t.inventoryService.listItems).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ includeInactive: false }),
+      );
+    });
+
+    it('walks every pantry page instead of capping the card at the first one', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      t.inventoryService.listItems
+        .mockResolvedValueOnce({
+          items: [
+            {
+              _id: itemA,
+              name: 'برنج',
+              currentStock: 2,
+              minStock: 5,
+              baseUnit: 'kg',
+            },
+          ],
+          total: 3,
+        })
+        .mockResolvedValueOnce({
+          items: [
+            {
+              _id: itemB,
+              name: 'روغن',
+              currentStock: 4,
+              minStock: 1,
+              baseUnit: 'lit',
+            },
+            {
+              _id: inventoryItemId,
+              name: 'چای',
+              currentStock: 1,
+              minStock: 2,
+              baseUnit: 'kg',
+            },
+          ],
+          total: 3,
+        });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'انبار',
+      } as never);
+
+      expect(result.report?.metrics[0].value).toBe('3');
+      expect(result.report?.rows?.map((row) => row.label)).toEqual([
+        'برنج',
+        'روغن',
+        'چای',
+      ]);
+      expect(result.report?.truncated).toBeUndefined();
+      expect(t.inventoryService.listItems).toHaveBeenCalledTimes(2);
+    });
+
+    it('never writes anything while searching the pantry', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            name: 'برنج',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+        ],
+        total: 1,
+      });
+
+      await t.service.message(ownerId, { prompt: 'انبار' } as never);
+
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+    });
+
+    it('says the pantry is empty instead of rendering a card with no rows', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      t.inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'انبار' } as never),
+      ).rejects.toThrow('assistant.no_items_yet');
+    });
+
+    it('renders an empty card when a filtered search simply matched nothing', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('inventory_search', { search: 'زعفران' })),
+      );
+      t.inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'زعفران داری؟',
+      } as never);
+
+      // Nothing matched is an answer, not an empty pantry: the pantry exists.
+      expect(result.report?.metrics[0].value).toBe('0');
+    });
+  });
+
+  describe('recipe_lookup', () => {
+    function withRecipe(t: ReturnType<typeof setup>) {
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.recipeService.getRecipeByMenuItem.mockResolvedValue({
+        recipe: {
+          ingredients: [
+            {
+              inventoryItemId,
+              qty: 150,
+              unit: 'g',
+            },
+          ],
+        },
+        ingredients: [
+          {
+            inventoryItemId: inventoryItemId,
+            name: 'گوشت',
+            qtyBase: 150,
+            totalCost: 0,
+            feasible: true,
+            availableQty: 5000,
+          },
+        ],
+      });
+      t.recipeService.getRecipeCost.mockResolvedValue({
+        menuItemId: itemA,
+        version: 1,
+        quantity: 1,
+        lines: [
+          {
+            inventoryItemId: inventoryItemId,
+            name: 'گوشت',
+            qtyBase: 150,
+            totalCost: 45000,
+            feasible: true,
+            availableQty: 5000,
+          },
+        ],
+        totalCost: 45000,
+      });
+    }
+
+    it('answers with the stored ingredients and their live FIFO cost', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('recipe_lookup', { menuItemId: itemA })),
+      );
+      withRecipe(t);
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'رسپی برگر',
+      } as never);
+
+      expect(t.recipeService.getRecipeCost).toHaveBeenCalledWith(
+        ownerId,
+        itemA,
+        1,
+      );
+      expect(result.report?.metrics.map((m) => m.value)).toEqual([
+        'دارد',
+        '1',
+        '45,000',
+      ]);
+      // The cook's own quantity and unit, not the converted base-unit number.
+      expect(result.report?.rows?.[0]).toEqual({
+        label: 'گوشت',
+        value: '150 g',
+        share: 100,
+      });
+      expect(result.action).toBeUndefined();
+    });
+
+    it('says an item with no recipe is not found', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('recipe_lookup', { menuItemId: itemA })),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.recipeService.getRecipeByMenuItem.mockResolvedValue(null);
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'رسپی برگر' } as never),
+      ).rejects.toThrow('assistant.recipe_not_found');
+    });
+
+    it('reports another owner item as having no recipe rather than reading it', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('recipe_lookup', { menuItemId: itemA })),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(null);
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'رسپی برگر' } as never),
+      ).rejects.toThrow(NotFoundException);
+      // A foreign id is never even looked up in the recipe tables.
+      expect(t.recipeService.getRecipeByMenuItem).not.toHaveBeenCalled();
+      expect(t.recipeService.getRecipeCost).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('theme_suggest', () => {
+    it('recommends the theme the owner named', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('theme_suggest', { cuisine: 'کافه تیره و لوکس' })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک قالب پیشنهاد بده',
+      } as never);
+
+      // Metrics follow `MENU_THEMES` order: classic, midnight, garden.
+      expect(result.report?.metrics[1].delta).toBe('پیشنهاد');
+      expect(result.report?.footer).toContain('نیمه‌شب');
+      expect(result.action).toBeUndefined();
+    });
+
+    it('falls back to the product default rather than guessing', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('theme_suggest', { cuisine: 'fusion' })),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک قالب پیشنهاد بده',
+      } as never);
+
+      expect(result.report?.metrics[0].delta).toBe('پیشنهاد');
+      expect(result.report?.footer).toContain('کلاسیک');
+      // A recommendation changes nothing: `theme_apply` is the only writer.
+      expect(t.menuService.updateMenu).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('menu_item recipe proposal', () => {
+    const propose = {
+      categoryId,
+      name: 'کیک شکلاتی',
+      price: 90000,
+      recipe: {
+        suggested: true,
+        reason: 'همه مواد اولیه در انبار موجود است.',
+        ingredients: [
+          { name: 'برنج', qty: 200, unit: 'g' },
+          { name: 'خامه', qty: 100, unit: 'ml' },
+        ],
+      },
+    };
+
+    function withProposal(t: ReturnType<typeof setup>) {
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'دسرها']]),
+      );
+      t.fetch.mockResolvedValue(jsonReply(toolReply('menu_item', propose)));
+    }
+
+    it('resolves an ingredient the pantry already holds', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            // Stored with padding: the match is on the trimmed name.
+            name: '  برنج  ',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+        ],
+        total: 1,
+      });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک کیک اضافه کن',
+      } as never);
+
+      expect(result.action?.recipe?.ingredients[0]).toEqual({
+        name: 'برنج',
+        qty: 200,
+        unit: 'g',
+        matched: true,
+        inventoryItemId,
+        currentStock: 4000,
+        baseUnit: 'g',
+        unitPrice: 0,
+      });
+    });
+
+    it('leaves a name it cannot resolve unresolved rather than rejecting it', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            name: 'برنج',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+        ],
+        total: 1,
+      });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک کیک اضافه کن',
+      } as never);
+
+      // The owner, not the model, decides whether this name becomes a row.
+      expect(result.action?.recipe?.ingredients[1]).toEqual({
+        name: 'خامه',
+        qty: 100,
+        unit: 'ml',
+        matched: false,
+        inventoryItemId: null,
+        currentStock: 0,
+        baseUnit: '',
+        unitPrice: 0,
+      });
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+    });
+
+    it('reads the pantry once for a whole recipe, never once per ingredient', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+
+      await t.service.message(ownerId, { prompt: 'یک کیک اضافه کن' } as never);
+
+      expect(t.inventoryService.listItems).toHaveBeenCalledTimes(1);
+    });
+
+    it('echoes the propose payload verbatim, inventing no owner answer', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک کیک اضافه کن',
+      } as never);
+
+      // `create`, `inventoryItemId` and `createIfMissing` are the OWNER's
+      // answers. Putting any of them here would let the proposal confirm itself.
+      expect(result.action?.args).toEqual(propose);
+      expect(Object.keys(result.action?.args.recipe as object)).toEqual([
+        'suggested',
+        'reason',
+        'ingredients',
+      ]);
+    });
+
+    it('appends the recipe row last on the confirmation card', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.inventoryService.listItems.mockResolvedValue({ items: [], total: 0 });
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک کیک اضافه کن',
+      } as never);
+
+      expect(result.action?.changes.map((row) => row.label)).toEqual([
+        'نام',
+        'قیمت',
+        'دسته‌بندی',
+        'رسپی',
+      ]);
+    });
+
+    it('carries no recipe block when the proposal had no recipe', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'دسرها']]),
+      );
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('menu_item', { categoryId, name: 'کیک', price: 90000 }),
+        ),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک کیک اضافه کن',
+      } as never);
+
+      expect(result.action?.recipe).toBeUndefined();
+      // No recipe to resolve means no pantry read at all.
+      expect(t.inventoryService.listItems).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('menu_item recipe execution', () => {
+    const base = { categoryId, name: 'کیک شکلاتی', price: 90000 };
+
+    function withCategory(t: ReturnType<typeof setup>) {
+      t.menuRepository.findMenuById.mockResolvedValue(
+        menuTree(ownerId, [[categoryId, 'دسرها']]),
+      );
+    }
+
+    it('creates the item first, then writes the whole recipe in one call', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withCategory(t);
+
+      await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          ...base,
+          recipe: {
+            create: true,
+            ingredients: [
+              { name: 'برنج', qty: 200, unit: 'g', inventoryItemId },
+              { name: 'خامه', qty: 100, unit: 'ml', createIfMissing: true },
+            ],
+          },
+        },
+        confirmation: true,
+      } as never);
+
+      const order = [
+        t.menuService.createItemCore.mock.invocationCallOrder[0],
+        t.recipeService.upsertRecipe.mock.invocationCallOrder[0],
+      ];
+
+      // A recipe has no `menuItemId` to hang off before the item exists.
+      expect(order[0]).toBeLessThan(order[1]);
+      expect(t.auditService.record).toHaveBeenCalledTimes(2);
+      expect(t.auditService.record).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          action: 'assistant.recipe_upsert',
+          targetType: 'assistant',
+          targetId: createdMenuItemId,
+        }),
+      );
+      expect(t.recipeService.upsertRecipe).toHaveBeenCalledTimes(1);
+      expect(t.recipeService.upsertRecipe).toHaveBeenCalledWith(ownerId, {
+        menuItemId: createdMenuItemId,
+        ingredients: [
+          { inventoryItemId, qty: 200, unit: 'g' },
+          { inventoryItemId: createdIngredientId, qty: 100, unit: 'ml' },
+        ],
+        notes: '',
+      });
+      // Only the ingredient the owner approved for creation is created.
+      expect(t.inventoryService.createItem).toHaveBeenCalledTimes(1);
+      expect(t.inventoryService.createItem).toHaveBeenCalledWith(ownerId, {
+        name: 'خامه',
+        unit: 'ml',
+      });
+    });
+
+    it('creates the item alone when the owner declined the recipe', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withCategory(t);
+
+      await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          ...base,
+          recipe: {
+            create: false,
+            ingredients: [
+              { name: 'برنج', qty: 200, unit: 'g', createIfMissing: true },
+            ],
+          },
+        },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+      expect(t.inventoryService.createItem).not.toHaveBeenCalled();
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+    });
+
+    it('writes no recipe at all when the proposal carried none', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withCategory(t);
+
+      await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: base,
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.createItemCore).toHaveBeenCalledTimes(1);
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+    });
+
+    it('refuses an ingredient the owner neither resolved nor approved, before writing the recipe', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withCategory(t);
+
+      const result = await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          ...base,
+          recipe: {
+            create: true,
+            ingredients: [
+              { name: 'برنج', qty: 200, unit: 'g', createIfMissing: false },
+            ],
+          },
+        },
+        confirmation: true,
+      } as never);
+
+      // The item stands and is traceable; the missing ingredient is reported
+      // as a partial result, never as a false success.
+      expect(result.ok).toBe(false);
+      expect(result.partial).toEqual({
+        step: 'recipe',
+        itemId: createdMenuItemId,
+      });
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      // The whole point of resolving first: no partial recipe is ever stored.
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+      expect(t.inventoryService.createItem).not.toHaveBeenCalled();
+    });
+
+    it('reports another owner ingredient as absent and writes no recipe', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withCategory(t);
+      t.inventoryService.getItemDetail.mockRejectedValue(
+        new NotFoundException('inventory.item_not_found'),
+      );
+
+      const result = await executeConfirmed(t, {
+        tool: 'menu_item',
+        args: {
+          ...base,
+          recipe: {
+            create: true,
+            ingredients: [
+              { name: 'برنج', qty: 200, unit: 'g', inventoryItemId },
+            ],
+          },
+        },
+        confirmation: true,
+      } as never);
+
+      expect(result.ok).toBe(false);
+      expect(result.partial).toEqual({
+        step: 'recipe',
+        itemId: createdMenuItemId,
+      });
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.recipeService.upsertRecipe).not.toHaveBeenCalled();
+    });
+
+    it('never lets a model confirm its own recipe', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      // `create` is an owner answer, so it is not in the propose shape the
+      // model may publish — echoing it back is a 400.
+      await expect(
+        executeConfirmed(t, {
+          tool: 'menu_item',
+          args: {
+            ...base,
+            recipe: { suggested: true, ingredients: [] },
+          },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.invalid_tool_args');
+      expect(t.itemRepository.createItem).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('menu and inventory writes', () => {
+    it('creates a menu through the menu module, so the slug and the plan gate are its own', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'menu_create',
+        args: { name: 'منوی صبحانه', theme: 'garden', description: 'صبحانه' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.createMenu).toHaveBeenCalledWith(ownerId, {
+        name: 'منوی صبحانه',
+        theme: 'garden',
+        description: 'صبحانه',
+      });
+      expect(t.menuRepository.findMenusByUserId).not.toHaveBeenCalled();
+    });
+
+    it('creates a category inside a menu this owner holds', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'category_create',
+        args: { menuId, name: 'نوشیدنی‌ها' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.getMenuById).toHaveBeenCalledWith(ownerId, menuId);
+      expect(t.menuService.createCategory).toHaveBeenCalledWith(ownerId, {
+        menuId,
+        name: 'نوشیدنی‌ها',
+      });
+    });
+
+    it('refuses a category in another owner menu as absent, never forbidden', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.menuService.getMenuById.mockRejectedValue(
+        new NotFoundException('menu.menu_not_found'),
+      );
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'category_create',
+          args: { menuId, name: 'نوشیدنی‌ها' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      expect(t.menuService.createCategory).not.toHaveBeenCalled();
+    });
+
+    it('tells an owner with no menu at all to create one first', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.menuService.getMenusByUserId.mockResolvedValue({ items: [], total: 0 });
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'theme_apply',
+          args: { menuId, theme: 'midnight' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.no_menus_yet');
+      expect(t.menuService.updateMenu).not.toHaveBeenCalled();
+    });
+
+    it('applies a theme through the menu module', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'theme_apply',
+        args: { menuId, theme: 'midnight' },
+        confirmation: true,
+      } as never);
+
+      expect(t.menuService.updateMenu).toHaveBeenCalledWith(ownerId, {
+        id: menuId,
+        theme: 'midnight',
+      });
+    });
+
+    it('creates a pantry ingredient, leaving the unit derivation to the inventory module', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'inventory_create',
+        args: { name: 'برنج', unit: 'kg', minStock: 2 },
+        confirmation: true,
+      } as never);
+
+      expect(t.inventoryService.createItem).toHaveBeenCalledWith(ownerId, {
+        name: 'برنج',
+        unit: 'kg',
+        minStock: 2,
+      });
+    });
+
+    it('records a purchase at the price of one unit', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'stock_in',
+        args: {
+          itemId: inventoryItemId,
+          qty: 5,
+          unit: 'kg',
+          unitPrice: 120000,
+          batchNumber: 'B-1',
+        },
+        confirmation: true,
+      } as never);
+
+      expect(t.inventoryService.getItemDetail).toHaveBeenCalledWith(
+        ownerId,
+        inventoryItemId,
+      );
+      expect(t.inventoryService.stockIn).toHaveBeenCalledWith(ownerId, {
+        itemId: inventoryItemId,
+        qty: 5,
+        unit: 'kg',
+        unitPrice: 120000,
+        batchNumber: 'B-1',
+      });
+    });
+
+    it('reports another owner pantry row as absent and posts no receipt', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.inventoryService.getItemDetail.mockRejectedValue(
+        new NotFoundException('inventory.item_not_found'),
+      );
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'stock_in',
+          args: {
+            itemId: inventoryItemId,
+            qty: 5,
+            unit: 'kg',
+            unitPrice: 120000,
+          },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow('assistant.inventory_item_not_found');
+      expect(t.inventoryService.stockIn).not.toHaveBeenCalled();
+    });
+
+    it('keeps the sign of a stock adjustment', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: 'stock_adjust',
+        args: {
+          itemId: inventoryItemId,
+          delta: -2,
+          unit: 'kg',
+          notes: 'ضایعات',
+        },
+        confirmation: true,
+      } as never);
+
+      // Negative removes; the sign is the whole meaning of `delta`.
+      expect(t.inventoryService.adjust).toHaveBeenCalledWith(ownerId, {
+        itemId: inventoryItemId,
+        delta: -2,
+        unit: 'kg',
+        notes: 'ضایعات',
+      });
+    });
+
+    it.each([
+      {
+        tool: 'menu_create',
+        args: { name: 'منوی صبحانه' },
+        action: 'assistant.menu_create',
+        targetType: 'menu',
+      },
+      {
+        tool: 'category_create',
+        args: { menuId, name: 'نوشیدنی‌ها' },
+        action: 'assistant.category_create',
+        targetType: 'category',
+      },
+      {
+        tool: 'theme_apply',
+        args: { menuId, theme: 'midnight' },
+        action: 'assistant.theme_apply',
+        targetType: 'menu',
+      },
+      {
+        tool: 'inventory_create',
+        args: { name: 'برنج', unit: 'kg' },
+        action: 'assistant.inventory_create',
+        targetType: 'inventory',
+      },
+      {
+        tool: 'stock_in',
+        args: { itemId: inventoryItemId, qty: 5, unit: 'kg', unitPrice: 1000 },
+        action: 'assistant.stock_in',
+        targetType: 'inventory',
+      },
+      {
+        tool: 'stock_adjust',
+        args: { itemId: inventoryItemId, delta: 2, unit: 'kg' },
+        action: 'assistant.stock_adjust',
+        targetType: 'inventory',
+      },
+    ])('records one audit for $tool', async (testCase) => {
+      const t = setup();
+      restoreAll = t.restore;
+
+      await executeConfirmed(t, {
+        tool: testCase.tool,
+        args: testCase.args,
+        confirmation: true,
+      } as never);
+
+      expect(t.auditService.record).toHaveBeenCalledTimes(1);
+      expect(t.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: ownerId,
+          action: testCase.action,
+          targetType: testCase.targetType,
+          details: expect.objectContaining({
+            source: 'assistant',
+          }) as unknown as Record<string, unknown>,
+        }),
+      );
+    });
+  });
+
+  describe('stored conversation', () => {
+    it('returns the thread id on both routes', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      const asked = await t.service.message(ownerId, {
+        prompt: 'سلام',
+      } as never);
+      const applied = await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(asked.conversationId).toBe(conversationId);
+      expect(applied.conversationId).toBe(conversationId);
+    });
+
+    it('opens a thread when the request named none', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+
+      await t.service.message(ownerId, { prompt: 'سلام' } as never);
+
+      expect(t.conversationService.ensure).toHaveBeenCalledWith(
+        ownerId,
+        undefined,
+      );
+    });
+
+    it('appends the question and the answer, with the card the owner saw', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('stock_audit', {})));
+
+      await t.service.message(ownerId, { prompt: 'موجودی' } as never);
+
+      const turns = t.conversationService.appendTurn.mock.calls.map(
+        (call) => (call as unknown[])[2] as Record<string, unknown>,
+      );
+      expect(turns[0]).toEqual({ role: 'user', text: 'موجودی' });
+      expect(turns[1].role).toBe('assistant');
+      // Stored as rendered, so a reloaded thread cannot disagree with what the
+      // owner already read.
+      expect(turns[1].report).toBeDefined();
+      expect(turns[1].action).toBeUndefined();
+    });
+
+    it('stores no turn at all when the month quota is spent', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
+      t.planLimits.consumeAiQuota.mockRejectedValue(
+        new ForbiddenException('subscription.ai_quota_exhausted'),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'سلام' } as never),
+      ).rejects.toThrow(ForbiddenException);
+      expect(t.fetch).not.toHaveBeenCalled();
+      expect(t.conversationService.ensure).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+    });
+
+    it('marks the stored turn applied, on the index it actually landed on', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      const stored = (
+        t.conversationService.appendTurn.mock.calls[0] as unknown[]
+      )[2] as { action: unknown };
+      expect(stored.action).toEqual({
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+      });
+      expect(t.conversationService.markAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
+        'applied',
+      );
+    });
+
+    it('records nothing about a write that never happened', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(null);
+
+      await expect(
+        executeConfirmed(t, {
+          tool: 'price_update',
+          args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+          confirmation: true,
+        } as never),
+      ).rejects.toThrow(NotFoundException);
+      // An «applied» badge over a change that did not happen is exactly what
+      // `actionStatus` exists to prevent.
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      expect(t.conversationService.markAction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('honest snapshot (W0-14)', () => {
+    function setupWithSnapshot(snapshot: unknown) {
+      const t = setup();
+      const contextService = {
+        getSnapshot: jest.fn().mockResolvedValue(snapshot),
+      };
+      const withCache = new AssistantService(
+        t.config as never,
+        t.i18n as never,
+        t.orderService as never,
+        t.inventoryService as never,
+        t.itemRepository as never,
+        t.menuRepository as never,
+        t.planLimits as never,
+        t.conversationService as never,
+        t.menuService as never,
+        t.recipeService as never,
+        contextService as never,
+        t.auditService as never,
+        t.reportsService as never,
+      );
+      return { ...t, contextService, service: withCache };
+    }
+
+    const snapshot = {
+      items: [
+        {
+          itemId: itemA,
+          name: 'برگر',
+          categoryId,
+          categoryName: 'نوشیدنی‌ها',
+        },
+      ],
+      builtAt: new Date().toISOString(),
+    };
+
+    it('prices a price_update draft from the live row, never from a snapshot or a stale number', async () => {
+      const t = setupWithSnapshot(snapshot);
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 15,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 120000),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '120,000', to: '138,000' },
+      ]);
+      // W0-14: a cached price is never the source of a confirmation card.
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledWith(
+        ownerId,
+        itemA,
+      );
+      expect(t.contextService.getSnapshot).not.toHaveBeenCalled();
+      expect(t.orderService.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('retires the owner snapshot after a confirmed write (inventory has no cache of its own)', async () => {
+      const t = setupWithSnapshot(snapshot);
+      restoreAll = t.restore;
+      const invalidate = jest.fn();
+      Object.assign(t.contextService, { invalidate });
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(invalidate).toHaveBeenCalledWith(ownerId);
+    });
+
+    it('serves a menu_item draft category name from the snapshot without a menu read', async () => {
+      const t = setupWithSnapshot(snapshot);
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('menu_item', { categoryId, name: 'لاته', price: 60000 }),
+        ),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'آیتم جدید',
+      } as never);
+
+      expect(result.action?.tool).toBe('menu_item');
+      expect(result.action?.description).toContain('نوشیدنی‌ها');
+      expect(t.menuRepository.findMenusByUserId).not.toHaveBeenCalled();
+      expect(t.menuRepository.findMenuById).not.toHaveBeenCalled();
+    });
+
+    it('falls back to live rows when the snapshot does not hold the id', async () => {
+      const t = setupWithSnapshot({
+        items: [],
+        builtAt: new Date().toISOString(),
+      });
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '110,000' },
+      ]);
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalled();
+    });
+  });
+
+  describe('unified analytics chain (W0-05)', () => {
+    it('keeps the revenue invariant from repository rows through ReportsService to the card', async () => {
+      const now = new Date(2026, 9, 16, 12, 0, 0, 0);
+      const rows = [
+        {
+          createdAt: new Date(2026, 9, 15, 12),
+          total: 300000,
+          discount: 0,
+          paymentMethod: 'cash',
+          type: 'dine_in',
+          status: 'completed',
+          customerPhone: '09120000000',
+          customerName: 'علی',
+        },
+        {
+          createdAt: new Date(2026, 9, 16, 12),
+          total: 200000,
+          discount: 0,
+          paymentMethod: 'card',
+          type: 'takeaway',
+          status: 'completed',
+          customerPhone: '09120000002',
+          customerName: 'مریم',
+        },
+      ];
+      const reportsRepository = {
+        findOrdersInWindow: jest.fn().mockResolvedValue(rows),
+        findItemLinesInWindow: jest.fn().mockResolvedValue([
+          {
+            nameSnapshot: 'برگر',
+            qty: 1,
+            lineTotal: 300000,
+            menuItemId: null,
+            categoryName: null,
+          },
+        ]),
+        findInventoryItemNames: jest.fn().mockResolvedValue([]),
+        findOwnerItems: jest.fn().mockResolvedValue([]),
+      };
+      const orderService = {
+        getSummary: jest
+          .fn()
+          .mockResolvedValue({ revenue: { total: 9_999_999 } }),
+        getTrend: jest.fn().mockResolvedValue({
+          days: 7,
+          from: '2026-10-10',
+          to: '2026-10-16',
+          points: [
+            { date: '2026-10-15', orders: 1, revenue: 300000 },
+            { date: '2026-10-16', orders: 1, revenue: 200000 },
+          ],
+          totals: { orders: 2, revenue: 500000 },
+          previous: { orders: 1, revenue: 100000 },
+        }),
+      };
+      const reports = new ReportsService(
+        orderService as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        reportsRepository as never,
+        { assertFeatureAllowed: jest.fn() } as never,
+      );
+
+      const overview = await reports.getOverview(ownerId, {
+        from: '2026-10-10',
+        to: '2026-10-16',
+        include: ['sales', 'breakdowns'],
+      } as never);
+      const trendSum = overview.sales!.trend.points.reduce(
+        (sum, point) => sum + point.revenue,
+        0,
+      );
+      const card = buildSalesReport(
+        salesReportInputFromOverview(overview, 7, now),
+      );
+
+      expect(trendSum).toBe(500000);
+      // The all-time summary in the SAME overview is a different number.
+      expect(overview.sales!.summary.revenue.total).toBe(9_999_999);
+      expect(card.metrics[0].value).toBe('500,000');
+      expect(card.metrics[0].value).not.toBe('9,999,999');
+      expect(card.generatedAt).toBe(now.toISOString());
+      expect(reportsRepository.findOrdersInWindow).toHaveBeenCalledWith(
+        ownerId,
+        new Date(2026, 9, 10),
+        new Date(2026, 9, 17),
+      );
+    });
+  });
+
+  describe('assistant module wiring (W0-05)', () => {
+    it('imports ReportsModule for the analytics reads and keeps OrderModule for context', () => {
+      const imports = Reflect.getMetadata(
+        'imports',
+        AssistantModule,
+      ) as unknown[];
+
+      expect(imports).toContain(ReportsModule);
+      // The context snapshot still reads orders through the order module.
+      expect(imports).toContain(OrderModule);
+    });
+  });
+});

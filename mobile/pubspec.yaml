@@ -1,0 +1,69 @@
+name: avyd_mobile
+description: اپلیکیشن اندروید «آوید» — پنل صاحب کسب‌وکار برای مدیریت منو، سفارش و انبار.
+publish_to: "none"
+# نسخهٔ اپ = نسخهٔ بازار. build number را با هر build جدید یکی زیاد کنید.
+version: 0.1.0+1
+
+environment:
+  # کفِ SDK از روی نیازمندی flutter_lints 6 / lints 6 (Dart SDK ^3.8) انتخاب شده است.
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.35.0"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# هر وابستگی یک دلیل دارد؛ جدول کامل «چرا» در docs/09-mobile/stack.md است.
+# قانون پروژه: بستهٔ جدید بدون دلیل مکتوب اضافه نمی‌شود (همان قاعدهٔ فرانت‌اند).
+# ─────────────────────────────────────────────────────────────────────────────
+dependencies:
+  flutter:
+    sdk: flutter
+  # فارسی/انگلیسی در Material/Cupertino + قالب‌های محلی intl. بدون این،
+  # DatePicker و NumberPicker فارسی کار نمی‌کنند.
+  flutter_localizations:
+    sdk: flutter
+  # باید با نسخهٔ قفل‌شده در flutter_localizations سازگار باشد؛ سقف باز می‌گذاریم
+  # تا با آپدیت SDK نشکند.
+  intl: ^0.20.2
+  # کلاینت HTTP. تنها کلاینت اپ — هم‌نقش libs/axios.ts در فرانت‌اند.
+  dio: ^5.11.1
+  # بک‌اند توکن‌ها را فقط در کوکی HttpOnly می‌فرستد و POST /auth/refresh فقط
+  # کوکی می‌خواند؛ پس اپ «ظرف کوکی» لازم دارد. جایگزین نیست.
+  cookie_jar: ^4.0.9
+  dio_cookie_manager: ^3.5.0
+  # مسیر دائمی کوکی‌ها داخل حافظهٔ خصوصی اپ (FileStorage در cookie_jar).
+  path_provider: ^2.1.6
+  # مسیریابی با redirect مبتنی بر نشست + refresh بدون بازسازی ویجت‌ها.
+  go_router: ^18.1.0
+  # state و DI. جایگزینِ «Redux Toolkit» این پروژه در سمت موبایل.
+  flutter_riverpod: ^3.4.3
+  # تنها چیزی که persist می‌شود: حالت تم (زبان ثابت است، `Accept-Language: fa`).
+  shared_preferences: ^2.5.6
+  # برابری مقداری برای stateها؛ بدون آن هر rebuild جدید «تغییر» به نظر می‌رسد.
+  equatable: ^3.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # خط پایهٔ رسمی + قوانین صریح‌تر در analysis_options.yaml.
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  # تولید AppLocalizations از lib/l10n/*.arb در زمان build/pub get.
+  generate: true
+  assets:
+    - assets/fonts/LICENSE.md
+    - assets/logo.png
+  fonts:
+    # پنج وزنی که فرانت‌اند واقعاً استفاده می‌کند (frontend/AGENTS.md → Type scale).
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/Vazirmatn-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Vazirmatn-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Vazirmatn-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Vazirmatn-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Vazirmatn-ExtraBold.ttf
+          weight: 800

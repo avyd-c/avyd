@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { editUserSchema } from "./user";
+
+describe("editUserSchema", () => {
+  const base = { name: "Alice", phonenumber: "09123456789" };
+
+  it("accepts a past subscription start date", () => {
+    const past = new Date(Date.now() - 86400000 * 30).toISOString();
+    const res = editUserSchema.safeParse({ ...base, subscriptionStartDate: past });
+    expect(res.success).toBe(true);
+  });
+
+  it("treats an empty email as absent", () => {
+    const res = editUserSchema.safeParse({ ...base, email: "" });
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.email).toBeUndefined();
+  });
+
+  it("treats an empty seating capacity as absent", () => {
+    const res = editUserSchema.safeParse({ ...base, seatingCapacity: "" });
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.seatingCapacity).toBeUndefined();
+  });
+
+  it("accepts Persian-digit phone numbers and normalizes them to Latin", () => {
+    const res = editUserSchema.safeParse({ ...base, phonenumber: "۰۹۱۲۳۴۵۶۷۸۹" });
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.phonenumber).toBe("09123456789");
+  });
+});
