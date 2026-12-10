@@ -152,9 +152,12 @@ function mockOwnerMenu(
 describe('ReportsService', () => {
   describe('getOverview', () => {
     describe('section selection', () => {
-      it('returns every section when include is absent', async () => {
+      it('returns every default section except legacy ratings when include is absent', async () => {
         const ctx = setup();
         allReadsQuiet(ctx);
+        ctx.reportsRepository.findOwnerItems.mockResolvedValue([
+          { id: randomUUID(), name: 'برگر' },
+        ]);
 
         const result = await ctx.service.getOverview(ownerId, overviewQuery());
 
@@ -163,12 +166,16 @@ describe('ReportsService', () => {
             'breakdowns',
             'inventory',
             'range',
-            'ratings',
             'ratingsSummary',
             'sales',
             'shifts',
           ].sort(),
         );
+        // No per-item scan and no per-item ratings read on the default path:
+        // only the one owner-wide summary read remains.
+        expect(ctx.menuRepository.findMenusByUserId).not.toHaveBeenCalled();
+        expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
+        expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
       });
 
       it('returns only the range for an explicit empty include', async () => {
@@ -722,7 +729,20 @@ describe('ReportsService', () => {
 
       await ctx.service.getOverview(
         ownerId,
-        overviewQuery({ from: '2026-01-10', to: '2026-01-15' }),
+        overviewQuery({
+          from: '2026-01-10',
+          to: '2026-01-15',
+          // `ratings` is opt-in now; spell out the old full set to keep
+          // asserting the owner scope of every reader.
+          include: [
+            'sales',
+            'inventory',
+            'shifts',
+            'ratings',
+            'breakdowns',
+            'ratingsSummary',
+          ],
+        }),
       );
 
       expect(ctx.orderService.getSummary).toHaveBeenCalledWith(ownerId);
@@ -762,26 +782,71 @@ describe('ReportsService', () => {
       ).toBe(ownerId);
     });
 
-    it('returns the ratings section with the same numbers as GET /ratings', async () => {
+    it('returns the ratings section with the same numbers as GET /ratings in one batch read', async () => {
       const ctx = setup();
       allReadsQuiet(ctx);
       const itemId = randomUUID();
       mockOwnerMenu(ctx, [{ id: itemId, name: 'برگر' }]);
-      const aggregate = {
+      const first = new Date('2026-01-01T10:00:00Z');
+      const second = new Date('2026-01-02T10:00:00Z');
+      ctx.ratingsService.listVisibleForItems.mockResolvedValue([
+        { itemId, stars: 5, comment: 'عالی', createdAt: first },
+        { itemId, stars: 4, comment: '', createdAt: second },
+      ]);
+
+      const result = await ctx.service.getOverview(
+        ownerId,
+        overviewQuery({ include: ['ratings'] }),
+      );
+
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledWith([
         itemId,
-        average: 4.5,
-        count: 2,
-        items: [
-          { stars: 5, comment: 'عالی', createdAt: '2026-01-01' },
-          { stars: 4, comment: '', createdAt: '2026-01-02' },
-        ],
-      };
-      ctx.ratingsService.listRatings.mockResolvedValue(aggregate);
+      ]);
+      expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
+      expect(result.ratings).toEqual([
+        {
+          itemId,
+          average: 4.5,
+          count: 2,
+          items: [
+            { stars: 5, comment: 'عالی', createdAt: first },
+            { stars: 4, comment: '', createdAt: second },
+          ],
+        },
+      ]);
+    });
 
-      const result = await ctx.service.getOverview(ownerId, overviewQuery());
+    it('reads every owned item in one batch when ratings is opt-in', async () => {
+      const ctx = setup();
+      allReadsQuiet(ctx);
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      mockOwnerMenu(
+        ctx,
+        ids.map((id, index) => ({ id, name: `آیتم ${index}` })),
+      );
+      ctx.ratingsService.listVisibleForItems.mockResolvedValue(
+        ids.map((itemId, index) => ({
+          itemId,
+          stars: index + 3,
+          comment: '',
+          createdAt: new Date('2026-01-01T10:00:00Z'),
+        })),
+      );
 
-      expect(ctx.ratingsService.listRatings).toHaveBeenCalledWith(itemId);
-      expect(result.ratings).toEqual([aggregate]);
+      const result = await ctx.service.getOverview(
+        ownerId,
+        overviewQuery({ include: ['ratings'] }),
+      );
+
+      // Three items: a per-item loop would call this three times.
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledWith(ids);
+      expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
+      expect(result.ratings).toHaveLength(3);
+      expect(result.ratings?.map((aggregate) => aggregate.average)).toEqual([
+        3, 4, 5,
+      ]);
     });
 
     it('leaves foreign trees out of the ratings section', async () => {
@@ -798,7 +863,10 @@ describe('ReportsService', () => {
         categories: [{ id: 'c1', name: 'x', items: [{ id: 'i1' }] }],
       });
 
-      const result = await ctx.service.getOverview(ownerId, overviewQuery());
+      const result = await ctx.service.getOverview(
+        ownerId,
+        overviewQuery({ include: ['ratings', 'ratingsSummary'] }),
+      );
 
       expect(result.ratings).toEqual([]);
       expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
@@ -814,19 +882,18 @@ describe('ReportsService', () => {
       allReadsQuiet(ctx);
       const itemId = randomUUID();
       mockOwnerMenu(ctx, [{ id: itemId, name: 'برگر' }]);
-      ctx.ratingsService.listRatings.mockResolvedValue({
-        itemId,
-        average: 0,
-        count: 0,
-        items: [],
-      });
+      ctx.ratingsService.listVisibleForItems.mockResolvedValue([]);
 
-      const result = await ctx.service.getOverview(ownerId, overviewQuery());
+      const result = await ctx.service.getOverview(
+        ownerId,
+        overviewQuery({ include: ['ratings'] }),
+      );
 
       expect(result.ratings).toEqual([]);
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
     });
 
-    it('does not read the visible rating rows when only ratings is selected', async () => {
+    it('reads the visible rows once when only ratings is selected', async () => {
       const ctx = setup();
       allReadsQuiet(ctx);
       const itemId = randomUUID();
@@ -837,8 +904,11 @@ describe('ReportsService', () => {
         overviewQuery({ include: ['ratings'] }),
       );
 
-      expect(ctx.ratingsService.listRatings).toHaveBeenCalledWith(itemId);
-      expect(ctx.ratingsService.listVisibleForItems).not.toHaveBeenCalled();
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledWith([
+        itemId,
+      ]);
+      expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
     });
 
     it('summarizes visible ratings across the owner items in one read', async () => {
@@ -976,12 +1046,14 @@ describe('ReportsService', () => {
       ctx.reportsRepository.findOwnerItems.mockResolvedValue([
         { id: itemId, name: 'برگر' },
       ]);
-      ctx.ratingsService.listRatings.mockResolvedValue({
-        itemId,
-        average: 5,
-        count: 1,
-        items: [{ stars: 5, comment: '', createdAt: '2026-01-01' }],
-      });
+      ctx.ratingsService.listVisibleForItems.mockResolvedValue([
+        {
+          itemId,
+          stars: 5,
+          comment: '',
+          createdAt: new Date('2026-01-01T10:00:00Z'),
+        },
+      ]);
 
       const result = await ctx.service.getOverview(
         ownerId,
@@ -991,10 +1063,11 @@ describe('ReportsService', () => {
       expect(ctx.menuRepository.findMenusByUserId).toHaveBeenCalledTimes(1);
       expect(ctx.menuRepository.findMenuById).toHaveBeenCalledTimes(1);
       expect(ctx.reportsRepository.findOwnerItems).toHaveBeenCalledTimes(1);
-      expect(ctx.ratingsService.listRatings).toHaveBeenCalledTimes(1);
-      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(1);
+      expect(ctx.ratingsService.listRatings).not.toHaveBeenCalled();
+      // One batch read per selected section — never one read per item.
+      expect(ctx.ratingsService.listVisibleForItems).toHaveBeenCalledTimes(2);
       expect(result.ratings).toHaveLength(1);
-      expect(result.ratingsSummary?.count).toBe(0);
+      expect(result.ratingsSummary?.count).toBe(1);
     });
 
     it('builds every breakdown array over the clamped window', async () => {

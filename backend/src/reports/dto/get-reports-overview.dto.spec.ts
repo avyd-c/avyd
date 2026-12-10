@@ -33,7 +33,7 @@ describe('GetReportsOverviewDto', () => {
     await expect(validate(dto)).resolves.toHaveLength(0);
   });
 
-  it('leaves an absent include undefined (all sections server-side)', () => {
+  it('leaves an absent include undefined (all default sections server-side)', () => {
     const dto = transform({});
 
     expect(dto.include).toBeUndefined();
