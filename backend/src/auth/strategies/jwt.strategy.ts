@@ -80,6 +80,14 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (isAccountAccessRevoked(revokedAt, payload.iat))
       throw new UnauthorizedException();
 
+    // An employee token carries the owner's id, so a tenant suspension closes
+    // every employee's access even though their own user key is untouched.
+    const tenantSuspended = await this.cacheManger.get(
+      `bl_owner:${payload.ownerId || payload.userId}`,
+    );
+    if (isAccountAccessRevoked(tenantSuspended, payload.iat))
+      throw new UnauthorizedException();
+
     return {
       userId: payload.userId,
       ownerId: payload.ownerId || payload.userId,

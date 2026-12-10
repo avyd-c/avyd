@@ -37,6 +37,8 @@ function setup() {
     logout: jest.fn(),
     revokeAllSessions: jest.fn(),
     clearAccountBlacklist: jest.fn(),
+    suspendTenant: jest.fn(),
+    restoreTenant: jest.fn(),
   };
   const i18n = { t: jest.fn((key: string) => key) };
   const prisma = {
@@ -282,21 +284,60 @@ describe('AdminService', () => {
 
       await service.updateUser(userId, { isActive: false } as never);
 
+      expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
       expect(authService.revokeAllSessions).toHaveBeenCalledWith(userId);
       expect(authService.clearAccountBlacklist).not.toHaveBeenCalled();
+      // Every employee of this owner loses access too, but another tenant is
+      // untouched: the suspension is keyed by the owner being deactivated.
+      expect(authService.suspendTenant).toHaveBeenCalledTimes(1);
+      expect(authService.suspendTenant).toHaveBeenCalledWith(userId);
+      expect(authService.suspendTenant).not.toHaveBeenCalledWith(otherUserId);
+      expect(authService.restoreTenant).not.toHaveBeenCalled();
       expect(
         userService.adminUpdateUser.mock.invocationCallOrder[0],
       ).toBeLessThan(authService.revokeAllSessions.mock.invocationCallOrder[0]);
     });
 
-    it('clears the account blacklist when the update re-enables the user', async () => {
+    it('clears the account blacklist and tenant suspension when the update re-enables the user', async () => {
       const { service, userService, authService } = setup();
       userService.adminUpdateUser.mockResolvedValue({ user: {} });
 
       await service.updateUser(userId, { isActive: true } as never);
 
       expect(authService.clearAccountBlacklist).toHaveBeenCalledWith(userId);
+      expect(authService.restoreTenant).toHaveBeenCalledWith(userId);
       expect(authService.revokeAllSessions).not.toHaveBeenCalled();
+      expect(authService.suspendTenant).not.toHaveBeenCalled();
+    });
+
+    it('revokes every session immediately when a role is changed', async () => {
+      const { service, userService, authService } = setup();
+      userService.adminUpdateUser.mockResolvedValue({ user: {} });
+
+      await service.updateUser(userId, { role: 'user' } as never);
+
+      expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(authService.revokeAllSessions).toHaveBeenCalledWith(userId);
+      // A role change is not a tenant suspension: employees keep their own
+      // sessions, only the demoted account's sessions die.
+      expect(authService.suspendTenant).not.toHaveBeenCalled();
+      expect(authService.clearAccountBlacklist).not.toHaveBeenCalled();
+      expect(
+        userService.adminUpdateUser.mock.invocationCallOrder[0],
+      ).toBeLessThan(authService.revokeAllSessions.mock.invocationCallOrder[0]);
+    });
+
+    it('revokes once when the same update disables the user and changes the role', async () => {
+      const { service, userService, authService } = setup();
+      userService.adminUpdateUser.mockResolvedValue({ user: {} });
+
+      await service.updateUser(userId, {
+        isActive: false,
+        role: 'admin',
+      } as never);
+
+      expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(authService.suspendTenant).toHaveBeenCalledWith(userId);
     });
 
     it('touches no session when the update sends other fields only', async () => {
@@ -307,6 +348,8 @@ describe('AdminService', () => {
 
       expect(authService.revokeAllSessions).not.toHaveBeenCalled();
       expect(authService.clearAccountBlacklist).not.toHaveBeenCalled();
+      expect(authService.suspendTenant).not.toHaveBeenCalled();
+      expect(authService.restoreTenant).not.toHaveBeenCalled();
     });
   });
 

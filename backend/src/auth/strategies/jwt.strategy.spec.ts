@@ -2,6 +2,8 @@ import { UnauthorizedException } from '@nestjs/common';
 import { JwtStrategy } from './jwt.strategy';
 
 const USER_ID = '3f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+const OWNER_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const EMPLOYEE_ID = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'an-access-token';
 const CUTOFF = 1_800_000_000_000;
 
@@ -20,6 +22,15 @@ function request() {
 
 function payload(iat?: number) {
   return { userId: USER_ID, ownerId: USER_ID, role: 'user' as const, iat };
+}
+
+function employeePayload(iat?: number, ownerId = OWNER_ID) {
+  return {
+    userId: EMPLOYEE_ID,
+    ownerId,
+    role: 'employee' as const,
+    iat,
+  };
 }
 
 describe('JwtStrategy', () => {
@@ -75,5 +86,44 @@ describe('JwtStrategy', () => {
     await expect(
       strategy.validate(request(), payload()),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects an employee access token while its tenant is suspended', async () => {
+    const { strategy } = setup({ [`bl_owner:${OWNER_ID}`]: true });
+
+    // The employee's own user key is clean: suspension is tenant-wide.
+    await expect(
+      strategy.validate(request(), employeePayload(CUTOFF / 1000 + 60)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects the owner access token while its tenant is suspended', async () => {
+    const { strategy } = setup({ [`bl_owner:${USER_ID}`]: true });
+
+    await expect(
+      strategy.validate(request(), payload(CUTOFF / 1000 + 60)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('does not reject a token from another tenant', async () => {
+    const { strategy } = setup({ [`bl_owner:${OWNER_ID}`]: true });
+
+    await expect(
+      strategy.validate(
+        request(),
+        employeePayload(CUTOFF / 1000, '99999999-8888-4777-8666-555555555555'),
+      ),
+    ).resolves.toMatchObject({ userId: EMPLOYEE_ID });
+  });
+
+  it('honours a tenant suspension cutoff for employee tokens', async () => {
+    const { strategy } = setup({ [`bl_owner:${OWNER_ID}`]: CUTOFF });
+
+    await expect(
+      strategy.validate(request(), employeePayload(CUTOFF / 1000 - 1)),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      strategy.validate(request(), employeePayload(CUTOFF / 1000 + 1)),
+    ).resolves.toMatchObject({ userId: EMPLOYEE_ID });
   });
 });

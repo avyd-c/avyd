@@ -115,10 +115,17 @@ export class AdminService {
 
   async updateUser(userId: string, dto: AdminUpdateUserDto, actorId?: string) {
     const updated = await this.userService.adminUpdateUser(userId, dto);
-    if (dto.isActive === false) {
+    // A tenancy suspension and a role change both invalidate access that was
+    // granted under the old state: the former closes every employee of the
+    // owner, the latter stops a demoted admin from using a stale role claim.
+    if (dto.isActive === false || dto.role !== undefined) {
       await this.authService.revokeAllSessions(userId);
+    }
+    if (dto.isActive === false) {
+      await this.authService.suspendTenant(userId);
     } else if (dto.isActive === true) {
       await this.authService.clearAccountBlacklist(userId);
+      await this.authService.restoreTenant(userId);
     }
     if (actorId !== undefined) {
       await this.audit.record({

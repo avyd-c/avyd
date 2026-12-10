@@ -48,10 +48,17 @@ const previousRefreshKey = (userId: string, sessionId: string) =>
 const legacyRefreshKey = (userId: string) => `refresh:${userId}`;
 
 /**
+ * Tenant-wide suspension flag. An owner is its own tenant and every employee
+ * carries the owner's id in their token, so one key closes every access token
+ * for that business without enumerating its employees.
+ */
+const suspendedTenantKey = (ownerId: string) => `bl_owner:${ownerId}`;
+
+/**
  * 7 days in milliseconds. The cookie lifetime is the single source of truth,
  * so the fingerprint may never outlive it.
  */
-const REFRESH_TTL_MS = REFRESH_COOKIE_MAX_AGE * 1000;
+export const REFRESH_TTL_MS = REFRESH_COOKIE_MAX_AGE * 1000;
 
 /**
  * How long the replaced fingerprint still verifies after a rotation. Short on
@@ -377,6 +384,30 @@ export class TokenService {
       () => this.cache.del(`bl_user:${userId}`),
       'auth.redis_unavailable',
       'token.service: cache.del account access blacklist',
+    );
+  }
+
+  /**
+   * Suspends a tenant. The flag is a boolean, not a cutoff: while it exists no
+   * token for this owner may pass, including one minted in a race with the
+   * admin's deactivation. It lives as long as the longest-lived credential, so
+   * it can never expire before a token issued for this tenant; lifting the
+   * suspension is the only way to clear it sooner.
+   */
+  async suspendTenant(ownerId: string): Promise<void> {
+    await guardRedis(
+      () => this.cache.set(suspendedTenantKey(ownerId), true, REFRESH_TTL_MS),
+      'auth.redis_unavailable',
+      'token.service: cache.set tenant suspension',
+    );
+  }
+
+  /** Lifts a tenant suspension so fresh logins and refreshes work again. */
+  async restoreTenant(ownerId: string): Promise<void> {
+    await guardRedis(
+      () => this.cache.del(suspendedTenantKey(ownerId)),
+      'auth.redis_unavailable',
+      'token.service: cache.del tenant suspension',
     );
   }
 }

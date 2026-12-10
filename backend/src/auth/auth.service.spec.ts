@@ -54,6 +54,17 @@ function userRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The owner row an employee's tenant lookup returns. */
+function ownerRow(isActive = true) {
+  return { id: 'owner-1', isActive };
+}
+
+/** An employee token lookup: only the owner id resolves to a user row. */
+function ownerLookup(isActive = true) {
+  return (id: string) =>
+    Promise.resolve(id === 'owner-1' ? ownerRow(isActive) : null);
+}
+
 describe('AuthService', () => {
   it('logs in with correct credentials and issues the user subject', async () => {
     const { service, userService, tokenService } = setup();
@@ -268,7 +279,7 @@ describe('AuthService', () => {
       userId: 'emp-1',
       sessionId: 'sid-e',
     });
-    userService.findById.mockResolvedValue(null);
+    userService.findById.mockImplementation(ownerLookup());
     employeeService.findByIdAny.mockResolvedValue({
       id: 'emp-1',
       ownerId: 'owner-1',
@@ -299,7 +310,7 @@ describe('AuthService', () => {
       userId: 'emp-1',
       sessionId: 'sid-e',
     });
-    userService.findById.mockResolvedValue(null);
+    userService.findById.mockImplementation(ownerLookup());
     employeeService.findByIdAny.mockResolvedValue({
       id: 'emp-1',
       ownerId: 'owner-1',
@@ -317,7 +328,8 @@ describe('AuthService', () => {
   });
 
   it('logs an employee in with the bcrypt hash from the employee row', async () => {
-    const { service, employeeService, tokenService } = setup();
+    const { service, userService, employeeService, tokenService } = setup();
+    userService.findById.mockResolvedValue(ownerRow());
     employeeService.findByUsername.mockResolvedValue({
       id: 'emp-1',
       ownerId: 'owner-1',
@@ -343,7 +355,8 @@ describe('AuthService', () => {
   });
 
   it('rejects an employee login for a disabled employee after the password matches', async () => {
-    const { service, employeeService, tokenService } = setup();
+    const { service, userService, employeeService, tokenService } = setup();
+    userService.findById.mockResolvedValue(ownerRow());
     employeeService.findByUsername.mockResolvedValue({
       id: 'emp-1',
       ownerId: 'owner-1',
@@ -357,6 +370,72 @@ describe('AuthService', () => {
       .loginEmployee('sara', PASSWORD)
       .catch((e: unknown) => e);
 
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    expect((err as UnauthorizedException).message).toBe(
+      'auth.account_disabled',
+    );
+    expect(tokenService.generateTokens).not.toHaveBeenCalled();
+  });
+
+  it('rejects an employee login when the owning tenant is disabled', async () => {
+    const { service, userService, employeeService, tokenService } = setup();
+    userService.findById.mockResolvedValue(ownerRow(false));
+    employeeService.findByUsername.mockResolvedValue({
+      id: 'emp-1',
+      ownerId: 'owner-1',
+      username: 'sara',
+      isActive: true,
+      password: HASH,
+      name: 'سارا',
+    });
+
+    const err = await service
+      .loginEmployee('sara', PASSWORD)
+      .catch((e: unknown) => e);
+
+    expect(userService.findById).toHaveBeenCalledWith('owner-1');
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    expect((err as UnauthorizedException).message).toBe(
+      'auth.account_disabled',
+    );
+    expect(tokenService.generateTokens).not.toHaveBeenCalled();
+  });
+
+  it('refuses an employee login whose owner row is missing', async () => {
+    const { service, userService, employeeService, tokenService } = setup();
+    userService.findById.mockResolvedValue(null);
+    employeeService.findByUsername.mockResolvedValue({
+      id: 'emp-1',
+      ownerId: 'owner-1',
+      username: 'sara',
+      isActive: true,
+      password: HASH,
+      name: 'سارا',
+    });
+
+    await expect(
+      service.loginEmployee('sara', PASSWORD),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(tokenService.generateTokens).not.toHaveBeenCalled();
+  });
+
+  it('rejects an employee refresh when the owning tenant is disabled', async () => {
+    const { service, userService, employeeService, tokenService } = setup();
+    tokenService.verifyRefreshToken.mockResolvedValue({
+      userId: 'emp-1',
+      sessionId: 'sid-e',
+    });
+    userService.findById.mockImplementation(ownerLookup(false));
+    employeeService.findByIdAny.mockResolvedValue({
+      id: 'emp-1',
+      ownerId: 'owner-1',
+      username: 'sara',
+      isActive: true,
+    });
+
+    const err = await service.refreshToken('r').catch((e: unknown) => e);
+
+    expect(userService.findById).toHaveBeenCalledWith('owner-1');
     expect(err).toBeInstanceOf(UnauthorizedException);
     expect((err as UnauthorizedException).message).toBe(
       'auth.account_disabled',
