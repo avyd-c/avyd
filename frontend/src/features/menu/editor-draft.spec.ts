@@ -3,6 +3,7 @@ import {
   adoptServerTranslations,
   captureNewId,
   categoryChanged,
+  collectMenuIds,
   categoryDirty,
   draftFromMenu,
   firstIssueMessage,
@@ -248,9 +249,41 @@ describe("isHeaderDirty", () => {
   });
 });
 
+describe("collectMenuIds", () => {
+  it("collects the ids of every node a menu payload carries", () => {
+    expect(collectMenuIds(loaded())).toEqual(
+      new Set(["menu-1", "cat-1", "item-1"])
+    );
+  });
+
+  it("collects nested and duplicate ids once and ignores non-string ids", () => {
+    const menu = {
+      id: "menu-1",
+      categories: [
+        {
+          id: "cat-1",
+          items: [{ id: "item-1" }, { id: "item-1" }, { id: 42 }, { id: "" }],
+        },
+        { id: "cat-1", items: [] },
+      ],
+      meta: { id: "other-1" },
+    };
+
+    expect(collectMenuIds(menu)).toEqual(
+      new Set(["menu-1", "cat-1", "item-1", "other-1"])
+    );
+  });
+
+  it("returns an empty set for an empty or non-menu payload", () => {
+    expect(collectMenuIds(null).size).toBe(0);
+    expect(collectMenuIds({}).size).toBe(0);
+    expect(collectMenuIds({ categories: [] }).size).toBe(0);
+  });
+});
+
 describe("captureNewId", () => {
   it("returns the id the create call just handed back", () => {
-    const known = new Set(["cat-1", "item-1"]);
+    const known = collectMenuIds(loaded());
     const menu = loaded();
     const withNew = {
       ...menu,
@@ -270,9 +303,86 @@ describe("captureNewId", () => {
     expect(captureNewId(known, withNew)).toBe("cat-2");
   });
 
-  it("returns undefined for a payload that is not a menu", () => {
-    expect(captureNewId(new Set(["cat-1"]), null)).toBeUndefined();
-    expect(captureNewId(new Set(["cat-1"]), { categories: [] })).toBeUndefined();
+  it("never mistakes an existing item id for a newly created category", () => {
+    const menu = loaded();
+    // The bug: seeding only with category ids made the first existing item
+    // look like the id the create call had just handed back.
+    const known = new Set(["menu-1", "cat-1"]);
+    const withNew = {
+      ...menu,
+      categories: [
+        ...menu.categories,
+        {
+          ...menu.categories[0],
+          id: "cat-2",
+          name: "نوشیدنی‌ها",
+          items: [],
+        },
+      ],
+    };
+
+    // With an incomplete seed the answer is ambiguous, so it must never be
+    // the existing row — and a caller that seeds all ids gets the new one.
+    expect(captureNewId(known, withNew)).not.toBe("item-1");
+    expect(captureNewId(collectMenuIds(menu), withNew)).toBe("cat-2");
+  });
+
+  it("returns a genuinely new item id and treats an existing one as known", () => {
+    const menu = loaded();
+    const known = collectMenuIds(menu);
+    const withNew = {
+      ...menu,
+      categories: [
+        {
+          ...menu.categories[0],
+          items: [
+            ...menu.categories[0].items,
+            { ...menu.categories[0].items[0], id: "item-2" },
+          ],
+        },
+      ],
+    };
+
+    expect(captureNewId(known, menu)).toBeUndefined();
+    expect(captureNewId(known, withNew)).toBe("item-2");
+  });
+
+  it("returns nothing when more than one id is new, so no row can be mis-tagged", () => {
+    const menu = loaded();
+    const withTwoNew = {
+      ...menu,
+      categories: [
+        {
+          ...menu.categories[0],
+          items: [
+            ...menu.categories[0].items,
+            { ...menu.categories[0].items[0], id: "item-2" },
+            { ...menu.categories[0].items[0], id: "item-3" },
+          ],
+        },
+        { ...menu.categories[0], id: "cat-2", items: [] },
+      ],
+    };
+
+    expect(captureNewId(collectMenuIds(menu), withTwoNew)).toBeUndefined();
+  });
+
+  it("handles a categories-only payload and an empty one", () => {
+    const noItems = {
+      ...loaded(),
+      categories: [{ ...loaded().categories[0], items: [] }],
+    };
+    const withNew = {
+      ...noItems,
+      categories: [
+        ...noItems.categories,
+        { ...noItems.categories[0], id: "cat-2", items: [] },
+      ],
+    };
+
+    expect(captureNewId(collectMenuIds(noItems), withNew)).toBe("cat-2");
+    expect(captureNewId(new Set(), { categories: [] })).toBeUndefined();
+    expect(captureNewId(collectMenuIds(loaded()), null)).toBeUndefined();
   });
 });
 

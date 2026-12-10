@@ -52,6 +52,7 @@ import {
   captureNewId,
   categoryChanged,
   categoryTranslations,
+  collectMenuIds,
   draftFromMenu,
   firstIssueMessage,
   isHeaderDirty,
@@ -500,13 +501,9 @@ export default function EditMenuPage() {
     const survivors = current.categories.filter(
       (category) => !category.removed
     );
-    // The ids the server already knew, so each create can tell which id is the
-    // one it just handed back.
-    const knownIds = new Set(
-      current.categories
-        .map((category) => category.id)
-        .filter((value): value is string => Boolean(value))
-    );
+    // The ids the server already knew — the menu, every category and every
+    // item — so each create can tell which id is the one it just handed back.
+    const knownIds = collectMenuIds(menu);
     /**
      * The id each draft key now answers to.
      *
