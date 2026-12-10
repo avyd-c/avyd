@@ -315,8 +315,17 @@ export class MediaService {
       throw new NotFoundException('media.media_not_found');
     }
 
-    const reference = await this.mediaRepo.findReferencingEntity(media.id);
-    if (reference) {
+    // Entity references come in two shapes: a current row stores this Media
+    // id, a legacy row stores the path verbatim. On top of that, a second Media
+    // row can claim the same file under a different spelling (`./uploads/...`
+    // vs `uploads/...`) — deleting this row would then unlink bytes the other
+    // row still names. Both checks run only after ownership is settled, so a
+    // foreign id still reports 404 rather than 409.
+    const [reference, claimedByOtherRow] = await Promise.all([
+      this.mediaRepo.findReferencingEntity(media.id, media.path),
+      this.mediaRepo.isPathClaimedByOtherRow(media.path, [media.id]),
+    ]);
+    if (reference || claimedByOtherRow) {
       throw new ConflictException('media.media_in_use');
     }
 
@@ -363,8 +372,15 @@ export class MediaService {
       throw new NotFoundException('media.media_not_found');
     }
 
-    const referenced = await this.mediaRepo.findReferencingIds(uniqueIds);
-    if (referenced.size > 0) {
+    const [referenced, claimed] = await Promise.all([
+      this.mediaRepo.findReferencingIds(uniqueIds),
+      Promise.all(
+        owned.map((media) =>
+          this.mediaRepo.isPathClaimedByOtherRow(media.path, uniqueIds),
+        ),
+      ),
+    ]);
+    if (referenced.size > 0 || claimed.some(Boolean)) {
       throw new ConflictException('media.media_in_use');
     }
 

@@ -254,6 +254,67 @@ describe('UploadFormInterceptor', () => {
       expect(seenHas).toBe(true);
     });
 
+    it('activates an empty upload context for a non-multipart body so a JSON `file` claim is never trusted', async () => {
+      // Root cause #1: a JSON request used to bypass UploadContext entirely,
+      // so MediaService only checked containment and accepted a path naming
+      // another tenant's already-uploaded file. The interceptor must wrap even
+      // non-multipart handlers in an active, EMPTY context.
+      const { interceptor } = setup();
+      const req: {
+        body?: unknown;
+        parts: () => object[];
+        isMultipart: () => boolean;
+      } = {
+        body: { file: './uploads/media/victim.jpg' },
+        parts: () => [],
+        isMultipart: () => false,
+      };
+      const context = {
+        switchToHttp: () => ({ getRequest: () => req }),
+        getHandler: () => ({}),
+      };
+      let seenActive = false;
+      let seenClaim = true;
+      const next = {
+        handle: () => {
+          seenActive = UploadContext.isActive();
+          seenClaim = UploadContext.has('./uploads/media/victim.jpg');
+          return of('ok');
+        },
+      };
+
+      await firstValueFrom(
+        await interceptor.intercept(context as never, next as never),
+      );
+
+      expect(seenActive).toBe(true);
+      expect(seenClaim).toBe(false);
+      expect(req.body).toEqual({ file: './uploads/media/victim.jpg' });
+    });
+
+    it('never adds a client-sent `file` field to the request upload context', async () => {
+      // Root cause #1, multipart form: a `file` FIELD is forwarded verbatim into
+      // the dto, but only actual file PARTS are written and tracked. The field's
+      // claimed path must not satisfy UploadContext.has().
+      const { interceptor } = setup();
+      const parts = [fieldPart('file', './uploads/media/victim.jpg')];
+      const { context } = requestWith(parts);
+      let seenClaim = true;
+      const next = {
+        handle: () => {
+          seenClaim = UploadContext.has('./uploads/media/victim.jpg');
+          return of('ok');
+        },
+      };
+
+      await firstValueFrom(
+        await interceptor.intercept(context as never, next as never),
+      );
+
+      expect(UploadContext.isActive()).toBe(false); // context is scoped to the handler
+      expect(seenClaim).toBe(false);
+    });
+
     it('answers 413 with the upload key when a part exceeds the multipart limit', async () => {
       // Fastify aborts the stream with FST_REQ_FILE_TOO_LARGE before
       // UploadService ever sees the bytes; without this mapping the raw

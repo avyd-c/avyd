@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
+import { toStorageKey } from '../../storage/storage.service';
 
 /**
  * The entity that still points at a Media id. `Item.image` / `Menu.image` /
@@ -9,6 +10,27 @@ import { PrismaService } from '../../prisma/prisma.service';
  * existence probe per table is enough to decide whether a delete is safe.
  */
 export type MediaReference = 'Item' | 'Menu' | 'Category' | 'User';
+
+/**
+ * Every spelling a stored path can take for the same physical file.
+ * `toStorageKey` is the canonical identity (`./uploads/a.jpg`, `uploads/a.jpg`
+ * and `/a.jpg` all reduce to `a.jpg`); the extra forms are what legacy rows and
+ * older clients write back. All safety comparisons use this set, so two
+ * different spellings of one file can never slip past a delete guard.
+ */
+function mediaPathVariants(value: string): string[] {
+  const key = toStorageKey(value);
+  if (!key) return [];
+  return [
+    ...new Set([
+      value,
+      key,
+      `uploads/${key}`,
+      `./uploads/${key}`,
+      `/uploads/${key}`,
+    ]),
+  ];
+}
 
 /**
  * The valid UUIDs in `ids`, lowercased and deduplicated.
@@ -62,8 +84,7 @@ export class MediaRepository {
    * never returned here.
    */
   async findByPath(ownerId: string, filePath: string) {
-    const bare = filePath.startsWith('./') ? filePath.slice(2) : filePath;
-    const variants = [...new Set([filePath, bare, `./${bare}`])];
+    const variants = mediaPathVariants(filePath);
     return this.prisma.media.findFirst({
       where: { ownerId, path: { in: variants } },
     });
@@ -114,36 +135,68 @@ export class MediaRepository {
   /**
    * The first entity that still references this Media id, or null.
    *
-   * Matches on the STORED ID only. There is deliberately no path fallback: a
-   * path is not a foreign key, so matching one would both be slower and let a
-   * rename silently break the guard.
+   * Current writes store a Media id, so the id probes come first and bail as
+   * soon as one hits. `filePath`, when supplied, adds a second round over every
+   * canonical spelling: a legacy entity that stored the repo-relative path
+   * verbatim (`./uploads/...` vs `uploads/...`) must still block the delete of
+   * those same bytes. A path is not a foreign key, but it is the only handle
+   * those older rows have.
    */
-  async findReferencingEntity(mediaId: string): Promise<MediaReference | null> {
+  async findReferencingEntity(
+    mediaId: string,
+    filePath?: string,
+  ): Promise<MediaReference | null> {
     const id = toUuidOrNull(mediaId);
-    if (!id) return null;
+    if (id) {
+      const item = await this.prisma.item.findFirst({
+        where: { image: id },
+        select: { id: true },
+      });
+      if (item) return 'Item';
 
-    const item = await this.prisma.item.findFirst({
-      where: { image: id },
-      select: { id: true },
-    });
+      const menu = await this.prisma.menu.findFirst({
+        where: { image: id },
+        select: { id: true },
+      });
+      if (menu) return 'Menu';
+
+      const category = await this.prisma.category.findFirst({
+        where: { image: id },
+        select: { id: true },
+      });
+      if (category) return 'Category';
+
+      const user = await this.prisma.user.findFirst({
+        where: { logo: id },
+        select: { id: true },
+      });
+      if (user) return 'User';
+    }
+
+    const variants = filePath ? mediaPathVariants(filePath) : [];
+    if (variants.length === 0) return null;
+
+    const [item, menu, category, user] = await Promise.all([
+      this.prisma.item.findFirst({
+        where: { image: { in: variants } },
+        select: { id: true },
+      }),
+      this.prisma.menu.findFirst({
+        where: { image: { in: variants } },
+        select: { id: true },
+      }),
+      this.prisma.category.findFirst({
+        where: { image: { in: variants } },
+        select: { id: true },
+      }),
+      this.prisma.user.findFirst({
+        where: { logo: { in: variants } },
+        select: { id: true },
+      }),
+    ]);
     if (item) return 'Item';
-
-    const menu = await this.prisma.menu.findFirst({
-      where: { image: id },
-      select: { id: true },
-    });
     if (menu) return 'Menu';
-
-    const category = await this.prisma.category.findFirst({
-      where: { image: id },
-      select: { id: true },
-    });
     if (category) return 'Category';
-
-    const user = await this.prisma.user.findFirst({
-      where: { logo: id },
-      select: { id: true },
-    });
     if (user) return 'User';
 
     return null;
@@ -187,6 +240,34 @@ export class MediaRepository {
       if (row.logo !== null) referenced.add(row.logo);
     }
     return referenced;
+  }
+
+  /**
+   * True when a row OTHER than the ones being deleted points at the same
+   * physical file as `filePath`, whatever spelling it recorded.
+   *
+   * `path` is unique only as a raw string, so `./uploads/x.jpg` and
+   * `uploads/x.jpg` coexist as two rows over one file. That is exactly the
+   * path-claim shape: a foreign row and a victim row with different spellings.
+   * Deleting either would unlink bytes the other still names, so the guard is
+   * path-wide and owner-agnostic — the existence of the duplicate, not an
+   * entity reference, is already enough to make the delete unsafe.
+   */
+  async isPathClaimedByOtherRow(
+    filePath: string,
+    excludeIds: string[],
+  ): Promise<boolean> {
+    const variants = mediaPathVariants(filePath);
+    if (variants.length === 0) return false;
+    const excluded = normalizeIds(excludeIds);
+    const sibling = await this.prisma.media.findFirst({
+      where: {
+        path: { in: variants },
+        ...(excluded.length > 0 ? { id: { notIn: excluded } } : {}),
+      },
+      select: { id: true },
+    });
+    return Boolean(sibling);
   }
 
   /**

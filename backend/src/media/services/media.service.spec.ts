@@ -60,6 +60,7 @@ function setup(planLimits?: { resolvePlan: jest.Mock }) {
     findByPath: jest.fn(),
     findReferencingEntity: jest.fn(),
     findReferencingIds: jest.fn(),
+    isPathClaimedByOtherRow: jest.fn().mockResolvedValue(false),
     deleteById: jest.fn(),
     deleteManyByIds: jest.fn(),
     statsByOwner: jest.fn().mockResolvedValue({ count: 0, bytes: 0 }),
@@ -367,6 +368,28 @@ describe('MediaService', () => {
       expect(statSync).not.toHaveBeenCalled();
     });
 
+    it('rejects a JSON path claim when the interceptor ran without a multipart file part', async () => {
+      // The interceptor now activates an EMPTY context for non-multipart
+      // bodies; the service must refuse every `file` value in that context,
+      // including a path that really exists under ./uploads and belongs to a
+      // different tenant.
+      const ctx = setup();
+      statSync.mockReturnValue({ size: 10 });
+      stubSharp();
+
+      const failure = UploadContext.run(new Set<string>(), () =>
+        ctx.service.create(ownerId, {
+          file: './uploads/media/victim.jpg',
+        } as never),
+      );
+
+      await expect(failure).rejects.toThrow(BadRequestException);
+      await expect(failure).rejects.toThrow('media.file_required');
+      expect(ctx.mediaRepository.create).not.toHaveBeenCalled();
+      expect(statSync).not.toHaveBeenCalled();
+      expect(sharpMock).not.toHaveBeenCalled();
+    });
+
     it('accepts a path the current request just uploaded', async () => {
       const ctx = setup();
       statSync.mockReturnValue({ size: 10 });
@@ -593,6 +616,33 @@ describe('MediaService', () => {
       expect(ctx.mediaRepository.deleteById).not.toHaveBeenCalled();
     });
 
+    it('answers 409 and deletes nothing when another Media row claims the same file with a different path spelling', async () => {
+      // Cross-tenant claim: the victim's row stores `uploads/media/x.jpg` and
+      // the attacker's duplicate stores `./uploads/media/x.jpg`. A reference
+      // probe on the attacker's id alone sees nothing, but the duplicate row
+      // must still block the delete so the shared bytes survive.
+      const ctx = setup();
+      const doc = mediaDoc({ path: './uploads/media/victim.jpg' });
+      ctx.mediaRepository.findById.mockResolvedValue(doc);
+      ctx.mediaRepository.findReferencingEntity.mockResolvedValue(null);
+      ctx.mediaRepository.isPathClaimedByOtherRow.mockResolvedValue(true);
+
+      const failure = ctx.service.remove(ownerId, doc.id);
+      const error = await failure.catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        message: 'media.media_in_use',
+        statusCode: 409,
+      });
+      expect(ctx.mediaRepository.isPathClaimedByOtherRow).toHaveBeenCalledWith(
+        './uploads/media/victim.jpg',
+        [doc.id],
+      );
+      expect(ctx.mediaRepository.deleteById).not.toHaveBeenCalled();
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
     it('checks ownership before references, so a foreign id can never leak as 409', async () => {
       const ctx = setup();
       ctx.mediaRepository.findById.mockResolvedValue(
@@ -607,6 +657,9 @@ describe('MediaService', () => {
       // If the reference check ran first, a foreign id would answer 409 where a
       // nonexistent id answers 404 — exactly the existence leak.
       expect(ctx.mediaRepository.findReferencingEntity).not.toHaveBeenCalled();
+      expect(
+        ctx.mediaRepository.isPathClaimedByOtherRow,
+      ).not.toHaveBeenCalled();
     });
 
     it('deletes the row before the file, so a crash leaves an orphan file not a dangling reference', async () => {
@@ -792,6 +845,25 @@ describe('MediaService', () => {
       await expect(failure).rejects.toThrow(ConflictException);
       await expect(failure).rejects.toThrow('media.media_in_use');
       // All-or-nothing: the unreferenced file is NOT deleted either.
+      expect(ctx.mediaRepository.deleteManyByIds).not.toHaveBeenCalled();
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 for the whole batch when a row path is claimed by another tenant', async () => {
+      const ctx = setup();
+      const row = mediaDoc({ path: './uploads/media/victim.jpg' });
+      ctx.mediaRepository.findByIds.mockResolvedValue([row]);
+      ctx.mediaRepository.findReferencingIds.mockResolvedValue(new Set());
+      ctx.mediaRepository.isPathClaimedByOtherRow.mockResolvedValue(true);
+
+      const failure = ctx.service.removeMany(ownerId, [row.id]);
+
+      await expect(failure).rejects.toThrow(ConflictException);
+      await expect(failure).rejects.toThrow('media.media_in_use');
+      expect(ctx.mediaRepository.isPathClaimedByOtherRow).toHaveBeenCalledWith(
+        './uploads/media/victim.jpg',
+        [row.id],
+      );
       expect(ctx.mediaRepository.deleteManyByIds).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
     });

@@ -57,7 +57,11 @@ export class UploadFormInterceptor implements NestInterceptor {
       typeof req.isMultipart !== 'function' ||
       !req.isMultipart()
     ) {
-      return next.handle();
+      // A JSON body has no file parts, so every path it names is a claim.
+      // Run the handler inside an ACTIVE BUT EMPTY context: MediaService then
+      // rejects the claimed `file` with `media.file_required` instead of
+      // treating the non-multipart request as an unguarded legacy caller.
+      return UploadContext.run(new Set<string>(), () => next.handle());
     }
 
     const parts = req.parts();
