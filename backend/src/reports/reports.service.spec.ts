@@ -28,7 +28,10 @@ function setup() {
     getExpiring: jest.fn<Promise<unknown>, [string, number]>(),
   };
   const shiftService = {
-    report: jest.fn<Promise<unknown>, [string, Record<string, string>]>(),
+    report: jest.fn<
+      Promise<unknown>,
+      [string, Record<string, string>, (string | null)?]
+    >(),
   };
   const prisma = {
     inventoryTransaction: {
@@ -403,9 +406,11 @@ describe('ReportsService', () => {
       expect(ctx.orderService.getTrend).toHaveBeenCalledWith(ownerId, {
         trendDays: 7,
       });
-      expect(ctx.shiftService.report).toHaveBeenCalledWith(ownerId, {
-        to: endOfLocalDay(new Date('2026-01-15')).toISOString(),
-      });
+      expect(ctx.shiftService.report).toHaveBeenCalledWith(
+        ownerId,
+        { to: endOfLocalDay(new Date('2026-01-15')).toISOString() },
+        undefined,
+      );
       const where = aggregateWhere(ctx);
       expect(where.createdAt?.gte).toBeUndefined();
       expect(where.createdAt?.lte).toEqual(
@@ -599,17 +604,66 @@ describe('ReportsService', () => {
         overviewQuery({ from: '2026-01-10', to: '2026-01-15' }),
       );
 
-      expect(ctx.shiftService.report).toHaveBeenCalledWith(ownerId, {
-        from: startOfLocalDay(new Date('2026-01-10')).toISOString(),
-        to: endOfLocalDay(new Date('2026-01-15')).toISOString(),
-      });
+      expect(ctx.shiftService.report).toHaveBeenCalledWith(
+        ownerId,
+        {
+          from: startOfLocalDay(new Date('2026-01-10')).toISOString(),
+          to: endOfLocalDay(new Date('2026-01-15')).toISOString(),
+        },
+        undefined,
+      );
       expect(ranged.shifts).toBe(shifts);
 
       const open = await ctx.service.getOverview(ownerId, overviewQuery());
 
       // No absent key travels as undefined — the report sees a clean `{}`.
-      expect(ctx.shiftService.report).toHaveBeenCalledWith(ownerId, {});
+      expect(ctx.shiftService.report).toHaveBeenCalledWith(
+        ownerId,
+        {},
+        undefined,
+      );
       expect(open.shifts).toBe(shifts);
+    });
+
+    it('forces the shift report to the employee identity when one is supplied', async () => {
+      const ctx = setup();
+      allReadsQuiet(ctx);
+      const employeeId = randomUUID();
+      // The controller supplies the third argument only for an employee token.
+      const getOverview = ctx.service.getOverview.bind(ctx.service) as (
+        ownerId: string,
+        query: GetReportsOverviewDto,
+        employeeId?: string,
+      ) => ReturnType<ReportsService['getOverview']>;
+
+      await getOverview(
+        ownerId,
+        overviewQuery({ include: ['shifts'] }),
+        employeeId,
+      );
+
+      expect(ctx.shiftService.report).toHaveBeenCalledWith(
+        ownerId,
+        {},
+        employeeId,
+      );
+    });
+
+    it('leaves the shift report unforced when no employee identity is supplied', async () => {
+      const ctx = setup();
+      allReadsQuiet(ctx);
+
+      await ctx.service.getOverview(
+        ownerId,
+        overviewQuery({ include: ['shifts'] }),
+      );
+
+      // An owner still sees every colleague's closed shift.
+      expect(ctx.shiftService.report).toHaveBeenCalledWith(
+        ownerId,
+        {},
+        undefined,
+      );
     });
 
     it('rejects from>to with reports.invalid_range and calls nothing downstream', async () => {

@@ -163,6 +163,7 @@ export class ReportsService {
   async getOverview(
     ownerId: string,
     query: GetReportsOverviewDto,
+    employeeId?: string | null,
   ): Promise<ReportsOverviewResponse> {
     const { from, to } = query;
     this.assertValidRange(from, to);
@@ -183,7 +184,9 @@ export class ReportsService {
       ? this.reportsRepository.findOwnerItems(ownerId)
       : null;
     // Raw-bound readers (`consumedValue`, shifts) take whole local days even
-    // when the query carries a noon instant.
+    // when the query carries a noon instant. `ShiftService.report` narrows to
+    // `employeeId` when supplied — the controller supplies it for employee
+    // tokens so colleagues' cash/discrepancy never leak.
     const ledgerFrom = from ? startOfLocalDay(new Date(from)) : undefined;
     const ledgerTo = to ? endOfLocalDay(new Date(to)) : undefined;
 
@@ -199,6 +202,7 @@ export class ReportsService {
           ? this.shiftService.report(
               ownerId,
               this.shiftRange(ledgerFrom, ledgerTo),
+              employeeId,
             )
           : null,
         needRatings

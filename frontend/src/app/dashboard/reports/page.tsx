@@ -49,6 +49,7 @@ import {
   type RangePresetId,
 } from "@/features/reports/presets";
 import { isValidRange } from "@/features/reports/range";
+import { reportOverviewSections } from "@/features/reports/sections";
 import type {
   ReportSection,
   ReportsDayPoint,
@@ -287,15 +288,13 @@ export default function ReportsPage() {
     `ratingsSummary` is the redesigned owner-wide figure; `ratings` is the old
     per-item aggregate and is deliberately never requested here. `include` is
     one comma-joined string by the time it reaches axios (`reportParams`).
+    `shifts` stays in the list for employees too: the backend scopes that
+    section to the token identity, so this page shows only their own shifts.
   */
-  const include = useMemo<ReportSection[]>(() => {
-    // The page draws the range from `breakdowns.daily`, never `sales.trend`,
-    // so `sales` is deliberately not requested here.
-    const sections: ReportSection[] = ["shifts", "ratingsSummary"];
-    if (ordersAllowed) sections.push("breakdowns");
-    if (inventoryAllowed) sections.push("inventory");
-    return sections;
-  }, [ordersAllowed, inventoryAllowed]);
+  const include = useMemo<ReportSection[]>(
+    () => reportOverviewSections({ ordersAllowed, inventoryAllowed }),
+    [ordersAllowed, inventoryAllowed],
+  );
 
   useEffect(() => {
     if (!planReady || !rangeValid) return;

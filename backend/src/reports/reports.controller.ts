@@ -24,8 +24,11 @@ export class ReportsController {
     @User() user: payloadType,
   ) {
     const ownerId = user.ownerId || user.userId;
+    // Same rule as `/shift/report`: an employee keeps this overview, but the
+    // payroll-grade `shifts` section must be narrowed to the token identity.
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
     return this.results.message(
-      await this.reportsService.getOverview(ownerId, query),
+      await this.reportsService.getOverview(ownerId, query, employeeId),
       'reports.overview_fetched',
     );
   }
