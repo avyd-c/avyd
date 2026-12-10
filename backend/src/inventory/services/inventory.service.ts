@@ -88,7 +88,8 @@ export interface ConsumptionResult {
  * ones by the time the reversal happens.
  */
 export interface ReturnAllocation {
-  batchId: string;
+  /** Null for an oversell deficit: only `currentStock` was ever deducted. */
+  batchId: string | null;
   qtyBase: number;
   unitCost: number;
 }
@@ -794,10 +795,9 @@ export class InventoryService {
       for (const allocation of allocations) {
         if (!allocation.batchId) continue;
         const available = groupedRemaining.get(allocation.batchId) ?? 0;
-        // The deficit of an oversell is booked against the newest batch for its
-        // price, but the stored quantity is clamped at zero: PostgreSQL enforces
-        // `remainingQty >= 0`, while the item's own `currentStock` is what the
-        // opt-in negative stock actually moves.
+        // An oversell deficit has no batch id: it is priced at the newest batch
+        // but only moves the item's `currentStock`, so no batch is decremented
+        // for it. PostgreSQL enforces `remainingQty >= 0` regardless.
         const take = Math.max(0, Math.min(available, allocation.qtyBase));
         if (take <= EPS) continue;
         const newRemaining = available - take;
@@ -832,8 +832,10 @@ export class InventoryService {
 
   /**
    * Oversell plan for `allowNegative` items: take everything available via
-   * FIFO, then book the deficit against the newest batch at its cost so the
-   * ledger still shows a real per-unit price for every gram.
+   * FIFO, then record the deficit with no batch id at the newest batch's cost
+   * so the ledger still shows a real per-unit price for every gram. The batch
+   * id must stay null: no stock was deducted from that batch, and a cancel
+   * would otherwise credit it with phantom stock.
    */
   private buildOversellAllocations(
     batches: StockBatchSnapshot[],
@@ -859,7 +861,7 @@ export class InventoryService {
       const last = ordered[ordered.length - 1];
       const unitCost = last ? last.unitCost : 0;
       allocations.push({
-        batchId: last ? last.id : null,
+        batchId: null,
         qtyBase: deficit,
         unitCost,
         totalCost: Math.round(deficit * unitCost * 100) / 100,
@@ -882,7 +884,8 @@ export class InventoryService {
    * them; and re-allocating would price the return from whatever stock happens
    * to be left instead of the stock that actually left. Credits are additive,
    * so a depleted batch is revived rather than refused — a reversal must never
-   * be blocked by the state of the batches it is undoing.
+   * be blocked by the state of the batches it is undoing. An allocation with a
+   * null batch id is an oversell deficit: it restores `currentStock` only.
    */
   async returnAllocations(
     userId: string,
@@ -893,7 +896,7 @@ export class InventoryService {
     // sale, otherwise the stock it holds can never be given back.
     const item = await this.findItem(userId, input.itemId, true);
     const allocations = input.allocations.filter(
-      (allocation) => allocation.batchId && allocation.qtyBase > EPS,
+      (allocation) => allocation.qtyBase > EPS,
     );
     if (allocations.length === 0) {
       throw new BadRequestException('inventory.invalid_quantity');
@@ -916,8 +919,9 @@ export class InventoryService {
       });
     }
     const ownedSet = new Set(owned.map((batch) => batch.id));
-    const usable = allocations.filter((allocation) =>
-      ownedSet.has(allocation.batchId),
+    const usable = allocations.filter(
+      (allocation) =>
+        allocation.batchId === null || ownedSet.has(allocation.batchId),
     );
     if (usable.length === 0) {
       throw new NotFoundException('inventory.item_not_found');
@@ -962,6 +966,9 @@ export class InventoryService {
       await tx.inventoryTransaction.createMany({ data: rows });
 
       for (const allocation of usable) {
+        // An oversell deficit never touched a batch, so there is nothing to
+        // credit there — `currentStock` below restores it instead.
+        if (!allocation.batchId) continue;
         // Additive: the batch is usually depleted, so this revives it.
         await tx.stockBatch.update({
           where: { id: allocation.batchId },

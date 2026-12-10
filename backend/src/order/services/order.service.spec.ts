@@ -980,7 +980,7 @@ describe('OrderService', () => {
       expect(statusUpdate(ctx).status).toBe('confirmed');
     });
 
-    it('skips an oversell allocation that has no real batch to credit', async () => {
+    it('records an oversell deficit with no batch so cancel can restore currentStock', async () => {
       const ctx = setup();
       const base = orderRow({ items: [{ menuItemId: itemA, qty: 1 }] });
       ctx.orderRepository.findOwnedById.mockResolvedValue(base);
@@ -994,7 +994,8 @@ describe('OrderService', () => {
             inventoryItemId: invFlour,
             qtyBase: 50,
             totalCost: 0,
-            // Synthetic batch from an oversell — not reversible.
+            // Oversell deficit: priced at the last batch but never deducted
+            // from a batch, so it is stored with no batch id.
             allocations: [{ batchId: null, qtyBase: 50, unitCost: 0.1 }],
           },
         ],
@@ -1002,7 +1003,63 @@ describe('OrderService', () => {
 
       await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
 
-      expect(statusUpdate(ctx).appendDebits).toBeUndefined();
+      expect(statusUpdate(ctx).appendDebits).toEqual([
+        {
+          inventoryItemId: invFlour,
+          batchId: null,
+          qtyBase: 50,
+          unitCost: 0.1,
+          saleReferenceId: 'recipe-1:v2:sale-9',
+        },
+      ]);
+    });
+
+    it('cancelling an oversell returns the batchless deficit to currentStock', async () => {
+      const ctx = setup();
+      const base = debitOrder({
+        stockDebit: [debitRow({ batchId: null, qtyBase: 5000 })],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          itemId: invFlour,
+          allocations: [{ batchId: null, qtyBase: 5000, unitCost: 0.1 }],
+        }),
+        expect.anything(),
+      );
+      expect(statusUpdate(ctx).status).toBe('cancelled');
+      expect(statusUpdate(ctx).clearDebits).toBe(true);
+    });
+
+    it('cancelling a split oversell forwards both the real batch and the deficit', async () => {
+      const ctx = setup();
+      const base = debitOrder({
+        stockDebit: [
+          debitRow({ batchId: batchOne, qtyBase: 5000 }),
+          debitRow({ batchId: null, qtyBase: 5000 }),
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          allocations: [
+            { batchId: batchOne, qtyBase: 5000, unitCost: 0.1 },
+            { batchId: null, qtyBase: 5000, unitCost: 0.1 },
+          ],
+        }),
+        expect.anything(),
+      );
     });
 
     it('cancels a confirmed order whose recipe was later emptied (no silent stock loss)', async () => {
