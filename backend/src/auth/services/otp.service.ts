@@ -1,8 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from '@nestjs/cache-manager';
+import { randomInt } from 'crypto';
 import { guardRedis } from 'src/common/utils/redis-guard.util';
 import { MessagingService } from 'src/messaging/messaging.service';
+import { evalAtomic, OTP_VERIFY_SCRIPT } from './redis-script.util';
+
+/** Three minutes, the lifetime advertised to the user in the SMS payload. */
+export const OTP_TTL_MS = 180_000;
+const otpKey = (key: string) => `otp:${key}`;
+const attemptsKey = (key: string) => `otp-attempts:${key}`;
 
 @Injectable()
 export class OtpService {
@@ -11,35 +18,46 @@ export class OtpService {
     private readonly messaging: MessagingService,
   ) {}
 
-  async generateOtp(key: string, ttl = 180000): Promise<string> {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  async generateOtp(key: string, ttl = OTP_TTL_MS): Promise<string> {
+    // A CSPRNG: Math.random() is predictable and a six digit code is small
+    // enough that an attacker can search the space if the generator leaks.
+    const otp = randomInt(100000, 1000000).toString();
     // Fail-closed: an OTP that was never stored can never be verified, so a
     // Redis outage must refuse rather than text the user a dead code.
     await guardRedis(
-      () => this.cache.set(`otp:${key}`, otp, ttl),
+      () => this.cache.set(otpKey(key), otp, ttl),
       'auth.redis_unavailable',
       'otp.service: cache.set otp',
+    );
+    // A fresh code starts with a fresh per-phone attempt budget: yesterday's
+    // exhausted guesses must not lock the user out of today's code.
+    await guardRedis(
+      () => this.cache.set(attemptsKey(key), 0, ttl),
+      'auth.redis_unavailable',
+      'otp.service: cache.set otp attempts',
     );
     return otp;
   }
 
+  /**
+   * Reads, compares and deletes the code inside one Redis Lua script, together
+   * with the per-phone failed-attempt counter. Two concurrent requests can
+   * therefore never both see the same code, and a distributed attacker cannot
+   * get unlimited guesses by rotating IPs.
+   */
   async verifyOtp(key: string, otp: string): Promise<boolean> {
-    // Fail-closed: an unreadable OTP must never verify as a match, which would
-    // authenticate anyone who guessed six digits while Redis is down.
-    const cached = await guardRedis(
-      () => this.cache.get<string>(`otp:${key}`),
+    const verdict = await evalAtomic(
+      this.cache,
+      OTP_VERIFY_SCRIPT,
+      [otpKey(key), attemptsKey(key)],
+      [otp, String(OTP_TTL_MS)],
       'auth.redis_unavailable',
-      'otp.service: cache.get otp',
+      'otp.service: redis consume otp',
     );
-    if (cached !== otp) return false;
-    // Fail-closed: a code that cannot be consumed stays replayable until its
-    // TTL, so the attempt must fail instead of being reported as verified.
-    await guardRedis(
-      () => this.cache.del(`otp:${key}`),
-      'auth.redis_unavailable',
-      'otp.service: cache.del otp consume',
-    );
-    return true;
+    // Only the script's success verdict accepts a code. Anything else — an
+    // expired code, a wrong guess, an exhausted budget, an unexpected reply —
+    // fails closed.
+    return verdict === 1;
   }
 
   async sendOtpSms(phone: string) {

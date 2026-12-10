@@ -262,6 +262,31 @@ describe('TokenService', () => {
     ).resolves.toEqual({ userId: USER_ID, sessionId: sessionB });
   });
 
+  it('rejects a refresh minted before an account-wide logout cutoff', async () => {
+    const login = await service.generateTokens(makeUser());
+    // The fingerprint can outlive the index snapshot in a logout-all race: the
+    // account-wide cutoff still closes every token issued before it.
+    cache.__store.set(`bl_user:${USER_ID}`, Date.now() + 1000);
+
+    await expect(
+      service.verifyRefreshToken(login.refreshToken),
+    ).resolves.toBeNull();
+
+    expect(cache.del).not.toHaveBeenCalled();
+  });
+
+  it('keeps a refresh minted after the account-wide cutoff working', async () => {
+    cache.__store.set(`bl_user:${USER_ID}`, Date.now() - 1000);
+    const login = await service.generateTokens(makeUser());
+
+    await expect(
+      service.verifyRefreshToken(login.refreshToken),
+    ).resolves.toEqual({
+      userId: USER_ID,
+      sessionId: sessionIdOf(jwtService, login.refreshToken),
+    });
+  });
+
   it('rotates the same session on refresh without killing its siblings', async () => {
     const login = await service.generateTokens(makeUser());
     const verified = (await service.verifyRefreshToken(login.refreshToken)) as {

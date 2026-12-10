@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { guardRedis } from 'src/common/utils/redis-guard.util';
 import { payloadType } from '../interfaces/jwt-payload.interface';
+import { isAccountAccessRevoked } from '../strategies/jwt.strategy';
 import { SessionService } from './session.service';
 import { REFRESH_COOKIE_MAX_AGE } from './auth-cookie.service';
 
@@ -196,6 +197,25 @@ export class TokenService {
     const userId = payload?.userId;
     const sessionId = payload?.jti;
     if (!userId || !sessionId) return null;
+
+    // Logout-all (and admin revocation) puts an account-wide instant in
+    // `bl_user`. Without this check a refresh fingerprint written just before
+    // the index snapshot could survive the race and reissue a dead session.
+    // A token minted after the cutoff is a fresh login and stays usable.
+    const revokedAt = await guardRedis(
+      () => this.cache.get<unknown>(`bl_user:${userId}`),
+      'auth.redis_unavailable',
+      'token.service: cache.get account access blacklist',
+    );
+    const issuedAt = (payload as { iat?: unknown }).iat;
+    if (
+      isAccountAccessRevoked(
+        revokedAt,
+        typeof issuedAt === 'number' ? issuedAt : undefined,
+      )
+    ) {
+      return null;
+    }
 
     const stored = await guardRedis(
       () => this.cache.get<string>(refreshKey(userId, sessionId)),
