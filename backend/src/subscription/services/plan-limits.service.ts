@@ -157,16 +157,24 @@ export class PlanLimitsService {
       // Subscription expiry: once the end date has passed, fall back to the free
       // plan (and persist the downgrade so the next request is consistent).
       const end = user?.subscriptionEndDate ?? null;
+      const now = new Date();
       if (
         userUuid &&
         end &&
-        end.getTime() < Date.now() &&
+        end.getTime() < now.getTime() &&
         referenced.key !== 'free'
       ) {
         const free = await this.findFreePlan();
         if (free) {
-          await this.prisma.user.update({
-            where: { id: userUuid },
+          // The expired state that justified the downgrade must still be live
+          // at write time. If verify activated a fresh term between the read
+          // and here, this matches no row and the paid plan survives.
+          await this.prisma.user.updateMany({
+            where: {
+              id: userUuid,
+              currentPlanId: referenced.id,
+              subscriptionEndDate: { lt: now },
+            },
             data: {
               currentPlanId: free.id,
               subscriptionStartDate: null,

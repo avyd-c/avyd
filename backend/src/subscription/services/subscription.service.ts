@@ -348,6 +348,13 @@ export class SubscriptionService {
         this.i18n.t('subscription.payment_not_found'),
       );
     }
+    if (sub.status !== 'pending' && sub.status !== 'completed') {
+      // A failed/expired/cancelled row can never be activated by a callback.
+      // A success-shaped answer here took money without granting a plan.
+      throw new ConflictException(
+        this.i18n.t('subscription.payment_not_pending'),
+      );
+    }
     if (sub.status === 'completed') {
       const plan = await this.prisma.subscriptionPlan.findUnique({
         where: { id: sub.planId },
@@ -397,35 +404,61 @@ export class SubscriptionService {
 
     const refId = String(verifyRes.refId ?? '');
 
-    // One user read feeds both the early-renewal start date and the
-    // best-effort activation email below.
+    // The email is best-effort only. The term is recomputed inside the
+    // transaction after the user row is locked — a stale read here would let a
+    // second callback overwrite the first one's extension.
     const userDoc = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { subscriptionEndDate: true, email: true },
+      select: { email: true },
     });
-    const existingEnd = userDoc?.subscriptionEndDate ?? null;
-    const now = new Date();
-    const startDate =
-      existingEnd && existingEnd.getTime() > now.getTime() ? existingEnd : now;
-    const endDate = addMonths(startDate, sub.durationInMonths);
 
     // The subscription write, the discount redemption and the user's plan
     // switch are one unit: a capped code aborts all three, and a partial
-    // activation can never be observed. The row is claimed atomically on
-    // `status: 'pending'` so two concurrent callbacks cannot both redeem.
-    let claimed = false;
+    // activation can never be observed. The user row is locked first, so both
+    // the claim and the term calculation are serialized per owner.
+    let outcome:
+      | { kind: 'replay'; refId: string | null; endDate: Date }
+      | { kind: 'activation'; startDate: Date; endDate: Date };
     try {
-      await this.prisma.$transaction(async (tx) => {
+      outcome = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
+        `;
+
+        const current = await tx.user.findUnique({
+          where: { id: userId },
+          select: { subscriptionEndDate: true },
+        });
+        const existingEnd = current?.subscriptionEndDate ?? null;
+        const now = new Date();
+        const startDate =
+          existingEnd && existingEnd.getTime() > now.getTime()
+            ? existingEnd
+            : now;
+        const endDate = addMonths(startDate, sub.durationInMonths);
+
         const claim = await tx.userSubscription.updateMany({
           where: { id: sub.id, status: 'pending' },
           data: { status: 'completed', refId, startDate, endDate },
         });
-        const claimCount = claim.count;
-        if (claimCount === 0) {
-          // Already claimed (idempotent replay): leave every other write out.
-          return;
+        if (claim.count === 0) {
+          // A concurrent callback claimed the row. Only a completed record may
+          // replay; any other transition is a real conflict, never a 200.
+          const fresh = await tx.userSubscription.findUnique({
+            where: { id: sub.id },
+            select: { status: true, refId: true, endDate: true },
+          });
+          if (fresh?.status === 'completed' && fresh.endDate) {
+            return {
+              kind: 'replay' as const,
+              refId: fresh.refId,
+              endDate: fresh.endDate,
+            };
+          }
+          throw new ConflictException(
+            this.i18n.t('subscription.payment_not_pending'),
+          );
         }
-        claimed = true;
 
         // Redemption is atomic (`increment`) and checked from its own result:
         // the second of two concurrent verifications never reaches here.
@@ -465,6 +498,8 @@ export class SubscriptionService {
             subscriptionEndDate: endDate,
           },
         });
+
+        return { kind: 'activation' as const, startDate, endDate };
       });
     } catch (err) {
       // The row vanished between the read and the write: absent, not a 500.
@@ -476,21 +511,18 @@ export class SubscriptionService {
       throw err;
     }
 
-    if (!claimed) {
-      // Idempotent replay: the row was already completed by a concurrent
-      // callback. Return the stored result without re-running anything.
-      const fresh = await this.prisma.userSubscription.findUnique({
-        where: { id: sub.id },
-      });
-      const end = (fresh?.endDate as Date | null) ?? sub.endDate;
+    if (outcome.kind === 'replay') {
+      // The concurrent callback already activated the plan: return its stored
+      // result without charging the gateway or writing anything again.
       return {
-        refId: fresh?.refId ?? sub.refId ?? '',
+        refId: outcome.refId ?? sub.refId ?? '',
         authority: sub.authority ?? dto.authority,
         amount: sub.pricePaid,
         planKey: plan.key as PlanKey,
-        endDate: end.toISOString(),
+        endDate: outcome.endDate.toISOString(),
       };
     }
+    const { endDate } = outcome;
 
     // Best-effort activation email: the payment is already committed in the
     // subscription and user rows above, so a delivery failure must never roll
