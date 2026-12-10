@@ -52,9 +52,12 @@ Facts that hold for both:
     app restart does not leave a stale-IP 502.
 - **`listen 80` only. There is no TLS in this repo.** Anything assuming `https://` will not work,
   and `COOKIE_SECURE=true` breaks cookie auth on this stack.
-- The backend healthcheck is `GET /` — unauthenticated, unthrottled, and **enveloped**:
-  `{success: true, message: "Hello World!", data: null, statusCode: 200}`. A JSON body is the
-  healthy shape; only a non-200 or non-JSON body is a symptom.
+- Backend `GET /` is liveness — unauthenticated, unthrottled, **enveloped**:
+  `{success: true, message: "Hello World!", data: null, statusCode: 200}`. It never touches Prisma
+  or Redis, so it is **not** the healthcheck. Both compose stacks and the deploy smoke probe
+  `GET /health/ready` instead: `SELECT 1` on Prisma plus a cache write/read/delete. 200 with
+  `data: {status: "ok", database: "up", cache: "up"}` means ready; 503 (enveloped, through
+  `AllExceptionsFilter`) means a dependency is down and the deploy must fail (#41).
 - The backend cannot boot without a reachable Redis: `CacheModule.registerAsync` connects at
   module init, so a Redis problem presents as a crash-looping backend.
 - `NEXT_PUBLIC_API_URL` (frontend) and `VITE_API_URL` (admin) are **build args baked into the
@@ -194,7 +197,7 @@ CFILE=docker-compose.yml        # docker-compose.dev.yml for dev
 P=$(docker compose -f "$CFILE" port nginx 80 2>/dev/null | head -n1 | sed 's/.*://')
 [ -n "$P" ] || { echo 'FAIL: cannot resolve published port'; exit 1; }
 
-curl -fsS "http://127.0.0.1:${P}/api/"                       # 200 + enveloped Hello World
+curl -fsS "http://127.0.0.1:${P}/api/health/ready"           # 200 + ready envelope
 curl -sS -o /dev/null -w 'GET /       -> %{http_code}\n' "http://127.0.0.1:${P}/"
 curl -sS -o /dev/null -w 'GET /admin/ -> %{http_code}\n' "http://127.0.0.1:${P}/admin/"
 curl -sS -o /dev/null -w 'GET /api     -> %{http_code}\n' "http://127.0.0.1:${P}/api"
@@ -203,12 +206,16 @@ curl -sS -w '\n%{http_code}\n' "http://127.0.0.1:${P}/api/menu/public/__smoke__"
 
 Expected:
 
-- `/api/` → 200 JSON envelope with `success:true`, `message:"Hello World!"`.
+- `/api/health/ready` → **200** JSON envelope with `success:true` and
+  `data: {status:"ok", database:"up", cache:"up"}`. A 503 means PostgreSQL or Redis is down; a
+  502/HTML means the prefix rewrite or the backend is broken. `GET /api/` (the greeting) is no
+  longer the health assertion.
 - `/` → 200 (frontend).
 - `/admin/` → 200 HTML (admin SPA). `deploy.sh` does **not** cover this; run it yourself.
 - `/api` → 301 to `/api/`.
-- `/api/menu/public/__smoke__` → 404 **with a JSON body containing `success` and `statusCode`**;
-  an HTML 404 or a 502 means the prefix rewrite or the backend is broken.
+- `/api/menu/public/__smoke__` → **404** with a JSON body containing `success` and `statusCode`;
+  the status is asserted as well as the envelope — a 500 envelope has the same keys and must fail
+  (#41). An HTML 404 or a 502 means the prefix rewrite or the backend is broken.
 
 Check C's `Location` may omit the port on a non-80 published port — assert the 301 and `/api/`,
 not the host. Do not edit `nginx/nginx.conf` during a smoke run.
@@ -226,7 +233,7 @@ PREFLIGHT      : secrets ok/missing <names>; compose config valid/invalid; only-
 HEALTH
   postgres / redis / backend / frontend / admin / nginx   <status> <health>
 SMOKE
-  GET /api/ -> <body> | GET / -> <code> | GET /admin/ -> <code>
+  GET /api/health/ready -> <code> <json|html|empty> | GET / -> <code> | GET /admin/ -> <code>
   GET /api -> <code> | GET /api/menu/public/__smoke__ -> <code> <json|html|empty>
 RESULT          : PASS | FAIL
 TRIAGE          : <the triage row below you matched, and the log line that supports it>

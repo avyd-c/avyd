@@ -241,8 +241,12 @@ docker compose -f docker-compose.dev.yml up --build   # development (watch + HMR
   `rewrite ... break`.
 - `NEXT_PUBLIC_API_URL` (frontend) and `VITE_API_URL` (admin) are **build args** baked into the
   bundles, default `/api`. Changing them requires a rebuild, not a restart.
-- Backend healthcheck is `GET /` — unauthenticated, unthrottled, and **enveloped**: the body is
-  `{success, message: "Hello World!", data: null, statusCode}`. A JSON body is the healthy shape.
+- Backend `GET /` is liveness — unauthenticated, unthrottled, **enveloped**:
+  `{success, message: "Hello World!", data: null, statusCode}`. The compose healthcheck and deploy
+  smoke use `GET /health/ready` instead: it probes Prisma (`SELECT 1`) and the Redis cache
+  (write/read/delete), returns 200 with `data: {status: "ok", database: "up", cache: "up"}` or 503
+  through `AllExceptionsFilter` when either dependency is down. Smoke D also asserts the 404 status,
+  not just the envelope (#41).
 - Root `.env` is the only production config (gitignored). Never add another `.env`; backend local
   dev still uses `backend/.env`. `scripts/preflight.sh` is the required-variable gate and rejects
   `replace-me…` placeholders.

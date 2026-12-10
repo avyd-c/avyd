@@ -34,7 +34,9 @@ secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
 2. CI سبز می‌شود (`CI success`).
 3. workflow `Deploy` همان commit را روی سرور checkout و `deploy.sh prod` را
    اجرا می‌کند.
-4. health محدود + smokeها (شامل `/admin/`).
+4. health محدود + smokeها (شامل `/admin/`). healthcheck بکاند و smoke A مسیر
+   `GET /api/health/ready` را میزنند (Prisma `SELECT 1` + round-trip ردیس؛ فقط 200 یعنی سالم)
+   و smoke D علاوه بر envelope، کد 404 را هم assert میکند — یک 500 با envelope مشابه رد میشود (#41).
 5. در شکست: rollback خودکار به آخرین commit سالم؛ گزارش در job summary.
 
 هیچ‌کس نباید از لپ‌تاپ روی سرور SSH بزند و deploy دستی کند؛ منبع تغییر
