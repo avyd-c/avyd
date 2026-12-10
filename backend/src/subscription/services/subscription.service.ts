@@ -253,24 +253,50 @@ export class SubscriptionService {
     const baseAmount = durationPrice(plan.price, months);
 
     // discount: validated before anything is written, so a refused code never
-    // leaves a pending subscription behind.
+    // leaves a pending subscription behind. The use is then reserved here —
+    // before the gateway call — with a conditional increment: two buyers
+    // racing for the last use cannot both reach Zarinpal, and verify only
+    // activates what purchase already reserved.
     let discountDoc: DiscountCode | null = null;
     let discountAmount = 0;
+    let reservedCode: string | null = null;
     if (dto.discountCode) {
+      const code = dto.discountCode.trim().toUpperCase();
       discountDoc = await this.prisma.discountCode.findUnique({
-        where: { code: dto.discountCode.trim().toUpperCase() },
+        where: { code },
       });
       const validation = this.validateDiscountDoc(
         discountDoc,
         plan.key,
         baseAmount,
       );
-      if (!validation.ok) {
+      if (!validation.ok || !discountDoc) {
         throw new BadRequestException(
-          this.i18n.t(`subscription.${validation.reason}`),
+          this.i18n.t(
+            `subscription.${validation.reason ?? 'discount_invalid'}`,
+          ),
         );
       }
       discountAmount = validation.discountAmount;
+      const where: Prisma.DiscountCodeWhereInput = {
+        code,
+        isActive: true,
+        ...(discountDoc.maxUses !== null
+          ? { usedCount: { lt: discountDoc.maxUses } }
+          : {}),
+      };
+      const reserved = await this.prisma.discountCode.updateMany({
+        where,
+        data: { usedCount: { increment: 1 } },
+      });
+      if (reserved.count === 0) {
+        // Another purchase took the last use between the validation read and
+        // this write. Reject before creating a row or calling the gateway.
+        throw new BadRequestException(
+          this.i18n.t('subscription.discount_used_up'),
+        );
+      }
+      reservedCode = code;
     }
 
     const payable = baseAmount - discountAmount;
@@ -288,20 +314,28 @@ export class SubscriptionService {
 
     // create pending subscription
     const startDate = new Date();
-    const sub = await this.prisma.userSubscription.create({
-      data: {
-        userId,
-        planId: plan.id,
-        durationInMonths: months,
-        pricePaid: payable,
-        originalAmount: baseAmount,
-        discountAmount,
-        discountCode: discountDoc?.code ?? null,
-        startDate,
-        endDate: addMonths(startDate, months),
-        status: 'pending',
-      },
-    });
+    let sub: UserSubscription;
+    try {
+      sub = await this.prisma.userSubscription.create({
+        data: {
+          userId,
+          planId: plan.id,
+          durationInMonths: months,
+          pricePaid: payable,
+          originalAmount: baseAmount,
+          discountAmount,
+          discountCode: discountDoc?.code ?? null,
+          startDate,
+          endDate: addMonths(startDate, months),
+          status: 'pending',
+        },
+      });
+    } catch (err) {
+      // No pending row means no payment and no future verify: give the
+      // reserved use straight back instead of leaking the cap.
+      await this.releaseDiscount(reservedCode);
+      throw err;
+    }
 
     let authority: string;
     let paymentUrl: string;
@@ -318,15 +352,29 @@ export class SubscriptionService {
         where: { id: sub.id },
         data: { status: 'failed' },
       });
+      // No authority was obtained, so this row can never be verified. The
+      // reservation would otherwise burn a use of a capped code for nothing.
+      await this.releaseDiscount(sub.discountCode);
       throw new BadRequestException(
         this.i18n.t('subscription.zarinpal_request_failed'),
       );
     }
 
-    await this.prisma.userSubscription.update({
-      where: { id: sub.id },
-      data: { authority },
-    });
+    try {
+      await this.prisma.userSubscription.update({
+        where: { id: sub.id },
+        data: { authority },
+      });
+    } catch (err) {
+      // Without the authority the row cannot be verified or paid, so its
+      // reservation must not survive the failure.
+      await this.prisma.userSubscription.update({
+        where: { id: sub.id },
+        data: { status: 'failed' },
+      });
+      await this.releaseDiscount(sub.discountCode);
+      throw err;
+    }
 
     return { authority, amount: payable, paymentUrl };
   }
@@ -368,10 +416,14 @@ export class SubscriptionService {
       };
     }
     if (dto.status && dto.status.toUpperCase() === 'NOK') {
-      await this.prisma.userSubscription.update({
-        where: { id: sub.id },
+      // Claim the transition conditionally: only the callback that actually
+      // closes a pending row releases its reservation, so a repeated callback
+      // cannot decrement the counter twice.
+      const closed = await this.prisma.userSubscription.updateMany({
+        where: { id: sub.id, status: 'pending' },
         data: { status: 'failed' },
       });
+      if (closed.count > 0) await this.releaseDiscount(sub.discountCode);
       throw new BadRequestException(this.i18n.t('subscription.payment_failed'));
     }
 
@@ -389,16 +441,21 @@ export class SubscriptionService {
         authority: dto.authority,
       });
     } catch {
+      // Keep the row pending: verify is retryable, so a gateway outage never
+      // leaves a captured payment on an inactive plan with no path forward.
+      // The reserved use stays held until a retry succeeds or the callback
+      // reports a definitive failure above.
       throw new BadRequestException(
         this.i18n.t('subscription.zarinpal_verify_failed'),
       );
     }
 
     if (verifyRes.code !== 100 && verifyRes.code !== 101) {
-      await this.prisma.userSubscription.update({
-        where: { id: sub.id },
+      const closed = await this.prisma.userSubscription.updateMany({
+        where: { id: sub.id, status: 'pending' },
         data: { status: 'failed' },
       });
+      if (closed.count > 0) await this.releaseDiscount(sub.discountCode);
       throw new BadRequestException(this.i18n.t('subscription.payment_failed'));
     }
 
@@ -412,9 +469,10 @@ export class SubscriptionService {
       select: { email: true },
     });
 
-    // The subscription write, the discount redemption and the user's plan
-    // switch are one unit: a capped code aborts all three, and a partial
-    // activation can never be observed. The user row is locked first, so both
+    // The subscription claim and the user's plan switch are one unit, so a
+    // partial activation can never be observed. The discount was already
+    // reserved by purchase; redeeming it again here would double-spend the
+    // cap after the money was captured. The user row is locked first, so both
     // the claim and the term calculation are serialized per owner.
     let outcome:
       | { kind: 'replay'; refId: string | null; endDate: Date }
@@ -458,27 +516,6 @@ export class SubscriptionService {
           throw new ConflictException(
             this.i18n.t('subscription.payment_not_pending'),
           );
-        }
-
-        // Redemption is atomic (`increment`) and checked from its own result:
-        // the second of two concurrent verifications never reaches here.
-        if (sub.discountCode) {
-          const code = sub.discountCode;
-          const current = await tx.discountCode.findUnique({ where: { code } });
-          if (current) {
-            const redeemed = await tx.discountCode.update({
-              where: { code },
-              data: { usedCount: { increment: 1 } },
-            });
-            if (
-              redeemed.maxUses !== null &&
-              redeemed.usedCount > redeemed.maxUses
-            ) {
-              throw new BadRequestException(
-                this.i18n.t('subscription.discount_used_up'),
-              );
-            }
-          }
         }
 
         // Single live record: every prior completed subscription for this
@@ -747,6 +784,20 @@ export class SubscriptionService {
       discountAmount = baseAmount - 1;
     }
     return { ok: true, discountAmount };
+  }
+
+  /**
+   * Give a reserved use back after a purchase that can never activate.
+   * The `usedCount > 0` guard keeps the counter at zero even against an
+   * unexpected repeated release; callers additionally claim the row's
+   * transition so a single reservation is released at most once.
+   */
+  private async releaseDiscount(code: string | null): Promise<void> {
+    if (!code) return;
+    await this.prisma.discountCode.updateMany({
+      where: { code, usedCount: { gt: 0 } },
+      data: { usedCount: { decrement: 1 } },
+    });
   }
 
   // ---------- Admin discount CRUD ----------
