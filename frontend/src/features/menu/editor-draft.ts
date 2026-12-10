@@ -565,6 +565,31 @@ export const itemTranslations = (entries: TranslationEntry[]) =>
   }));
 
 /**
+ * Every id a menu payload carries, at any depth.
+ *
+ * The create calls answer with the whole refreshed tree, so the ids known
+ * before a create have to cover every id-bearing node of that tree — the menu
+ * itself, every category and every item, and any other node the payload grows
+ * later. Seeding only with category ids made the first existing item look like
+ * the id a create had just handed back.
+ */
+export function collectMenuIds(menu: unknown): Set<string> {
+  const ids = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    const id = (node as Record<string, unknown>).id;
+    if (typeof id === "string" && id) ids.add(id);
+    for (const child of Object.values(node)) visit(child);
+  };
+  visit(menu);
+  return ids;
+}
+
+/**
  * The id the server gave the row a create call just added.
  *
  * `POST /category/create` and `POST /item/create` answer with the whole
@@ -573,15 +598,17 @@ export const itemTranslations = (entries: TranslationEntry[]) =>
  * under a brand-new category needs its `categoryId`, and writing the id back
  * into the draft is what makes a retried save take the update path instead of
  * creating a second copy of the row.
+ *
+ * Exactly one new id is required: a create adds one row, so a different answer
+ * means the payload does not identify the created row and guessing one could
+ * overwrite an existing item's identity.
  */
-export function captureNewId(known: Set<string>, menu: unknown): string | undefined {
-  const tree = menu as LoadedMenu | null | undefined;
-  const ids =
-    tree?.categories?.flatMap((category) => [
-      category.id,
-      ...(category.items ?? []).map((item) => item.id),
-    ]) ?? [];
-  return ids.find((id) => typeof id === "string" && !known.has(id));
+export function captureNewId(
+  known: Set<string>,
+  menu: unknown
+): string | undefined {
+  const added = [...collectMenuIds(menu)].filter((id) => !known.has(id));
+  return added.length === 1 ? added[0] : undefined;
 }
 
 /**
