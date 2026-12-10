@@ -2,6 +2,13 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
 import { I18nService } from 'nestjs-i18n';
 import { guardRedis } from 'src/common/utils/redis-guard.util';
+import {
+  evalAtomic,
+  SESSION_ADD_SCRIPT,
+  SESSION_LIST_SCRIPT,
+  SESSION_REMOVE_SCRIPT,
+  SESSION_TAKE_SCRIPT,
+} from './redis-script.util';
 import { SessionView } from '../dto/sessions-response.dto';
 import { REFRESH_COOKIE_MAX_AGE } from './auth-cookie.service';
 import { hashRefreshToken } from './token.service';
@@ -13,8 +20,14 @@ import { hashRefreshToken } from './token.service';
  */
 const SESSION_TTL_MS = REFRESH_COOKIE_MAX_AGE * 1000;
 
-/** Per-user index of the session ids that may still be used. */
-const sessionsKey = (userId: string) => `sessions:${userId}`;
+/**
+ * Per-user index of the session ids that may still be used. The old JSON-array
+ * key is deliberately left under its original name: it is read and migrated
+ * once, instead of being treated as a Set (which a WRONGTYPE error would make
+ * every auth route fail until the old key expired).
+ */
+const sessionsKey = (userId: string) => `sessions:set:${userId}`;
+const legacySessionsKey = (userId: string) => `sessions:${userId}`;
 /** One session record. */
 const sessionKey = (sessionId: string) => `session:${sessionId}`;
 
@@ -77,7 +90,7 @@ export class SessionService {
       };
       // The index read lands before the record rewrite: a failed index read
       // must leave the stored fingerprint exactly as it was.
-      await this.appendToIndex(userId, sessionId);
+      await this.addToIndex(userId, sessionId);
       await this.writeRecord(record, sessionId);
       return this.toView(sessionId, record);
     }
@@ -94,7 +107,7 @@ export class SessionService {
     // Same ordering as the rotation path: the index entry for a record whose
     // write then fails is simply skipped when listing, and the next register
     // for that session heals it.
-    await this.appendToIndex(userId, sessionId);
+    await this.addToIndex(userId, sessionId);
     await this.writeRecord(record, sessionId);
 
     return this.toView(sessionId, record);
@@ -121,7 +134,10 @@ export class SessionService {
    * and only this user's records are ever read or written.
    */
   async revokeAll(userId: string): Promise<number> {
-    const sessionIds = await this.readIndex(userId);
+    // The snapshot and the index clear happen in one Lua script, so a login
+    // that registers in the middle of revoke-all cannot be missed: it is
+    // either in the snapshot or added to the (now gone) index afterwards.
+    const sessionIds = await this.takeIndex(userId);
     let revokedCount = 0;
 
     for (const sessionId of sessionIds) {
@@ -130,14 +146,6 @@ export class SessionService {
       await this.writeRecord({ ...record, revoked: true }, sessionId);
       revokedCount += 1;
     }
-
-    // Fail-closed: an index that survives the revoke would keep listing
-    // sessions the caller has been told are gone.
-    await guardRedis(
-      () => this.cache.del(sessionsKey(userId)),
-      this.i18n.t('auth.redis_unavailable'),
-      'session.service: cache.del session index (revoke all)',
-    );
 
     return revokedCount;
   }
@@ -152,33 +160,89 @@ export class SessionService {
     }
 
     await this.writeRecord({ ...record, revoked: true }, sessionId);
-    const remaining = (await this.readIndex(userId)).filter(
-      (id) => id !== sessionId,
-    );
-    await this.writeIndex(userId, remaining);
+    await this.removeFromIndex(userId, sessionId);
   }
 
-  private async appendToIndex(
+  /**
+   * The index is a Redis Set. SADD is idempotent and concurrent-safe, so two
+   * devices logging in at once can never overwrite each other's entry.
+   */
+  private async addToIndex(userId: string, sessionId: string): Promise<void> {
+    await evalAtomic(
+      this.cache,
+      SESSION_ADD_SCRIPT,
+      [sessionsKey(userId)],
+      [sessionId, String(SESSION_TTL_MS)],
+      this.i18n.t('auth.redis_unavailable'),
+      'session.service: redis sadd session index',
+    );
+  }
+
+  private async removeFromIndex(
     userId: string,
     sessionId: string,
   ): Promise<void> {
-    const sessionIds = await this.readIndex(userId);
-    if (!sessionIds.includes(sessionId)) {
-      await this.writeIndex(userId, [...sessionIds, sessionId]);
-    }
+    await evalAtomic(
+      this.cache,
+      SESSION_REMOVE_SCRIPT,
+      [sessionsKey(userId)],
+      [sessionId],
+      this.i18n.t('auth.redis_unavailable'),
+      'session.service: redis srem session index',
+    );
   }
 
   private async readIndex(userId: string): Promise<string[]> {
-    // Fail-closed: a session store that cannot be read must not report "no
-    // sessions", which would look like a successful revoke-all.
-    const raw = await guardRedis(
-      () => this.cache.get<unknown>(sessionsKey(userId)),
+    await this.migrateLegacyIndex(userId);
+    const members = await evalAtomic(
+      this.cache,
+      SESSION_LIST_SCRIPT,
+      [sessionsKey(userId)],
+      [],
       this.i18n.t('auth.redis_unavailable'),
-      'session.service: cache.get session index',
+      'session.service: redis smembers session index',
+    );
+    if (!Array.isArray(members)) return [];
+    return members.filter((id): id is string => typeof id === 'string');
+  }
+
+  private async takeIndex(userId: string): Promise<string[]> {
+    await this.migrateLegacyIndex(userId);
+    const members = await evalAtomic(
+      this.cache,
+      SESSION_TAKE_SCRIPT,
+      [sessionsKey(userId)],
+      [],
+      this.i18n.t('auth.redis_unavailable'),
+      'session.service: redis snapshot and clear session index',
+    );
+    if (!Array.isArray(members)) return [];
+    return members.filter((id): id is string => typeof id === 'string');
+  }
+
+  /**
+   * Sessions written before the Set migration live in a JSON array under the
+   * old key. Copying them into the Set on first read keeps those devices
+   * listed and revocable; deleting the old key makes the copy one-shot.
+   */
+  private async migrateLegacyIndex(userId: string): Promise<void> {
+    const raw = await guardRedis(
+      () => this.cache.get<unknown>(legacySessionsKey(userId)),
+      this.i18n.t('auth.redis_unavailable'),
+      'session.service: cache.get legacy session index',
     );
     const parsed = this.parseJson<unknown>(raw, []);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === 'string');
+    if (!Array.isArray(parsed)) return;
+    for (const id of parsed) {
+      if (typeof id !== 'string') continue;
+      await this.addToIndex(userId, id);
+    }
+    if (parsed.length === 0) return;
+    await guardRedis(
+      () => this.cache.del(legacySessionsKey(userId)),
+      this.i18n.t('auth.redis_unavailable'),
+      'session.service: cache.del legacy session index',
+    );
   }
 
   private async readRecord(sessionId: string): Promise<SessionRecord | null> {
@@ -206,22 +270,6 @@ export class SessionService {
         ),
       this.i18n.t('auth.redis_unavailable'),
       'session.service: cache.set session record',
-    );
-  }
-
-  private async writeIndex(
-    userId: string,
-    sessionIds: string[],
-  ): Promise<void> {
-    await guardRedis(
-      () =>
-        this.cache.set(
-          sessionsKey(userId),
-          JSON.stringify(sessionIds),
-          SESSION_TTL_MS,
-        ),
-      this.i18n.t('auth.redis_unavailable'),
-      'session.service: cache.set session index',
     );
   }
 

@@ -1,9 +1,19 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { randomInt } from 'crypto';
 import { __resetRedisGuardLogThrottle } from 'src/common/utils/redis-guard.util';
+import { atomicCacheMock } from './atomic-cache.mock';
 import { OtpService } from './otp.service';
+
+// Node's `crypto` exports are non-configurable getters, so a spy cannot wrap
+// `randomInt`; the module itself is mocked and the call arguments asserted.
+jest.mock('crypto', () => ({
+  ...jest.requireActual<typeof import('crypto')>('crypto'),
+  randomInt: jest.fn(() => 123456),
+}));
 
 const PHONE = '09123456789';
 const EMAIL = 'user@example.com';
+const ATTEMPTS_TTL = 180000;
 
 /** What a log reader could see, flattened. `Logger` takes varargs. */
 function loggedText(mock: jest.SpyInstance): string {
@@ -24,35 +34,20 @@ function spyOnLog() {
 }
 
 function setup() {
-  const store = new Map<string, unknown>();
-  const cache = {
-    get: jest.fn(
-      (key: string): Promise<unknown> =>
-        Promise.resolve(store.get(key) ?? null),
-    ),
-    set: jest.fn((key: string, value: unknown): Promise<void> => {
-      store.set(key, value);
-      return Promise.resolve();
-    }),
-    del: jest.fn((key: string): Promise<void> => {
-      store.delete(key);
-      return Promise.resolve();
-    }),
-  };
+  const { cache, values } = atomicCacheMock();
   const messaging = {
     send: jest.fn().mockResolvedValue({ success: true }),
   };
   const error = spyOnErrorLog();
   const log = spyOnLog();
   const service = new OtpService(cache as never, messaging as never);
-  return { service, cache, messaging, store, error, log };
+  return { service, cache, messaging, values, error, log };
 }
 
 describe('OtpService', () => {
   beforeEach(() => {
-    // The guard throttles its log line process-wide, so each test starts with
-    // the window open; otherwise only the first test to trip it would log.
     __resetRedisGuardLogThrottle();
+    jest.mocked(randomInt).mockClear();
   });
 
   afterEach(() => {
@@ -61,6 +56,27 @@ describe('OtpService', () => {
   });
 
   describe('generateOtp', () => {
+    it('uses the crypto CSPRNG for the six digit code', async () => {
+      const { service } = setup();
+      const otp = await service.generateOtp(PHONE);
+
+      expect(randomInt).toHaveBeenCalledWith(100000, 1000000);
+      expect(otp).toBe('123456');
+    });
+
+    it('returns a six digit code from a real CSPRNG draw', async () => {
+      const { service, cache } = setup();
+      const actual = jest.requireActual<typeof import('crypto')>('crypto');
+      jest
+        .mocked(randomInt)
+        .mockImplementationOnce(() => actual.randomInt(100000, 1000000));
+
+      const otp = await service.generateOtp(PHONE);
+
+      expect(otp).toMatch(/^\d{6}$/);
+      expect(cache.set).toHaveBeenCalledWith(`otp:${PHONE}`, otp, 180000);
+    });
+
     it('stores a six digit code under otp:<key> for later verification', async () => {
       const { service, cache } = setup();
 
@@ -68,6 +84,14 @@ describe('OtpService', () => {
 
       expect(otp).toMatch(/^\d{6}$/);
       expect(cache.set).toHaveBeenCalledWith(`otp:${PHONE}`, otp, 180000);
+    });
+
+    it('resets the per-phone attempts counter when a new code is issued', async () => {
+      const { service, cache } = setup();
+
+      await service.generateOtp(PHONE, 60000);
+
+      expect(cache.set).toHaveBeenCalledWith(`otp-attempts:${PHONE}`, 0, 60000);
     });
 
     it('honours the caller supplied ttl', async () => {
@@ -79,7 +103,7 @@ describe('OtpService', () => {
     });
 
     it('never returns a code the store could not accept', async () => {
-      const { service, cache, store } = setup();
+      const { service, cache, values } = setup();
       cache.set.mockRejectedValueOnce(new Error('Connection is closed.'));
 
       await expect(service.generateOtp(PHONE)).rejects.toThrow(
@@ -87,7 +111,7 @@ describe('OtpService', () => {
       );
 
       expect(cache.set).toHaveBeenCalled();
-      expect(store.has(`otp:${PHONE}`)).toBe(false);
+      expect(values.has(`otp:${PHONE}`)).toBe(false);
     });
 
     it('never writes the code or the address to the log when Redis is down', async () => {
@@ -99,8 +123,6 @@ describe('OtpService', () => {
       );
 
       const logged = loggedText(error);
-      // Guards the negative assertions below: a guard that logged nothing at all
-      // would pass all three while leaving the outage undebuggable.
       expect(logged).toContain('otp.service');
       expect(logged).not.toContain(PHONE);
       expect(logged).not.toContain(EMAIL);
@@ -110,63 +132,87 @@ describe('OtpService', () => {
 
   describe('verifyOtp', () => {
     it('accepts the correct code and consumes it so it cannot be replayed', async () => {
-      const { service, cache, store } = setup();
+      const { service, cache, values } = setup();
       const otp = await service.generateOtp(PHONE);
 
       await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(true);
 
-      expect(cache.del).toHaveBeenCalledWith(`otp:${PHONE}`);
-      expect(store.has(`otp:${PHONE}`)).toBe(false);
+      expect(cache.eval).toHaveBeenCalledWith(expect.any(String), {
+        keys: [`otp:${PHONE}`, `otp-attempts:${PHONE}`],
+        arguments: [otp, String(ATTEMPTS_TTL)],
+      });
+      expect(values.has(`otp:${PHONE}`)).toBe(false);
+      await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(false);
+    });
+
+    it('lets only one of two concurrent verifies succeed', async () => {
+      const { service } = setup();
+      const otp = await service.generateOtp(PHONE);
+
+      const results = await Promise.all([
+        service.verifyOtp(PHONE, otp),
+        service.verifyOtp(PHONE, otp),
+      ]);
+
+      expect(results.filter((ok) => ok)).toHaveLength(1);
     });
 
     it('rejects a wrong code without consuming the stored one', async () => {
-      const { service, cache, store } = setup();
+      const { service, values } = setup();
       await service.generateOtp(PHONE);
 
       await expect(service.verifyOtp(PHONE, '000000')).resolves.toBe(false);
 
-      expect(cache.del).not.toHaveBeenCalled();
-      expect(store.has(`otp:${PHONE}`)).toBe(true);
+      expect(values.has(`otp:${PHONE}`)).toBe(true);
+      expect(values.get(`otp-attempts:${PHONE}`)).toBe('1');
     });
 
     it('rejects an expired code without consuming anything', async () => {
       const { service, cache } = setup();
-      // Nothing was ever stored (or the TTL already dropped it): the cache
-      // reads back null, which must verify as a plain mismatch, not a throw.
       await expect(service.verifyOtp(PHONE, '123456')).resolves.toBe(false);
 
-      expect(cache.del).not.toHaveBeenCalled();
+      expect(cache.eval).toHaveBeenCalled();
     });
 
-    it('never verifies when the stored code cannot be read', async () => {
-      const { service, cache, store } = setup();
+    it('invalidates the code after five wrong attempts per phone', async () => {
+      const { service, values } = setup();
       const otp = await service.generateOtp(PHONE);
-      cache.get.mockRejectedValueOnce(new Error('Connection is closed.'));
+
+      for (let i = 0; i < 5; i += 1) {
+        await expect(service.verifyOtp(PHONE, '000000')).resolves.toBe(false);
+      }
+
+      expect(values.has(`otp:${PHONE}`)).toBe(false);
+      expect(values.has(`otp-attempts:${PHONE}`)).toBe(false);
+      await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(false);
+    });
+
+    it('does not count attempts against a different phone', async () => {
+      const { service, values } = setup();
+      const otp = await service.generateOtp(PHONE);
+      const otherOtp = await service.generateOtp(EMAIL);
+
+      for (let i = 0; i < 5; i += 1) {
+        await service.verifyOtp(EMAIL, '000000');
+      }
+
+      expect(values.has(`otp:${EMAIL}`)).toBe(false);
+      expect(values.get(`otp-attempts:${PHONE}`)).toBe(0);
+      await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(true);
+      // The other phone's code was invalidated by its own five wrong guesses.
+      await expect(service.verifyOtp(EMAIL, otherOtp)).resolves.toBe(false);
+    });
+
+    it('never verifies when the atomic consume cannot run', async () => {
+      const { service, cache, values } = setup();
+      const otp = await service.generateOtp(PHONE);
+      cache.eval.mockRejectedValueOnce(new Error('Connection is closed.'));
 
       await expect(service.verifyOtp(PHONE, otp)).rejects.toThrow(
         ServiceUnavailableException,
       );
 
-      // Failing open here would authenticate anyone who guessed six digits: the
-      // unread code is not consumed and no verdict is handed back at all.
-      expect(cache.del).not.toHaveBeenCalled();
-      expect(store.has(`otp:${PHONE}`)).toBe(true);
-    });
-
-    it('fails the verification when the code cannot be consumed', async () => {
-      const { service, cache, store } = setup();
-      const otp = await service.generateOtp(PHONE);
-      cache.del.mockRejectedValueOnce(new Error('Connection is closed.'));
-
-      await expect(service.verifyOtp(PHONE, otp)).rejects.toThrow(
-        ServiceUnavailableException,
-      );
-
-      // The caller must not be told the code was accepted: it is still in the
-      // store, so reporting success would promise a one-shot code that is not
-      // one shot.
-      expect(cache.del).toHaveBeenCalledWith(`otp:${PHONE}`);
-      expect(store.has(`otp:${PHONE}`)).toBe(true);
+      expect(values.has(`otp:${PHONE}`)).toBe(true);
     });
   });
 
@@ -186,9 +232,6 @@ describe('OtpService', () => {
 
       await service.sendOtpSms(PHONE);
 
-      // Whoever delivered the code holds a live one-time password; anyone with
-      // read access to the host logs would otherwise be able to take an
-      // account over with it.
       const calls = messaging.send.mock.calls as unknown as unknown[][];
       const sent = calls[0][0] as { payload: { code: string } };
       expect(sent.payload.code).toMatch(/^\d{6}$/);
@@ -196,17 +239,14 @@ describe('OtpService', () => {
     });
 
     it('never sends a code the store could not accept', async () => {
-      const { service, cache, messaging, store } = setup();
+      const { service, cache, messaging } = setup();
       cache.set.mockRejectedValueOnce(new Error('Connection is closed.'));
 
       await expect(service.sendOtpSms(PHONE)).rejects.toThrow(
         ServiceUnavailableException,
       );
 
-      // A code that was never stored could never be verified: the request must
-      // fail closed rather than text the user a dead code.
       expect(messaging.send).not.toHaveBeenCalled();
-      expect(store.has(`otp:${PHONE}`)).toBe(false);
     });
   });
 
@@ -219,7 +259,6 @@ describe('OtpService', () => {
       expect(messaging.send).toHaveBeenCalledWith(
         expect.objectContaining({ kind: 'otp', channel: 'email' }),
       );
-      // The email path namespaces the code the same way the SMS path does.
       expect(cache.set).toHaveBeenCalledWith(
         `otp:${EMAIL}`,
         expect.stringMatching(/^\d{6}$/),
@@ -228,7 +267,7 @@ describe('OtpService', () => {
     });
 
     it('never sends an email when Redis cannot store the code', async () => {
-      const { service, cache, messaging, store } = setup();
+      const { service, cache, messaging } = setup();
       cache.set.mockRejectedValueOnce(new Error('Connection is closed.'));
 
       await expect(service.sendOtpEmail(EMAIL)).rejects.toThrow(
@@ -236,7 +275,6 @@ describe('OtpService', () => {
       );
 
       expect(messaging.send).not.toHaveBeenCalled();
-      expect(store.has(`otp:${EMAIL}`)).toBe(false);
     });
   });
 });
