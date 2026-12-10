@@ -89,10 +89,11 @@ export class InventoryController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async listItems(
     @Query() query: ListItemsQueryDto,
-    @User() { userId }: payloadType,
+    @User() user: payloadType,
   ) {
+    const ownerId = user.ownerId || user.userId;
     const { items, total } = await this.inventoryService.listItems(
-      userId,
+      ownerId,
       query,
     );
     return this.results.paginated(
@@ -105,9 +106,10 @@ export class InventoryController {
 
   @Get('/item/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  async getItem(@Param('id') id: string, @User() { userId }: payloadType) {
+  async getItem(@Param('id') id: string, @User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
     return this.results.data(
-      await this.inventoryService.getItemDetail(userId, id),
+      await this.inventoryService.getItemDetail(ownerId, id),
     );
   }
 
@@ -213,10 +215,11 @@ export class InventoryController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async getTransactions(
     @Query() query: ListTransactionsQueryDto,
-    @User() { userId }: payloadType,
+    @User() user: payloadType,
   ) {
+    const ownerId = user.ownerId || user.userId;
     const { transactions, total } = await this.inventoryService.getTransactions(
-      userId,
+      ownerId,
       query,
     );
     return this.results.paginated(
@@ -229,14 +232,16 @@ export class InventoryController {
 
   @Get('/valuation')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  async getValuation(@User() { userId }: payloadType) {
-    return this.results.data(await this.inventoryService.getValuation(userId));
+  async getValuation(@User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    return this.results.data(await this.inventoryService.getValuation(ownerId));
   }
 
   @Get('/low-stock')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  async getLowStock(@User() { userId }: payloadType) {
-    const items = await this.inventoryService.getLowStock(userId);
+  async getLowStock(@User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    const items = await this.inventoryService.getLowStock(ownerId);
     return this.results.data({ items, total: items.length });
   }
 
@@ -244,11 +249,12 @@ export class InventoryController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async getExpiring(
     @Query() query: ExpiringQueryDto,
-    @User() { userId }: payloadType,
+    @User() user: payloadType,
   ) {
+    const ownerId = user.ownerId || user.userId;
     // Bound lives in the DTO (`@Max(365)`); the default when omitted is 30.
     const days = query.daysOrDefault;
-    const batches = await this.inventoryService.getExpiring(userId, days);
+    const batches = await this.inventoryService.getExpiring(ownerId, days);
     return this.results.data({ batches, total: batches.length, days });
   }
 
@@ -262,11 +268,9 @@ export class InventoryController {
   @Get('/export')
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Throttle({ default: { ttl: 60000, limit: 60 } })
-  async exportInventory(
-    @Res() res: FastifyReply,
-    @User() { userId }: payloadType,
-  ) {
-    const { stream, filename } = await this.inventoryService.exportCsv(userId);
+  async exportInventory(@Res() res: FastifyReply, @User() user: payloadType) {
+    const ownerId = user.ownerId || user.userId;
+    const { stream, filename } = await this.inventoryService.exportCsv(ownerId);
     res.header('Content-Type', 'text/csv; charset=utf-8');
     res.header('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(stream);

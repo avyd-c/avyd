@@ -132,3 +132,79 @@ describe('InventoryController import (#112)', () => {
     expect(Reflect.getMetadata(TTL_METADATA, handler) as unknown).toBe(60000);
   });
 });
+
+describe('InventoryController read scoping for employees', () => {
+  const employee = { userId: 'employee-1', ownerId: 'owner-1' };
+
+  function setup() {
+    const inventoryService = {
+      listItems: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+      getItemDetail: jest.fn().mockResolvedValue({}),
+      getTransactions: jest
+        .fn()
+        .mockResolvedValue({ transactions: [], total: 0 }),
+      getValuation: jest.fn().mockResolvedValue({}),
+      getLowStock: jest.fn().mockResolvedValue([]),
+      getExpiring: jest.fn().mockResolvedValue([]),
+      exportCsv: jest.fn().mockResolvedValue({ stream: {}, filename: 'x.csv' }),
+    };
+    const results = {
+      paginated: jest.fn((data: unknown) => data),
+      data: jest.fn((data: unknown) => data),
+    };
+    const controller = new InventoryController(
+      inventoryService as never,
+      results as never,
+    );
+    const res = { header: jest.fn(), send: jest.fn() };
+    return { controller, inventoryService, res };
+  }
+
+  it('scopes every read to the employer, never the employee id', async () => {
+    const ctx = setup();
+    const query = { pageNumber: 1, pageSize: 20, daysOrDefault: 30 };
+
+    await ctx.controller.listItems(query as never, employee as never);
+    await ctx.controller.getItem('item-1', employee as never);
+    await ctx.controller.getTransactions(query as never, employee as never);
+    await ctx.controller.getValuation(employee as never);
+    await ctx.controller.getLowStock(employee as never);
+    await ctx.controller.getExpiring(query as never, employee as never);
+    await ctx.controller.exportInventory(ctx.res as never, employee as never);
+
+    expect(ctx.inventoryService.listItems).toHaveBeenCalledWith(
+      'owner-1',
+      query,
+    );
+    expect(ctx.inventoryService.getItemDetail).toHaveBeenCalledWith(
+      'owner-1',
+      'item-1',
+    );
+    expect(ctx.inventoryService.getTransactions).toHaveBeenCalledWith(
+      'owner-1',
+      query,
+    );
+    expect(ctx.inventoryService.getValuation).toHaveBeenCalledWith('owner-1');
+    expect(ctx.inventoryService.getLowStock).toHaveBeenCalledWith('owner-1');
+    expect(ctx.inventoryService.getExpiring).toHaveBeenCalledWith(
+      'owner-1',
+      30,
+    );
+    expect(ctx.inventoryService.exportCsv).toHaveBeenCalledWith('owner-1');
+    for (const read of Object.values(ctx.inventoryService)) {
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(read.mock.calls)).not.toContain('employee-1');
+    }
+  });
+
+  it('falls back to userId when ownerId is absent', async () => {
+    const ctx = setup();
+    const owner = { userId: 'owner-2' };
+
+    await ctx.controller.listItems({} as never, owner as never);
+    await ctx.controller.getValuation(owner as never);
+
+    expect(ctx.inventoryService.listItems).toHaveBeenCalledWith('owner-2', {});
+    expect(ctx.inventoryService.getValuation).toHaveBeenCalledWith('owner-2');
+  });
+});
