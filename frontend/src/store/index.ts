@@ -1,25 +1,5 @@
-import { configureStore, combineReducers } from "@reduxjs/toolkit";
-import userSlice from "./user/userSlice";
-import uiSlice from "./ui/uiSlice";
-import authSlice from "./auth/authSlice";
-
-import menuSlice from "./menu/menuSlice";
-import inventorySlice from "./inventory/inventorySlice";
-import mediaSlice from "./media/mediaSlice";
-import orderSlice from "./order/orderSlice";
-import assistantSlice from "./assistant/assistantSlice";
-import pushSlice from "./push/pushSlice";
-import subscriptionSlice from "./subscription/subscriptionSlice";
-import employeeSlice from "./employee/employeeSlice";
-import cashRegisterSlice from "./cashRegister/cashRegisterSlice";
-import shiftSlice from "./shift/shiftSlice";
-import complaintSlice from "./complaint/complaintSlice";
-import messagingSlice from "./messaging/messagingSlice";
-import stockProposalSlice from "./stockProposal/stockProposalSlice";
-import customerDebtSlice from "./customerDebt/customerDebtSlice";
-import ratingSlice from "./rating/ratingSlice";
-import recommendationsSlice from "./recommendations/recommendationsSlice";
-import reportsSlice from "./reports/reportsSlice";
+import { configureStore } from "@reduxjs/toolkit";
+import { sessionReducer, type RootReducerState } from "./rootReducer";
 
 import {
   persistReducer,
@@ -35,29 +15,6 @@ import type { PersistConfig } from "redux-persist";
 import createWebStorage from "redux-persist/lib/storage/createWebStorage";
 import type { MenuState } from "./menu/menuSlice";
 import { initialMenuState } from "./menu/menuSlice";
-
-const rootReducer = combineReducers({
-  user: userSlice,
-  ui: uiSlice,
-  auth: authSlice,
-  menu: menuSlice,
-  inventory: inventorySlice,
-  media: mediaSlice,
-  order: orderSlice,
-  assistant: assistantSlice,
-  push: pushSlice,
-  subscription: subscriptionSlice,
-  employee: employeeSlice,
-  cashRegister: cashRegisterSlice,
-  shift: shiftSlice,
-  complaint: complaintSlice,
-  messaging: messagingSlice,
-  stockProposal: stockProposalSlice,
-  customerDebt: customerDebtSlice,
-  rating: ratingSlice,
-  recommendations: recommendationsSlice,
-  reports: reportsSlice,
-});
 
 const createNoopStorage = () => {
   return {
@@ -77,8 +34,6 @@ const storage =
   typeof window !== "undefined"
     ? createWebStorage("local")
     : createNoopStorage();
-
-type RootReducerState = ReturnType<typeof rootReducer>;
 
 /**
  * Persist only the offline last-good menu cache (issue #66), never the live
@@ -107,7 +62,7 @@ const persistConfig: PersistConfig<RootReducerState> = {
    */
   transforms: [menuCacheTransform],
 };
-const persistedReducer = persistReducer(persistConfig, rootReducer);
+const persistedReducer = persistReducer(persistConfig, sessionReducer);
 
 export const Store = configureStore({
   reducer: persistedReducer,
