@@ -4,6 +4,7 @@ import { getUser } from "@/store/user/action";
 import { getCurrentPlan } from "@/store/subscription/action";
 import { logout, setAuthenticated } from "@/store/auth/authSlice";
 import { setUser } from "@/store/user/userSlice";
+import { isEmployeeRole } from "@/store/user/role";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -54,8 +55,8 @@ export default function Auth({ children }: { children: React.ReactNode }) {
     // instead of the owner one.
     const stored = readLastRole();
     const preCheckRole =
-      userRole ?? (stored === "employee" ? "employee" : undefined);
-    if (preCheckRole === "employee") setLoginTarget("/employee/login");
+      userRole ?? (isEmployeeRole(stored) ? "employee" : undefined);
+    if (isEmployeeRole(preCheckRole)) setLoginTarget("/employee/login");
 
     dispatch(getUser())
       .unwrap()
@@ -64,7 +65,7 @@ export default function Auth({ children }: { children: React.ReactNode }) {
         const role = envelope?.data?.user?.role;
         rememberRole(role);
         dispatch(setAuthenticated());
-        if (role === "employee") {
+        if (isEmployeeRole(role)) {
           setLoginTarget("/employee/login");
           return;
         }
@@ -80,7 +81,9 @@ export default function Auth({ children }: { children: React.ReactNode }) {
       // dashboard.
       .catch(() => {
         const fallbackRole = readLastRole();
-        setLoginTarget(fallbackRole === "employee" ? "/employee/login" : "/login");
+        setLoginTarget(
+          isEmployeeRole(fallbackRole) ? "/employee/login" : "/login",
+        );
         dispatch(logout());
         dispatch(setUser(null));
       })
