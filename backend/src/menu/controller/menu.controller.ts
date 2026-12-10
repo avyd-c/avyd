@@ -37,8 +37,10 @@ export class MenuController {
 
   // Public storefront route — no auth guard so customers can open /menu/:slug
   // without signing in. Generous throttle (60/min) since it serves end users.
+  // The global ThrottlerSkipGuard is inert, so @Throttle needs this guard too.
   // `?lang=` selects a content language (falls back to the menu default).
   @Get('/public/:slug')
+  @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   async getPublicMenu(
     @Param('slug') slug: string,

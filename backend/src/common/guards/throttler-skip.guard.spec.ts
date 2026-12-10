@@ -14,6 +14,7 @@ import {
   ThrottlerStorageService,
 } from '@nestjs/throttler';
 import { AdminController } from 'src/admin/admin.controller';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { InventoryController } from 'src/inventory/controller/inventory.controller';
 import { RecipeController } from 'src/inventory/controller/recipe.controller';
 import { CategoryController } from 'src/menu/controller/category.controller';
@@ -112,9 +113,9 @@ type AuditedRoute = {
  *   deliberately tight (refresh is 1/min). Untouched by this change.
  * - `UserController.check-phone` — unauthenticated (it exists to send an OTP), so
  *   it is not an authenticated write route. Already guarded at 3/min.
- * - the public routes (`/order/public/*`, `/menu/public/:slug`) — their existing
- *   `@Throttle` metadata is inert without a route-level guard, and behind Nginx
- *   `req.ip` is the proxy, so a bucket there would be global.
+ * - the public routes (`/order/public/*`, `/menu/public/:slug`) — audited
+ *   separately in `PUBLIC_ROUTES` below. They are unauthenticated, so they are
+ *   not "authenticated write routes" even though they now carry a guard.
  */
 const AUDITED_ROUTES: AuditedRoute[] = [
   {
@@ -269,6 +270,34 @@ const AUDITED_ROUTES: AuditedRoute[] = [
   },
 ];
 
+/** The four unauthenticated storefront routes that must really be throttled. */
+const PUBLIC_ROUTES: AuditedRoute[] = [
+  {
+    route: 'POST /order/public/:slug',
+    limit: 60,
+    classRef: OrderController,
+    handler: OrderController.prototype.createPublicOrder,
+  },
+  {
+    route: 'POST /order/public/cancel',
+    limit: 60,
+    classRef: OrderController,
+    handler: OrderController.prototype.cancelPublicOrder,
+  },
+  {
+    route: 'GET /order/public/track/:id',
+    limit: 60,
+    classRef: OrderController,
+    handler: OrderController.prototype.trackPublicOrder,
+  },
+  {
+    route: 'GET /menu/public/:slug',
+    limit: 60,
+    classRef: MenuController,
+    handler: MenuController.prototype.getPublicMenu,
+  },
+];
+
 afterEach(() => {
   while (storages.length > 0) {
     storages.pop()?.onApplicationShutdown();
@@ -357,4 +386,47 @@ describe('route-level guard coverage on the authenticated write routes', () => {
     // further guard after `ThrottlerGuard` is a legitimate change.
     expect(guards).toEqual(expect.arrayContaining([ThrottlerGuard]));
   });
+});
+
+describe('throttle coverage on the public storefront routes', () => {
+  it.each(PUBLIC_ROUTES)(
+    '$route carries a $limit/min limit and lists ThrottlerGuard',
+    (audited) => {
+      expect(
+        Reflect.getMetadata(LIMIT_METADATA, audited.handler) as unknown,
+      ).toBe(audited.limit);
+      expect(
+        Reflect.getMetadata(TTL_METADATA, audited.handler) as unknown,
+      ).toBe(TTL);
+
+      const guards = Reflect.getMetadata(GUARDS_METADATA, audited.handler) as
+        | unknown[]
+        | undefined;
+      expect(guards).toEqual(expect.arrayContaining([ThrottlerGuard]));
+
+      // Storefront access stays anonymous: the fix adds throttling, not auth.
+      expect(guards).not.toContain(JwtAuthGuard);
+    },
+  );
+});
+
+describe('real 429 on the public storefront routes', () => {
+  // The route guard reads the real @Throttle metadata off each controller
+  // handler. A 429 is the ThrottlerException the global filter maps to
+  // `common.too_many_requests` (covered by all-exceptions.filter.spec.ts).
+  it.each([PUBLIC_ROUTES[0], PUBLIC_ROUTES[3]])(
+    '$route admits 60 requests and rejects the 61st',
+    async (audited) => {
+      const { routeGuard } = await setup();
+      const context = contextFor(audited.handler, audited.classRef);
+
+      for (let attempt = 1; attempt <= audited.limit; attempt += 1) {
+        await expect(routeGuard.canActivate(context)).resolves.toBe(true);
+      }
+
+      await expect(routeGuard.canActivate(context)).rejects.toThrow(
+        ThrottlerException,
+      );
+    },
+  );
 });
