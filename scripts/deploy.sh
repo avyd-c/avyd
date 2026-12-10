@@ -134,6 +134,13 @@ DEV_PROJECT=avyd-dev
 # the health deadline.
 CURL_MAX_TIME=10
 
+# One-shot services in docker-compose.yml do their job and exit; they can never
+# be `running healthy`. Their exit status is asserted separately with
+# `docker compose wait` instead of the liveness poll below. The name is only
+# skipped when it is actually in this project's service list, so a stack
+# without the storage profile is unaffected.
+ONE_SHOT_SVCS='minio-init'
+
 # ── report state ─────────────────────────────────────────────────────────────
 # Accumulated as the steps pass, so the report prints real values even when a
 # step aborts halfway. Nothing here is a secret; nothing here is ever written.
@@ -343,6 +350,8 @@ if [ -z "$svcs" ]; then
   fail 'the service list could not be read' \
     'docker compose config --services exited non-zero or returned nothing (missing :? secret, wrong directory, syntax error). An unreadable list would report pending=0 for a stack nothing ever inspected.'
 fi
+# The cached list is newline-joined; normalise it to spaces for membership tests.
+svcs_flat="${svcs//$'\n'/ }"
 
 svc_state() { # "<container state> <health>", or "missing" when there is no container
   local cid
@@ -373,11 +382,47 @@ svc_ready() {
   esac
 }
 
+is_one_shot() { # exit status asserted separately, so not a liveness candidate
+  case " $ONE_SHOT_SVCS " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# `docker compose wait` blocks until a one-shot container exits and returns its
+# exit code (verified on Compose 5.7.1). Checking it here means a failed bucket
+# or policy setup fails the deploy instead of sitting in the health table as
+# "pending" until the deadline; `timeout` bounds a hung init by the same budget.
+if [ -n "$ONE_SHOT_SVCS" ]; then
+  printf '\n== one-shot exit status ==\n'
+  for svc in $ONE_SHOT_SVCS; do
+    case " $svcs_flat " in *" $svc "*) ;; *) continue ;; esac
+    one_rc=0
+    timeout "$DEPLOY_TIMEOUT" docker compose -f "$CFILE" wait "$svc" || one_rc=$?
+    case "$one_rc" in
+      0)
+        add_line HEALTH_TABLE \
+          "$(printf '  %-10s exited 0  (one-shot, exit status verified)' "$svc")"
+        printf '  %-10s exited 0 (one-shot, exit status verified)\n' "$svc"
+        ;;
+      124)
+        LOGS_SERVICE="$svc"
+        fail "one-shot service $svc did not exit within ${DEPLOY_TIMEOUT}s" \
+          "docker compose -f $CFILE wait $svc timed out; read that service log before retrying."
+        ;;
+      *)
+        LOGS_SERVICE="$svc"
+        fail "one-shot service $svc exited with code $one_rc" \
+          'Its bucket/policy setup failed; the S3-backed stack is not usable. Check the MinIO health, credentials and S3_BUCKET, then retry.'
+        ;;
+    esac
+  done
+fi
+
 pending=1 # so a zero-iteration run cannot report success
 deadline=$(( $(date +%s) + DEPLOY_TIMEOUT ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   pending=0
   for svc in $svcs; do
+    if is_one_shot "$svc"; then continue; fi
     if ! svc_ready "$svc"; then
       pending=$((pending + 1))
     fi
@@ -395,6 +440,7 @@ done
 first_pending=''
 pending=0
 for svc in $svcs; do
+  if is_one_shot "$svc"; then continue; fi
   state="$(svc_state "$svc")"
   label=''
   case "$state" in
