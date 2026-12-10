@@ -11,8 +11,8 @@ import {
   RatingsService,
 } from '../ratings/services/ratings.service';
 import {
+  DEFAULT_REPORT_SECTIONS,
   GetReportsOverviewDto,
-  REPORT_SECTIONS,
   ReportSection,
 } from './dto/get-reports-overview.dto';
 import { OwnerMenuItem, ReportsRepository } from './reports.repository';
@@ -170,11 +170,14 @@ export class ReportsService {
     // The range runs first and every read derives its window from it, so an
     // empty or truncated selection can never disagree with `range`.
     const window = resolveReportWindow(from, to);
-    const sections = new Set<ReportSection>(query.include ?? REPORT_SECTIONS);
+    const sections = new Set<ReportSection>(
+      query.include ?? DEFAULT_REPORT_SECTIONS,
+    );
     const needRatings = sections.has('ratings');
     const needRatingsSummary = sections.has('ratingsSummary');
-    // The legacy `ratings` section keeps its bounded menu scan; the owner-wide
-    // summary reads every item under the owner in one query.
+    // Both rating sections read visible rows in one batch. The legacy
+    // `ratings` section keeps its bounded menu scan for owner scoping; the
+    // owner-wide summary uses the repository's item set instead.
     const legacyRatingItems = needRatings ? this.getOwnerItems(ownerId) : null;
     const summaryItems = needRatingsSummary
       ? this.reportsRepository.findOwnerItems(ownerId)
@@ -423,18 +426,40 @@ export class ReportsService {
   /**
    * Per-item visible ratings, in the exact `GET /ratings` aggregate shape.
    *
-   * Each item is read through `RatingsService.listRatings`, so the numbers are
-   * the same objects the public aggregate returns. Items with no visible
-   * rating are left out and an owner with none gets `[]` — graceful absence,
-   * never a 404.
+   * The owner's item ids are read in ONE batch and grouped in memory by itemId
+   * instead of one `listRatings` call per item. Items with no visible rating
+   * are left out and an owner with none gets `[]` — graceful absence, never a
+   * 404. Grouping by the item list keeps the legacy section's wire order.
    */
   private async getRatings(
     items: readonly OwnerMenuItem[],
   ): Promise<RatingsAggregateResponse[]> {
+    if (items.length === 0) return [];
+    const visible = await this.ratingsService.listVisibleForItems(
+      items.map((item) => item.id),
+    );
+    const rowsByItem = new Map<string, RatingsAggregateResponse['items']>();
+    for (const rating of visible) {
+      const rows = rowsByItem.get(rating.itemId) ?? [];
+      rows.push({
+        stars: rating.stars,
+        comment: rating.comment ?? '',
+        createdAt: rating.createdAt,
+      });
+      rowsByItem.set(rating.itemId, rows);
+    }
+
     const aggregates: RatingsAggregateResponse[] = [];
     for (const item of items) {
-      const aggregate = await this.ratingsService.listRatings(item.id);
-      if (aggregate.count > 0) aggregates.push(aggregate);
+      const rows = rowsByItem.get(item.id);
+      if (!rows?.length) continue;
+      const total = rows.reduce((sum, row) => sum + row.stars, 0);
+      aggregates.push({
+        itemId: item.id,
+        average: Math.round((total / rows.length) * 10) / 10,
+        count: rows.length,
+        items: rows,
+      });
     }
     return aggregates;
   }
