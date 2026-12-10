@@ -426,8 +426,7 @@ describe('InventoryService', () => {
       expect(result.totalQtyBase).toBe(10000);
       const rows = ledgerRows(ctx.tx.inventoryTransaction.createMany);
       expect(rows[rows.length - 1].balanceAfter).toBeLessThan(0);
-      // The deficit is booked against the newest batch for its price, but the
-      // stored batch quantity is clamped at zero (PostgreSQL `remainingQty >= 0`):
+      // The deficit is priced at the newest batch but carries no batch id:
       // the negative stock lives on the item's `currentStock`, not the batch.
       expect(ctx.tx.stockBatch.update).toHaveBeenCalledTimes(1);
       expect(ctx.tx.stockBatch.update).toHaveBeenCalledWith({
@@ -438,6 +437,46 @@ describe('InventoryService', () => {
         where: { id: item.id },
         data: { currentStock: { decrement: 10000 } },
       });
+    });
+
+    it('books an oversell deficit without a batch id so cancel cannot over-credit the batch', async () => {
+      const ctx = setup();
+      const item = itemRow({ currentStock: 5000, allowNegative: true });
+      ctx.prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      const a = batchRow({
+        remainingQty: 5000,
+        initialQty: 5000,
+        unitCost: 0.1,
+      });
+      ctx.tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      ctx.tx.stockBatch.findMany.mockResolvedValue([a]);
+      ctx.tx.inventoryTransaction.createMany.mockResolvedValue({ count: 2 });
+
+      const result = await ctx.service.consume(userId, {
+        itemId: randomUUID(),
+        qty: 10,
+        unit: 'kg',
+        type: 'STOCK_OUT',
+      } as never);
+
+      // Only 5kg really left the batch; the other 5kg is negative
+      // `currentStock`. A batch id on the deficit would make cancel credit 10kg
+      // to a batch that only ever lost 5.
+      expect(result.allocations).toEqual([
+        objectContaining({ batchId: a.id, qtyBase: 5000, unitCost: 0.1 }),
+        objectContaining({ batchId: null, qtyBase: 5000, unitCost: 0.1 }),
+      ]);
+      expect(ctx.tx.stockBatch.update).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.stockBatch.update).toHaveBeenCalledWith({
+        where: { id: a.id },
+        data: { remainingQty: { decrement: 5000 }, isDepleted: true },
+      });
+      expect(ctx.tx.inventoryItem.update).toHaveBeenCalledWith({
+        where: { id: item.id },
+        data: { currentStock: { decrement: 10000 } },
+      });
+      const rows = ledgerRows(ctx.tx.inventoryTransaction.createMany);
+      expect(rows[1].batchId).toBeNull();
     });
 
     it('rejects an unsupported unit as a 400 key, never a 500', async () => {
@@ -678,6 +717,52 @@ describe('InventoryService', () => {
       expect(tx.inventoryItem.update).toHaveBeenCalledWith({
         where: { id: item.id },
         data: { currentStock: { increment: 15000 } },
+      });
+    });
+
+    it('restores a batchless oversell allocation to currentStock only', async () => {
+      const { service, tx, item, returnInput } = returnSetup();
+
+      const result = await service.returnAllocations(
+        userId,
+        returnInput({
+          allocations: [{ batchId: null, qtyBase: 5000, unitCost: 0.1 }],
+        }),
+      );
+
+      expect(result.totalQtyBase).toBe(5000);
+      const rows = ledgerRows(tx.inventoryTransaction.createMany);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].batchId).toBeNull();
+      expect(tx.stockBatch.update).not.toHaveBeenCalled();
+      expect(tx.inventoryItem.update).toHaveBeenCalledWith({
+        where: { id: item.id },
+        data: { currentStock: { increment: 5000 } },
+      });
+    });
+
+    it('reverses an oversell split exactly: batch credited, deficit to currentStock only', async () => {
+      const { service, tx, item, a, returnInput } = returnSetup();
+
+      const result = await service.returnAllocations(
+        userId,
+        returnInput({
+          allocations: [
+            { batchId: a.id, qtyBase: 5000, unitCost: 0.1 },
+            { batchId: null, qtyBase: 5000, unitCost: 0.1 },
+          ],
+        }),
+      );
+
+      expect(result.totalQtyBase).toBe(10000);
+      expect(tx.stockBatch.update).toHaveBeenCalledTimes(1);
+      expect(tx.stockBatch.update).toHaveBeenCalledWith({
+        where: { id: a.id },
+        data: { remainingQty: { increment: 5000 }, isDepleted: false },
+      });
+      expect(tx.inventoryItem.update).toHaveBeenCalledWith({
+        where: { id: item.id },
+        data: { currentStock: { increment: 10000 } },
       });
     });
 

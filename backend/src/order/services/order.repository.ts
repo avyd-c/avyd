@@ -93,7 +93,8 @@ export interface OrderCreateInput {
 /** One internally-recorded batch deduction, safe to append to an order. */
 export interface OrderStockDebitInput {
   inventoryItemId: string;
-  batchId: string;
+  /** Null for an oversell deficit that only deducted `currentStock`. */
+  batchId: string | null;
   qtyBase: number;
   unitCost: number;
   saleReferenceId: string;

@@ -228,16 +228,17 @@ interface FeasibleLine {
 /** One recorded batch deduction, ready to be credited back. */
 interface StockDebitInput {
   inventoryItemId: string;
-  batchId: string;
+  /** Null for an oversell deficit: it only deducted the item's `currentStock`. */
+  batchId: string | null;
   qtyBase: number;
   unitCost: number;
   saleReferenceId: string;
 }
 
 /**
- * Flattens a `consumeSale` result into the exact batch rows it deducted.
- * Entries with no `batchId` are oversell allocations booked against a
- * synthetic batch, so they are not reversible and are left out.
+ * Flattens a `consumeSale` result into the exact deductions it made. Entries
+ * with no `batchId` are oversell deficits: no batch was deducted for them, but
+ * they must still be recorded so cancel restores `currentStock`.
  */
 function debitsFromSale(
   sale: {
@@ -255,7 +256,7 @@ function debitsFromSale(
   const out: StockDebitInput[] = [];
   for (const line of sale?.lines ?? []) {
     for (const a of line.allocations ?? []) {
-      if (!a.batchId || !(a.qtyBase > 0)) continue;
+      if (!(a.qtyBase > 0)) continue;
       out.push({
         inventoryItemId: line.inventoryItemId,
         batchId: a.batchId,
@@ -1627,12 +1628,12 @@ export class OrderService {
     referenceType: string,
     tx?: Prisma.TransactionClient,
   ): Promise<boolean> {
-    // Rows whose batch or item was deleted cannot be credited back — they are
-    // skipped exactly like the synthetic oversell allocations the confirmation
-    // never recorded. Everything else must be reversible.
+    // A row without an item cannot be credited back; a row without a batch is
+    // an oversell deficit and is restored to `currentStock` only. Everything
+    // else must be reversible.
     const debits: StockDebitInput[] = [];
     for (const debit of order.stockDebit ?? []) {
-      if (!debit.inventoryItemId || !debit.batchId) continue;
+      if (!debit.inventoryItemId) continue;
       debits.push({
         inventoryItemId: debit.inventoryItemId,
         batchId: debit.batchId,
