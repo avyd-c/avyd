@@ -152,6 +152,10 @@ export interface ReportsShiftTotals {
 export interface ReportsShiftsSection {
   items: Array<Record<string, unknown>>;
   totals: ReportsShiftTotals;
+  /** All matching closed shifts, not just the 200-row `items` page. */
+  total: number;
+  /** True when `total > 200` and rows were left out of `items`. */
+  truncated: boolean;
 }
 
 /** One visible comment inside a rating aggregate. */

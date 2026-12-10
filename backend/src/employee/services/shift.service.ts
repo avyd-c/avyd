@@ -511,41 +511,70 @@ export class ShiftService {
     const where: Prisma.ShiftWhereInput = { ownerId, status: 'closed' };
     if (forcedEmployeeId !== undefined && forcedEmployeeId !== null) {
       const forced = toUuidOrNull(forcedEmployeeId);
-      if (!forced) return { items: [], totals: EMPTY_REPORT_TOTALS };
+      if (!forced) {
+        return {
+          items: [],
+          totals: { ...EMPTY_REPORT_TOTALS },
+          total: 0,
+          truncated: false,
+        };
+      }
       where.employeeId = forced;
     }
     if (query.cashRegisterId) {
       // A malformed filter must never widen the query to every register.
       const cashRegisterId = toUuidOrNull(query.cashRegisterId);
-      if (!cashRegisterId) return { items: [], totals: EMPTY_REPORT_TOTALS };
+      if (!cashRegisterId) {
+        return {
+          items: [],
+          totals: { ...EMPTY_REPORT_TOTALS },
+          total: 0,
+          truncated: false,
+        };
+      }
       where.cashRegisterId = cashRegisterId;
     }
     const clockInAt = localDateWindow(query.from, query.to);
     if (clockInAt) where.clockInAt = clockInAt;
 
-    const items = await this.prisma.shift.findMany({
-      where,
-      orderBy: [{ clockInAt: 'desc' }, { id: 'desc' }],
-      take: 200,
-    });
-
-    const totals = items.reduce(
-      (acc, s) => {
-        acc.sessions += 1;
-        acc.openingCash += s.openingCash || 0;
-        acc.closingCash += s.closingCash || 0;
-        acc.expectedCash += s.expectedCash || 0;
-        acc.cashSalesTotal += s.cashSalesTotal || 0;
-        acc.orderCount += s.orderCount || 0;
-        acc.discrepancy += s.discrepancy || 0;
-        return acc;
-      },
-      { ...EMPTY_REPORT_TOTALS },
-    );
+    // One uncapped aggregate for the money/count and one capped page for the
+    // rows: totals can never silently describe only the first 200 shifts.
+    const [items, aggregate] = await Promise.all([
+      this.prisma.shift.findMany({
+        where,
+        orderBy: [{ clockInAt: 'desc' }, { id: 'desc' }],
+        take: 200,
+      }),
+      this.prisma.shift.aggregate({
+        where,
+        _count: true,
+        _sum: {
+          openingCash: true,
+          closingCash: true,
+          expectedCash: true,
+          cashSalesTotal: true,
+          orderCount: true,
+          discrepancy: true,
+        },
+      }),
+    ]);
+    const total = aggregate._count;
+    const sums = aggregate._sum;
+    const totals = {
+      sessions: total,
+      openingCash: sums.openingCash ?? 0,
+      closingCash: sums.closingCash ?? 0,
+      expectedCash: sums.expectedCash ?? 0,
+      cashSalesTotal: sums.cashSalesTotal ?? 0,
+      orderCount: sums.orderCount ?? 0,
+      discrepancy: sums.discrepancy ?? 0,
+    };
 
     return {
       items: items.map((s) => ShiftSerializer.serialize(s)),
       totals,
+      total,
+      truncated: total > 200,
     };
   }
 }
