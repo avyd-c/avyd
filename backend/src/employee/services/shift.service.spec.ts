@@ -90,7 +90,11 @@ function setup() {
     run(tx);
   const prisma = {
     employee: { findFirst: jest.fn(), findMany: jest.fn() },
-    shift: { findFirst: jest.fn(), findMany: jest.fn() },
+    shift: {
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: {} }),
+    },
     order: {
       findMany: jest.fn(),
       aggregate: jest.fn().mockResolvedValue({ _sum: { total: 0 } }),
@@ -834,6 +838,7 @@ describe('ShiftService', () => {
         ctx.service.list(ownerId, { employeeId: 'not-a-uuid' }),
       ).resolves.toEqual({ items: [] });
       expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).not.toHaveBeenCalled();
     });
 
     it('includes the whole final local day when to is a bare date', async () => {
@@ -864,6 +869,17 @@ describe('ShiftService', () => {
           discrepancy: 10,
         }),
       ]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _count: 1,
+        _sum: {
+          openingCash: 10,
+          closingCash: 120,
+          expectedCash: 110,
+          cashSalesTotal: 100,
+          orderCount: 3,
+          discrepancy: 10,
+        },
+      });
 
       const res = await ctx.service.report(ownerId, {
         cashRegisterId: registerA,
@@ -889,6 +905,62 @@ describe('ShiftService', () => {
         discrepancy: 10,
       });
       expect(res.items).toHaveLength(1);
+      expect(res.total).toBe(1);
+      expect(res.truncated).toBe(false);
+      // Both reads use the very same owner/register/date filter.
+      expect(callArg(ctx.prisma.shift.aggregate).where).toEqual(
+        callArg(ctx.prisma.shift.findMany).where,
+      );
+    });
+
+    it('totals all 201 closed shifts while returning a 200-row page', async () => {
+      const ctx = setup();
+      ctx.prisma.shift.findMany.mockResolvedValue(
+        Array.from({ length: 200 }, (_, index) =>
+          shiftRow({ status: 'closed', openingCash: index + 1 }),
+        ),
+      );
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _count: 201,
+        _sum: {
+          openingCash: 20301,
+          closingCash: 40200,
+          expectedCash: 30150,
+          cashSalesTotal: 10050,
+          orderCount: 201,
+          discrepancy: 1005,
+        },
+      });
+
+      const res = await ctx.service.report(ownerId, {});
+
+      expect(res.items).toHaveLength(200);
+      expect(res.total).toBe(201);
+      expect(res.truncated).toBe(true);
+      expect(res.totals).toEqual({
+        sessions: 201,
+        openingCash: 20301,
+        closingCash: 40200,
+        expectedCash: 30150,
+        cashSalesTotal: 10050,
+        orderCount: 201,
+        discrepancy: 1005,
+      });
+    });
+
+    it('does not mark a report truncated at exactly 200 shifts', async () => {
+      const ctx = setup();
+      ctx.prisma.shift.findMany.mockResolvedValue([]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _count: 200,
+        _sum: {},
+      });
+
+      const res = await ctx.service.report(ownerId, {});
+
+      expect(res.total).toBe(200);
+      expect(res.truncated).toBe(false);
+      expect(res.totals.sessions).toBe(200);
     });
 
     it('never widens the report when the register filter is malformed', async () => {
@@ -898,8 +970,14 @@ describe('ShiftService', () => {
         cashRegisterId: 'not-a-uuid',
       });
 
-      expect(res).toEqual({ items: [], totals: anyValue(Object) });
+      expect(res).toEqual({
+        items: [],
+        totals: anyValue(Object),
+        total: 0,
+        truncated: false,
+      });
       expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).not.toHaveBeenCalled();
     });
 
     it('attributes performance to the employee named on the order, not the status history', async () => {
@@ -1117,6 +1195,7 @@ describe('ShiftService', () => {
         ctx.service.list(ownerId, {}, 'not-a-uuid'),
       ).resolves.toEqual({ items: [] });
       expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).not.toHaveBeenCalled();
     });
 
     it('forces the report to closed shifts of the caller', async () => {
@@ -1146,8 +1225,14 @@ describe('ShiftService', () => {
 
       const res = await ctx.service.report(ownerId, {}, 'not-a-uuid');
 
-      expect(res).toEqual({ items: [], totals: anyValue(Object) });
+      expect(res).toEqual({
+        items: [],
+        totals: anyValue(Object),
+        total: 0,
+        truncated: false,
+      });
       expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).not.toHaveBeenCalled();
     });
 
     it('returns exactly one performance row for the caller', async () => {
