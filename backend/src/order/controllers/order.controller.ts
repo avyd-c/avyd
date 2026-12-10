@@ -34,7 +34,9 @@ export class OrderController {
 
   // Public storefront route — no auth guard so QR customers can order
   // without signing in. Generous throttle (60/min) like GET /menu/public/:slug.
+  // The global ThrottlerSkipGuard is inert, so @Throttle needs this guard too.
   @Post('/public/:slug')
+  @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   async createPublicOrder(
     @Param('slug') slug: string,
@@ -68,6 +70,7 @@ export class OrderController {
   }
 
   @Post('/public/cancel')
+  @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   async cancelPublicOrder(@Body() dto: CancelPublicOrderDto) {
     const data = await this.orderService.cancelPublicOrder(
@@ -79,6 +82,7 @@ export class OrderController {
   }
 
   @Get('/public/track/:id')
+  @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   async trackPublicOrder(
     @Param() params: OrderIdParamDto,
