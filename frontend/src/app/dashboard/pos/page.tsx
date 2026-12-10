@@ -9,6 +9,7 @@ import { buildManualOrderBody, createManualOrder } from "@/store/order/action";
 import { getOpenShift } from "@/store/shift/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
 import type { menuItemType } from "@/store/menu/menuSlice";
+import { isEmployeeRole } from "@/store/user/role";
 import { formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { Button } from "@/components/Button";
@@ -51,7 +52,7 @@ export default function StaffPosPage() {
   const orderPending = useAppSelector((state) => state.order.pending);
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
-  const isEmployee = userRole === "employee";
+  const isEmployee = isEmployeeRole(userRole);
 
   const [menuId, setMenuId] = useState("");
   const [search, setSearch] = useState("");

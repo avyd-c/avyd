@@ -69,6 +69,12 @@ describe("selectOwnShifts", () => {
   it("returns [] for a non-array payload", () => {
     expect(selectOwnShifts(null as never, "user")).toEqual([]);
   });
+
+  it("keeps every row when the role comes from the employee wire payload", () => {
+    // /auth/me and /auth/employee-login now carry role: "employee" (issue #25).
+    const employee = { role: "employee" } as const;
+    expect(selectOwnShifts(rows, employee.role)).toEqual(rows);
+  });
 });
 
 describe("hasAssignableRegisters", () => {

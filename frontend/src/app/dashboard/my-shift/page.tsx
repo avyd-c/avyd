@@ -16,6 +16,7 @@ import {
   hasAssignableRegisters,
   selectOwnShifts,
 } from "@/store/shift/bodies";
+import { isEmployeeRole } from "@/store/user/role";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import {
   cashDifference,
@@ -112,7 +113,7 @@ export default function MyShiftPage() {
   );
   const openShiftError = useSelector((s: RootState) => s.shift.openShiftError);
   const userRole = useSelector((s: RootState) => s.user.user?.role);
-  const isEmployee = userRole === "employee";
+  const isEmployee = isEmployeeRole(userRole);
 
   const [selectedRegister, setSelectedRegister] = useState("");
   const [openingCash, setOpeningCash] = useState("");

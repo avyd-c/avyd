@@ -65,6 +65,11 @@ export class EmployeeSerializer {
     return {
       _id: emp.id,
       ownerId: emp.ownerId,
+      // Wire discriminator (issue #25): employee responses carry the literal
+      // role so the frontend can keep staff in the cashier/shift/proposal
+      // flows instead of rendering them as the owner. The owner's role comes
+      // from its own persisted row via UserSerializer and is untouched here.
+      role: 'employee',
       username: emp.username,
       name: emp.name,
       position: emp.position ?? undefined,

@@ -12,6 +12,7 @@ import {
   rejectProposal,
 } from "@/store/stockProposal/action";
 import { getInventoryItems } from "@/store/inventory/action";
+import { isEmployeeRole } from "@/store/user/role";
 import {
   PROPOSAL_KIND_OPTIONS,
   PROPOSAL_STATUS_OPTIONS,
@@ -64,7 +65,7 @@ export default function StockProposalsPage() {
   const { items, total, pending, error } = useAppSelector((s) => s.stockProposal);
   const role = useAppSelector((s) => s.user.user?.role);
   const inventoryItems = useAppSelector((s) => s.inventory.items);
-  const isEmployee = role === "employee";
+  const isEmployee = isEmployeeRole(role);
 
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);

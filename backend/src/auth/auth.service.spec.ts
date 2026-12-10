@@ -352,6 +352,7 @@ describe('AuthService', () => {
       username: 'sara',
     });
     expect(result.accessToken).toBe('a');
+    expect(result.user.role).toBe('employee');
   });
 
   it('rejects an employee login for a disabled employee after the password matches', async () => {
@@ -512,6 +513,28 @@ describe('AuthService', () => {
 
     await expect(service.getProfile('uid-1')).resolves.toEqual({ user: 'u' });
     expect(userService.getUser).toHaveBeenCalledWith('uid-1');
+  });
+
+  it('returns the employee profile with role "employee" on the /auth/me fallback', async () => {
+    const { service, userService, employeeService } = setup();
+    userService.findById.mockResolvedValue(null);
+    employeeService.findByIdAny.mockResolvedValue({
+      id: 'emp-1',
+      ownerId: 'owner-1',
+      username: 'sara',
+      name: 'سارا',
+      position: null,
+      isActive: true,
+      createdAt: new Date('2026-10-01T08:00:00.000Z'),
+      updatedAt: new Date('2026-10-02T08:00:00.000Z'),
+      cashRegisters: [],
+    });
+
+    const result = await service.getProfile('emp-1');
+
+    expect(result.user.role).toBe('employee');
+    expect(employeeService.findByIdAny).toHaveBeenCalledWith('emp-1');
+    expect(userService.getUser).not.toHaveBeenCalled();
   });
 
   it('revokeAllSessions delegates to the token service', async () => {
