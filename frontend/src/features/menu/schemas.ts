@@ -137,9 +137,19 @@ export const descriptionSchema = z
   .string()
   .max(500, "توضیحات حداکثر ۵۰۰ کاراکتر باشد");
 
+/**
+ * One image field, two wire states (#28): a freshly picked `File` is uploaded
+ * by the multipart interceptor, while a gallery pick is already a stored
+ * repo-relative path and travels as a plain string. An empty string means "no
+ * image", so the union keeps its message Persian for a missing value, an
+ * empty path and a wrong type alike — never Zod's English "expected file".
+ */
+export const galleryImageSchema = (message: string) =>
+  z.union([z.file(), z.string().min(1, message)], { error: message });
+
 export const cerateMenuSchema = z.object({
   name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
-  image: z.file("تصویر منو الزامی است"),
+  image: galleryImageSchema("تصویر منو الزامی است"),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
   description: descriptionSchema.optional(),
@@ -150,7 +160,7 @@ export const cerateMenuSchema = z.object({
 export const updateMenuSchema = z.object({
   id: z.string(),
   name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80).optional(),
-  image: z.file().optional(),
+  image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
   description: descriptionSchema.optional(),
@@ -162,13 +172,13 @@ export const updateMenuSchema = z.object({
 export const cerateCategorySchema = z.object({
   menuId: z.string(),
   name: z.string().min(2, "نام دسته حداقل ۲ کاراکتر باشد"),
-  image: z.file("تصویر دسته الزامی است"),
+  image: galleryImageSchema("تصویر دسته الزامی است"),
   translations: translationsArray(categoryTranslationSchema),
 });
 export const updateCategorySchema = z.object({
   categoryId: z.string(),
   name: z.string().min(2, "نام دسته حداقل ۲ کاراکتر باشد").optional(),
-  image: z.file().optional(),
+  image: galleryImageSchema("تصویر دسته الزامی است").optional(),
   translations: translationsArray(categoryTranslationSchema),
 });
 

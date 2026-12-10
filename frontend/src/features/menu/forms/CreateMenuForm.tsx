@@ -28,12 +28,12 @@ import {
   generateShortSlug,
   normalizeMenuTheme,
 } from "@/features/menu/themes";
-import { slugSchema, themeSchema, descriptionSchema, menuLanguagesSchema, menuLangSchema, menuTranslationSchema } from "../schemas";
+import { slugSchema, themeSchema, descriptionSchema, menuLanguagesSchema, menuLangSchema, menuTranslationSchema, galleryImageSchema } from "../schemas";
 import { MENU_LANGUAGES, DEFAULT_MENU_LANGUAGE } from "../languages";
 
 const menuStepSchema = z.object({
   name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
-  image: z.file().optional(),
+  image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
   description: descriptionSchema.optional(),

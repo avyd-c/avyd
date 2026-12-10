@@ -523,8 +523,9 @@ export function adoptServerTranslations(
  * Have the header fields moved off the state they were loaded in?
  *
  * `values` is whatever the header form currently holds. The image is the one
- * field with no "current value" in the form: the form only ever holds a `File`
- * the owner just picked, so a `File` is the whole of the answer.
+ * field with no "current value" in the form: it holds either a `File` the
+ * owner just uploaded or a gallery path string (#28) — both are new pictures,
+ * while `""` means none was picked.
  */
 export function isHeaderDirty(values: unknown, baseline: MenuDraft): boolean {
   if (!values || typeof values !== "object") return false;
@@ -541,7 +542,10 @@ export function isHeaderDirty(values: unknown, baseline: MenuDraft): boolean {
   if (!translationsEqual(header.translations, baseline.translations)) {
     return true;
   }
-  return header.image instanceof File;
+  return (
+    header.image instanceof File ||
+    (typeof header.image === "string" && header.image !== "")
+  );
 }
 
 /* ---------------------------------------------------------------- helpers */

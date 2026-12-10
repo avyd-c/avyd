@@ -70,10 +70,19 @@ export const workingDayValues = workingDaysOptions.map((day) => day.value) as [
   "fri"
 ];
 
+/**
+ * `File` for a fresh upload, a repo-relative path for a gallery pick (#28).
+ * `""` and `undefined` keep the current logo — the user thunk drops blank
+ * strings before building FormData. A wrong type gets a Persian message.
+ */
+const logoSchema = z
+  .union([z.file(), z.string()], { error: "لوگو معتبر نیست" })
+  .optional();
+
 export const businessSchema = z.object({
   province: z.string().optional(),
   city: z.string().optional(),
-  logo: z.file().optional().or(z.literal("")),
+  logo: logoSchema,
   businessName: z
     .string()
     .min(3, "نام کسب‌وکار باید حداقل ۳ کاراکتر باشد")
@@ -110,7 +119,7 @@ export const editUserSchema = z.object({
     .regex(/^09\d{9}$/, "شماره تلفن معتبر نیست (باید با 09 شروع شود)"),
   province: z.string().optional(),
   city: z.string().optional(),
-  logo: z.file().optional().or(z.literal("")),
+  logo: logoSchema,
   businessName: z
     .string()
     .min(3, "نام کسب‌وکار باید حداقل ۳ کاراکتر باشد")
