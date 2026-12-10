@@ -4,9 +4,10 @@
  * The PostgreSQL enum is the storage authority; this list stays in TypeScript
  * because specs and callers branch on "is this terminal?" without importing
  * the generated client. `pending → completed` is the purchase flow; `failed`
- * stays retryable; `expired` closes every prior record when a new payment
- * completes so exactly one subscription is live; `cancelled` is the owner
- * giving up the live one.
+ * is not a closed ledger state, but a callback can no longer activate it (it
+ * gets a 409) — the owner must start a new payment; `expired` closes every
+ * prior record when a new payment completes so exactly one subscription is
+ * live; `cancelled` is the owner giving up the live one.
  */
 export const SUBSCRIPTION_STATUSES = [
   'pending',

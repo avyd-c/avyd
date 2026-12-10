@@ -10,6 +10,7 @@
   "payment_already_verified": "This payment has already been verified.",
   "payment_not_found": "Payment not found.",
   "payment_failed": "Payment could not be verified. If funds were deducted they will be refunded.",
+  "payment_not_pending": "This payment cannot be verified. Please start a new payment request.",
   "plan_not_purchasable": "This plan is not purchasable.",
   "zarinpal_request_failed": "Could not create the payment request. Please try again.",
   "zarinpal_verify_failed": "Could not verify the payment. Please try again.",

@@ -4,7 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { SubscriptionService, toPlanResponse } from './subscription.service';
+import {
+  addMonths,
+  SubscriptionService,
+  toPlanResponse,
+} from './subscription.service';
 import {
   SUBSCRIPTION_STATUSES,
   SUBSCRIPTION_TERMINAL_STATUSES,
@@ -160,11 +164,16 @@ function setup() {
     $transaction: jest.fn(),
   };
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     userSubscription: {
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn(),
     },
-    user: { update: jest.fn() },
+    user: {
+      update: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     discountCode: { findUnique: jest.fn(), update: jest.fn() },
   };
   const runTransaction = (fn: (client: unknown) => unknown) => fn(tx);
@@ -549,9 +558,9 @@ describe('SubscriptionService', () => {
       );
     });
 
-    it('treats completed, expired and cancelled as terminal, failed as retryable', () => {
-      // A failed payment may still be re-verified, so it must never be read
-      // as a closed record; everything else closed stays closed.
+    it('treats completed, expired and cancelled as terminal, failed as non-terminal', () => {
+      // `failed` is not a closed ledger state, but verify rejects it with a
+      // conflict instead of re-activating it; everything else closed stays closed.
       expect(SUBSCRIPTION_TERMINAL_STATUSES).toEqual(
         expect.arrayContaining(['completed', 'expired', 'cancelled']),
       );
@@ -940,25 +949,32 @@ describe('SubscriptionService', () => {
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('keeps a failed payment retryable', async () => {
-      const ctx = setup();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(
-        pendingSub({ status: 'failed' }),
-      );
-      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
-        code: 101,
-        refId: 'REF-2',
-      });
+    it.each(['failed', 'expired', 'cancelled'])(
+      'rejects a %s row with a conflict instead of a silent success',
+      async (status) => {
+        const ctx = setup();
+        ctx.prisma.userSubscription.findFirst.mockResolvedValue(
+          pendingSub({ status }),
+        );
 
-      const result = await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-      } as never);
+        const failure = ctx.service.verify(userId, {
+          authority: 'AUTH-1',
+        } as never);
 
-      expect(result.planKey).toBe('pro');
-      // A failed row is not claimable under the new contract, so no tx write
-      // is expected here; the gateway's 101 still resolves the payment.
-    });
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toThrow(
+          'subscription.payment_not_pending',
+        );
+        expect(ctx.i18n.t).toHaveBeenCalledWith(
+          'subscription.payment_not_pending',
+        );
+        // A non-pending row is never charged, claimed or activated.
+        expect(ctx.prisma.subscriptionPlan.findUnique).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+        expect(ctx.tx.user.update).not.toHaveBeenCalled();
+      },
+    );
 
     it('marks the row failed when the gateway returns a refusal code', async () => {
       const ctx = setup();
@@ -1067,6 +1083,108 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('subscription.payment_not_found');
+    });
+
+    it('locks the user and extends from the committed end so two terms survive', async () => {
+      const ctx = setup();
+      const firstId = randomUUID();
+      const secondId = randomUUID();
+      const priorEnd = addMonths(new Date(), 2);
+      ctx.prisma.userSubscription.findFirst.mockImplementation(
+        ({ where }: { where: { authority: string } }) =>
+          Promise.resolve(
+            where.authority === 'AUTH-A'
+              ? pendingSub({ id: firstId, authority: 'AUTH-A' })
+              : pendingSub({ id: secondId, authority: 'AUTH-B' }),
+          ),
+      );
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+      // The second transaction only sees the end the first committed once it
+      // holds the same user row lock.
+      ctx.tx.user.findUnique
+        .mockResolvedValueOnce({ subscriptionEndDate: priorEnd })
+        .mockResolvedValueOnce({
+          subscriptionEndDate: addMonths(priorEnd, 3),
+        });
+
+      await ctx.service.verify(userId, { authority: 'AUTH-A' } as never);
+      await ctx.service.verify(userId, { authority: 'AUTH-B' } as never);
+
+      const updates = ctx.tx.user.update.mock.calls.map(
+        (call: unknown[]) =>
+          (
+            call[0] as {
+              data: {
+                subscriptionStartDate: Date;
+                subscriptionEndDate: Date;
+              };
+            }
+          ).data,
+      );
+      const [first, second] = updates;
+      if (!first || !second) throw new Error('both terms must be activated');
+      expect(first.subscriptionStartDate).toEqual(priorEnd);
+      expect(first.subscriptionEndDate).toEqual(addMonths(priorEnd, 3));
+      // The second term starts where the first ended, instead of overwriting it.
+      expect(second.subscriptionStartDate).toEqual(first.subscriptionEndDate);
+      expect(second.subscriptionEndDate).toEqual(
+        addMonths(first.subscriptionEndDate, 3),
+      );
+      expect(ctx.tx.$queryRaw).toHaveBeenCalledTimes(2);
+      const lockCall = (ctx.tx.$queryRaw.mock.calls as unknown[][])[0];
+      const lockSql = String(lockCall?.[0]);
+      expect(lockSql).toContain('users');
+      expect(lockSql).toContain('FOR UPDATE');
+    });
+
+    it('replays only a completed row when a concurrent verify won the claim', async () => {
+      const ctx = setup();
+      const storedEnd = new Date('2030-01-01T00:00:00.000Z');
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+      ctx.tx.userSubscription.updateMany.mockResolvedValueOnce({ count: 0 });
+      ctx.tx.userSubscription.findUnique.mockResolvedValue(
+        pendingSub({ status: 'completed', refId: 'REF-9', endDate: storedEnd }),
+      );
+
+      const result = await ctx.service.verify(userId, {
+        authority: 'AUTH-1',
+      } as never);
+
+      expect(result.refId).toBe('REF-9');
+      expect(result.endDate).toBe(storedEnd.toISOString());
+      expect(ctx.tx.user.update).not.toHaveBeenCalled();
+      expect(ctx.tx.discountCode.update).not.toHaveBeenCalled();
+    });
+
+    it('conflicts when a lost claim is no longer pending or completed', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+      ctx.tx.userSubscription.updateMany.mockResolvedValueOnce({ count: 0 });
+      ctx.tx.userSubscription.findUnique.mockResolvedValue(
+        pendingSub({ status: 'failed' }),
+      );
+
+      const failure = ctx.service.verify(userId, {
+        authority: 'AUTH-1',
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow('subscription.payment_not_pending');
+      expect(ctx.tx.user.update).not.toHaveBeenCalled();
     });
   });
 

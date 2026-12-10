@@ -14,6 +14,9 @@ const danglingPlanId = randomUUID();
 const plusPlanId = randomUUID();
 const freePlanId = randomUUID();
 
+/** `expect.any` is typed `any`; keep the matcher's static type `unknown`. */
+const anyValue = (type: unknown): unknown => expect.any(type);
+
 /** Every numeric limit unlimited, every capability on: پرو's promise. */
 function planRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -136,7 +139,11 @@ interface UsageCounts {
  */
 function setup(usage: UsageCounts = {}) {
   const prisma = {
-    user: { findUnique: jest.fn(), update: jest.fn() },
+    user: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     subscriptionPlan: { findFirst: jest.fn() },
     menu: { count: jest.fn() },
     category: { count: jest.fn() },
@@ -397,14 +404,55 @@ describe('PlanLimitsService', () => {
       const resolved = await ctx.service.resolvePlan(userId);
 
       expect(resolved.id).toBe(freePlanId);
-      expect(ctx.prisma.user.update).toHaveBeenCalledWith({
-        where: { id: userId },
+      // The downgrade is conditional on the exact expired state that was read:
+      // a plan activated between read and write cannot be cleared.
+      expect(ctx.prisma.user.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: userId,
+          currentPlanId: plusPlanId,
+          subscriptionEndDate: { lt: anyValue(Date) },
+        },
         data: {
           currentPlanId: freePlanId,
           subscriptionStartDate: null,
           subscriptionEndDate: null,
         },
       });
+      expect(ctx.prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('does not clear a plan activated between the read and the downgrade', async () => {
+      const ctx = setup();
+      const expired = new Date('2026-01-01T00:00:00.000Z');
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        currentPlanId: plusPlanId,
+        subscriptionEndDate: expired,
+      });
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([planRow(), freePlanRow()]),
+      );
+      // verify committed a fresh paid term after resolvePlan read the stale row:
+      // the conditional update matches no row.
+      ctx.prisma.user.updateMany.mockResolvedValue({ count: 0 });
+
+      const resolved = await ctx.service.resolvePlan(userId);
+
+      // The caller still gets the safe free-plan limits for this request, but
+      // the freshly activated user row is untouched.
+      expect(resolved.id).toBe(freePlanId);
+      expect(ctx.prisma.user.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: userId,
+          currentPlanId: plusPlanId,
+          subscriptionEndDate: { lt: anyValue(Date) },
+        },
+        data: {
+          currentPlanId: freePlanId,
+          subscriptionStartDate: null,
+          subscriptionEndDate: null,
+        },
+      });
+      expect(ctx.prisma.user.update).not.toHaveBeenCalled();
     });
 
     it('throws plan_not_found when even the free row is missing', async () => {
