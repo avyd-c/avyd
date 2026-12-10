@@ -44,6 +44,7 @@ import {
   updateCategorySchema,
   cerateItemSchema,
   updateItemSchema,
+  galleryImageSchema,
   type cerateItemValues,
   type updateItemValues,
 } from "@/features/menu/schemas";
@@ -84,7 +85,7 @@ import { TranslateMenuCard } from "@/components/menus/TranslateMenuCard";
 
 const editMenuHeaderSchema = z.object({
   name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
-  image: z.file().optional(),
+  image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
   description: descriptionSchema.optional(),
@@ -416,8 +417,13 @@ export default function EditMenuPage() {
 
     for (const category of current.categories) {
       if (category.removed) continue;
+      // A gallery path string (#28) validates exactly like a fresh File; only
+      // an absent/empty image is "no picture" for the create schema.
       const image =
-        category.image instanceof File ? category.image : undefined;
+        category.image instanceof File ||
+        (typeof category.image === "string" && category.image !== "")
+          ? category.image
+          : undefined;
       const translations = categoryTranslations(category.translations);
       const parsed = category.id
         ? updateCategorySchema.safeParse({
@@ -517,8 +523,12 @@ export default function EditMenuPage() {
         .filter((category) => category.id)
         .map((category) => [category.key, category.id as string])
     );
-    const fileOf = (image: MenuDraft["image"]) =>
-      image instanceof File ? image : undefined;
+    // Both a fresh upload and a gallery path are real wire images (#28); an
+    // empty/absent value is how the update DTO spells "keep what is stored".
+    const imageOf = (image: MenuDraft["image"]) =>
+      image instanceof File || (typeof image === "string" && image !== "")
+        ? image
+        : undefined;
     const tagCategory = (categoryKey: string, id: string) =>
       setDraft((live) =>
         live
@@ -563,9 +573,12 @@ export default function EditMenuPage() {
               languages,
               defaultLanguage,
               translations: header.translations ?? [],
-              // Omitted unless a new file was picked: that is how the wire
-              // spells "leave the stored picture alone".
-              ...(header.image instanceof File ? { image: header.image } : {}),
+              // Omitted unless a new picture was picked: a File uploads, a
+              // gallery path string re-points at a stored asset (#28).
+              ...(header.image instanceof File ||
+              (typeof header.image === "string" && header.image !== "")
+                ? { image: header.image }
+                : {}),
             })
           ).unwrap();
           lastMessage = res.message;
@@ -594,7 +607,7 @@ export default function EditMenuPage() {
           updateCategory({
             categoryId: category.id,
             name: category.name,
-            image: fileOf(category.image),
+            image: imageOf(category.image),
             translations: categoryTranslations(category.translations),
           })
         ).unwrap();
@@ -604,7 +617,11 @@ export default function EditMenuPage() {
       // (e) New categories.
       for (const category of survivors) {
         if (category.id) continue;
-        if (!(category.image instanceof File)) continue;
+        if (
+          !(category.image instanceof File) &&
+          !(typeof category.image === "string" && category.image !== "")
+        )
+          continue;
         const res = await dispatch(
           createCategory({
             menuId: menu.id,

@@ -214,6 +214,25 @@ describe("isHeaderDirty", () => {
     ).toBe(true);
   });
 
+  it("treats a gallery path as a picked image, an empty string as none (#28)", () => {
+    const unchanged = {
+      name: "منوی ناهار",
+      slug: "lunch",
+      description: "",
+      theme: "classic",
+      languages: ["fa", "en"],
+      defaultLanguage: "fa",
+      translations: [],
+    };
+    expect(
+      isHeaderDirty(
+        { ...unchanged, image: "./uploads/menus/gallery.jpg" },
+        baseline
+      )
+    ).toBe(true);
+    expect(isHeaderDirty({ ...unchanged, image: "" }, baseline)).toBe(false);
+  });
+
   it("treats an emptied slug box as 'keep the current one'", () => {
     expect(
       isHeaderDirty(

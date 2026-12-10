@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cerateItemSchema, updateItemSchema } from "./schemas";
+import {
+  cerateCategorySchema,
+  cerateItemSchema,
+  cerateMenuSchema,
+  updateCategorySchema,
+  updateItemSchema,
+  updateMenuSchema,
+} from "./schemas";
 
 const IMAGE_REQUIRED = "انتخاب عکس برای آیتم الزامی است";
 const GALLERY_PATH = "./uploads/menus/categories/items/9f4c2a.png";
@@ -71,5 +78,102 @@ describe("updateItemSchema image (gallery re-point)", () => {
       itemId: "3f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b",
     });
     expect(parsed.image).toBeUndefined();
+  });
+});
+
+const MENU_REQUIRED = "تصویر منو الزامی است";
+const CATEGORY_REQUIRED = "تصویر دسته الزامی است";
+const ID = "3f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b";
+const baseMenu = { name: "منوی ناهار", languages: ["fa"] };
+const baseCategory = { menuId: ID, name: "پیش غذا" };
+
+describe("menu image accepts File or gallery path (#28)", () => {
+  const picked = new File(["x"], "menu.jpg", { type: "image/jpeg" });
+
+  it("create accepts a freshly picked File", () => {
+    expect(cerateMenuSchema.parse({ ...baseMenu, image: picked }).image).toBe(
+      picked
+    );
+  });
+
+  it("create accepts a gallery path string", () => {
+    expect(
+      cerateMenuSchema.parse({ ...baseMenu, image: GALLERY_PATH }).image
+    ).toBe(GALLERY_PATH);
+  });
+
+  it("create rejects a missing image with the Persian message", () => {
+    const result = cerateMenuSchema.safeParse(baseMenu);
+    expect(result.success).toBe(false);
+    expect(imageMessages(result)).toContain(MENU_REQUIRED);
+  });
+
+  it("create rejects an empty path with the Persian message", () => {
+    const result = cerateMenuSchema.safeParse({ ...baseMenu, image: "" });
+    expect(result.success).toBe(false);
+    expect(imageMessages(result)).toContain(MENU_REQUIRED);
+  });
+
+  it("update accepts File, path and absence", () => {
+    expect(
+      updateMenuSchema.parse({ id: ID, languages: ["fa"], image: picked }).image
+    ).toBe(picked);
+    expect(
+      updateMenuSchema.parse({
+        id: ID,
+        languages: ["fa"],
+        image: GALLERY_PATH,
+      }).image
+    ).toBe(GALLERY_PATH);
+    expect(
+      updateMenuSchema.parse({ id: ID, languages: ["fa"] }).image
+    ).toBeUndefined();
+  });
+
+  it("update rejects an empty path with the Persian message", () => {
+    const result = updateMenuSchema.safeParse({
+      id: ID,
+      languages: ["fa"],
+      image: "",
+    });
+    expect(result.success).toBe(false);
+    expect(imageMessages(result)).toContain(MENU_REQUIRED);
+  });
+});
+
+describe("category image accepts File or gallery path (#28)", () => {
+  const picked = new File(["x"], "cat.png", { type: "image/png" });
+
+  it("create accepts a File and a gallery path", () => {
+    expect(cerateCategorySchema.parse({ ...baseCategory, image: picked }).image).toBe(
+      picked
+    );
+    expect(
+      cerateCategorySchema.parse({ ...baseCategory, image: GALLERY_PATH }).image
+    ).toBe(GALLERY_PATH);
+  });
+
+  it("create rejects a missing or empty image in Persian", () => {
+    expect(imageMessages(cerateCategorySchema.safeParse(baseCategory))).toContain(
+      CATEGORY_REQUIRED
+    );
+    expect(
+      imageMessages(
+        cerateCategorySchema.safeParse({ ...baseCategory, image: "" })
+      )
+    ).toContain(CATEGORY_REQUIRED);
+  });
+
+  it("update accepts File, path and absence, and rejects an empty path", () => {
+    expect(
+      updateCategorySchema.parse({ categoryId: ID, image: picked }).image
+    ).toBe(picked);
+    expect(
+      updateCategorySchema.parse({ categoryId: ID, image: GALLERY_PATH }).image
+    ).toBe(GALLERY_PATH);
+    expect(updateCategorySchema.parse({ categoryId: ID }).image).toBeUndefined();
+    expect(
+      imageMessages(updateCategorySchema.safeParse({ categoryId: ID, image: "" }))
+    ).toContain(CATEGORY_REQUIRED);
   });
 });
