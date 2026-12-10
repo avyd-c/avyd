@@ -31,6 +31,17 @@ export class AuthService {
     };
   }
 
+  /**
+   * An employee's access is the tenant's access: a suspended or missing owner
+   * closes every employee, not just employees whose own `isActive` flag was
+   * flipped. A failed lookup fails closed instead of granting access.
+   */
+  private async assertOwnerActive(ownerId: string) {
+    const owner = await this.userService.findById(ownerId).catch(() => null);
+    if (!owner || owner.isActive === false)
+      throw new UnauthorizedException('auth.account_disabled');
+  }
+
   async loginWithPassword(phonenumber: string, password: string) {
     const user = await this.userService.findByPhone(phonenumber, true);
     if (!user) throw new NotFoundException('user.user_not_found');
@@ -66,6 +77,7 @@ export class AuthService {
 
     if (emp.isActive === false)
       throw new UnauthorizedException('auth.account_disabled');
+    await this.assertOwnerActive(String(emp.ownerId));
 
     const { accessToken, refreshToken } =
       await this.tokenService.generateTokens({
@@ -129,6 +141,7 @@ export class AuthService {
     }
     if (employee.isActive === false)
       throw new UnauthorizedException('auth.account_disabled');
+    await this.assertOwnerActive(String(employee.ownerId));
     return await this.tokenService.generateTokens(
       {
         id: String(employee.id),
@@ -189,5 +202,15 @@ export class AuthService {
   /** Clears the account-wide access blacklist so a re-enabled account can log in. */
   async clearAccountBlacklist(userId: string) {
     await this.tokenService.clearAccountBlacklist(userId);
+  }
+
+  /** Suspends the owner's whole tenant, employees included. */
+  async suspendTenant(ownerId: string) {
+    await this.tokenService.suspendTenant(ownerId);
+  }
+
+  /** Lifts a tenant suspension after the owner is re-enabled. */
+  async restoreTenant(ownerId: string) {
+    await this.tokenService.restoreTenant(ownerId);
   }
 }

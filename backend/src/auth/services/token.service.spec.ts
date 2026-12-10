@@ -8,7 +8,11 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { sign } from 'jsonwebtoken';
 import { __resetRedisGuardLogThrottle } from 'src/common/utils/redis-guard.util';
-import { ROTATION_GRACE_MS, TokenService } from './token.service';
+import {
+  REFRESH_TTL_MS,
+  ROTATION_GRACE_MS,
+  TokenService,
+} from './token.service';
 
 const ACCESS_SECRET = 'test-access-secret';
 const REFRESH_SECRET = 'test-refresh-secret';
@@ -494,6 +498,38 @@ describe('TokenService', () => {
       await service.clearAccountBlacklist(USER_ID);
 
       expect(cache.__store.has(`bl_user:${USER_ID}`)).toBe(false);
+    });
+  });
+
+  describe('tenant suspension', () => {
+    it('sets a tenant-wide flag that JwtStrategy reads for every employee', async () => {
+      await service.suspendTenant(USER_ID);
+
+      // The flag outlives every token: it must not expire while a refresh or
+      // access token issued for this tenant could still be presented.
+      expect(cache.set).toHaveBeenCalledWith(
+        `bl_owner:${USER_ID}`,
+        true,
+        REFRESH_TTL_MS,
+      );
+      expect(cache.__store.get(`bl_owner:${USER_ID}`)).toBe(true);
+    });
+
+    it('clears the flag when the tenant is restored', async () => {
+      await service.suspendTenant(USER_ID);
+      await service.restoreTenant(USER_ID);
+
+      expect(cache.del).toHaveBeenCalledWith(`bl_owner:${USER_ID}`);
+      expect(cache.__store.has(`bl_owner:${USER_ID}`)).toBe(false);
+    });
+
+    it('fails the admin update when the suspension flag cannot be written', async () => {
+      cache.set.mockRejectedValueOnce(new Error('Connection is closed.'));
+
+      await expect(service.suspendTenant(USER_ID)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(cache.__store.has(`bl_owner:${USER_ID}`)).toBe(false);
     });
   });
 
