@@ -277,6 +277,98 @@ describe('MediaRepository', () => {
       expect(ctx.category.findFirst).not.toHaveBeenCalled();
       expect(ctx.user.findFirst).not.toHaveBeenCalled();
     });
+
+    it('also matches an entity that stores a canonical path spelling instead of an id', async () => {
+      // Legacy rows store the repo-relative path verbatim. A delete must not
+      // destroy a file such a row still points at, whatever spelling it used.
+      const ctx = setup();
+      ctx.item.findFirst
+        .mockResolvedValueOnce(null) // id probe
+        .mockResolvedValueOnce({ id: randomUUID() }); // path probe
+
+      const result = await ctx.repository.findReferencingEntity(
+        randomUUID(),
+        './uploads/media/a.jpg',
+      );
+
+      expect(result).toBe('Item');
+      expect(ctx.item.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          image: {
+            in: [
+              './uploads/media/a.jpg',
+              'media/a.jpg',
+              'uploads/media/a.jpg',
+              '/uploads/media/a.jpg',
+            ],
+          },
+        },
+        select: { id: true },
+      });
+    });
+
+    it('returns null when the id and every path spelling are unreferenced', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findReferencingEntity(
+        randomUUID(),
+        './uploads/media/a.jpg',
+      );
+
+      expect(result).toBeNull();
+      expect(ctx.item.findFirst).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('isPathClaimedByOtherRow', () => {
+    it('finds a sibling row that spells the same file differently and excludes the rows being deleted', async () => {
+      // The exact attack shape: two Media rows, `./uploads/media/x.jpg` and
+      // `uploads/media/x.jpg`, pointing at one physical file.
+      const ctx = setup();
+      const ownId = randomUUID();
+      ctx.media.findFirst.mockResolvedValueOnce({ id: randomUUID() });
+
+      await expect(
+        ctx.repository.isPathClaimedByOtherRow('./uploads/media/x.jpg', [
+          ownId,
+        ]),
+      ).resolves.toBe(true);
+
+      expect(ctx.media.findFirst).toHaveBeenCalledWith({
+        where: {
+          path: {
+            in: [
+              './uploads/media/x.jpg',
+              'media/x.jpg',
+              'uploads/media/x.jpg',
+              '/uploads/media/x.jpg',
+            ],
+          },
+          id: { notIn: [ownId] },
+        },
+        select: { id: true },
+      });
+    });
+
+    it('returns false when no other row points at the same canonical file', async () => {
+      const ctx = setup();
+      ctx.media.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        ctx.repository.isPathClaimedByOtherRow('uploads/media/x.jpg', [
+          randomUUID(),
+        ]),
+      ).resolves.toBe(false);
+    });
+
+    it('does not query when the path has no storage key', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.isPathClaimedByOtherRow('', [randomUUID()]),
+      ).resolves.toBe(false);
+      expect(ctx.media.findFirst).not.toHaveBeenCalled();
+    });
   });
 
   describe('findReferencingIds', () => {
@@ -401,7 +493,14 @@ describe('MediaRepository', () => {
       expect(ctx.media.findFirst).toHaveBeenCalledWith({
         where: {
           ownerId,
-          path: { in: ['./uploads/media/a.jpg', 'uploads/media/a.jpg'] },
+          path: {
+            in: [
+              './uploads/media/a.jpg',
+              'media/a.jpg',
+              'uploads/media/a.jpg',
+              '/uploads/media/a.jpg',
+            ],
+          },
         },
       });
     });
