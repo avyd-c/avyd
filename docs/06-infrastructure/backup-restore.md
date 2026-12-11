@@ -49,13 +49,13 @@
 
 ```bash
 # ۰. توقف سرویس‌ها بدون حذف کانتینر/والیوم
-docker compose -f docker-compose.dev.yml stop
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml stop
 # فقط Postgres را برای restore بالا بیاورید
-docker compose -f docker-compose.dev.yml start postgres
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml start postgres
 # هرگز: docker compose down -v (والیوم‌های postgres/uploads را می‌برد)
 
 # ۱. PostgreSQL — dev
-cat backups/<ts>-prod/postgres.dump | docker compose -f docker-compose.dev.yml exec -T postgres sh -c \
+cat backups/<ts>-prod/postgres.dump | docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner'
 
 # ۱ب. PostgreSQL — prod (اعتبارنامه‌ها داخل کانتینر؛ فقط با تأیید صریح انسان)
@@ -67,7 +67,7 @@ docker run --rm -v avyd_uploads-data:/data -v "$PWD/backups/<ts>-prod:/backup" \
   alpine sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/uploads.tar.gz -C /data'
 
 # ۲ب. آپلودها — dev (داخل کانتینر backend، چون والیوم ندارد)
-cat backups/<ts>-dev/uploads.tar.gz | docker compose -f docker-compose.dev.yml exec -T backend sh -c \
+cat backups/<ts>-dev/uploads.tar.gz | docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml exec -T backend sh -c \
   'tar xzf - -C /app/uploads'
 
 # ۲ج. اشیاء (S3/MinIO) — پروداکشن: ابتدا مین‌یو متوقف میشود (والیوم میماند، حذف نمیشود)
@@ -77,17 +77,17 @@ docker run --rm -v avyd_minio-data:/data -v "$PWD/backups/<ts>-prod:/backup" \
 docker compose -f docker-compose.yml --profile storage start minio
 
 # ۲د. اشیاء (S3/MinIO) — dev (والیوم minio-dev-data)
-docker compose -f docker-compose.dev.yml --profile storage stop minio
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage stop minio
 docker run --rm -v avyd-dev_minio-dev-data:/data -v "$PWD/backups/<ts>-dev:/backup" \
   alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
-docker compose -f docker-compose.dev.yml --profile storage start minio
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage start minio
 
 > دستورات ۲ج/۲د فقط روی والیوم مقصد اجرا شوند (`rm -rf /data/*` اسنپشات قبلی را
 > با نسخهٔ بکاپ جایگزین میکند). `xl.meta` داخل تار حفظ میشود و همان MinIO با همان
 > bucket قابل خواندن است. هرگز `down -v` یا `volume rm` اجرا نکنید.
 
 # ۳. بالا آوردن + سلامت + smoke (مثل deploy)
-docker compose -f docker-compose.dev.yml up -d --build
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up -d --build
 ./scripts/deploy.sh dev
 ```
 

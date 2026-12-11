@@ -1,11 +1,14 @@
 # ─── avyd DEVELOPMENT stack ───────────────────────────────────────────────
 # Mirrors production networking (nginx -> frontend/backend over service names)
 # but runs everything in watch mode with the source tree bind-mounted.
-# Self-contained: does NOT use production secrets from the root .env
-# (dev-only credentials below are never valid in production).
+# Dev-only interpolation comes from the dedicated docker-compose.dev.env file
+# (passed with --env-file). Every `${...}` below is a DEV_* name backed by a
+# safe committed default, so a production root .env can never supply a value —
+# not even to a plain `docker compose -f docker-compose.dev.yml config` (#7).
 #
-#   docker compose -f docker-compose.dev.yml up --build
-#   docker compose -f docker-compose.dev.yml down        # add -v to drop dev data
+#   docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --build
+#   docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml down
+#   # add -v to the last command to drop dev data
 #
 # Build output stays in the `backend-dev-dist` / `frontend-dev-next` volumes and
 # never lands on the bind mount, so these root-running containers cannot leave
@@ -14,7 +17,8 @@
 #
 #   sudo rm -rf backend/dist frontend/.next
 #
-# NOTE: stop the production stack first — both stacks publish ${NGINX_PORT}.
+# NOTE: stop the production stack first — both stacks publish port 8080 by
+# default (DEV_NGINX_PORT here, NGINX_PORT in the production stack).
 
 name: avyd-dev
 
@@ -56,9 +60,9 @@ services:
         "--appendonly",
         "yes",
         "--maxmemory",
-        "${REDIS_MAXMEMORY:-256mb}",
+        "${DEV_REDIS_MAXMEMORY:-256mb}",
         "--maxmemory-policy",
-        "${REDIS_MAXMEMORY_POLICY:-volatile-lru}",
+        "${DEV_REDIS_MAXMEMORY_POLICY:-volatile-lru}",
       ]
     volumes:
       - redis-dev-data:/data
@@ -82,7 +86,7 @@ services:
     environment:
       PORT: "5000"
       # Keep report buckets and "today" on the same calendar the owner reads.
-      TZ: ${TZ:-Asia/Tehran}
+      TZ: ${DEV_TZ:-Asia/Tehran}
       DATABASE_URL: postgresql://avyd:avyd@postgres:5432/avyd_dev
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -94,25 +98,25 @@ services:
       COOKIE_DOMAIN: localhost
       COOKIE_SECURE: "false"
       COOKIE_SAMESITE: lax
-      CORS_ORIGIN: http://localhost:${NGINX_PORT:-8080}
+      CORS_ORIGIN: http://localhost:${DEV_NGINX_PORT:-8080}
       # AI assistant: unset key makes /assistant/message answer 503; the web
       # build shows a "not configured" message unless demo is opted in.
-      AI_BASE_URL: ${AI_BASE_URL:-https://api.gapgpt.app/v1}
-      AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-gapgpt-agent}
-      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-30000}
-      ZARINPAL_SANDBOX: ${ZARINPAL_SANDBOX:-true}
-      ZARINPAL_MERCHANT_ID: ${ZARINPAL_MERCHANT_ID:-}
-      FRONTEND_URL: ${FRONTEND_URL:-}
-      # Media storage (dev defaults to local; set STORAGE_DRIVER=s3 to try MinIO).
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      AI_BASE_URL: ${DEV_AI_BASE_URL:-https://api.gapgpt.app/v1}
+      AI_API_KEY: ${DEV_AI_API_KEY:-}
+      AI_MODEL: ${DEV_AI_MODEL:-gapgpt-agent}
+      AI_TIMEOUT_MS: ${DEV_AI_TIMEOUT_MS:-30000}
+      ZARINPAL_SANDBOX: ${DEV_ZARINPAL_SANDBOX:-true}
+      ZARINPAL_MERCHANT_ID: ${DEV_ZARINPAL_MERCHANT_ID:-}
+      FRONTEND_URL: ${DEV_FRONTEND_URL:-}
+      # Media storage (dev defaults to local; set DEV_STORAGE_DRIVER=s3 to try MinIO).
+      STORAGE_DRIVER: ${DEV_STORAGE_DRIVER:-local}
       S3_ENDPOINT: http://minio:9000
       S3_REGION: us-east-1
       S3_BUCKET: uploads
       S3_ACCESS_KEY: minioadmin
       S3_SECRET_KEY: minioadmin123
       S3_FORCE_PATH_STYLE: "true"
-      MEDIA_MAX_BYTES_PER_OWNER: ${MEDIA_MAX_BYTES_PER_OWNER:-}
+      MEDIA_MAX_BYTES_PER_OWNER: ${DEV_MEDIA_MAX_BYTES_PER_OWNER:-}
     volumes:
       # Live source; named volume keeps container deps intact across mounts.
       - ./backend:/app
@@ -154,7 +158,7 @@ services:
       NEXT_PUBLIC_API_URL: /api
       # Demo switch for `next dev` (runtime env here, build arg in production);
       # false (default) shows no fabricated data.
-      NEXT_PUBLIC_ASSISTANT_DEMO: ${NEXT_PUBLIC_ASSISTANT_DEMO:-false}
+      NEXT_PUBLIC_ASSISTANT_DEMO: ${DEV_NEXT_PUBLIC_ASSISTANT_DEMO:-false}
       # Server components fetch the backend directly over the compose network;
       # browsers keep using the relative /api URL above.
       INTERNAL_API_URL: http://backend:5000
@@ -216,7 +220,7 @@ services:
       - app
     ports:
       # THE ONLY host port, same model as production.
-      - "${NGINX_PORT:-8080}:80"
+      - "${DEV_NGINX_PORT:-8080}:80"
     depends_on:
       backend:
         condition: service_healthy

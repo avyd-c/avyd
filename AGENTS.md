@@ -229,11 +229,11 @@ Reference: [`frontend/AGENTS.md`](frontend/AGENTS.md),
 
 ```bash
 docker compose up -d --build                          # production
-docker compose -f docker-compose.dev.yml up --build   # development (watch + HMR)
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --build   # development (watch + HMR)
 ```
 
 - Six services: `postgres`, `redis`, `backend`, `frontend`, `admin`, `nginx`. Only `nginx`
-  publishes a host port (`${NGINX_PORT:-8080}`). Everything else talks over the internal `app`
+  publishes a host port (`NGINX_PORT` in prod, `DEV_NGINX_PORT` in dev, both default `8080`). Everything else talks over the internal `app`
   network using service names.
 - Nginx: `/api/*` → `backend:5000` with the `/api` prefix stripped; `/admin/*` → `admin:3100`;
   `/` → `frontend:3000`. Upstreams resolve per request (`resolver 127.0.0.11` + variable
@@ -248,12 +248,13 @@ docker compose -f docker-compose.dev.yml up --build   # development (watch + HMR
   through `AllExceptionsFilter` when either dependency is down. Smoke D also asserts the 404 status,
   not just the envelope (#41).
 - Root `.env` is the only production config (gitignored). Never add another `.env`; backend local
-  dev still uses `backend/.env`. `scripts/preflight.sh` is the required-variable gate and rejects
-  `replace-me…` placeholders.
+  dev still uses `backend/.env`, and dev Compose interpolation uses the committed, secret-free
+  `docker-compose.dev.env` (`DEV_*` keys only) via `--env-file` (#7). `scripts/preflight.sh` is the
+  required-variable gate and rejects `replace-me…` placeholders.
 - Dev stack: bind mounts + named `node_modules` volumes, its own inline credentials, database
   `avyd_dev`, webpack polling (Turbopack misses container bind-mount events), no uploads
   volume, and `nginx` has no healthcheck.
-- Stop one stack before starting the other — both bind `${NGINX_PORT:-8080}`. Never
+- Stop one stack before starting the other — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`). Never
   `docker compose down -v`, `docker system prune`, or `docker volume prune`: those drop
   `postgres-data`, `redis-data`, `uploads-data`.
 - Image bases are pinned (`node:22-bookworm-slim`, `postgres:16-alpine`, `redis:7-alpine`,

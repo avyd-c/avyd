@@ -55,8 +55,8 @@ Then it prints the report block: profile, stack, commit, per-service health,
 smoke results, PASS or FAIL.
 
 `dev` is for local testing only and is never a deploy target: it uses the dev
-compose file with its inline dev-only credentials and never reads the root .env,
-so it cannot become a server deploy by accident. Note it is started detached
+compose file with inline dev-only credentials and interpolates only DEV_* names
+with safe defaults, so no value from the root .env can reach it. Note it is started detached
 (`up -d --build`) rather than in the foreground, because the health wait and the
 smoke test below need to run while the stack serves.
 
@@ -125,7 +125,8 @@ case "$TARGET" in
 esac
 
 # The two project names, taken from each compose file's `name:` key. Only nginx
-# publishes a host port in either stack and both publish ${NGINX_PORT:-8080}, so
+# publishes a host port in either stack and both publish 8080 by default
+# (NGINX_PORT in prod, DEV_NGINX_PORT in dev), so
 # the two projects cannot be up at the same time (skill §3c).
 PROD_PROJECT=avyd
 DEV_PROJECT=avyd-dev
@@ -228,10 +229,11 @@ printf 'timeout: %ss\n' "$DEPLOY_TIMEOUT"
 
 printf '\n== preflight ==\n'
 
-# §3a — production only. The dev stack carries inline dev-only credentials and
-# never reads the root .env, so the production secret set does not apply to it:
-# running the prod check against the dev stack would report seven MISSING names
-# for a stack that is configured correctly.
+# §3a — production only. The dev stack interpolates only DEV_* names with safe
+# committed defaults (and optionally docker-compose.dev.env via --env-file), so
+# no value from the production root .env can reach it; running the prod check
+# against the dev stack would report seven MISSING names for a stack that is
+# configured correctly.
 if [ "$TARGET" = prod ]; then
   if preflight_out="$("$ROOT/scripts/preflight.sh" 2>&1)"; then
     printf '%s\n' "$preflight_out"
@@ -243,9 +245,9 @@ if [ "$TARGET" = prod ]; then
       'scripts/preflight.sh lists every unusable name at once. Fill them all in: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET sign the auth tokens, so the sample placeholders are an auth bypass on a stack that looks healthy.'
   fi
 else
-  PREFLIGHT_SECRETS='skipped (dev stack has no root .env)'
+  PREFLIGHT_SECRETS='skipped (dev uses DEV_* only, not the root .env)'
   printf 'skipped: scripts/preflight.sh — %s\n' \
-    'docker-compose.dev.yml carries inline dev-only credentials and never reads the root .env'
+    'docker-compose.dev.yml interpolates only DEV_* names with safe defaults; no value from the root .env is used'
 fi
 
 # §3a, second half — Compose is the authority on the `:?` set and validates
@@ -266,7 +268,7 @@ fi
 if [ "$TARGET" = prod ]; then
   grep -E '^NEXT_PUBLIC_API_URL=' .env || printf 'NEXT_PUBLIC_API_URL unset -> compose default /api (correct behind Nginx)\n'
 else
-  printf 'NEXT_PUBLIC_API_URL: set to /api by %s (the root .env is not read)\n' "$CFILE"
+  printf 'NEXT_PUBLIC_API_URL: set to /api by %s (no value from the root .env is used)\n' "$CFILE"
 fi
 
 # §3c — exactly one project may be running. `docker ps --filter label=…` reads
@@ -285,7 +287,7 @@ printf 'running containers: %s=%s  %s=%s\n' \
 if [ "$prod_count" -ne 0 ] && [ "$dev_count" -ne 0 ]; then
   PREFLIGHT_STACK='no (both running)'
   fail 'both compose projects are running on this host' \
-    "$PROD_PROJECT ($prod_count) and $DEV_PROJECT ($dev_count) both publish \${NGINX_PORT:-8080}. Stop one yourself — this script stops neither, and changing the port in .env to dodge the clash would silently move the published port for everyone."
+    "$PROD_PROJECT ($prod_count) and $DEV_PROJECT ($dev_count) both publish port 8080 by default. Stop one yourself — this script stops neither, and changing the port in .env to dodge the clash would silently move the published port for everyone."
 fi
 PREFLIGHT_STACK='yes'
 

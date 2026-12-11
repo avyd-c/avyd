@@ -254,7 +254,7 @@ Detection snippet and full procedure: `.opencode/skills/deploy/SKILL.md`. Issue 
 
 - Never `docker compose down -v`: it drops `postgres-data`, `redis-data`, `uploads-data`.
 - Never `docker system prune` or `docker volume prune`.
-- Never both stacks at once — both bind `${NGINX_PORT:-8080}`.
+- Never both stacks at once — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`).
 - Never report healthy without checking every service and smoke-testing through Nginx,
   including `/admin/`.
 - Never edit a compose file or `.env` mid-deploy to make it succeed.
