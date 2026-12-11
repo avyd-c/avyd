@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsOptional,
+  IsUUID,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * Delta-poll input for the live owner feed.
@@ -12,6 +20,14 @@ import { IsDateString, IsInt, IsOptional, Max, Min } from 'class-validator';
  * `since` is inclusive (`updatedAt >= since`) and the bound belongs here, not
  * in the controller: a client that echoes the previous `serverTime` must never
  * be able to widen the read past one bounded page.
+ *
+ * A change set larger than `limit` is read as a *walk*: the first page is
+ * bounded below by `since`, and every later page continues strictly below the
+ * last served row with the `cursorUpdatedAt`/`cursorId` pair echoed from the
+ * previous response's `nextCursorUpdatedAt`/`nextCursorId`. Ordering is
+ * `updatedAt DESC, id DESC`, so the pair is a keyset that cannot skip a row
+ * sharing a millisecond with its neighbour. Both cursor fields are sent
+ * together or not at all; the pair is opaque to clients (echo it verbatim).
  */
 export const FEED_DEFAULT_LIMIT = 20;
 
@@ -24,6 +40,28 @@ export class FeedOrdersDto {
   @IsOptional()
   @IsDateString()
   since?: string;
+
+  /**
+   * Keyset continuation cursor: the `updatedAt` of the last row of the
+   * previous page. Must be sent together with `cursorId`.
+   */
+  @ValidateIf(
+    (query: FeedOrdersDto) =>
+      query.cursorUpdatedAt !== undefined || query.cursorId !== undefined,
+  )
+  @IsDateString()
+  cursorUpdatedAt?: string;
+
+  /**
+   * Keyset continuation cursor: the `id` of the last row of the previous page.
+   * Must be sent together with `cursorUpdatedAt`.
+   */
+  @ValidateIf(
+    (query: FeedOrdersDto) =>
+      query.cursorId !== undefined || query.cursorUpdatedAt !== undefined,
+  )
+  @IsUUID('all')
+  cursorId?: string;
 
   @IsOptional()
   @IsInt()

@@ -21,15 +21,37 @@ OrderFeedItem _row(String id, {String status = 'pending'}) =>
       'updatedAt': '2026-10-26T08:00:00.000Z',
     });
 
-class _FakeOrdersRepository extends OrdersRepository {
-  _FakeOrdersRepository(this.page)
-      : super(
-          ApiClient.forTest(
-            Dio(BaseOptions(baseUrl: 'http://test.local')),
-          ),
-        );
+OrderFeedPage _page(
+  String serverTime, {
+  bool hasMore = false,
+  String? nextCursorUpdatedAt,
+  String? nextCursorId,
+  List<OrderFeedItem> updated = const <OrderFeedItem>[],
+}) => OrderFeedPage(
+  serverTime: serverTime,
+  hasChanges: updated.isNotEmpty,
+  updated: updated,
+  hasMore: hasMore,
+  nextCursorUpdatedAt: nextCursorUpdatedAt,
+  nextCursorId: nextCursorId,
+);
 
-  final OrderFeedPage page;
+typedef _FeedCall = ({
+  String? since,
+  String? cursorUpdatedAt,
+  String? cursorId,
+});
+
+class _FakeOrdersRepository extends OrdersRepository {
+  _FakeOrdersRepository(this.pages)
+    : super(
+        ApiClient.forTest(Dio(BaseOptions(baseUrl: 'http://test.local'))),
+      );
+
+  /// پاسخ‌های پشت‌سرهم؛ بعد از آخرین پاسخ، همان پاسخ آخر تکرار می‌شود.
+  final List<OrderFeedPage> pages;
+  final List<_FeedCall> calls = <_FeedCall>[];
+  int _index = 0;
 
   @override
   Future<({List<OrderDetail> items, int total})> list({
@@ -38,8 +60,7 @@ class _FakeOrdersRepository extends OrdersRepository {
     String search = '',
     int page = 1,
     int limit = 20,
-  }) async =>
-      (items: const <OrderDetail>[], total: 0);
+  }) async => (items: const <OrderDetail>[], total: 0);
 
   @override
   Future<OrderSummary> summary() async => OrderSummary.empty;
@@ -47,9 +68,25 @@ class _FakeOrdersRepository extends OrdersRepository {
   @override
   Future<({OrderFeedPage page, OrderSummary? summary})> feed({
     String? since,
+    String? cursorUpdatedAt,
+    String? cursorId,
     int limit = FeedDefaults.pageSize,
-  }) async =>
-      (page: page, summary: null);
+  }) async {
+    calls.add(
+      (since: since, cursorUpdatedAt: cursorUpdatedAt, cursorId: cursorId),
+    );
+    final page = pages[_index < pages.length ? _index : pages.length - 1];
+    _index += 1;
+    return (page: page, summary: null);
+  }
+}
+
+ProviderContainer _container(_FakeOrdersRepository repository) {
+  final container = ProviderContainer.test(
+    overrides: [ordersRepositoryProvider.overrideWithValue(repository)],
+  );
+  addTearDown(container.dispose);
+  return container;
 }
 
 void main() {
@@ -63,11 +100,8 @@ void main() {
       ],
       hasMore: false,
     );
-    final repo = _FakeOrdersRepository(page);
-    final container = ProviderContainer.test(
-      overrides: [ordersRepositoryProvider.overrideWithValue(repo)],
-    );
-    addTearDown(container.dispose);
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[page]);
+    final container = _container(repo);
 
     final controller = container.read(ordersControllerProvider.notifier);
     await controller.setFilters(status: 'pending');
@@ -76,5 +110,162 @@ void main() {
 
     final orders = container.read(ordersControllerProvider).orders;
     expect(orders.map((item) => item.id), <String>['1']);
+  });
+
+  test('چندصفحه‌ای: همان since و کِرسر صفحهٔ قبل، نه درخواست تکراری', () async {
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[
+      _page('t0'), // یک دور کامل: since = t0
+      _page(
+        't1',
+        hasMore: true,
+        nextCursorUpdatedAt: 'u1',
+        nextCursorId: 'c1',
+        updated: <OrderFeedItem>[_row('1')],
+      ),
+      _page(
+        't2',
+        hasMore: true,
+        nextCursorUpdatedAt: 'u2',
+        nextCursorId: 'c2',
+        updated: <OrderFeedItem>[_row('2')],
+      ),
+      _page('t3', updated: <OrderFeedItem>[_row('3')]),
+    ]);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+    repo.calls.clear();
+
+    await controller.refresh();
+
+    expect(repo.calls.map((call) => call.since), <String?>['t0', 't0', 't0']);
+    expect(repo.calls.map((call) => call.cursorUpdatedAt), <String?>[
+      null,
+      'u1',
+      'u2',
+    ]);
+    expect(repo.calls.map((call) => call.cursorId), <String?>[
+      null,
+      'c1',
+      'c2',
+    ]);
+    final state = container.read(ordersControllerProvider);
+    // نشانه به serverTimeِ اولین صفحهٔ قدم می‌رسد، نه آخرین.
+    expect(state.watermark, 't1');
+    expect(state.hasMore, isFalse);
+    expect(state.orders.map((row) => row.id), containsAll(<String>['1', '2', '3']));
+  });
+
+  test('سرور قدیمی: hasMore بدون کِرسر حلقه را قطع می‌کند و since می‌ماند', () async {
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[
+      _page('t0'),
+      _page('t1', hasMore: true), // پاسخ قدیمی: بدون nextCursor*
+      _page('t2'),
+    ]);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+    repo.calls.clear();
+
+    await controller.refresh();
+
+    expect(repo.calls, hasLength(1));
+    expect(repo.calls.single.since, 't0');
+    expect(repo.calls.single.cursorUpdatedAt, isNull);
+    expect(container.read(ordersControllerProvider).watermark, 't0');
+
+    repo.calls.clear();
+    await controller.refresh();
+    expect(repo.calls.single.since, 't0');
+    expect(repo.calls.single.cursorId, isNull);
+  });
+
+  test('سقف ۱۰ صفحه: دور بعد از کِرسر صفحهٔ دهم ادامه می‌دهد', () async {
+    final pages = <OrderFeedPage>[
+      for (var i = 1; i <= 12; i++)
+        _page(
+          't$i',
+          hasMore: true,
+          nextCursorUpdatedAt: 'u$i',
+          nextCursorId: 'c$i',
+        ),
+      _page('t13'),
+    ];
+    final repo = _FakeOrdersRepository(pages);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    await controller.refresh(); // سقف: ۱۰ درخواست
+
+    expect(repo.calls, hasLength(10));
+    expect(repo.calls.map((call) => call.cursorId), <String?>[
+      null,
+      'c1',
+      'c2',
+      'c3',
+      'c4',
+      'c5',
+      'c6',
+      'c7',
+      'c8',
+      'c9',
+    ]);
+    // هیچ دو درخواستی یکسان نیستند.
+    for (var i = 1; i < repo.calls.length; i++) {
+      expect(repo.calls[i], isNot(repo.calls[i - 1]));
+    }
+
+    repo.calls.clear();
+    await controller.refresh();
+
+    // از کِرسر صفحهٔ دهم ادامه می‌دهد، نه از صفحهٔ اول.
+    expect(repo.calls.first.cursorId, 'c10');
+    expect(repo.calls.first.cursorUpdatedAt, 'u10');
+    expect(repo.calls.first.since, isNull);
+  });
+
+  test('تعویض نشست، قدم را پاک می‌کند', () async {
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[
+      _page('t0'),
+      _page('t1', hasMore: true, nextCursorUpdatedAt: 'u1', nextCursorId: 'c1'),
+      _page('t2'),
+    ]);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+    await controller.refresh(); // قدم باز است: since=t0 و کِرسر u1/c1
+
+    controller.resetForSession();
+    repo.calls.clear();
+    await controller.refresh();
+
+    expect(repo.calls.single.since, isNull);
+    expect(repo.calls.single.cursorUpdatedAt, isNull);
+    expect(repo.calls.single.cursorId, isNull);
+    expect(container.read(ordersControllerProvider).watermark, 't2');
+  });
+
+  test('ردیف مرزی تکراری، دو سطر نمی‌سازد و آخرین وضعیت می‌ماند', () async {
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[
+      _page(
+        't1',
+        hasMore: true,
+        nextCursorUpdatedAt: 'u1',
+        nextCursorId: 'c1',
+        updated: <OrderFeedItem>[_row('1'), _row('2')],
+      ),
+      _page(
+        't2',
+        updated: <OrderFeedItem>[_row('2', status: 'ready'), _row('3')],
+      ),
+    ]);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    await controller.refresh();
+
+    final orders = container.read(ordersControllerProvider).orders;
+    expect(orders.map((row) => row.id), <String>['1', '2', '3']);
+    expect(orders.firstWhere((row) => row.id == '2').status, 'ready');
   });
 }

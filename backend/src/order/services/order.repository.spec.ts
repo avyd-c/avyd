@@ -861,6 +861,63 @@ describe('OrderRepository', () => {
       expect(args.where).toEqual({ userId: ownerId });
       expect(args.take).toBe(6);
     });
+
+    it('continues strictly below the cursor pair while since stays the floor', async () => {
+      const ctx = setup();
+      const since = new Date('2026-01-01T00:00:00.000Z');
+      const cursorUpdatedAt = new Date('2026-01-02T00:00:00.000Z');
+      const cursorId = randomUUID();
+
+      await ctx.repository.findUpdatedSince(ownerId, since, 20, undefined, {
+        updatedAt: cursorUpdatedAt,
+        id: cursorId,
+      });
+
+      const args = (
+        ctx.order.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: Record<string, unknown>; take: number };
+      expect(args.where).toEqual({
+        userId: ownerId,
+        // The walk never widens past the first page's floor.
+        updatedAt: { gte: since },
+        // Strictly below the last served row: a plain `<` on updatedAt would
+        // skip every row sharing its millisecond.
+        OR: [
+          { updatedAt: { lt: cursorUpdatedAt } },
+          { updatedAt: cursorUpdatedAt, id: { lt: cursorId } },
+        ],
+      });
+      expect(args.take).toBe(21);
+    });
+
+    it('keeps the employee register scope on a cursor page', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+      const cursorUpdatedAt = new Date('2026-01-02T00:00:00.000Z');
+      const cursorId = randomUUID();
+
+      await ctx.repository.findUpdatedSince(
+        ownerId,
+        undefined,
+        10,
+        [registerId],
+        { updatedAt: cursorUpdatedAt, id: cursorId },
+      );
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      // The employee scope survives a walk: a cursor is not an ownership check.
+      expect(where.cashRegisterId).toEqual({ in: [registerId] });
+      expect(where.OR).toEqual([
+        { updatedAt: { lt: cursorUpdatedAt } },
+        { updatedAt: cursorUpdatedAt, id: { lt: cursorId } },
+      ]);
+      // No since on this page: the cursor is the only lower bound.
+      expect(where.updatedAt).toBeUndefined();
+    });
   });
 
   describe('countByStatus', () => {

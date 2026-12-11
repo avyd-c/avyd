@@ -123,6 +123,8 @@ class _FakeOrdersRepository extends OrdersRepository {
   @override
   Future<({OrderFeedPage page, OrderSummary? summary})> feed({
     String? since,
+    String? cursorUpdatedAt,
+    String? cursorId,
     int limit = FeedDefaults.pageSize,
   }) async {
     final user = _backend.signedInAs;

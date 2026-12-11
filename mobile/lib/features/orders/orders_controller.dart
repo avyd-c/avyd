@@ -118,6 +118,8 @@ final ordersControllerProvider =
 class OrdersController extends Notifier<OrdersState> {
   late FeedPoller _poller;
   final NewOrderDetector _detector = NewOrderDetector();
+  /// قدم جاری فید؛ بین پول‌ها می‌ماند و فقط با تغییر نشست پاک می‌شود.
+  FeedWalk _walk = const FeedWalk();
   bool _started = false;
   int _sessionEpoch = 0;
 
@@ -143,6 +145,8 @@ class OrdersController extends Notifier<OrdersState> {
     _poller = _newPoller();
     _started = false;
     _detector.reset();
+    // نشانه یا کِرسر نشست قبلی هرگز نباید به نشست بعدی برسد.
+    _walk = const FeedWalk();
     state = const OrdersState();
   }
 
@@ -374,16 +378,23 @@ class OrdersController extends Notifier<OrdersState> {
     final epoch = _sessionEpoch;
     final repository = ref.read(ordersRepositoryProvider);
     try {
-      final initialWatermark = state.watermark;
-      final coldStart = initialWatermark == null;
+      var walk = _walk;
+      final coldStart = walk.since == null;
       OrderFeedPage? finalPage;
       OrderSummary? finalSummary;
       final allUpdated = <OrderFeedItem>[];
       final allFresh = <OrderFeedItem>[];
       var page = 0;
       while (true) {
+        final query = feedWalkQuery(walk);
+        // صفحهٔ اول قدم (بدون کِرسر) تنها صفحه‌ای است که سفارش «تازه» اعلام
+        // می‌کند: سفارش تازه همیشه در صفحهٔ اول است و صفحه‌های بعد فقط ردیف
+        // قدیمی‌تر دارند.
+        final firstPage = query.cursorUpdatedAt == null;
         final result = await repository.feed(
-          since: initialWatermark,
+          since: query.since,
+          cursorUpdatedAt: query.cursorUpdatedAt,
+          cursorId: query.cursorId,
           limit: FeedDefaults.pageSize,
         );
         if (epoch != _sessionEpoch) {
@@ -393,15 +404,24 @@ class OrdersController extends Notifier<OrdersState> {
         final warmUp = coldStart && page == 0;
         final fresh = _detector.accept(p.updated, warmUp: warmUp);
         allUpdated.addAll(p.updated);
-        allFresh.addAll(fresh);
+        if (firstPage) {
+          allFresh.addAll(fresh);
+        }
         finalPage = p;
         finalSummary = result.summary ?? finalSummary;
+        // صفحهٔ بعد همان since و کِرسر همین پاسخ را می‌فرستد، نه درخواست
+        // تکراری صفحهٔ اول.
+        walk = advanceWalk(walk, p);
         page += 1;
-        if (!p.hasMore || page >= 10) {
+        if (!p.hasMore || page >= 10 || !walk.hasCursor) {
           break;
         }
       }
-      final merged = mergeFeedRows(current: state.orders, updated: allUpdated);
+      _walk = walk;
+      final merged = mergeFeedRows(
+        current: state.orders,
+        updated: dedupeFeedRows(allUpdated),
+      );
       final filtered = filterBoard(
         orders: merged,
         status: state.statusFilter,
@@ -411,7 +431,7 @@ class OrdersController extends Notifier<OrdersState> {
       state = _with(
         orders: filtered,
         summary: finalSummary ?? state.summary,
-        watermark: nextWatermark(current: initialWatermark, page: finalPage),
+        watermark: walk.since,
         hasMore: finalPage.hasMore,
         online: true,
         failure: null,

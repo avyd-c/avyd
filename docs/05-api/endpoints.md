@@ -127,6 +127,7 @@
 > ⚠️ **دو کنترلر جدا هستند:** خواندن یک سفارش `GET /order/:id` است (مفرد) و
 > `/orders/:id` **وجود ندارد** — درخواست به آن ۴۰۴ می‌دهد. مجموعه `/orders`، و
 > فید اپ همان `GET /orders/feed` است.
+> قرارداد کامل فید (کِرسر ادامه، `hasMore`، قانون watermark): [`contract.md`](./contract.md).
 
 ## `inventory` — `/inventory`
 
