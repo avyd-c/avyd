@@ -667,6 +667,96 @@ describe('OrderService', () => {
       expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
     });
 
+    it('confirms a pending order whose only line was deleted (#14)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: null, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // The real recipe service 404s for the empty id `idStr(null)` produces,
+      // and an owner-scoped lookup cannot find a deleted catalogue item.
+      ctx.recipeService.getRecipeCost.mockRejectedValue(
+        new NotFoundException('inventory.recipe_not_found'),
+      );
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue(null);
+      ctx.recipeService.consumeSale.mockRejectedValue(
+        new NotFoundException('inventory.recipe_not_found'),
+      );
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(res.status).toBe('confirmed');
+      expect(ctx.recipeService.getRecipeCost).not.toHaveBeenCalled();
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      expect(ctx.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).appendDebits).toBeUndefined();
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips a deleted line but consumes the remaining lines (#14)', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        items: [
+          { menuItemId: null, qty: 3 },
+          { menuItemId: itemA, qty: 2 },
+        ],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue(null);
+      ctx.recipeService.getRecipeCost.mockImplementation(
+        (_owner: string, id: string) =>
+          id === ''
+            ? Promise.reject(
+                new NotFoundException('inventory.recipe_not_found'),
+              )
+            : Promise.resolve({ lines: [{ feasible: true }] }),
+      );
+      ctx.recipeService.consumeSale.mockImplementation(
+        (_owner: string, input: { menuItemId: string }) =>
+          input.menuItemId === ''
+            ? Promise.reject(
+                new NotFoundException('inventory.recipe_not_found'),
+              )
+            : Promise.resolve(
+                saleResult([
+                  { batchId: batchOne, qtyBase: 200, unitCost: 0.1 },
+                ]),
+              ),
+      );
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(res.status).toBe('confirmed');
+      expect(ctx.recipeService.getRecipeCost).toHaveBeenCalledTimes(1);
+      expect(ctx.recipeService.getRecipeCost).toHaveBeenCalledWith(
+        ownerId,
+        itemA,
+        2,
+      );
+      expect(ctx.recipeService.consumeSale).toHaveBeenCalledTimes(1);
+      expect(ctx.recipeService.consumeSale).toHaveBeenCalledWith(
+        ownerId,
+        { menuItemId: itemA, quantity: 2 },
+        expect.anything(),
+      );
+      expect(ctx.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(statusUpdate(ctx).appendDebits).toHaveLength(1);
+    });
+
+    it('still rejects a missing but non-null item at confirmation (#14)', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [{ menuItemId: itemB, qty: 1 }] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      const recipeMissing = new NotFoundException('inventory.recipe_not_found');
+      ctx.recipeService.getRecipeCost.mockRejectedValue(recipeMissing);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue(null);
+      ctx.recipeService.consumeSale.mockRejectedValue(recipeMissing);
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ).rejects.toMatchObject({ message: 'order.item_not_found' });
+      expect(ctx.recipeService.consumeSale).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
     it('does not touch inventory before confirmation', async () => {
       const ctx = setup();
       const base = orderRow({ status: 'confirmed' });
