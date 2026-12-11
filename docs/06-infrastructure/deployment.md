@@ -27,6 +27,10 @@ secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
 - `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/preflight.sh` (موجود و executable).
 - `scripts/backup.sh` (بکاپ pg_dump + والیوم uploads؛ جزئیات: `backup-restore.md`).
 - `scripts/update.sh` برای hostهایی که با CD مدیریت **نمی‌شوند**.
+- `scripts/update-with-proxy.sh [prod|dev] --proxy URL` برای hostهایی که دسترسی مستقیم به
+  github/npm/docker ندارند: پروکسی را اثبات میکند، سپس به `deploy.sh` میسپارد و متغیرهای
+  پروکسی را هنگام خروج پاک میکند. **پروکسی الزامی است** (`--proxy` یا `PROXY_URL`)؛ هیچ
+  پیشفرضی وجود ندارد و اجرا بدون آن با خروج 2 و پیام usage متوقف میشود.
 
 ## Runbook — خودکار (مسیر معمول)
 
@@ -61,6 +65,8 @@ workflow است.
 
 ## به‌روزرسانی دستی (بدون logout)
 
+- بدون دسترسی مستقیم: `./scripts/update-with-proxy.sh prod --proxy http://<proxy-host>:<port>`
+  — آدرس پروکسی را اپراتور میدهد؛ هیچ پروکسی پیشفرضی وجود ندارد.
 - فقط `scripts/update.sh [prod|dev]` — pull با `--ff-only` (هرگز مرج نمی‌کند) + همان
   preflight/health/smoke مربوط به `deploy.sh` + اثبات زنده‌ماندن سشن‌ها (dbsize ردیس
   و container idهای postgres/redis قبل و بعد).

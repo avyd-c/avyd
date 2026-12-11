@@ -269,7 +269,11 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --
 
 Deploy runbook: [`.opencode/skills/deploy/SKILL.md`](.opencode/skills/deploy/SKILL.md) and
 `scripts/deploy.sh [prod|dev]`. Backup/restore and update are `scripts/backup.sh` and
-`scripts/update.sh`; batch work is `scripts/next-batch.sh`.
+`scripts/update.sh`; batch work is `scripts/next-batch.sh`. For hosts with blocked direct
+internet, `scripts/update-with-proxy.sh [prod|dev] --proxy URL` verifies the proxy, then hands
+over to `deploy.sh` and removes the proxy env on exit; **a proxy is mandatory** (`--proxy` or
+`PROXY_URL`, no defaults) and a run without one exits 2 with usage. Its mocked regression
+harness is `scripts/tests/proxy-required.spec.sh` (never contacts a proxy host).
 
 ---
 
