@@ -7,6 +7,7 @@ import { Card } from "@/components/Card";
 import { Button } from "@/components/Button";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getMenu } from "@/store/menu/action";
+import { markQrSeen } from "@/store/ui/uiSlice";
 import { getPublicMenuUrl } from "@/libs/menu-image";
 
 export default function MenuQrPage() {
@@ -20,6 +21,13 @@ export default function MenuQrPage() {
   useEffect(() => {
     if (id) dispatch(getMenu(id));
   }, [dispatch, id]);
+
+  // The dashboard's first-run QR step is only honest if opening this page is
+  // what completes it; the flag lives in the persisted `ui` slice, so the
+  // dispatch is idempotent and survives reloads.
+  useEffect(() => {
+    dispatch(markQrSeen());
+  }, [dispatch]);
 
   const slug = menu?.slug ?? "";
   const businessName = menu?.name ?? "";
