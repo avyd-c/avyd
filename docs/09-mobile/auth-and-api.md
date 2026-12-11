@@ -74,14 +74,20 @@
 | قاعده | پیاده‌سازی | دلیل |
 | --- | --- | --- |
 | یک refresh مشترک | `Future<void>? _refreshing` | سقف ۱/دقیقه |
-| refresh هرگز retry نمی‌شود | `isRefresh = request.path == Endpoints.refresh` | جلوگیری از حلقه |
+| ۴۰۱ مسیرهای auth هرگز refresh/retry نمی‌شود | `Endpoints.authEndpoints.contains(request.path)` در `shouldRetryAfter401` | ۴۰۱ آن‌ها خودِ پاسخ است (رمز/کد اشتباه)، نه نشست کهنه؛ هم از حلقه جلوگیری می‌کند و هم سهمیهٔ refresh را نمی‌سوزاند |
 | هر درخواست فقط یک تکرار | `RequestOptions.extra['avyd.retried']` | جلوگیری از حلقه |
 | refresh ۴۰۱/۴۰۳ خورد ⇒ نشست بسته می‌شود | `ApiClient.clearCookies()` + `onSessionExpired` | کوکی معیوب پاک می‌شود، `SessionController` به `signedOut` می‌رود و router به `/login` |
 | refresh ۴۲۹/تایم‌اوت/۵xx ⇒ گذرا، بدون logout | `AuthInterceptor._recoverAfterRefresh` | خطای refresh همان‌طور به UI می‌رسد و نشست دست‌نخورده می‌ماند |
 | درخواست ۴۰۱ هرگز معلق نمی‌ماند | `_recoverAfterRefresh` همیشه `handler.resolve`/`next` را صدا می‌زند | صفحه اسپینر نمی‌ماند و `FeedPoller` زنجیرهٔ ۳۰ ثانیه‌ای را حفظ می‌کند |
 | ترتیب اینترسپتورها | `CookieManager` **قبل** از `AuthInterceptor` | وگرنه خودِ درخواست refresh کوکی نمی‌برد |
 
-الگو کپیِ عیناً `libs/axios.ts` است (`refreshPromise` + `_retry`) — نه کدش.
+`Endpoints.authEndpoints` = `check-phone`، `send-otp`، `login-with-password`،
+`login-with-otp` و `refresh`. ۴۰۱ از هرکدام بدون refresh و بدون تکرار به UI
+می‌رسد؛ فقط ۴۰۱ یک درخواست عادی (و غیرتکراری) refresh مشترک و یک تکرار
+می‌گیرد. `logout` عمداً بیرون است (همان رفتار وب).
+
+الگوی single-flight کپیِ عیناً `libs/axios.ts` است (`refreshPromise` + `_retry`)
+— نه کدش.
 
 ---
 

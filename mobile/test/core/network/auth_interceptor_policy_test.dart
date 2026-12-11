@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
 
 void main() {
   group('AuthInterceptor.isSessionExpiredStatus', () {
@@ -39,6 +40,26 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    // عمداً از Endpoints.authEndpoints نمی‌خوانیم: اگر عضوی از مجموعه حذف
+    // شود، انتظار هم بی‌صدا کوچک می‌شد. هر مسیر صریح نام برده می‌شود.
+    test('هر مسیر auth بدون refresh و retry رد می‌شود', () {
+      for (final path in <String>[
+        Endpoints.checkPhone,
+        Endpoints.sendOtp,
+        Endpoints.loginWithPassword,
+        Endpoints.loginWithOtp,
+        Endpoints.refresh,
+      ]) {
+        expect(
+          AuthInterceptor.shouldRetryAfter401(
+            statusCode: 401, path: path, extra: const <String, dynamic>{},
+          ),
+          isFalse,
+          reason: path,
+        );
+      }
     });
 
     test('یک درخواست فقط یک تکرار می‌شود', () {

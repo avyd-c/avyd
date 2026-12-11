@@ -163,7 +163,8 @@ class ApiClient {
 ///    درخواست خودشان را یک‌بار تکرار می‌کنند.
 /// 2. **فقط یک تکرار.** `retried` روی `RequestOptions.extra` علامت می‌زند؛
 ///    اگر درخواست تکراری هم ۴۰۱ گرفت، زنجیره متوقف می‌شود.
-/// 3. **refresh خودش هرگز retry نمی‌شود** — وگرنه بی‌نهایت می‌شود.
+/// 3. **مسیرهای auth (و خود refresh) هرگز retry نمی‌شوند** — ۴۰۱ آن‌ها پاسخ
+///    است، نه نشست کهنه (`Endpoints.authEndpoints`).
 /// 4. **این الگو کپیِ عیناً `libs/axios.ts` است** (`refreshPromise` + `_retry`).
 class AuthInterceptor extends InterceptorsWrapper {
   AuthInterceptor(
@@ -257,16 +258,19 @@ class AuthInterceptor extends InterceptorsWrapper {
 
   /// آیا این پاسخ ۴۰۱ باید منجر به **یک** refresh و **یک** تکرار شود؟
   ///
-  /// **تابع خالص** — پنج قاعدهٔ الگوی وب (`libs/axios.ts`):
+  /// **تابع خالص** — قواعد الگوی وب (`libs/axios.ts`، `shouldAttemptRefresh`):
   ///
   /// 1. فقط خطأ ۴۰۱.
-  /// 2. مسیر refresh خودش هرگز retry نمی‌شود (وگرنه حلقه).
+  /// 2. مسیرهای auth ([Endpoints.authEndpoints]: ورود، OTP، check-phone و خود
+  ///    refresh) هرگز retry نمی‌شوند؛ ۴۰۱ آن‌ها همان پاسخ است (رمز/کد اشتباه)
+  ///    و refresh فقط سهمیه می‌سوزاند یا نشست را بیهوده می‌بندد.
   /// 3. هر درخواست فقط یک تکرار.
   /// 4. کلید `retriedKey` از آرگومان `extra` خوانده می‌شود.
-  /// 5. در غیر این صورت نباید network روی خطا صدا زده شود.
+  /// 5. در غیر این صورت refresh و یک تکرار مجاز است.
   ///
-  /// تست<rfl:parameter name=" single_flight_test بر single-flight behaviour; here test the
-  /// policy separately without touching Dio.
+  /// تست: `test/core/network/auth_interceptor_policy_test.dart` تصمیم را
+  /// جدا از Dio می‌سنجد و `auth_interceptor_refresh_test.dart` رفتار کامل
+  /// اینترسپتور را با آداپتر جعلی.
   static bool shouldRetryAfter401({
     required int? statusCode,
     required String path,
@@ -275,7 +279,7 @@ class AuthInterceptor extends InterceptorsWrapper {
     if (statusCode != 401) {
       return false;
     }
-    if (path == Endpoints.refresh) {
+    if (Endpoints.authEndpoints.contains(path)) {
       return false;
     }
     if (extra[retriedKey] == true) {
