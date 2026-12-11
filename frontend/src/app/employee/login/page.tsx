@@ -179,7 +179,7 @@ export default function EmployeeLoginPage() {
           مالک کسب‌وکار هستید؟{" "}
           <Link
             href="/login"
-            className="text-stone-700 hover:text-ember-600 dark:text-stone-200 dark:hover:text-ember-400 transition-colors motion-reduce:transition-none"
+            className="text-stone-700 hover:text-ember-600 dark:text-stone-200 dark:hover:text-ember-400 underline underline-offset-4 transition-colors motion-reduce:transition-none"
           >
             ورود مالک
           </Link>
