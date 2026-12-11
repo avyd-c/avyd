@@ -430,7 +430,7 @@ export default function LoginPage() {
                 <>
                   <div
                     dir="ltr"
-                    className="flex justify-center gap-2 mb-4"
+                    className="flex justify-center gap-1.5 sm:gap-2 mb-4"
                     role="group"
                     aria-label="کد تأیید"
                   >
@@ -446,7 +446,7 @@ export default function LoginPage() {
                         pattern="[0-9]*"
                         autoComplete={i === 0 ? "one-time-code" : "off"}
                         aria-required="true"
-                        className="w-12 h-12 text-center text-xl font-semibold rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
+                        className="min-w-0 flex-1 max-w-12 h-12 text-center text-xl font-semibold rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
                         value={field.value?.[i] ?? ""}
                         onChange={(e) => handleOtpChange(i, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(e, i)}
