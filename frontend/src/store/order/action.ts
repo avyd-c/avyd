@@ -170,6 +170,36 @@ export function buildManualOrderBody(
   return { body };
 }
 
+/** The exact fields ManualOrderModal holds in local state (#31). */
+export interface ManualOrderModalDraft {
+  menuId: string;
+  items: { menuItemId: string; qty: number }[];
+  type: string;
+  table?: string;
+  customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+  paymentMethod?: string;
+}
+
+/**
+ * #31 — the modal's pure draft → wire-body mapping. The role is always taken
+ * from the caller (Redux), never from the draft, so an employee cannot fall
+ * back to the owner flow and send a body without `paymentMethod`. For an
+ * owner the body is byte-for-byte what the modal used to build: no payment
+ * method and no register unless the caller supplies one.
+ */
+export function buildModalManualOrderBody(
+  draft: ManualOrderModalDraft,
+  isEmployee: boolean
+): BuildManualOrderResult {
+  return buildManualOrderBody({
+    ...draft,
+    isEmployee,
+    customerName: draft.customerName?.trim() || "مشتری حضوری",
+  });
+}
+
 export interface CancelPublicOrderBody {
   orderId: string;
   cancelToken: string;

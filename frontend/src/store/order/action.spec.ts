@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildManualOrderBody } from "./action";
+import { buildManualOrderBody, buildModalManualOrderBody } from "./action";
 
 /**
  * Cash-contract body pins for `POST /order/create`.
@@ -128,6 +128,91 @@ describe("buildManualOrderBody", () => {
     expect(res.error).toBeUndefined();
     expect(res.body).not.toHaveProperty("table");
     expect(res.body).not.toHaveProperty("notes");
+    expect(res.body).not.toHaveProperty("cashRegisterId");
+  });
+});
+
+/**
+ * #31 — ManualOrderModal used to post its draft raw, so an employee's body
+ * carried neither `isEmployee` nor `paymentMethod` and the cashier service
+ * answered 400 `order.payment_required`. These pin the modal's pure mapping:
+ * the role decides the contract, and the body contains only DTO fields.
+ */
+describe("buildModalManualOrderBody (#31)", () => {
+  const draft = {
+    menuId: "menu-1",
+    items: LINES,
+    type: "dine_in",
+    table: "  12  ",
+    customerName: "  ",
+    customerPhone: " 09123456789 ",
+    notes: "  بدون یخ  ",
+    paymentMethod: "cash",
+  };
+
+  it("maps an employee draft to an accepted cashier body with no register", () => {
+    const res = buildModalManualOrderBody(draft, true);
+    expect(res.error).toBeUndefined();
+    expect(res.body).toMatchObject({
+      menuId: "menu-1",
+      type: "dine_in",
+      table: "12",
+      customerName: "مشتری حضوری",
+      customerPhone: "09123456789",
+      notes: "بدون یخ",
+      paymentMethod: "cash",
+    });
+    expect(res.body).not.toHaveProperty("cashRegisterId");
+    expect(Object.keys(res.body!).sort()).toEqual(
+      [
+        "customerName",
+        "customerPhone",
+        "items",
+        "menuId",
+        "notes",
+        "paymentMethod",
+        "table",
+        "type",
+      ].sort()
+    );
+  });
+
+  it("rejects an employee draft with no payment method before any request", () => {
+    const res = buildModalManualOrderBody({ ...draft, paymentMethod: "" }, true);
+    expect(res.body).toBeUndefined();
+    expect(res.error).toBe("روش پرداخت را انتخاب کن.");
+  });
+
+  it("rejects an unknown payment method before any request", () => {
+    const res = buildModalManualOrderBody(
+      { ...draft, paymentMethod: "paypal" },
+      true
+    );
+    expect(res.body).toBeUndefined();
+    expect(res.error).toBe("روش پرداخت نامعتبر است.");
+  });
+
+  it("rejects an employee credit draft without a phone", () => {
+    const res = buildModalManualOrderBody(
+      { ...draft, paymentMethod: "credit", customerPhone: "  " },
+      true
+    );
+    expect(res.body).toBeUndefined();
+    expect(res.error).toBe("برای فروش اعتباری شماره تلفن الزامی است.");
+  });
+
+  it("keeps the owner draft unchanged: no payment method, no register", () => {
+    const res = buildModalManualOrderBody(
+      { ...draft, paymentMethod: undefined },
+      false
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.body).toMatchObject({
+      menuId: "menu-1",
+      customerName: "مشتری حضوری",
+      customerPhone: "09123456789",
+    });
+    expect(res.body).not.toHaveProperty("paymentMethod");
     expect(res.body).not.toHaveProperty("cashRegisterId");
   });
 });
