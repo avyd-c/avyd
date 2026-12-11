@@ -51,6 +51,9 @@ class _Harness {
 
   Future<Response<Object?>> get(String path) =>
       dio.get<Object?>(path).timeout(const Duration(seconds: 2));
+
+  Future<Response<Object?>> post(String path) =>
+      dio.post<Object?>(path).timeout(const Duration(seconds: 2));
 }
 
 /// درخواست اصلی ۴۰۱ است؛ refresh با [refreshStatus] پاسخ می‌دهد.
@@ -169,9 +172,11 @@ void main() {
 
     test('refresh ۲۰۰ + تکرار ۲۰۰ ⇒ resolve با دادهٔ اصلی', () async {
       var ordersCalls = 0;
+      var refreshCalls = 0;
       final harness = _Harness(
         _FakeAdapter((options) async {
           if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
             return _json('{"ok":true}', 200);
           }
           ordersCalls += 1;
@@ -186,6 +191,65 @@ void main() {
 
       expect(response.data, <String, Object?>{'ok': true});
       expect(ordersCalls, 2);
+      expect(refreshCalls, 1, reason: 'فقط یک refresh برای یک ۴۰۱');
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+  });
+
+  group('AuthInterceptor — ۴۰۱ مسیرهای auth همان پاسخ است', () {
+    test('رمز اشتباه ⇒ بدون refresh، بدون تکرار، ۴۰۱ اصلی به UI', () async {
+      var loginCalls = 0;
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
+            return _json('{"ok":true}', 200);
+          }
+          loginCalls += 1;
+          return _json('{"message":"wrong password"}', 401);
+        }),
+      );
+
+      await expectLater(
+        harness.post(Endpoints.loginWithPassword),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            401,
+          ),
+        ),
+      );
+
+      expect(loginCalls, 1, reason: 'درخواست اصلی نباید تکرار شود');
+      expect(refreshCalls, 0, reason: '۴۰۱ اعتبارنامه نباید refresh بزند');
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+
+    test('۴۰۱ خود refresh ⇒ refresh دوم و تکرار ندارد', () async {
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          refreshCalls += 1;
+          return _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      await expectLater(
+        harness.post(Endpoints.refresh),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            401,
+          ),
+        ),
+      );
+
+      expect(refreshCalls, 1);
       expect(harness.clears, 0);
       expect(harness.expiries, 0);
     });

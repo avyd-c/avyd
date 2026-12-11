@@ -25,12 +25,30 @@ abstract final class Endpoints {
   /// `POST /auth/login-with-otp` — سقف ۶ در ۳ دقیقه.
   static const String loginWithOtp = '/auth/login-with-otp';
 
-  /// `POST /auth/refresh` — **سقف ۱ در دقیقه**. تنها endpointی است که از
-  /// اینترسپتور 401 استثنا شده؛ عمداً.
+  /// `POST /auth/refresh` — **سقف ۱ در دقیقه**. عضو [authEndpoints] است؛
+  /// ۴۰۱ از خودش هرگز retry نمی‌شود (وگرنه حلقه).
   static const String refresh = '/auth/refresh';
 
   /// `POST /auth/logout` — blacklist در Redis + پاک کردن کوکی‌ها.
   static const String logout = '/auth/logout';
+
+  /// مسیرهایی که ۴۰۱ از آن‌ها **خودِ پاسخ** است، نه نشانهٔ نشست کهنه:
+  /// اعتبارنامهٔ اشتباه، کد اشتباه، شمارهٔ ناشناس یا شکست خود refresh.
+  ///
+  /// `AuthInterceptor.shouldRetryAfter401` برای این‌ها refresh/retry نمی‌زند تا
+  /// خطای اصلی به UI برسد و سهمیهٔ ۱/دقیقه‌ای refresh نسوزد.
+  ///
+  /// شبیه `AUTH_ENDPOINTS` در `frontend/src/libs/axios.ts` است، ولی دقیقاً همان
+  /// نیست: `checkPhone` هم اینجاست (issue #39 صریحاً check-phone را نام برده،
+  /// هرچند وب آن را در مجموعهٔ auth ندارد) و `logout` عمداً بیرون مانده است
+  /// (همان رفتار وب).
+  static const Set<String> authEndpoints = <String>{
+    checkPhone,
+    sendOtp,
+    loginWithPassword,
+    loginWithOtp,
+    refresh,
+  };
 
   /// `GET /user/me` — تنها بررسی هویت اپ. (وب همین را صدا می‌زند، نه `/auth/me`.)
   static const String userMe = '/user/me';
