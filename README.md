@@ -225,7 +225,9 @@ npx prisma migrate deploy   # اسکیمای PostgreSQL و دادهٔ اولیه
 npm run start:dev
 ```
 
-روی `http://localhost:5000` بالا می‌آید. بررسی سلامت: `GET /` (بدون نیاز به احراز هویت).
+روی `http://localhost:5000` بالا می‌آید. `GET /` فقط لایونس است (envelope با `Hello World!`)؛ بررسی آمادگی واقعی (Prisma و Redis):
+`GET /health/ready` — در سلامت 200 و در قطع هر یک از وابستگیها 503 برمیگرداند. healthcheck کامپوز
+و smoke دیپلوی از همین route استفاده میکنند.
 
 ### ۲) فرانت‌اند
 

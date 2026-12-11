@@ -52,7 +52,21 @@ for ((i = 1; i <= $#; i++)); do
 done
 hdr=''
 case "$url" in
-  *'/api/menu/public/__smoke__') body='{"success":true,"statusCode":404}'; code=404 ;;
+  # Readiness is a separate probe: a dead dependency makes it 503 even though
+  # the process is still up and the greeting route still answers 200.
+  *'/api/health/ready')
+    case "${MOCK_READY:-ok}" in
+      db)    body='{"statusCode":503,"success":false,"message":"unavailable","data":null}'; code=503 ;;
+      redis) body='{"statusCode":503,"success":false,"message":"unavailable","data":null}'; code=503 ;;
+      *)     body='{"statusCode":200,"success":true,"message":"ok","data":{"status":"ok","database":"up","cache":"up"}}'; code=200 ;;
+    esac ;;
+  *'/api/menu/public/__smoke__')
+    if [ "${MOCK_SMOKE_D_CODE:-404}" = 404 ]; then
+      body='{"success":true,"statusCode":404}'; code=404
+    else
+      # The regression that let a 500 envelope pass smoke D.
+      body='{"success":false,"statusCode":500}'; code=500
+    fi ;;
   *'/api/') body='{"success":true,"message":"Hello World!"}'; code=200 ;;
   *'/api') code=301; hdr=$'HTTP/1.1 301 Moved Permanently\r\nLocation: /api/' ;;
   *) body=''; code=200 ;;
@@ -101,6 +115,7 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     MOCK_WAIT_LOG="$TMP/wait.log" MOCK_WAIT_RC="${RUN_WAIT_RC:-0}" \
     MOCK_SVCS="${RUN_SVCS:-}" MOCK_STATE_minio_init="${RUN_MINIO_STATE:-exited no-healthcheck}" \
     MOCK_STATE_backend="${RUN_BACKEND_STATE:-running healthy}" \
+    MOCK_READY="${RUN_READY:-ok}" MOCK_SMOKE_D_CODE="${RUN_SMOKE_D:-404}" \
     "${extra[@]}" "$TMP/repo/scripts/$script" prod 2>&1)" && rc=0 || rc=$?
   out="${out//$'\r'/}"
 
@@ -146,6 +161,30 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_BACKEND_STATE='exited no-healthchec
 # 7. a hung one-shot fails when the bounded wait expires, not by hanging forever.
 RUN_PROFILE=s3 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=124 \
   run_case deploy-s3-init-timeout deploy.sh 1 yes 'did not exit within 2s' FAIL
+
+# 8-9. A dead database or cache must fail the readiness smoke even while the
+# process still answers the greeting with 200 — this is issue #41's core case.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_READY=db \
+  run_case deploy-readiness-db-down deploy.sh 1 no 'smoke A failed' FAIL
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_READY=redis \
+  run_case deploy-readiness-redis-down deploy.sh 1 no 'smoke A failed' FAIL
+
+# 10. The backend container itself can report unhealthy when its healthcheck
+# probes readiness; the bounded health wait must not call that pending.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_BACKEND_STATE='running unhealthy' \
+  run_case deploy-backend-unhealthy deploy.sh 1 no 'health deadline reached' FAIL
+
+# 11-12. Smoke D must assert the 404 status, not just the envelope: a 500 from
+# AllExceptionsFilter has the same two substrings and used to pass.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_SMOKE_D=500 \
+  run_case deploy-smoke-d-500-envelope deploy.sh 1 no 'smoke D failed' FAIL
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_SMOKE_D=500 \
+  run_case rollback-smoke-d-500-envelope rollback.sh 1 no 'smoke D failed' FAIL
+
+# 13. Rollback uses the same readiness probe, so a rollback onto a stack with a
+# dead dependency cannot report PASS.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_READY=db \
+  run_case rollback-readiness-db-down rollback.sh 1 no 'smoke A failed' FAIL
 
 printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

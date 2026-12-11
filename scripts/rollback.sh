@@ -604,12 +604,12 @@ smoke_abort() { # <cause> <detail> <service to read next> <row label> <row obser
   fail "$1" "$2"
 }
 
-# A. The backend healthcheck THROUGH the prefix strip. Expect 200 with the JSON
-# envelope: AppController.getHello() returns a string and the global
-# ResponseInterceptor wraps it, so a JSON body IS the healthy shape — an HTML
-# body or a 502 means the rewrite never reached the backend.
+# A. Backend readiness THROUGH the prefix strip. GET / is only liveness — it
+# never touches Prisma/Redis, so a dead dependency used to pass this smoke and
+# get recorded as the last good deploy (#41). /health/ready answers 200 only
+# when both dependencies answer; 503 (or a non-JSON 502) fails the rollback.
 a_rc=0
-a_out="$(curl -sS --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' "$BASE/api/" 2>&1)" || a_rc=$?
+a_out="$(curl -sS --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' "$BASE/api/health/ready" 2>&1)" || a_rc=$?
 a_code="${a_out##*$'\n'}"
 a_body="${a_out%$'\n'*}"
 a_ok=0
@@ -618,14 +618,14 @@ if [ "$a_rc" -eq 0 ] && [ "$a_code" = '200' ]; then a_ok=$((a_ok + 1)); fi
 # grep exits at the first match, which would turn a true assertion into a false
 # failure depending on timing.
 case "$a_body" in *'"success"'*) a_ok=$((a_ok + 2)) ;; esac
-case "$a_body" in *'Hello World!'*) a_ok=$((a_ok + 4)) ;; esac
+case "$a_body" in *'"status":"ok"'*) a_ok=$((a_ok + 4)) ;; esac
 if [ "$a_ok" -eq 7 ]; then
-  add_line SMOKE_TABLE "$(printf '  %-30s -> %s json envelope {success, "Hello World!"}' \
-    'GET /api/' "$a_code")"
+  add_line SMOKE_TABLE "$(printf '  %-30s -> %s json envelope {success, status:ok}' \
+    'GET /api/health/ready' "$a_code")"
 else
-  smoke_abort 'smoke A failed: GET /api/ did not return the enveloped backend healthcheck' \
-    "curl exit $a_rc, HTTP $a_code, body shape: $(body_shape "$a_body")" \
-    backend 'GET /api/' "$a_code $(body_shape "$a_body")"
+  smoke_abort 'smoke A failed: GET /api/health/ready did not report ready' \
+    "curl exit $a_rc, HTTP $a_code, body shape: $(body_shape "$a_body") — 503 means PostgreSQL or Redis is down" \
+    backend 'GET /api/health/ready' "$a_code $(body_shape "$a_body")"
 fi
 
 # B. The frontend, served by the catch-all location. Anything but 200 means the
@@ -668,9 +668,9 @@ fi
 
 # D. A real unauthenticated backend route on a subpath, so the rewrite is
 # exercised below /api/: expect a 404 with a JSON envelope, because the request
-# reached application code and came back through AllExceptionsFilter. The status
-# code is NOT the assertion — the envelope is. The distinguishing failure is a
-# 404 with an HTML body (nginx's own, the rewrite never happened) or a 502.
+# reached application code and came back through AllExceptionsFilter. The STATUS
+# is asserted too (#41): AllExceptionsFilter emits the same envelope keys on a
+# 500, so a body-only check passed a stack whose dependencies were dead.
 d_rc=0
 d_out="$(curl -sS --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' \
   "$BASE/api/menu/public/__smoke__" 2>&1)" || d_rc=$?
@@ -678,21 +678,22 @@ d_code="${d_out##*$'\n'}"
 d_body="${d_out%$'\n'*}"
 d_ok=0
 if [ "$d_rc" -eq 0 ]; then d_ok=$((d_ok + 1)); fi
-case "$d_body" in *'"success"'*) d_ok=$((d_ok + 2)) ;; esac
-case "$d_body" in *'"statusCode"'*) d_ok=$((d_ok + 4)) ;; esac
-if [ "$d_ok" -eq 7 ]; then
-  add_line SMOKE_TABLE "$(printf '  %-30s -> %s json envelope {success, statusCode}' \
+if [ "$d_code" = '404' ]; then d_ok=$((d_ok + 2)); fi
+case "$d_body" in *'"success"'*) d_ok=$((d_ok + 4)) ;; esac
+case "$d_body" in *'"statusCode"'*) d_ok=$((d_ok + 8)) ;; esac
+if [ "$d_ok" -eq 15 ]; then
+  add_line SMOKE_TABLE "$(printf '  %-30s -> %s 404 json envelope {success, statusCode}' \
     'GET /api/menu/public/__smoke__' "$d_code")"
 else
-  smoke_abort 'smoke D failed: GET /api/menu/public/__smoke__ did not return the JSON envelope' \
-    "curl exit $d_rc, HTTP $d_code, body shape: $(body_shape "$d_body") — an HTML body means nginx never rewrote the prefix" \
+  smoke_abort 'smoke D failed: GET /api/menu/public/__smoke__ did not return a 404 JSON envelope' \
+    "curl exit $d_rc, HTTP $d_code (expected 404), body shape: $(body_shape "$d_body") — an HTML body means nginx never rewrote the prefix" \
     backend 'GET /api/menu/public/__smoke__' "$d_code $(body_shape "$d_body")"
 fi
 
 # ── report (skill §4 step 5) ─────────────────────────────────────────────────
 
 print_report PASS
-printf '\nA JSON envelope from GET /api/ is the healthy shape, not a symptom.\n'
+printf '\nOnly a 200 JSON envelope from GET /api/health/ready is the healthy shape.\n'
 printf 'No browser exists in this repo, so cookie storage is not proven here; check\n'
 printf 'COOKIE_SECURE in a real browser if login is in doubt.\n'
 exit 0
