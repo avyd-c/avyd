@@ -34,7 +34,9 @@ function spyOnLog() {
 }
 
 function setup() {
-  const { cache, values } = atomicCacheMock();
+  // Keyv stores every value as `{"value":...,"expires":...}`; the OTP script
+  // reads that raw string with GET, so the suite must model the serialization.
+  const { cache, values } = atomicCacheMock({ serialized: true });
   const messaging = {
     send: jest.fn().mockResolvedValue({ success: true }),
   };
@@ -145,6 +147,19 @@ describe('OtpService', () => {
       await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(false);
     });
 
+    it('unwraps the Keyv envelope the cache writes around the code', async () => {
+      // Keyv stores `{"value":...,"expires":...}`, so the script's GET returns
+      // JSON, never the bare digits. Comparing the raw string rejected every
+      // valid code (#93), so the envelope itself is part of this rule.
+      const { service, values } = setup();
+      const otp = await service.generateOtp(PHONE);
+
+      expect(JSON.parse(String(values.get(`otp:${PHONE}`)))).toMatchObject({
+        value: otp,
+      });
+      await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(true);
+    });
+
     it('lets only one of two concurrent verifies succeed', async () => {
       const { service } = setup();
       const otp = await service.generateOtp(PHONE);
@@ -188,7 +203,7 @@ describe('OtpService', () => {
     });
 
     it('does not count attempts against a different phone', async () => {
-      const { service, values } = setup();
+      const { service, cache, values } = setup();
       const otp = await service.generateOtp(PHONE);
       const otherOtp = await service.generateOtp(EMAIL);
 
@@ -197,7 +212,7 @@ describe('OtpService', () => {
       }
 
       expect(values.has(`otp:${EMAIL}`)).toBe(false);
-      expect(values.get(`otp-attempts:${PHONE}`)).toBe(0);
+      await expect(cache.get(`otp-attempts:${PHONE}`)).resolves.toBe(0);
       await expect(service.verifyOtp(PHONE, otp)).resolves.toBe(true);
       // The other phone's code was invalidated by its own five wrong guesses.
       await expect(service.verifyOtp(EMAIL, otherOtp)).resolves.toBe(false);

@@ -17,9 +17,21 @@ interface AtomicRedisClient {
 
 /** One-shot OTP consume: the code is read and deleted inside Redis. */
 export const OTP_VERIFY_SCRIPT = `
-local stored = redis.call('GET', KEYS[1])
+-- The cache is Keyv on Redis, so every value written through cache.set is the
+-- JSON envelope {"value":...,"expires":...} and a raw GET never returns the
+-- bare code. Unwrap it; a plain string (the attempt counter written below, or
+-- a value written straight to Redis) is used as-is.
+local function plain(raw)
+  if not raw then return nil end
+  local decoded_ok, decoded = pcall(cjson.decode, raw)
+  if decoded_ok and type(decoded) == 'table' and decoded.value ~= nil then
+    return tostring(decoded.value)
+  end
+  return raw
+end
+local stored = plain(redis.call('GET', KEYS[1]))
 if not stored then return -1 end
-local attempts = tonumber(redis.call('GET', KEYS[2]) or '0') or 5
+local attempts = tonumber(plain(redis.call('GET', KEYS[2])) or '0') or 5
 if attempts >= 5 then
   redis.call('DEL', KEYS[1])
   redis.call('DEL', KEYS[2])
