@@ -5,6 +5,13 @@ import type { MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/libs/utils";
+import { isTopModal, pushModal, removeModal } from "@/components/modal-stack";
+
+/**
+ * Open modals, oldest first. Module scope on purpose: every instance shares
+ * one order, so only the topmost dialog owns Escape/backdrop (issue #109).
+ */
+let modalStack: string[] = [];
 
 interface ModalProps {
   isOpen: boolean;
@@ -26,8 +33,9 @@ interface ModalProps {
 /**
  * Accessible, responsive modal rendered in a portal.
  * - `role="dialog"` + `aria-modal` + labelled title
- * - ESC closes, overlay click closes (opt-out via prop)
- * - Locks body scroll while open, restores focus-safe close button focus
+ * - ESC closes, overlay click closes (opt-out via prop) — only for the
+ *   topmost modal when several are stacked
+ * - Locks body scroll while open, restores focus to the trigger on close
  * - Bounded height (`max-h-[90vh]`) with internal scroll — no page overflow
  * - Stacks above sidebar/headers: fixed inset-0 z-50
  */
@@ -51,8 +59,13 @@ export default function Modal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const id = autoId;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    modalStack = pushModal(modalStack, id);
     const onKey = (e: KeyboardEvent) => {
+      // A second Escape must close the dialog underneath, not both at once:
+      // only the topmost instance reacts to the keyboard.
+      if (!isTopModal(modalStack, id)) return;
       if (e.key === "Escape") {
         onCloseRef.current();
         return;
@@ -86,16 +99,22 @@ export default function Modal({
     closeRef.current?.focus();
     return () => {
       document.removeEventListener("keydown", onKey);
+      const wasTop = isTopModal(modalStack, id);
+      modalStack = removeModal(modalStack, id);
       document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus?.();
+      // Only the dialog that owned focus returns it to its trigger; closing
+      // an underlying modal must not steal focus from the one above.
+      if (wasTop) previousFocusRef.current?.focus?.();
     };
-  }, [isOpen]);
+  }, [isOpen, autoId]);
 
   if (!isOpen) return null;
   if (typeof document === "undefined") return null;
 
   const onOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (closeOnOverlayClick && e.target === e.currentTarget) onClose();
+    if (!closeOnOverlayClick || e.target !== e.currentTarget) return;
+    if (!isTopModal(modalStack, autoId)) return;
+    onClose();
   };
 
   return createPortal(
