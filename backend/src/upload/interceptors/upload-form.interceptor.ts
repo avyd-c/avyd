@@ -24,6 +24,23 @@ function isUnsafeField(fieldname: string): boolean {
   );
 }
 
+/**
+ * Identifier fields whose canonical type is a string in UpdateUserInfoDto
+ * (`@IsString()`). The multipart interceptor has no access to the DTO, so its
+ * content-based coercion cannot know that "14012345678" is a licence number
+ * rather than a quantity: Number() round-trips it exactly, it became a
+ * number, and the DTO rejected every save with a 400 (#37). Only these two
+ * fields are exempt; real numeric fields (seatingCapacity, location, ...)
+ * keep their existing conversion.
+ */
+const STRING_ONLY_FIELDS = new Set(['business_license_number', 'tax_id']);
+
+/** Leaf name of a possibly bracketed key: `user[tax_id]` -> `tax_id`. */
+function leafFieldName(fieldname: string): string {
+  const leaf = fieldname.slice(fieldname.lastIndexOf('[') + 1);
+  return leaf.endsWith(']') ? leaf.slice(0, -1) : leaf;
+}
+
 @Injectable()
 export class UploadFormInterceptor implements NestInterceptor {
   constructor(
@@ -91,7 +108,11 @@ export class UploadFormInterceptor implements NestInterceptor {
             value = true;
           } else if (value === 'false') {
             value = false;
-          } else if (typeof value === 'string' && value.trim() !== '') {
+          } else if (
+            typeof value === 'string' &&
+            value.trim() !== '' &&
+            !STRING_ONLY_FIELDS.has(leafFieldName(part.fieldname))
+          ) {
             const num = Number(value);
             // Canonical roundtrip only: '50' becomes 50, but '09123456789' (a
             // phone number, not a quantity), '1e3' and 'Infinity' stay strings.

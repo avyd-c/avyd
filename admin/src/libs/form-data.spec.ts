@@ -38,3 +38,59 @@ describe("objectToFormData", () => {
     expect(fd.has("c")).toBe(false);
   });
 });
+
+/**
+ * Wire contract for issue #37: business_license_number and tax_id are strings
+ * in UpdateUserInfoDto, so the admin must never send them as a number. The
+ * multipart transport carries every field value as a string; these specs pin
+ * that down for every input shape a business owner can type.
+ */
+describe("objectToFormData string identifiers", () => {
+  it("sends all-digit identifiers as strings", () => {
+    const fd = objectToFormData({
+      business_license_number: "14012345678",
+      tax_id: "1234567890",
+    });
+
+    expect(fd.get("business_license_number")).toBe("14012345678");
+    expect(fd.get("tax_id")).toBe("1234567890");
+    expect(typeof fd.get("business_license_number")).toBe("string");
+    expect(typeof fd.get("tax_id")).toBe("string");
+  });
+
+  it("keeps leading-zero, Persian-digit and mixed values verbatim", () => {
+    const fd = objectToFormData({
+      tax_id: "0012345678",
+      business_license_number: "۱۴۰۱۲۳۴۵۶۷۸",
+    });
+    const mixed = objectToFormData({ tax_id: "AB-12345" });
+
+    expect(fd.get("tax_id")).toBe("0012345678");
+    expect(fd.get("business_license_number")).toBe("۱۴۰۱۲۳۴۵۶۷۸");
+    expect(mixed.get("tax_id")).toBe("AB-12345");
+  });
+
+  it("sends a long identifier verbatim without precision loss", () => {
+    const id = "140123456789012345678";
+    const fd = objectToFormData({ business_license_number: id });
+
+    expect(fd.get("business_license_number")).toBe(id);
+  });
+
+  it("omits empty/optional identifiers instead of sending a bogus value", () => {
+    const fd = objectToFormData({
+      tax_id: undefined,
+      business_license_number: null,
+    });
+
+    expect(fd.has("tax_id")).toBe(false);
+    expect(fd.has("business_license_number")).toBe(false);
+  });
+
+  it("stringifies a numeric input shape so the wire type stays a string", () => {
+    const fd = objectToFormData({ tax_id: 1234567890 });
+
+    expect(fd.get("tax_id")).toBe("1234567890");
+    expect(typeof fd.get("tax_id")).toBe("string");
+  });
+});
