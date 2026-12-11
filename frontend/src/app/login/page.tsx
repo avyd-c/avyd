@@ -16,6 +16,7 @@ import { phoneSchema } from "@/features/auth/login-schema";
 import { DASHBOARD_HREF } from "@/features/auth/cta";
 import { latinDigits } from "@/libs/phone";
 import { otpDigits } from "@/libs/otp";
+import { otpBoxLabel, shouldSubmitOtpOnEnter } from "@/features/auth/login-a11y";
 
 const LAST_ROLE_KEY = "avid_last_role";
 
@@ -123,7 +124,13 @@ export default function LoginPage() {
     index: number
   ) => {
     if (e.key === "Enter") {
+      // Enter used to be swallowed unconditionally. Once all six digits are
+      // present it must submit the OTP form; a partial code would only be
+      // rejected by `onSubmitOtp`, so it keeps the box focused instead.
       e.preventDefault();
+      if (shouldSubmitOtpOnEnter(getOtpValue().otp)) {
+        e.currentTarget.form?.requestSubmit();
+      }
       return;
     }
     if (e.key === "Backspace") {
@@ -331,11 +338,15 @@ export default function LoginPage() {
         {step === "enter_phone" && (
           <form onSubmit={handleSubmitPhone(onSubmitPhone)} className="space-y-4" noValidate>
             <div>
-              <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">
+              <label
+                htmlFor="login-phone"
+                className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1"
+              >
                 شماره تلفن
               </label>
               <input
                 {...phoneInput}
+                id="login-phone"
                 onChange={(event) => {
                   // Latin digits as they are typed, so a Persian keyboard never
                   // leaves «۰۹۱۲…» in a `tel` field (the wire folding is in
@@ -378,12 +389,16 @@ export default function LoginPage() {
         {step === "enter_password" && (
           <form onSubmit={handleSubmitPassword(onSubmitPassword)} className="space-y-4" noValidate>
             <div>
-              <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">
+              <label
+                htmlFor="login-password"
+                className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1"
+              >
                 رمز عبور
               </label>
               <div className="relative">
                 <input
                   {...registerPassword("password")}
+                  id="login-password"
                   type={showPassword ? "text" : "password"}
                   placeholder="رمز عبور"
                   className="w-full px-4 py-3 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 pe-10"
@@ -445,6 +460,7 @@ export default function LoginPage() {
                         inputMode="numeric"
                         pattern="[0-9]*"
                         autoComplete={i === 0 ? "one-time-code" : "off"}
+                        aria-label={otpBoxLabel(i)}
                         aria-required="true"
                         className="min-w-0 flex-1 max-w-12 h-12 text-center text-xl font-semibold rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
                         value={field.value?.[i] ?? ""}
