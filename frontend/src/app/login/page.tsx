@@ -13,7 +13,7 @@ import { toast } from "react-toastify";
 import { checkPhone } from "@/store/user/action";
 import { getApiMessage } from "@/libs/api-errors";
 import { phoneSchema } from "@/features/auth/login-schema";
-import { DASHBOARD_HREF } from "@/features/auth/cta";
+import { postLoginHref } from "@/features/auth/return-to";
 import { latinDigits } from "@/libs/phone";
 import { otpDigits } from "@/libs/otp";
 import { otpBoxLabel, shouldSubmitOtpOnEnter } from "@/features/auth/login-a11y";
@@ -203,8 +203,13 @@ export default function LoginPage() {
   // already points at the dashboard, so a stale bookmark or a back button
   // lands here only to be sent on. This effect also owns navigation after a
   // successful login/OTP, so the handlers below do not push a second time.
+  // `next` (read from the URL, never `useSearchParams` - that would force a
+  // Suspense boundary at build) returns the visitor to the page that sent
+  // them here, e.g. `/pricing` after a guest clicked «انتخاب پلن».
   useEffect(() => {
-    if (isAuthenticated) router.replace(DASHBOARD_HREF);
+    if (!isAuthenticated) return;
+    const next = new URLSearchParams(window.location.search).get("next");
+    router.replace(postLoginHref(next));
   }, [isAuthenticated, router]);
 
   const onSubmitPhone = async (data: { phone: string }) => {
