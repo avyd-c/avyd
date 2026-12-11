@@ -10,13 +10,14 @@ import { getCurrentPlan } from "@/store/subscription/action";
 import { getShiftReport } from "@/store/shift/action";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
-import { isCounterAllowed, canCreateCounter } from "@/store/subscription/format";
+import { isCounterAllowed, canCreateCounter, upgradeTargetForCounter } from "@/store/subscription/format";
 import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 
 const INPUT_CLASS =
   "w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100 transition motion-reduce:transition-none";
@@ -27,6 +28,7 @@ export default function CashRegistersPage() {
   const pending = useSelector((s: RootState) => s.cashRegister.pending);
   const error = useSelector((s: RootState) => s.cashRegister.error);
   const current = useSelector((s: RootState) => s.subscription.current);
+  const plans = useSelector((s: RootState) => s.subscription.plans);
   const report = useSelector((s: RootState) => s.shift.report);
   const reportPending = useSelector((s: RootState) => s.shift.reportPending);
   const [name, setName] = useState("");
@@ -101,13 +103,12 @@ export default function CashRegistersPage() {
 
   if (!allowed) {
     return (
-      <div className="p-4 md:p-8 space-y-2">
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          صندوق‌ها
-        </h1>
-        <p className="text-sm text-stone-500 dark:text-stone-400">
-          این قابلیت در پلن شما فعال نیست.
-        </p>
+      <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        <PlanUpgradePrompt
+          title="صندوق‌ها در پلن فعلی شما فعال نیست"
+          description="برای ساخت و مدیریت صندوق‌ها، پلن اشتراک خود را ارتقا دهید."
+          requiredPlan={upgradeTargetForCounter(plans, "cashRegisters")}
+        />
       </div>
     );
   }

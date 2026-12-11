@@ -202,6 +202,26 @@ export function featureGate(
 }
 
 /**
+ * The cheapest active catalogue plan that satisfies `includes`, shared by the
+ * feature and counter variants below so they can never drift apart.
+ * `undefined` when the catalogue is not loaded (the dashboard does not fetch
+ * it), `null` when no active plan includes the capability (already on the top
+ * plan), otherwise the plan key.
+ */
+function upgradeTargetFor(
+  plans: PlanResponse[] | null | undefined,
+  includes: (plan: PlanResponse) => boolean
+): PlanKey | null | undefined {
+  if (!plans || plans.length === 0) return undefined;
+  const active = plans.filter((plan) => plan.isActive);
+  if (active.length === 0) return undefined;
+  const cheapest = [...active]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .find(includes);
+  return cheapest ? cheapest.key : null;
+}
+
+/**
  * The cheapest active catalogue plan that includes `feature`, for the
  * `requiredPlan` line of `PlanUpgradePrompt`. `undefined` when the catalogue
  * is not loaded (the dashboard does not fetch it), `null` when no active plan
@@ -211,13 +231,23 @@ export function upgradeTargetForFeature(
   plans: PlanResponse[] | null | undefined,
   feature: LimitFeature
 ): PlanKey | null | undefined {
-  if (!plans || plans.length === 0) return undefined;
-  const active = plans.filter((plan) => plan.isActive);
-  if (active.length === 0) return undefined;
-  const cheapest = [...active]
-    .sort((a, b) => a.sortOrder - b.sortOrder)
-    .find((plan) => isFeatureAllowed(plan.limits, feature));
-  return cheapest ? cheapest.key : null;
+  return upgradeTargetFor(plans, (plan) =>
+    isFeatureAllowed(plan.limits, feature)
+  );
+}
+
+/**
+ * The counter variant of `upgradeTargetForFeature`: employees and cash
+ * registers are counted capabilities, so "included" is `isCounterAllowed`
+ * (a `0` cap means the plan does not include it at all; `null` is unlimited).
+ */
+export function upgradeTargetForCounter(
+  plans: PlanResponse[] | null | undefined,
+  counter: LimitCounter
+): PlanKey | null | undefined {
+  return upgradeTargetFor(plans, (plan) =>
+    isCounterAllowed(plan.limits, counter)
+  );
 }
 
 /** Whether a counted capability is part of the plan at all (`0` = not included). */

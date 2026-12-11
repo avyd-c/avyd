@@ -8,7 +8,7 @@ import { AppDispatch, RootState } from "@/store";
 import { getEmployees, deleteEmployee } from "@/store/employee/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
 import { getCurrentPlan } from "@/store/subscription/action";
-import { isCounterAllowed, canCreateCounter } from "@/store/subscription/format";
+import { isCounterAllowed, canCreateCounter, upgradeTargetForCounter } from "@/store/subscription/format";
 import { formatNumber } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { Badge } from "@/components/Badge";
@@ -16,6 +16,7 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { EmployeeForm } from "@/features/employee/forms/EmployeeForm";
 import {
   EmployeeEditForm,
@@ -37,6 +38,7 @@ export default function EmployeesPage() {
     name?: string;
   }[];
   const current = useSelector((s: RootState) => s.subscription.current);
+  const plans = useSelector((s: RootState) => s.subscription.plans);
 
   const [showCreate, setShowCreate] = useState(false);
   const [editTarget, setEditTarget] = useState<EditableEmployee | null>(null);
@@ -58,6 +60,7 @@ export default function EmployeesPage() {
   const limits = current?.plan?.limits;
   const usage = current?.usage;
   const allowed = isCounterAllowed(limits, "employees");
+  const registersAllowed = isCounterAllowed(limits, "cashRegisters");
   const canCreate =
     allowed && canCreateCounter(limits, "employees", usage?.employees ?? 0);
 
@@ -94,15 +97,12 @@ export default function EmployeesPage() {
 
   if (!allowed) {
     return (
-      <div className="space-y-6">
-        <Card>
-          <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-            کارمندان
-          </h1>
-          <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
-            این قابلیت در پلن شما فعال نیست. برای استفاده، پلن خود را ارتقا دهید.
-          </p>
-        </Card>
+      <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        <PlanUpgradePrompt
+          title="کارمندان در پلن فعلی شما فعال نیست"
+          description="برای افزودن و مدیریت کارمندان، پلن اشتراک خود را ارتقا دهید."
+          requiredPlan={upgradeTargetForCounter(plans, "employees")}
+        />
       </div>
     );
   }
@@ -185,15 +185,31 @@ export default function EmployeesPage() {
 
         {registers.length === 0 && (
           <p className="rounded-xl border border-dashed border-ember-500/40 dark:border-ember-500/30 bg-ember-50/60 dark:bg-ember-500/5 px-4 py-3 text-sm text-stone-600 dark:text-stone-300">
-            هنوز صندوقی نساخته‌اید. برای اینکه کارمند بتواند شیفت باز کند، ابتدا
-            از{" "}
-            <Link
-              href="/dashboard/cash-registers"
-              className="text-ember-600 dark:text-ember-200 hover:underline transition-colors motion-reduce:transition-none"
-            >
-              صفحهٔ صندوق‌ها
-            </Link>{" "}
-            یک صندوق بسازید.
+            {registersAllowed ? (
+              <>
+                هنوز صندوقی نساخته‌اید. برای اینکه کارمند بتواند شیفت باز کند،
+                ابتدا از{" "}
+                <Link
+                  href="/dashboard/cash-registers"
+                  className="text-ember-600 dark:text-ember-200 hover:underline transition-colors motion-reduce:transition-none"
+                >
+                  صفحهٔ صندوق‌ها
+                </Link>{" "}
+                یک صندوق بسازید.
+              </>
+            ) : (
+              <>
+                هنوز صندوقی نساخته‌اید و قابلیت صندوق در پلن فعلی شما فعال نیست.
+                برای باز کردن شیفت کارمندان،{" "}
+                <Link
+                  href="/dashboard/settings/billing"
+                  className="text-ember-600 dark:text-ember-200 hover:underline transition-colors motion-reduce:transition-none"
+                >
+                  پلن اشتراک
+                </Link>{" "}
+                را ارتقا دهید.
+              </>
+            )}
           </p>
         )}
 

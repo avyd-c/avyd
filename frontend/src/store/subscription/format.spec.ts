@@ -17,6 +17,7 @@ import {
   isUnlimited,
   planFeatureRows,
   toFaDigits,
+  upgradeTargetForCounter,
   upgradeTargetForFeature,
   usageRatio,
 } from "./format";
@@ -379,6 +380,57 @@ describe("upgradeTargetForFeature", () => {
       upgradeTargetForFeature(
         [planOf("plus", 1, PLUS_LIMITS, false)],
         "orders"
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe("upgradeTargetForCounter", () => {
+  it("is undefined while the catalogue is unknown", () => {
+    expect(upgradeTargetForCounter([], "employees")).toBeUndefined();
+    expect(upgradeTargetForCounter(null, "cashRegisters")).toBeUndefined();
+    expect(upgradeTargetForCounter(undefined, "employees")).toBeUndefined();
+  });
+
+  it("picks the cheapest plan by sortOrder, not array order", () => {
+    expect(upgradeTargetForCounter(CATALOGUE, "employees")).toBe("plus");
+    expect(upgradeTargetForCounter(CATALOGUE, "cashRegisters")).toBe("plus");
+  });
+
+  it("skips a plan whose cap is 0 even when it is cheaper", () => {
+    // Only `pro` has employees; the free entry must not win on array order.
+    const proOnly = [
+      planOf("free", 1, FREE_LIMITS),
+      planOf("pro", 3, PRO_LIMITS),
+    ];
+    expect(upgradeTargetForCounter(proOnly, "employees")).toBe("pro");
+  });
+
+  it("treats an unlimited (null) cap as included", () => {
+    expect(
+      upgradeTargetForCounter([planOf("pro", 1, PRO_LIMITS)], "cashRegisters")
+    ).toBe("pro");
+  });
+
+  it("is null when no active plan includes the counter", () => {
+    const allFree = [
+      planOf("free", 1, FREE_LIMITS),
+      planOf("plus", 2, FREE_LIMITS),
+      planOf("pro", 3, FREE_LIMITS),
+    ];
+    expect(upgradeTargetForCounter(allFree, "cashRegisters")).toBeNull();
+  });
+
+  it("ignores inactive plans and an all-inactive catalogue", () => {
+    const withInactive = [
+      planOf("plus", 1, PLUS_LIMITS, false),
+      planOf("pro", 2, PRO_LIMITS),
+    ];
+    expect(upgradeTargetForCounter(withInactive, "employees")).toBe("pro");
+    expect(
+      upgradeTargetForCounter(
+        [planOf("plus", 1, PLUS_LIMITS, false)],
+        "employees"
       )
     ).toBeUndefined();
   });

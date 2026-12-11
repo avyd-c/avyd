@@ -17,6 +17,7 @@ import {
   selectOwnShifts,
 } from "@/store/shift/bodies";
 import { isEmployeeRole } from "@/store/user/role";
+import { isCounterAllowed, upgradeTargetForCounter } from "@/store/subscription/format";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import {
   cashDifference,
@@ -35,6 +36,7 @@ import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import Pagination from "@/components/dashboard/Pagination";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import type { DsTone } from "@/libs/ds";
 
 const INPUT_CLASS =
@@ -114,6 +116,13 @@ export default function MyShiftPage() {
   const openShiftError = useSelector((s: RootState) => s.shift.openShiftError);
   const userRole = useSelector((s: RootState) => s.user.user?.role);
   const isEmployee = isEmployeeRole(userRole);
+  const current = useSelector((s: RootState) => s.subscription.current);
+  const plans = useSelector((s: RootState) => s.subscription.plans);
+  const limits = current?.plan?.limits;
+  // Employees have no tenant plan snapshot (see `hooks/Auth.tsx`); the
+  // register gate is the owner's plan, so it never applies to staff.
+  const registersLocked =
+    !isEmployee && !isCounterAllowed(limits, "cashRegisters");
 
   const [selectedRegister, setSelectedRegister] = useState("");
   const [openingCash, setOpeningCash] = useState("");
@@ -390,6 +399,12 @@ export default function MyShiftPage() {
             </p>
           )}
         </Card>
+      ) : registersLocked ? (
+        <PlanUpgradePrompt
+          title="صندوق‌ها در پلن فعلی شما فعال نیست"
+          description="برای باز کردن شیفت، پلن اشتراک خود را ارتقا دهید."
+          requiredPlan={upgradeTargetForCounter(plans, "cashRegisters")}
+        />
       ) : (
         <Card>
           {!canPick ? (
