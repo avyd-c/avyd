@@ -10,9 +10,10 @@ import { clearRegisterReport } from "@/store/cashRegister/cashRegisterSlice";
 import { getApiMessage } from "@/libs/api-errors";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { cashDifference } from "@/features/shift/summary";
-import { toDateInput } from "@/features/cash-register/report-date";
+import { toDateInput, toPickerValue } from "@/features/cash-register/report-date";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { JalaliDateInput } from "@/components/forms/fields/JalaliDateInput";
 import StatCard from "@/components/dashboard/StatCard";
 
 type PageState = "loading" | "ready" | "not-found" | "error";
@@ -25,9 +26,6 @@ const toIsoStart = (date: string): string =>
 
 const toIsoEnd = (date: string): string =>
   new Date(`${date}T23:59:59.999`).toISOString();
-
-const INPUT_CLASS =
-  "w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition text-sm text-stone-800 dark:text-stone-100";
 
 const BACK_LINK_CLASS =
   "inline-flex items-center gap-2 px-4 py-2 text-sm rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none";
@@ -214,36 +212,16 @@ function RegisterReportContent() {
           بازه زمانی
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="flex flex-col space-y-1">
-            <label
-              htmlFor="report-from"
-              className="text-sm font-medium text-stone-700 dark:text-stone-300"
-            >
-              از تاریخ
-            </label>
-            <input
-              id="report-from"
-              type="date"
-              value={fromInput}
-              onChange={(e) => setFromInput(e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
-          <div className="flex flex-col space-y-1">
-            <label
-              htmlFor="report-to"
-              className="text-sm font-medium text-stone-700 dark:text-stone-300"
-            >
-              تا تاریخ
-            </label>
-            <input
-              id="report-to"
-              type="date"
-              value={toInput}
-              onChange={(e) => setToInput(e.target.value)}
-              className={INPUT_CLASS}
-            />
-          </div>
+          <JalaliDateInput
+            label="از تاریخ"
+            value={toPickerValue(fromInput)}
+            onChange={(iso) => setFromInput(toDateInput(iso))}
+          />
+          <JalaliDateInput
+            label="تا تاریخ"
+            value={toPickerValue(toInput)}
+            onChange={(iso) => setToInput(toDateInput(iso))}
+          />
         </div>
         <div className="flex gap-2 mt-4 flex-wrap">
           <Button type="button" size="sm" onClick={applyFilters} disabled={pending}>
