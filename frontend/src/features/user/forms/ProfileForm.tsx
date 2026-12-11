@@ -1,7 +1,7 @@
 "use client";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { profileSchema, ProfileValues } from "../schemas";
+import { normalizePhoneDigits, profileSchema, ProfileValues } from "../schemas";
 import { useEffect, useState } from "react";
 import { InputField } from "@/components/forms/fields/InputField";
 import { Button } from "@/components/Button";
@@ -90,7 +90,9 @@ export function ProfileForm() {
   const handlePhonenumberValidation = async (code: string) => {
     dispatch(
       verifyPhonenumber({
-        phonenumber: form.getValues("phonenumber"),
+        // RHF keeps the raw field value; the resolver's transform only reaches
+        // `onSubmit`, so fold digits here too before the verify request (#36).
+        phonenumber: normalizePhoneDigits(form.getValues("phonenumber")),
         otp: code,
       })
     )

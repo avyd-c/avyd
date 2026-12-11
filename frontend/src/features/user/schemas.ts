@@ -5,7 +5,7 @@ import { z } from "zod";
  * A Persian keyboard produces Persian digits, which `/^09\d{9}$/` rejects
  * because `\d` only matches ASCII 0-9 without the `u` flag.
  */
-function normalizePhoneDigits(value: string): string {
+export function normalizePhoneDigits(value: string): string {
   return value.replace(/[۰-۹]/g, (d) =>
     String(d.charCodeAt(0) - 0x06f0)
   ).replace(/[٠-٩]/g, (d) =>
@@ -29,8 +29,8 @@ export const profileSchema = z.object({
   email: z.string().email("ایمیل معتبر نیست").optional(),
   phonenumber: z
     .string()
-    .regex(/^09\d{9}$/, "شماره تلفن معتبر نیست (باید با 09 شروع شود)")
-    .transform(normalizePhoneDigits),
+    .transform(normalizePhoneDigits)
+    .pipe(z.string().regex(/^09\d{9}$/, "شماره تلفن معتبر نیست (باید با 09 شروع شود)")),
 });
 
 export const businessTypes = [
