@@ -24,10 +24,12 @@
 # Exit codes: 0 = all archives written and listed; 1 = failure (RESULT: FAIL);
 # 2 = bad usage.
 #
-# Restore is documented in docs/06-infrastructure/backup-restore.md (pg_restore
-# --clean --if-exists + volume restore; the full restore run against the dev
-# stack is still pending while prod is live — see that page). A code rollback
-# does NOT undo data — see that page before trusting a recovery.
+# Restore is documented in docs/06-infrastructure/backup-restore.md: the prod
+# path stops the whole prod stack, restores into a scratch database (never the
+# live DB, no drop/recreate option on live data), verifies row counts and
+# promotes by rename; a complete dev drill is on the same page. This script
+# verifies every dump with `pg_restore --list` (read-only, no live DB touched)
+# before it reports PASS. A code rollback does NOT undo data — see that page.
 
 set -euo pipefail
 
@@ -56,8 +58,9 @@ Backs up in three read-only steps, all asserted:
                 the minio service is present; missing/unreadable/empty => FAIL.
                 No MinIO credentials are read or printed.
 
-Then it lists the archives (sizes + contents sample) and prints the report.
-Redis is intentionally out of scope: sessions/OTP only, disposable.
+It then verifies the dump with pg_restore --list (postgres.list.txt), lists the
+archives (sizes + contents sample) and prints the report. Redis is intentionally
+out of scope: sessions/OTP only, disposable.
 EOF
 }
 
@@ -188,6 +191,23 @@ fi
 [ -s "$POSTGRES_ARCHIVE" ] || fail 'postgres.dump is empty' 'pg_dump wrote 0 bytes.'
 printf 'wrote %s (%s bytes)\n' "$POSTGRES_ARCHIVE" "$(wc -c <"$POSTGRES_ARCHIVE" | tr -d ' ')"
 
+# ── verify the archive (pg_restore --list, read-only; no live DB touched) ───
+# A corrupt or truncated dump must fail HERE, not at restore time. The table of
+# contents is kept beside the dump so an operator can check it before relying
+# on this backup (issue #47).
+printf '\n== postgres archive TOC (pg_restore --list) ==\n'
+POSTGRES_LIST="$OUT_ABS/postgres.list.txt"
+if docker compose -f "$CFILE" exec -T postgres sh -c \
+  'pg_restore --list' <"$POSTGRES_ARCHIVE" >"$POSTGRES_LIST"; then
+  :
+else
+  fail 'pg_restore --list failed' \
+    "The dump is not a readable PostgreSQL archive; do not trust this backup. Inspect: pg_restore --list < $POSTGRES_ARCHIVE"
+fi
+[ -s "$POSTGRES_LIST" ] || fail 'postgres.list.txt is empty' \
+  'pg_restore --list produced no table of contents; the dump may be corrupt.'
+printf 'wrote %s (%s lines)\n' "$POSTGRES_LIST" "$(wc -l <"$POSTGRES_LIST" | tr -d ' ')"
+
 # ── 2. uploads (prod volume :ro, dev via backend container) ─────────────────
 printf '\n== uploads ==\n'
 UPLOADS_TAR="$OUT_ABS/uploads.tar.gz"
@@ -263,6 +283,7 @@ fi
   printf 'commit  : %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
   printf 'files   :\n'
   printf '  postgres.dump (%s bytes)\n' "$(wc -c <"$POSTGRES_ARCHIVE" | tr -d ' ')"
+  printf '  postgres.list.txt (%s lines, pg_restore --list)\n' "$(wc -l <"$POSTGRES_LIST" | tr -d ' ')"
   printf '  uploads.tar.gz (%s bytes)\n' "$(wc -c <"$UPLOADS_TAR" | tr -d ' ')"
   if [ "$OBJECT_BACKUP" = required ]; then
     printf '  minio.tar.gz (%s bytes, object storage via %s)\n' \
@@ -272,8 +293,8 @@ fi
   fi
   printf 'restore : docs/06-infrastructure/backup-restore.md\n'
   printf 'note    : redis intentionally excluded (sessions/OTP, disposable).\n'
-  printf 'note    : a code rollback does not undo data; restore is pg_restore\n'
-  printf '          --clean --if-exists + volume restore (see the doc above).\n'
+  printf 'note    : a code rollback does not undo data; restore goes to a scratch\n'
+  printf '          DB first (no drop/recreate on live data) — see the doc above.\n'
 } >"$OUT_ABS/manifest.txt"
 cat "$OUT_ABS/manifest.txt"
 

@@ -38,9 +38,11 @@
 # script prints the report and the one log command a human should run next, and
 # leaves the next decision to the operator.
 #
-# A code rollback does not undo data: there is no migration runner in this repo,
-# so if the bad deploy changed the schema this can restore a running stack over
-# data the old code cannot read. Say so; do not report a clean recovery.
+# A code rollback does not undo data: `prisma migrate deploy` IS the migration
+# runner (it runs at container boot) and Prisma migrations are forward-only. If
+# the bad deploy changed the schema this can restore old code over data the old
+# code cannot read; a real data restore comes from the backup runbook. Say so;
+# do not report a clean recovery.
 #
 # The environment profile (skill §2) is still the operator's call and is NOT
 # enforced here — this script only prints what it can see, so the report says
@@ -390,8 +392,9 @@ ROLLBACK_BRANCH="rollback/$good_short"
 printf 'current (bad) : %s (%s)\n' "$bad_sha" "$bad_log"
 printf 'target  (good) : %s (%s)\n' "$good_short" "$good_log"
 printf 'branch to create: %s\n' "$ROLLBACK_BRANCH"
-printf 'data note: a code rollback does not undo data. There is no migration runner\n'
-printf '           in this repo, so confirm the schema before trusting this recovery.\n'
+printf 'data note: a code rollback does not undo data. prisma migrate deploy runs at\n'
+printf '           boot but migrations are forward-only; confirm the schema before\n'
+printf '           trusting this recovery (real data restore: backup-restore.md).\n'
 
 # `checkout -B <branch> <sha>` is what guarantees the post-rollback state is
 # never a detached HEAD: git names a branch and points it at the good commit, so
