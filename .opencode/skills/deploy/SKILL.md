@@ -30,12 +30,12 @@ Two Compose stacks, one shared Nginx config, one published host port.
 | --- | --- | --- |
 | project name | `avyd` | `avyd-dev` |
 | services | `postgres`, `redis`, `backend`, `frontend`, `admin`, `nginx` | same six |
-| published port | `${NGINX_PORT:-8080}:80` on `nginx` only | same → **the stacks cannot run together** |
+| published port | `${NGINX_PORT:-8080}:80` on `nginx` only | `${DEV_NGINX_PORT:-8080}:80` → both default to 8080, so **the stacks cannot run together** |
 | restart policy | `unless-stopped` on all six | none |
 | logging | `json-file`, `max-size 10m` × `max-file 3` | none — unbounded |
 | volumes | `postgres-data`, `redis-data`, `uploads-data` | `postgres-dev-data`, `redis-dev-data`, `admin/backend/frontend` node_modules, build-output volumes; **no uploads volume** |
 | healthchecks | all six | `postgres`, `redis`, `backend`, `frontend`, `admin`; **none on `nginx`** |
-| config | single root `.env` | inline dev-only credentials, database `avyd_dev` |
+| config | single root `.env` | inline dev-only credentials + committed `docker-compose.dev.env` (`DEV_*` only, via `--env-file`); database `avyd_dev`. A production root `.env` cannot supply a value to dev (#7). |
 
 Facts that hold for both:
 
@@ -297,7 +297,7 @@ backup for that. Say so in the report.
 - Never `docker compose down -v` / `down --volumes`: it drops `postgres-data`, `redis-data`,
   `uploads-data`.
 - Never prune, never `docker volume rm`.
-- Never run both stacks at once — both bind `${NGINX_PORT:-8080}`. Stop one first; do not change
+- Never run both stacks at once — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`). Stop one first; do not change
   the port to dodge the clash.
 - Never report healthy without checking every service **and** the smoke checks.
 - Never deploy production from an agent session: production is deployed by the `Deploy` workflow

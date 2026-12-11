@@ -168,7 +168,7 @@ Close in this order, briefly:
 
 - Never `docker compose down -v` or `down --volumes`: it drops `postgres-data`, `redis-data` and
   `uploads-data`. No `docker system prune`, `docker volume prune`, `docker volume rm`.
-- Never run the production and dev stacks at once — both bind `${NGINX_PORT:-8080}`. Stop one first.
+- Never run the production and dev stacks at once — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`). Stop one first.
 - Never force-push `main`, never enable auto-merge, and merge only after both gates and the
   scenarios pass. `CI success` must be green before the push is considered done.
 - Never deploy production from this command, ever. The `Deploy` workflow owns it.

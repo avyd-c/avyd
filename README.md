@@ -287,7 +287,8 @@ NEXT_PUBLIC_API_URL=http://localhost:5000
 ### `.env` ریشه (فقط Docker)
 
 یک فایل `.env` در ریشه، تمام تنظیمات استک production را نگه می‌دارد و هرگز commit
-نمی‌شود. فایل `.env` دیگری نسازید. کلیدها: `NGINX_PORT`، `POSTGRES_USER`،
+نمی‌شود. فایل `.env` دیگری نسازید — استک dev با `--env-file docker-compose.dev.env`
+فایل مخصوص خودش را میخواند (فاقد اسرار و commit شده). کلیدها: `NGINX_PORT`، `POSTGRES_USER`،
 `POSTGRES_PASSWORD`، `POSTGRES_DB`، `REDIS_HOST`، `REDIS_PORT`، `PORT`،
 `JWT_ACCESS_SECRET`، `JWT_ACCESS_EXPIRES_IN`، `JWT_REFRESH_SECRET`،
 `JWT_REFRESH_EXPIRES_IN`، `COOKIE_SECRET`، `COOKIE_DOMAIN`، `COOKIE_SECURE`،
@@ -306,10 +307,10 @@ docker compose logs -f
 docker compose down            # برای حذف داده‌ها هم -v (هشدار: حجم‌ها پاک می‌شوند)
 
 # development (watch + HMR، دیتابیس avyd_dev و رمزهای مخصوص dev)
-docker compose -f docker-compose.dev.yml up --build
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --build
 ```
 
-* **قبل از شروع یکی، دیگری را متوقف کنید** — هر دو استک روی `${NGINX_PORT}` گوش می‌دهند.
+* **قبل از شروع یکی، دیگری را متوقف کنید** — هر دو استک روی `DEV_NGINX_PORT` گوش می‌دهند.
 * استک dev کلیدهای اختصاصی خودش را دارد و از اسرار production استفاده نمی‌کند؛
   خروجی build در volume می‌ماند تا کانتینرهای root فایل‌های root-owned در سورس شما
   جا نگذارند.

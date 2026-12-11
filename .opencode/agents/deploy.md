@@ -113,7 +113,7 @@ requires an established profile and, for production, explicit confirmation.
 - Never `docker compose down -v` / `down --volumes` — it drops `postgres-data`, `redis-data`,
   `uploads-data`.
 - Never prune, never `docker volume rm`.
-- Never run both stacks at once — both bind `${NGINX_PORT:-8080}`. Stop one first; do not change
+- Never run both stacks at once — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`). Stop one first; do not change
   the port to dodge the clash.
 - Never report healthy without checking every container **and** the smoke test.
 - Never edit a compose file, Dockerfile, `nginx/nginx.conf` or `.env` to make a deploy pass.

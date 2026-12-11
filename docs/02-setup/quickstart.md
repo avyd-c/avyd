@@ -26,7 +26,7 @@ npm run dev           # http://localhost:3000
 ## Docker (هر دو با هم)
 
 ```bash
-docker compose -f docker-compose.dev.yml up --build
+docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --build
 ```
 
 ## به‌روزرسانی
