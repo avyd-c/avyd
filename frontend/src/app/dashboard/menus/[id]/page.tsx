@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ArrowRight, Trash2 } from "lucide-react";
+import { ArrowRight, Sparkles, Trash2 } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -30,6 +31,7 @@ import {
 } from "@/store/menu/action";
 import { clearMenu } from "@/store/menu/menuSlice";
 import { getCurrentPlan } from "@/store/subscription/action";
+import { featureGate } from "@/store/subscription/format";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { applyFieldErrors } from "@/libs/api-errors";
 import { getUploadUrl } from "@/libs/menu-image";
@@ -78,6 +80,7 @@ import {
   MENU_LANGUAGES,
   DEFAULT_MENU_LANGUAGE,
 } from "@/features/menu/languages";
+import { orderingBadge } from "@/features/menu/ordering";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
 import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
@@ -788,7 +791,10 @@ export default function EditMenuPage() {
   const themeLabel =
     MENU_THEME_OPTIONS.find((t) => t.id === normalizeMenuTheme(menu?.theme))
       ?.label ?? "—";
-  const orderingEnabled = menu?.orderingEnabled !== false;
+  // Ordering is a plan capability, not a per-menu switch: the owner badge and
+  // the public menu banner answer from the same rule (the shared plan gate).
+  // While the plan snapshot loads the badge stays neutral instead of guessing.
+  const ordering = orderingBadge(featureGate(currentPlan?.plan.limits, "orders"));
 
   return (
     <>
@@ -810,9 +816,16 @@ export default function EditMenuPage() {
                   ویرایش منو
                 </h1>
                 <Badge tone="info">{themeLabel}</Badge>
-                <Badge tone={orderingEnabled ? "success" : "neutral"}>
-                  {orderingEnabled ? "سفارش‌گیری فعال" : "سفارش‌گیری غیرفعال"}
-                </Badge>
+                <Badge tone={ordering.tone}>{ordering.label}</Badge>
+                {ordering.upgrade && (
+                  <Link
+                    href="/dashboard/settings/billing"
+                    className="inline-flex items-center gap-1 rounded-full border border-ember-500/40 dark:border-ember-300/40 px-2.5 py-0.5 text-xs font-medium text-ember-700 dark:text-ember-100 hover:bg-ember-500/10 dark:hover:bg-ember-500/20 transition-colors motion-reduce:transition-none"
+                  >
+                    <Sparkles size={12} />
+                    ارتقای اشتراک
+                  </Link>
+                )}
               </div>
               <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
                 نام، نشانی، قالب و آیتم‌های منو را مدیریت کنید.
