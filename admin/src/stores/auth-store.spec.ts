@@ -46,6 +46,55 @@ describe("auth-store", () => {
     expect(useAuthStore.getState().user).toBeNull();
   });
 
+  it("rejects a non-admin login, logs out and clears the session", async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: { user: { ...user, role: "user" } },
+          message: "",
+          statusCode: 200,
+        },
+      })
+      .mockResolvedValueOnce({ data: {} });
+
+    await expect(
+      useAuthStore.getState().login("09121234567", "secret"),
+    ).rejects.toThrow("دسترسی ندارید");
+
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenNthCalledWith(2, "/auth/logout", {});
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useAuthStore.getState().pending).toBe(false);
+  });
+
+  it("still rejects and clears a non-admin session when logout fails", async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: { user: { ...user, role: "employee" } },
+          message: "",
+          statusCode: 200,
+        },
+      })
+      .mockRejectedValueOnce(new Error("logout unavailable"));
+
+    await expect(
+      useAuthStore.getState().login("09121234567", "secret"),
+    ).rejects.toThrow("دسترسی ندارید");
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("does not log out an admin on a successful login", async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      data: { success: true, data: { user }, message: "", statusCode: 200 },
+    });
+    await useAuthStore.getState().login("09121234567", "secret");
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().user).toEqual(user);
+  });
+
   it("loads the user from /auth/me", async () => {
     vi.mocked(api.get).mockResolvedValue({
       data: {

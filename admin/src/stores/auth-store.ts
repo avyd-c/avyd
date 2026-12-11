@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, getErrorMessage, unwrap } from "@/libs/api";
 import { isSessionDeadError } from "@/libs/session-error";
+import { ADMIN_ONLY_MESSAGE, isAdminRole } from "@/libs/auth-guard";
 import { useUsersStore } from "./users-store";
 import { useCouponsStore } from "./coupons-store";
 import { useSubscriptionsStore } from "./subscriptions-store";
@@ -42,6 +43,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         password,
       });
       const data = unwrap<{ user: AuthUser }>(res.data);
+      if (!isAdminRole(data.user?.role)) {
+        // A successful login for a non-admin still sets HttpOnly cookies.
+        // Kill that session server-side, drop the local mirror, and never let
+        // the login page redirect a non-admin into the panel.
+        try {
+          await api.post("/auth/logout", {});
+        } catch {
+          // A dead/expired cookie cannot be logged out; clearing locally is
+          // still enough to keep the guard from admitting it.
+        } finally {
+          get().clearSession();
+        }
+        throw new Error(ADMIN_ONLY_MESSAGE);
+      }
       set({ user: data.user, error: null });
     } finally {
       set({ pending: false });
