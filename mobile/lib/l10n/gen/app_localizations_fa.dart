@@ -105,6 +105,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get errorUnknown => 'خطای ناشناخته';
 
   @override
+  String get errorPlanUpgrade =>
+      'برای استفاده از این بخش، پلن اشتراک خود را ارتقا دهید.';
+
+  @override
   String shellGreeting(String name) {
     return 'سلام، $name';
   }

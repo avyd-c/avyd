@@ -31,6 +31,7 @@
   "errorServer": "خطای سرور؛ بعداً دوباره تلاش کنید",
   "errorCancelled": "درخواست لغو شد",
   "errorUnknown": "خطای ناشناخته",
+  "errorPlanUpgrade": "برای استفاده از این بخش، پلن اشتراک خود را ارتقا دهید.",
   "shellGreeting": "سلام، {name}",
   "shellBusinessName": "کسب‌وکار: {business}",
   "shellBusinessMissing": "نام کسب‌وکار هنوز ثبت نشده",

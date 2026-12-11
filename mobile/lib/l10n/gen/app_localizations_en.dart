@@ -105,6 +105,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorUnknown => 'Unknown error';
 
   @override
+  String get errorPlanUpgrade =>
+      'Upgrade your subscription plan to use this feature.';
+
+  @override
   String shellGreeting(String name) {
     return 'Hello, $name';
   }

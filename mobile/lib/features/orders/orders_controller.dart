@@ -80,6 +80,12 @@ class OrdersState extends Equatable {
 
   bool get changing => statusChanging.isNotEmpty;
 
+  /// ۴۰۳ یعنی دروازهٔ پلن (نه نشست): بنر خطا باید راهنمای ارتقا هم نشان دهد.
+  ///
+  /// ۴۰۱ را اینترسپتور مدیریت می‌کند و به این state نمی‌رسد؛ ۴۰۳ تنها
+  /// «اجازه ندارید»ی است که برای صاحب کسب‌وکار معنا دارد.
+  bool get planLimited => failure?.statusCode == 403;
+
   @override
   List<Object?> get props => <Object?>[
     orders,
@@ -238,9 +244,13 @@ class OrdersController extends Notifier<OrdersState> {
   /// یک درخواست: فید هم خلاصه را دارد هم تازه‌ترین سطرها؛ فهرست جداگانه
   /// فقط یک پاسخ تکراری روی state می‌نوشت (#279).
   Future<bool> refresh() async {
-    state = _with(refreshing: true);
+    // بنر خطا هنگام تلاش دوباره ناپدید نشود؛ `_poll` در صورت شکست دوباره
+    // همان failure را می‌نویسد.
+    state = _with(refreshing: true, failure: state.failure);
     final outcome = await _poller.pollOnce();
-    state = _with(refreshing: false);
+    // `_poll` خودش failure را نوشته است؛ `_with` بدون پارامتر آن را پاک
+    // می‌کند، پس صریحاً همان مقدار را نگه می‌داریم.
+    state = _with(refreshing: false, failure: state.failure);
     return outcome == PollOutcome.ok;
   }
 
@@ -456,7 +466,9 @@ class OrdersController extends Notifier<OrdersState> {
         state = _with(loading: false, refreshing: false);
         return PollOutcome.throttled;
       }
-      state = _with(loading: false, refreshing: false);
+      // خطای پاسخ (۴۰۳ پلن، ۵۰۰، ۴۰۴، …) باید در state بماند تا صفحه
+      // به‌جای «سفارشی نیست»، بنر خطا با تلاش دوباره نشان دهد.
+      state = _with(loading: false, refreshing: false, failure: failure);
       // ۴۰۱ را اینترسپتور refresh می‌کند؛ اگر به اینجا رسید نشست مرده و
       // `SessionController` به لاگین می‌برد — فرم‌ها در ویجت می‌مانند.
       return PollOutcome.failed;

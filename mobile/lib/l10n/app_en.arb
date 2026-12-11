@@ -31,6 +31,7 @@
   "errorServer": "Server error; try again later",
   "errorCancelled": "The request was cancelled",
   "errorUnknown": "Unknown error",
+  "errorPlanUpgrade": "Upgrade your subscription plan to use this feature.",
   "shellGreeting": "Hello, {name}",
   "shellBusinessName": "Business: {business}",
   "shellBusinessMissing": "No business name yet",

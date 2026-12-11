@@ -284,6 +284,12 @@ abstract class AppLocalizations {
   /// **'خطای ناشناخته'**
   String get errorUnknown;
 
+  /// No description provided for @errorPlanUpgrade.
+  ///
+  /// In fa, this message translates to:
+  /// **'برای استفاده از این بخش، پلن اشتراک خود را ارتقا دهید.'**
+  String get errorPlanUpgrade;
+
   /// No description provided for @shellGreeting.
   ///
   /// In fa, this message translates to:

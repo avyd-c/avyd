@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
@@ -42,8 +43,26 @@ typedef _FeedCall = ({
   String? cursorId,
 });
 
+/// خطای HTTP واقعی — همان مسیر `ApiFailure.from` که کلاینت می‌سازد.
+ApiFailure _httpFailure(int statusCode, {String? message}) => ApiFailure.from(
+  statusCode: statusCode,
+  body: <String, dynamic>{
+    'success': false,
+    'statusCode': statusCode,
+    'message': message ?? 'خطا',
+  },
+  transport: DioExceptionType.badResponse,
+);
+
+/// قطع اینترنت هم از همان مسیر: بدون پاسخ، خطای اتصال.
+ApiFailure _offlineFailure() => ApiFailure.from(
+  statusCode: null,
+  body: null,
+  transport: DioExceptionType.connectionError,
+);
+
 class _FakeOrdersRepository extends OrdersRepository {
-  _FakeOrdersRepository(this.pages)
+  _FakeOrdersRepository(this.pages, {this.failure})
     : super(
         ApiClient.forTest(Dio(BaseOptions(baseUrl: 'http://test.local'))),
       );
@@ -51,6 +70,10 @@ class _FakeOrdersRepository extends OrdersRepository {
   /// پاسخ‌های پشت‌سرهم؛ بعد از آخرین پاسخ، همان پاسخ آخر تکرار می‌شود.
   final List<OrderFeedPage> pages;
   final List<_FeedCall> calls = <_FeedCall>[];
+
+  /// اگر مقدار داشته باشد، `feed` به‌جای صفحه همین خطا را می‌اندازد.
+  ApiFailure? failure;
+
   int _index = 0;
 
   @override
@@ -75,6 +98,10 @@ class _FakeOrdersRepository extends OrdersRepository {
     calls.add(
       (since: since, cursorUpdatedAt: cursorUpdatedAt, cursorId: cursorId),
     );
+    final failure = this.failure;
+    if (failure != null) {
+      throw failure;
+    }
     final page = pages[_index < pages.length ? _index : pages.length - 1];
     _index += 1;
     return (page: page, summary: null);
@@ -267,5 +294,96 @@ void main() {
     final orders = container.read(ordersControllerProvider).orders;
     expect(orders.map((row) => row.id), <String>['1', '2', '3']);
     expect(orders.firstWhere((row) => row.id == '2').status, 'ready');
+  });
+
+  test('۴۰۳ پلن‌گیت در state می‌ماند و راهنمای ارتقا می‌خواهد', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      failure: _httpFailure(
+        403,
+        message: 'پلن فعلی شما امکان این عملیات را نمی‌دهد.',
+      ),
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    final ok = await controller.refresh();
+
+    expect(ok, isFalse);
+    final state = container.read(ordersControllerProvider);
+    expect(state.failure?.statusCode, 403);
+    expect(state.planLimited, isTrue);
+    expect(state.orders, isEmpty);
+    expect(state.online, isTrue);
+    expect(state.loading, isFalse);
+    expect(state.refreshing, isFalse);
+  });
+
+  test('۵۰۰ سرور در state می‌ماند ولی راهنمای ارتقا ندارد', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      failure: _httpFailure(500),
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    final ok = await controller.refresh();
+
+    expect(ok, isFalse);
+    final state = container.read(ordersControllerProvider);
+    expect(state.failure?.kind, FailureKind.server);
+    expect(state.planLimited, isFalse);
+    expect(state.online, isTrue);
+  });
+
+  test('آفلاین مثل قبل فقط online را می‌بندد، نه بنر خطا', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      failure: _offlineFailure(),
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    final ok = await controller.refresh();
+
+    expect(ok, isFalse);
+    final state = container.read(ordersControllerProvider);
+    expect(state.online, isFalse);
+    expect(state.failure, isNull);
+  });
+
+  test('۴۲۹ مثل قبل throttled است و failure نمی‌سازد', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      failure: _httpFailure(429),
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    final ok = await controller.refresh();
+
+    expect(ok, isFalse);
+    final state = container.read(ordersControllerProvider);
+    expect(state.failure, isNull);
+    expect(state.online, isTrue);
+  });
+
+  test('دور موفق بعدی، failure را پاک می‌کند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[_page('t1', updated: <OrderFeedItem>[_row('1')])],
+      failure: _httpFailure(500),
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+    expect(container.read(ordersControllerProvider).failure, isNotNull);
+
+    repo.failure = null;
+    final ok = await controller.refresh();
+
+    expect(ok, isTrue);
+    final state = container.read(ordersControllerProvider);
+    expect(state.failure, isNull);
+    expect(state.orders.map((row) => row.id), <String>['1']);
   });
 }
