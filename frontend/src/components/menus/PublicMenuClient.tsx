@@ -7,7 +7,8 @@ import { History, MessageSquareWarning, WifiOff } from "lucide-react";
 import type { ItemOptionGroupType, menuType } from "@/store/menu/menuSlice";
 import { getPublicMenu } from "@/store/menu/action";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { normalizeMenuTheme, isDarkMenuTheme } from "@/features/menu/themes";
+import { normalizeMenuTheme } from "@/features/menu/themes";
+import { menuThemeChrome } from "@/features/menu/theme-chrome";
 import {
   languageLabel,
   DEFAULT_MENU_LANGUAGE,
@@ -141,7 +142,11 @@ export default function PublicMenuClient({
     : [DEFAULT_MENU_LANGUAGE];
 
   const theme = normalizeMenuTheme(displayMenu.theme);
-  const dark = isDarkMenuTheme(theme);
+  // The theme is the owner's choice: the visitor's OS dark mode must not
+  // repaint it. `chrome` carries the color-scheme and the class the `dark`
+  // variant in globals.css reacts to.
+  const chrome = menuThemeChrome(theme);
+  const dark = chrome.colorScheme === "dark";
 
   // Free-plan owners keep a readable menu but lose the ordering capability,
   // so the cart is never wired and the cart bar never renders for them.
@@ -183,7 +188,11 @@ export default function PublicMenuClient({
   );
 
   return (
-    <div data-menu-theme={theme} className="public-menu-root pb-32">
+    <div
+      data-menu-theme={theme}
+      className={`public-menu-root pb-32 ${chrome.className}`}
+      style={{ colorScheme: chrome.colorScheme }}
+    >
       <Link
         href="/orders"
         className={`fixed top-3 left-3 z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border shadow-sm transition motion-reduce:transition-none ${

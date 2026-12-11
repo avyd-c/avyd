@@ -1,5 +1,10 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+/* The visitor's OS dark mode must never repaint a restaurant's chosen menu
+   theme: the theme is the owner's palette, not dashboard chrome. Light menu
+   themes (`menu-theme-light`, set from `features/menu/theme-chrome.ts`) opt
+   every descendant out of `dark:` utilities; a genuinely dark theme carries
+   its own `dark` class instead, so `dark:` follows the chosen theme only. */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.menu-theme-light, .menu-theme-light *)));
 
 /* DS v4 — Espresso / Cream / Caramel cafe identity.
    Brand accent: Espresso (deep roast brown) with Caramel highlights on a warm
