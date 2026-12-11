@@ -12,6 +12,8 @@ import { AdminService } from './admin.service';
 import { ListDiscountsQueryDto } from 'src/subscription/dto/list-discounts.dto';
 import { ListSubscriptionsQueryDto } from 'src/subscription/dto/list-subscriptions.dto';
 import { toPlanResponse } from 'src/subscription/services/subscription.service';
+import { startOfLocalDay } from 'src/common/utils/date-range';
+import { localDayKey } from 'src/reports/reports.breakdowns';
 
 const userId = randomUUID();
 const otherUserId = randomUUID();
@@ -63,7 +65,12 @@ function setup() {
       deleteMany: jest.fn(),
     },
     user: { count: jest.fn(), findMany: jest.fn() },
-    order: { count: jest.fn(), aggregate: jest.fn(), groupBy: jest.fn() },
+    order: {
+      count: jest.fn(),
+      aggregate: jest.fn(),
+      groupBy: jest.fn(),
+      findMany: jest.fn(),
+    },
     $queryRaw: jest.fn(),
   };
   const audit = { record: jest.fn() };
@@ -1117,9 +1124,23 @@ describe('AdminService', () => {
           { userId, _count: { _all: 2 }, _sum: { total: 80000 } },
           { userId: otherUserId, _count: { _all: 1 }, _sum: { total: 20000 } },
         ]);
-      prisma.$queryRaw.mockResolvedValue([
-        { date: '2026-10-20', orders: 1, revenue: 40000 },
-        { date: '2026-10-21', orders: 1, revenue: 60000 },
+      // Local calendar days, plus a cancelled row that must not be counted.
+      prisma.order.findMany.mockResolvedValue([
+        {
+          createdAt: new Date(2026, 9, 20, 9, 15),
+          total: 40000,
+          status: 'completed',
+        },
+        {
+          createdAt: new Date(2026, 9, 21, 18, 30),
+          total: 60000,
+          status: 'completed',
+        },
+        {
+          createdAt: new Date(2026, 9, 21, 19, 0),
+          total: 70000,
+          status: 'cancelled',
+        },
       ]);
       prisma.userSubscription.findMany.mockResolvedValue([
         { status: 'completed', pricePaid: 100000, plan: { key: 'plus' } },
@@ -1133,6 +1154,15 @@ describe('AdminService', () => {
         { id: userId, name: 'Sara', phonenumber: '09123456789' },
       ]);
       return ctx;
+    }
+
+    /** The first Prisma argument of the nth call, as a typed `where` object. */
+    function callWhere(
+      mock: jest.Mock,
+      index: number,
+    ): { where: Record<string, unknown> } {
+      const call = (mock.mock.calls as unknown as unknown[][])[index];
+      return call?.[0] as { where: Record<string, unknown> };
     }
 
     it('folds counts, aggregates and subscriptions into the dashboard shape', async () => {
@@ -1175,9 +1205,29 @@ describe('AdminService', () => {
         orderCount: 1,
         revenue: 20000,
       });
-      // The trend is one parameterized query, never in-memory bucketing of
-      // every order in the window.
-      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      // One window read, bucketed locally by `localDayKey` — no UTC truncation.
+      expect(prisma.order.findMany).toHaveBeenCalledTimes(1);
+      expect(callWhere(prisma.order.findMany, 0).where).toEqual({
+        createdAt: { gte: expect.any(Date) as unknown as Date },
+      });
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+
+      // Every headline order count shares revenue's definition: cancelled
+      // orders are not business orders. "Today" starts at local midnight.
+      const totalWhere = callWhere(prisma.order.count, 0).where;
+      const todayWhere = callWhere(prisma.order.count, 1).where;
+      const last7Where = callWhere(prisma.order.count, 2).where;
+      expect(totalWhere).toEqual({ status: { not: 'cancelled' } });
+      expect(todayWhere).toEqual({
+        createdAt: { gte: expect.any(Date) as unknown as Date },
+        status: { not: 'cancelled' },
+      });
+      const todayGte = (todayWhere.createdAt as { gte: Date }).gte;
+      expect(startOfLocalDay(todayGte)).toEqual(todayGte);
+      expect(last7Where).toEqual({
+        createdAt: { gte: expect.any(Date) as unknown as Date },
+        status: { not: 'cancelled' },
+      });
     });
 
     it('answers zeros on an empty store without dividing by zero', async () => {
@@ -1189,7 +1239,7 @@ describe('AdminService', () => {
         _count: { _all: 0 },
       });
       prisma.order.groupBy.mockResolvedValue([]);
-      prisma.$queryRaw.mockResolvedValue([]);
+      prisma.order.findMany.mockResolvedValue([]);
       prisma.userSubscription.findMany.mockResolvedValue([]);
       prisma.discountCode.count.mockResolvedValue(0);
 
@@ -1210,8 +1260,80 @@ describe('AdminService', () => {
       expect(result.discounts).toEqual({ total: 0, active: 0 });
       expect(result.topCustomers).toEqual([]);
       expect(result.daily).toEqual([]);
+      // The window read still happens; an empty window simply yields no buckets.
+      expect(prisma.order.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
       // No customer ids to resolve: no second query at all.
       expect(prisma.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it('buckets by local calendar day (midnight and noon) and excludes cancelled on both sides', async () => {
+      jest.useFakeTimers();
+      try {
+        // Local wall-clock instants keep the assertions valid in every TZ;
+        // the suite is also run under TZ=Asia/Tehran to cover the non-UTC path.
+        jest.setSystemTime(new Date(2026, 5, 28, 0, 30));
+        const { service, prisma } = analyticsSetup();
+        prisma.order.count
+          .mockReset()
+          .mockResolvedValueOnce(1) // total
+          .mockResolvedValueOnce(2) // today
+          .mockResolvedValueOnce(3); // last 7 days
+        prisma.order.findMany.mockResolvedValue([
+          // local 00:00 today
+          {
+            createdAt: new Date(2026, 5, 28, 0, 0),
+            total: 100,
+            status: 'completed',
+          },
+          // same local day, cancelled
+          {
+            createdAt: new Date(2026, 5, 28, 0, 5),
+            total: 500,
+            status: 'cancelled',
+          },
+          // local 12:00 today
+          {
+            createdAt: new Date(2026, 5, 28, 12, 0),
+            total: 200,
+            status: 'completed',
+          },
+          // local 00:00 yesterday
+          {
+            createdAt: new Date(2026, 5, 27, 0, 0),
+            total: 999,
+            status: 'completed',
+          },
+        ]);
+
+        const result = await service.getAnalytics();
+
+        // `ordersToday` starts at local midnight of the bucket's calendar day.
+        const todayWhere = callWhere(prisma.order.count, 1).where;
+        const todayGte = (todayWhere.createdAt as { gte: Date }).gte;
+        expect([
+          todayGte.getHours(),
+          todayGte.getMinutes(),
+          todayGte.getSeconds(),
+          todayGte.getMilliseconds(),
+        ]).toEqual([0, 0, 0, 0]);
+        expect(localDayKey(todayGte)).toBe('2026-06-28');
+        expect(todayWhere.status).toEqual({ not: 'cancelled' });
+        expect(result.orders.today).toBe(2);
+
+        // Midnight and noon instants land in the same local day; the cancelled
+        // row is absent from both count and revenue, and the previous local day
+        // is a separate bucket. Ascending local `YYYY-MM-DD`, never a UTC slice.
+        expect(result.daily).toEqual([
+          { date: '2026-06-27', orders: 1, revenue: 999 },
+          { date: '2026-06-28', orders: 2, revenue: 300 },
+        ]);
+        expect(
+          result.daily.find((point) => point.date === '2026-06-28')?.orders,
+        ).toBe(result.orders.today);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
