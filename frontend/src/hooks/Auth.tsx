@@ -5,6 +5,8 @@ import { getCurrentPlan } from "@/store/subscription/action";
 import { logout, setAuthenticated } from "@/store/auth/authSlice";
 import { setUser } from "@/store/user/userSlice";
 import { isEmployeeRole } from "@/store/user/role";
+import { getApiMessage } from "@/libs/api-errors";
+import { isSessionDeadError } from "@/libs/session-error";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -48,6 +50,8 @@ export default function Auth({ children }: { children: React.ReactNode }) {
   const userRole = useAppSelector((state) => state.user.user?.role);
   const [checked, setChecked] = useState(false);
   const [loginTarget, setLoginTarget] = useState("/login");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     // Capture the pre-check role: a mid-session expiry still has the user in
@@ -64,6 +68,7 @@ export default function Auth({ children }: { children: React.ReactNode }) {
         const envelope = res as { data?: { user?: { role?: string } } };
         const role = envelope?.data?.user?.role;
         rememberRole(role);
+        setAuthError(null);
         dispatch(setAuthenticated());
         if (isEmployeeRole(role)) {
           setLoginTarget("/employee/login");
@@ -74,12 +79,17 @@ export default function Auth({ children }: { children: React.ReactNode }) {
         // and limits locally instead of learning about them from a failed request.
         dispatch(getCurrentPlan());
       })
-      // A non-401 failure (429/5xx/network) never reaches handleError's
-      // logout, but the persisted `isAuthenticated` flag may still be true
-      // from a previous session — clear both slices so the guard below
-      // redirects to login instead of rendering a half-authenticated
-      // dashboard.
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (!isSessionDeadError(error)) {
+          // A 429/5xx/network failure is transient: the HttpOnly cookie is
+          // still valid. Keep the session and offer a retry instead of
+          // destroying it (the retry button bumps `attempt` below).
+          setAuthError(getApiMessage(error));
+          return;
+        }
+        // 401 survived the interceptor's single refresh-and-retry: the
+        // session is genuinely dead, so drop both slices and redirect.
+        setAuthError(null);
         const fallbackRole = readLastRole();
         setLoginTarget(
           isEmployeeRole(fallbackRole) ? "/employee/login" : "/login",
@@ -91,11 +101,39 @@ export default function Auth({ children }: { children: React.ReactNode }) {
     // The role is read once per mount on purpose: re-running this effect on
     // every `userRole` change would re-validate the session in a loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch]);
+  }, [dispatch, attempt]);
 
   useEffect(() => {
-    if (checked && !isAuthenticated) router.replace(loginTarget);
-  }, [checked, isAuthenticated, loginTarget, router]);
+    if (checked && !isAuthenticated && !authError) {
+      router.replace(loginTarget);
+    }
+  }, [checked, isAuthenticated, loginTarget, router, authError]);
+
+  if (authError) {
+    return (
+      <div className="min-h-dvh grid place-items-center bg-sand-50 dark:bg-night-900 p-4">
+        <div className="w-full max-w-md rounded-2xl border border-stone-200 dark:border-white/10 bg-cream-50 dark:bg-night-800 shadow-sm p-6 text-center">
+          <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 mb-2">
+            خطای موقتی
+          </h1>
+          <p className="text-sm text-stone-600 dark:text-stone-300 mb-4">
+            {authError}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthError(null);
+              setChecked(false);
+              setAttempt((value) => value + 1);
+            }}
+            className="px-5 py-2 rounded-xl text-sm font-medium bg-ember-500 hover:bg-ember-600 text-white cursor-pointer transition motion-reduce:transition-none"
+          >
+            تلاش مجدد
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!checked || !isAuthenticated) return null;
 

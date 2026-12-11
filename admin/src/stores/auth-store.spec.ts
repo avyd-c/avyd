@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/libs/api";
 
-vi.mock("@/libs/api", () => ({
-  api: {
-    post: vi.fn(),
-    get: vi.fn(),
-  },
-  unwrap: (envelope: unknown) =>
-    (envelope as { data: unknown }).data,
-}));
+vi.mock(import("@/libs/api"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    api: {
+      post: vi.fn(),
+      get: vi.fn(),
+    } as unknown as typeof actual.api,
+    unwrap: ((envelope: { data: unknown }) =>
+      envelope.data) as unknown as typeof actual.unwrap,
+  };
+});
 
 import { useAuthStore } from "./auth-store";
 
@@ -56,12 +60,47 @@ describe("auth-store", () => {
     expect(useAuthStore.getState().user?.name).toBe("مدیر");
   });
 
-  it("clears the user when /auth/me rejects (e.g. expired cookies)", async () => {
+  it("clears the user on 401 from /auth/me (refresh exhausted)", async () => {
     useAuthStore.setState({ user, pending: false });
-    vi.mocked(api.get).mockRejectedValue(new Error("401"));
+    vi.mocked(api.get).mockRejectedValue({ response: { status: 401 } });
     const ok = await useAuthStore.getState().fetchMe();
     expect(ok).toBe(false);
     expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it.each([500, 502, 504, 429])(
+    "keeps the user on a transient %i from /auth/me",
+    async (status) => {
+      useAuthStore.setState({ user, pending: false, error: null });
+      vi.mocked(api.get).mockRejectedValue({
+        response: { status, data: { message: "خطای موقتی" } },
+      });
+      const ok = await useAuthStore.getState().fetchMe();
+      expect(ok).toBe(false);
+      expect(useAuthStore.getState().user).toEqual(user);
+      expect(useAuthStore.getState().error).toBe("خطای موقتی");
+    },
+  );
+
+  it("keeps the user on a network failure from /auth/me", async () => {
+    useAuthStore.setState({ user, pending: false, error: null });
+    vi.mocked(api.get).mockRejectedValue(new Error("Network Error"));
+    const ok = await useAuthStore.getState().fetchMe();
+    expect(ok).toBe(false);
+    expect(useAuthStore.getState().user).toEqual(user);
+    expect(useAuthStore.getState().error).toBe("Network Error");
+  });
+
+  it("keeps the user on a thunk-style envelope rejection", async () => {
+    useAuthStore.setState({ user, pending: false, error: null });
+    vi.mocked(api.get).mockRejectedValue({
+      statusCode: 502,
+      message: "درخواست ناموفق بود",
+    });
+    const ok = await useAuthStore.getState().fetchMe();
+    expect(ok).toBe(false);
+    expect(useAuthStore.getState().user).toEqual(user);
+    expect(useAuthStore.getState().error).toBe("درخواست ناموفق بود");
   });
 
   it("clears the user on logout", async () => {

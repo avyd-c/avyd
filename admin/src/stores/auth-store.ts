@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { api, unwrap } from "@/libs/api";
+import { api, getErrorMessage, unwrap } from "@/libs/api";
+import { isSessionDeadError } from "@/libs/session-error";
 import { useUsersStore } from "./users-store";
 import { useCouponsStore } from "./coupons-store";
 import { useSubscriptionsStore } from "./subscriptions-store";
@@ -16,6 +17,7 @@ export interface AuthUser {
 interface AuthState {
   user: AuthUser | null;
   pending: boolean;
+  error: string | null;
   login: (phonenumber: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   fetchMe: () => Promise<boolean>;
@@ -30,6 +32,7 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   pending: true,
+  error: null,
 
   async login(phonenumber, password) {
     set({ pending: true });
@@ -39,14 +42,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         password,
       });
       const data = unwrap<{ user: AuthUser }>(res.data);
-      set({ user: data.user });
+      set({ user: data.user, error: null });
     } finally {
       set({ pending: false });
     }
   },
 
   clearSession() {
-    set({ user: null, pending: false });
+    set({ user: null, pending: false, error: null });
     useUsersStore.setState({ users: [], totalPages: 0, pending: false });
     useCouponsStore.setState({
       coupons: [],
@@ -72,16 +75,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async fetchMe() {
-    set({ pending: true });
+    set({ pending: true, error: null });
     try {
       const res = await api.get("/auth/me");
       const data = unwrap<{ user: AuthUser }>(res.data);
-      set({ user: data.user });
+      set({ user: data.user, error: null });
       return true;
-    } catch {
-      // 401 (refresh already failed inside the interceptor) or any auth
-      // error means there is no admin session — the guard redirects.
-      get().clearSession();
+    } catch (error) {
+      if (isSessionDeadError(error)) {
+        // 401 survived the interceptor's single refresh-and-retry: no admin
+        // session remains, so the guard redirects to login.
+        get().clearSession();
+      } else {
+        // 429/5xx/network: the cookie may still be valid. Keep the user and
+        // surface a retryable error instead of logging the admin out.
+        set({ error: getErrorMessage(error) });
+      }
       return false;
     } finally {
       set({ pending: false });
