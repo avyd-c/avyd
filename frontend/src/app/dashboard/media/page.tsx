@@ -31,13 +31,16 @@ import { getApiMessage } from "@/libs/api-errors";
 import {
   buildMediaListQuery,
   formatByteSize,
+  remainingStorageBytes,
   resolveTotalBytes,
+  storageGate,
   sumMediaBytes,
 } from "@/features/media/library";
 import { usageRatio } from "@/store/subscription/format";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import Modal from "@/components/Modal";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
 import Pagination from "@/components/dashboard/Pagination";
 
@@ -235,6 +238,15 @@ export default function MediaLibraryPage() {
   const fileCount = stats?.count ?? total;
   const limit = stats?.limitBytes ?? null;
   const ratio = usageRatio(totalBytes, limit);
+  /*
+    `stats?.limitBytes` keeps the three states apart: `undefined` = no stats
+    reading yet (uploads stay enabled; a missing stats route must not lock the
+    library forever), `null` = unlimited, `0` = storage not in the plan. Only a
+    zero cap or a reached cap blocks the upload.
+  */
+  const storage = storageGate(totalBytes, stats?.limitBytes);
+  const storageBlocked = storage === "not-in-plan" || storage === "full";
+  const remaining = remainingStorageBytes(totalBytes, stats?.limitBytes);
   const allSelected =
     items.length > 0 && items.every((item) => selectedIds.has(item.id));
 
@@ -289,6 +301,20 @@ export default function MediaLibraryPage() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (storageBlocked) {
+      notifyError(
+        storage === "not-in-plan"
+          ? "فضای ذخیره‌سازی در پلن شما نیست؛ برای آپلود، پلن اشتراک را ارتقا دهید."
+          : "فضای ذخیره‌سازی پر شده است؛ ابتدا فایل‌های بلااستفاده را حذف کنید یا پلن را ارتقا دهید."
+      );
+      return;
+    }
+    if (remaining !== null && file.size > remaining) {
+      notifyError(
+        `حجم فایل (${formatByteSize(file.size)}) از فضای باقی‌مانده (${formatByteSize(remaining)}) بیشتر است.`
+      );
+      return;
+    }
     const problem = await validateImageFile(file);
     if (problem) {
       notifyError(problem.message);
@@ -498,8 +524,34 @@ export default function MediaLibraryPage() {
                     : "نامحدود"}
               </p>
             )}
+            {storage === "full" && (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                فضای ذخیره‌سازی پر شده است؛ برای آپلود، فایل‌های بلااستفاده را
+                حذف کنید یا پلن را ارتقا دهید.
+              </p>
+            )}
+            {storage === "available" && remaining !== null && (
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                باقی‌مانده: {formatByteSize(remaining)}
+              </p>
+            )}
           </div>
         </Card>
+
+        {storageBlocked && (
+          <PlanUpgradePrompt
+            title={
+              storage === "not-in-plan"
+                ? "فضای ذخیره‌سازی در پلن فعلی شما فعال نیست"
+                : "فضای ذخیره‌سازی شما پر شده است"
+            }
+            description={
+              storage === "not-in-plan"
+                ? "برای آپلود فایل، پلن اشتراک خود را ارتقا دهید."
+                : "برای آپلود فایل جدید، فایل‌های بلااستفاده را حذف کنید یا پلن اشتراک خود را ارتقا دهید."
+            }
+          />
+        )}
 
         {/* Grid */}
         <Card padded={false} className="p-3 sm:p-6">
@@ -531,7 +583,12 @@ export default function MediaLibraryPage() {
                   size="sm"
                   className="w-full sm:w-auto"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadPending}
+                  disabled={uploadPending || storageBlocked}
+                  title={
+                    storageBlocked
+                      ? "فضای ذخیره‌سازی کافی نیست"
+                      : undefined
+                  }
                 >
                   <Upload size={16} className="ms-1" />
                   {uploadPending ? "لطفا صبر کنید..." : "آپلود تصویر"}

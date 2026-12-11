@@ -6,6 +6,11 @@ import Link from "next/link";
 import { Download, FileText, Upload } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { exportInventory, importInventory } from "@/store/inventory/action";
+import { getCurrentPlan } from "@/store/subscription/action";
+import {
+  featureGate,
+  upgradeTargetForFeature,
+} from "@/store/subscription/format";
 import {
   clearImportResult,
 } from "@/store/inventory/inventorySlice";
@@ -23,6 +28,7 @@ import type { DsTone } from "@/libs/ds";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import Pagination from "@/components/dashboard/Pagination";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { formatNumber } from "@/libs/price";
@@ -44,6 +50,9 @@ const statusLabels: Record<ImportRowResult["status"], string> = {
 export default function InventoryImportPage() {
   const dispatch = useAppDispatch();
   const { importResult } = useAppSelector((state) => state.inventory);
+  const currentPlan = useAppSelector((state) => state.subscription.current);
+  const plans = useAppSelector((state) => state.subscription.plans);
+  const planPending = useAppSelector((state) => state.subscription.pending);
   const [rows, setRows] = useState<ImportInventoryRowValues[]>([]);
   const [invalidCount, setInvalidCount] = useState(0);
   const [truncated, setTruncated] = useState(0);
@@ -51,6 +60,7 @@ export default function InventoryImportPage() {
   const [resultPage, setResultPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [planChecked, setPlanChecked] = useState(currentPlan !== null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -58,6 +68,37 @@ export default function InventoryImportPage() {
       dispatch(clearImportResult());
     };
   }, [dispatch]);
+
+  /*
+    Import and export both write/read inventory, so the plan gate comes before
+    the dropzone: nothing is parsed, imported or exported while `inventory` is
+    off or still unknown. The snapshot is fetched once if the layout bootstrap
+    has not resolved it.
+  */
+  useEffect(() => {
+    if (currentPlan !== null || planChecked || planPending) return;
+    let active = true;
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setPlanChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dispatch, currentPlan, planChecked, planPending]);
+
+  const planReady = currentPlan !== null || planChecked;
+  const inventoryGate = featureGate(currentPlan?.plan.limits, "inventory");
+  const inventoryAllowed = inventoryGate === "allowed";
+
+  const retryPlan = () => {
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => setPlanChecked(true));
+  };
 
   const results = importResult?.results ?? [];
   const summary = importResult?.summary ?? null;
@@ -71,7 +112,7 @@ export default function InventoryImportPage() {
   );
 
   const handleFile = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || !inventoryAllowed) return;
     try {
       const text = await file.text();
       const report = parseInventoryCsvReport(text);
@@ -101,7 +142,7 @@ export default function InventoryImportPage() {
   };
 
   const handleImport = () => {
-    if (rows.length === 0 || importing) return;
+    if (!inventoryAllowed || rows.length === 0 || importing) return;
     setImporting(true);
     dispatch(importInventory({ items: rows }))
       .unwrap()
@@ -114,6 +155,7 @@ export default function InventoryImportPage() {
   };
 
   const handleExport = () => {
+    if (!inventoryAllowed) return;
     setExporting(true);
     dispatch(exportInventory())
       .unwrap()
@@ -143,6 +185,35 @@ export default function InventoryImportPage() {
       fileRef.current?.click();
     }
   };
+
+  if (!planReady || inventoryGate !== "allowed") {
+    return (
+      <div className="space-y-6">
+        {!planReady ? (
+          <Card>
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              در حال بررسی پلن اشتراک...
+            </p>
+          </Card>
+        ) : inventoryGate === "unknown" ? (
+          <Card className="space-y-3">
+            <p className="text-sm text-red-600 dark:text-red-400">
+              دریافت اطلاعات پلن اشتراک ناموفق بود.
+            </p>
+            <Button type="button" onClick={retryPlan}>
+              تلاش مجدد
+            </Button>
+          </Card>
+        ) : (
+          <PlanUpgradePrompt
+            title="انبارداری در پلن فعلی شما فعال نیست"
+            description="درون‌ریزی و برون‌بری انبار به انبارداری وابسته‌اند؛ برای استفاده، پلن اشتراک خود را ارتقا دهید."
+            requiredPlan={upgradeTargetForFeature(plans, "inventory")}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

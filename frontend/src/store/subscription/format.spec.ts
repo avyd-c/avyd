@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { formatNumber, formatPrice } from "@/libs/price";
-import type { PlanLimitsResponse } from "./subscriptionSlice";
+import type { PlanLimitsResponse, PlanResponse } from "./subscriptionSlice";
 import {
   ENABLED_LABEL,
   NOT_IN_PLAN_LABEL,
@@ -12,10 +12,12 @@ import {
   durationLabel,
   durationPrice,
   durationPriceSuffix,
+  featureGate,
   formatToman,
   isUnlimited,
   planFeatureRows,
   toFaDigits,
+  upgradeTargetForFeature,
   usageRatio,
 } from "./format";
 
@@ -295,5 +297,89 @@ describe("planFeatureRows", () => {
     // states must not be confused with each other or with a cap.
     expect(rowOf(FREE_LIMITS, "ai").value).not.toBe(describeLimit(100));
     expect(rowOf(FREE_LIMITS, "ai").allowed).toBe(false);
+  });
+});
+
+/** One catalogue entry; only the fields the gate reads are meaningful. */
+const planOf = (
+  key: "free" | "plus" | "pro",
+  sortOrder: number,
+  limits: PlanLimitsResponse,
+  isActive = true
+): PlanResponse => ({
+  id: key,
+  key,
+  name: key,
+  description: "",
+  price: 0,
+  sortOrder,
+  isActive,
+  limits,
+});
+
+const CATALOGUE = [
+  planOf("pro", 3, PRO_LIMITS),
+  planOf("free", 1, FREE_LIMITS),
+  planOf("plus", 2, PLUS_LIMITS),
+];
+
+describe("featureGate", () => {
+  it("is unknown without a snapshot — never a guessed «allowed»", () => {
+    expect(featureGate(null, "orders")).toBe("unknown");
+    expect(featureGate(undefined, "inventory")).toBe("unknown");
+    expect(featureGate(null, "ai")).not.toBe("allowed");
+  });
+
+  it("is blocked when the plan does not include the feature", () => {
+    expect(featureGate(FREE_LIMITS, "orders")).toBe("blocked");
+    expect(featureGate(FREE_LIMITS, "inventory")).toBe("blocked");
+    expect(featureGate(FREE_LIMITS, "receipts")).toBe("blocked");
+    expect(featureGate(FREE_LIMITS, "ai")).toBe("blocked");
+  });
+
+  it("is allowed when the plan includes the feature", () => {
+    for (const limits of [PLUS_LIMITS, PRO_LIMITS]) {
+      expect(featureGate(limits, "orders")).toBe("allowed");
+      expect(featureGate(limits, "inventory")).toBe("allowed");
+      expect(featureGate(limits, "receipts")).toBe("allowed");
+      expect(featureGate(limits, "ai")).toBe("allowed");
+    }
+  });
+});
+
+describe("upgradeTargetForFeature", () => {
+  it("is undefined while the catalogue is unknown", () => {
+    expect(upgradeTargetForFeature([], "orders")).toBeUndefined();
+    expect(upgradeTargetForFeature(null, "orders")).toBeUndefined();
+    expect(upgradeTargetForFeature(undefined, "inventory")).toBeUndefined();
+  });
+
+  it("picks the cheapest plan by sortOrder, not array order", () => {
+    expect(upgradeTargetForFeature(CATALOGUE, "orders")).toBe("plus");
+    expect(upgradeTargetForFeature(CATALOGUE, "inventory")).toBe("plus");
+    expect(upgradeTargetForFeature(CATALOGUE, "receipts")).toBe("plus");
+  });
+
+  it("is null when no active plan includes the feature", () => {
+    const allFree = [
+      planOf("free", 1, FREE_LIMITS),
+      planOf("plus", 2, FREE_LIMITS),
+      planOf("pro", 3, FREE_LIMITS),
+    ];
+    expect(upgradeTargetForFeature(allFree, "ai")).toBeNull();
+  });
+
+  it("ignores inactive plans and an all-inactive catalogue", () => {
+    const withInactive = [
+      planOf("plus", 1, PLUS_LIMITS, false),
+      planOf("pro", 2, PRO_LIMITS),
+    ];
+    expect(upgradeTargetForFeature(withInactive, "orders")).toBe("pro");
+    expect(
+      upgradeTargetForFeature(
+        [planOf("plus", 1, PLUS_LIMITS, false)],
+        "orders"
+      )
+    ).toBeUndefined();
   });
 });

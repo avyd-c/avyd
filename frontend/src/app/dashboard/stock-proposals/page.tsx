@@ -12,6 +12,11 @@ import {
   rejectProposal,
 } from "@/store/stockProposal/action";
 import { getInventoryItems } from "@/store/inventory/action";
+import { getCurrentPlan } from "@/store/subscription/action";
+import {
+  featureGate,
+  upgradeTargetForFeature,
+} from "@/store/subscription/format";
 import { isEmployeeRole } from "@/store/user/role";
 import {
   PROPOSAL_KIND_OPTIONS,
@@ -26,6 +31,7 @@ import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Pagination from "@/components/dashboard/Pagination";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -66,6 +72,13 @@ export default function StockProposalsPage() {
   const role = useAppSelector((s) => s.user.user?.role);
   const inventoryItems = useAppSelector((s) => s.inventory.items);
   const isEmployee = isEmployeeRole(role);
+  // `/subscription/me` resolves the caller's own row; for an employee that is
+  // their (plan-less) staff identity, not the tenant's plan the backend
+  // enforces. Staff pages skip the client gate instead of guessing «free».
+  const planGated = !isEmployee;
+  const currentPlan = useAppSelector((s) => s.subscription.current);
+  const plans = useAppSelector((s) => s.subscription.plans);
+  const planPending = useAppSelector((s) => s.subscription.pending);
 
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
@@ -73,6 +86,37 @@ export default function StockProposalsPage() {
   const [deciding, setDeciding] = useState<string | null>(null);
   const [rejectId, setRejectId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [planChecked, setPlanChecked] = useState(currentPlan !== null);
+
+  /*
+    Proposals read and write inventory, and approving one writes stock, so the
+    whole page is behind the `inventory` feature. Resolve the plan once if the
+    layout bootstrap has not; while it is unknown nothing gated is dispatched.
+  */
+  useEffect(() => {
+    if (!planGated || currentPlan !== null || planChecked || planPending) return;
+    let active = true;
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setPlanChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dispatch, currentPlan, planChecked, planPending, planGated]);
+
+  const planReady = !planGated || currentPlan !== null || planChecked;
+  const inventoryGate = featureGate(currentPlan?.plan.limits, "inventory");
+  const inventoryAllowed = !planGated || inventoryGate === "allowed";
+
+  const retryPlan = () => {
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => setPlanChecked(true));
+  };
 
   const form = useForm<CreateProposalInput, unknown, CreateProposalValues>({
     resolver: zodResolver(createProposalSchema),
@@ -85,6 +129,7 @@ export default function StockProposalsPage() {
   itemsEmptyRef.current = items.length === 0;
 
   const load = useCallback(() => {
+    if (!inventoryAllowed) return;
     if (itemsEmptyRef.current) setPageState("loading");
     dispatch(
       getProposals({
@@ -99,7 +144,7 @@ export default function StockProposalsPage() {
         if (itemsEmptyRef.current) setPageState("error");
         else notifyError(err, "بروزرسانی پیشنهادها انجام نشد");
       });
-  }, [dispatch, status, page]);
+  }, [dispatch, status, page, inventoryAllowed]);
 
   useEffect(() => {
     load();
@@ -110,9 +155,10 @@ export default function StockProposalsPage() {
   }, [status]);
 
   useEffect(() => {
+    if (!inventoryAllowed) return;
     // Item dropdown for the employee propose form.
     dispatch(getInventoryItems({ includeInactive: false, page: 1, limit: 100 }));
-  }, [dispatch]);
+  }, [dispatch, inventoryAllowed]);
 
   const submitProposal = (values: CreateProposalValues) => {
     dispatch(createProposal(values))
@@ -158,6 +204,35 @@ export default function StockProposalsPage() {
   const fieldClass =
     "w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100";
   const labelClass = "text-sm font-medium text-stone-700 dark:text-stone-300";
+
+  if (!planReady || (planGated && inventoryGate !== "allowed")) {
+    return (
+      <div className="space-y-6">
+        {!planReady ? (
+          <Card>
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              در حال بررسی پلن اشتراک...
+            </p>
+          </Card>
+        ) : inventoryGate === "unknown" ? (
+          <Card className="space-y-3">
+            <p className="text-sm text-red-600 dark:text-red-400">
+              دریافت اطلاعات پلن اشتراک ناموفق بود.
+            </p>
+            <Button type="button" onClick={retryPlan}>
+              تلاش مجدد
+            </Button>
+          </Card>
+        ) : (
+          <PlanUpgradePrompt
+            title="انبارداری در پلن فعلی شما فعال نیست"
+            description="پیشنهادهای انبار به انبارداری وابسته‌اند؛ برای ثبت و تأیید پیشنهاد، پلن اشتراک خود را ارتقا دهید."
+            requiredPlan={upgradeTargetForFeature(plans, "inventory")}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <>

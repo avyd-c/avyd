@@ -8,11 +8,17 @@ import { getMenu, getMenus } from "@/store/menu/action";
 import { buildManualOrderBody, createManualOrder } from "@/store/order/action";
 import { getOpenShift } from "@/store/shift/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
+import { getCurrentPlan } from "@/store/subscription/action";
+import {
+  featureGate,
+  upgradeTargetForFeature,
+} from "@/store/subscription/format";
 import type { menuItemType } from "@/store/menu/menuSlice";
 import { isEmployeeRole } from "@/store/user/role";
 import { formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { Button } from "@/components/Button";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
 
 const PAYMENT_METHODS = [
@@ -53,6 +59,13 @@ export default function StaffPosPage() {
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
   const isEmployee = isEmployeeRole(userRole);
+  // `/subscription/me` resolves the caller's own row; for an employee that is
+  // their (plan-less) staff identity, not the tenant's plan the backend
+  // enforces. So staff pages skip the client gate instead of guessing «free».
+  const planGated = !isEmployee;
+  const currentPlan = useAppSelector((state) => state.subscription.current);
+  const plans = useAppSelector((state) => state.subscription.plans);
+  const planPending = useAppSelector((state) => state.subscription.pending);
 
   const [menuId, setMenuId] = useState("");
   const [search, setSearch] = useState("");
@@ -65,22 +78,58 @@ export default function StaffPosPage() {
   const [table, setTable] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [openShiftReady, setOpenShiftReady] = useState(false);
+  const [planChecked, setPlanChecked] = useState(currentPlan !== null);
+
+  /*
+    The plan is the gate for the whole page: `POST /order/create` asserts the
+    `orders` feature, so a free plan could build a cart and only learn at the
+    end that it can never be submitted. Fetch the snapshot once if the
+    layout-level bootstrap has not resolved it; while it is unknown nothing is
+    dispatched and neither answer is guessed.
+  */
+  useEffect(() => {
+    if (!planGated || currentPlan !== null || planChecked || planPending) return;
+    let active = true;
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setPlanChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dispatch, currentPlan, planChecked, planPending, planGated]);
+
+  const planReady = !planGated || currentPlan !== null || planChecked;
+  const ordersGate = featureGate(currentPlan?.plan.limits, "orders");
+  const ordersAllowed = !planGated || ordersGate === "allowed";
+
+  const retryPlan = () => {
+    dispatch(getCurrentPlan())
+      .unwrap()
+      .catch(() => undefined)
+      .finally(() => setPlanChecked(true));
+  };
 
   useEffect(() => {
+    if (!ordersAllowed) return;
     dispatch(getOpenShift()).finally(() => setOpenShiftReady(true));
     dispatch(getMenus(undefined));
     dispatch(getCashRegisters());
-  }, [dispatch]);
+  }, [dispatch, ordersAllowed]);
 
   // The server falls back to the owner's first menu when no menuId is sent;
   // the catalog follows the same rule so the picker and the order agree.
   useEffect(() => {
+    if (!ordersAllowed) return;
     if (!menuId && menus.length > 0) setMenuId(menus[0].id);
-  }, [menus, menuId]);
+  }, [menus, menuId, ordersAllowed]);
 
   useEffect(() => {
+    if (!ordersAllowed) return;
     if (menuId) dispatch(getMenu(menuId));
-  }, [dispatch, menuId]);
+  }, [dispatch, menuId, ordersAllowed]);
 
   // Owner convenience: when the owner has a self-open shift, default the
   // picker to that register — still changeable, still optional.
@@ -201,6 +250,45 @@ export default function StaffPosPage() {
     !openShiftReady ||
     (openShiftPending && !openShift && !openShiftError);
   const showOpenShiftError = !!openShiftError && !openShift;
+
+  /*
+    Plan gate before the shift gates: with `orders` off there is nothing to
+    sell, and an employee's shift state is irrelevant until the plan allows it.
+    While the plan is unknown the page shows a neutral note and dispatches
+    nothing; a failed snapshot offers a retry instead of guessing «allowed».
+  */
+  if (!planReady || (planGated && ordersGate !== "allowed")) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+          ثبت سفارش
+        </h1>
+        {!planReady ? (
+          <Card className="space-y-3">
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              در حال بررسی پلن اشتراک...
+            </p>
+          </Card>
+        ) : ordersGate === "unknown" ? (
+          <Card className="space-y-3">
+            <p className="text-sm text-red-600 dark:text-red-400">
+              دریافت اطلاعات پلن اشتراک ناموفق بود.
+            </p>
+            <Button type="button" onClick={retryPlan}>
+              تلاش مجدد
+            </Button>
+          </Card>
+        ) : (
+          <PlanUpgradePrompt
+            title="سفارش‌دهی در پلن فعلی شما فعال نیست"
+            description="برای ثبت سفارش در صندوق فروش، پلن اشتراک خود را ارتقا دهید."
+            requiredPlan={upgradeTargetForFeature(plans, "orders")}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (isEmployee && showOpenShiftLoading) {
     return (
       <div className="space-y-6">
