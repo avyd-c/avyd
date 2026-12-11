@@ -189,6 +189,8 @@ preflight_case() { # <label> <extra env line> <expect rc> <expect substring>
   {
     printf 'JWT_ACCESS_SECRET=x\nJWT_REFRESH_SECRET=y\nCOOKIE_SECRET=z\n'
     printf 'POSTGRES_USER=u\nPOSTGRES_PASSWORD=p\nPOSTGRES_DB=d\nCORS_ORIGIN=http://localhost\n'
+    # This is a production-shaped file: preflight also gates the SMS trio (#49).
+    printf 'MELIPAYAMAK_USERNAME=u\nMELIPAYAMAK_PASSWORD=p\nMELIPAYAMAK_SENDER=3000\n'
     [ -n "$extra" ] && printf '%s\n' "$extra"
   } > "$env_file"
   out="$(env PATH="$TMP/bin:$PATH" "$ROOT/scripts/preflight.sh" "$env_file" 2>&1)" && rc=0 || rc=$?
