@@ -5,10 +5,13 @@ import type {
   CustomerDebtTotalsType,
 } from "@/features/customer-debt/schemas";
 import { sortDebtsByBalanceDesc } from "@/features/customer-debt/sort";
+import { readDebtPage } from "@/features/customer-debt/pagination";
 import { getDebtDetail, getDebts, settleDebt } from "./action";
 
 export interface CustomerDebtState {
   items: CustomerDebtItemType[];
+  /** Full count of matching live debts from the response, not items.length. */
+  total: number;
   totals: CustomerDebtTotalsType | null;
   current: CustomerDebtDetailType | null;
   pending: boolean;
@@ -17,6 +20,7 @@ export interface CustomerDebtState {
 
 const initialState: CustomerDebtState = {
   items: [],
+  total: 0,
   totals: null,
   current: null,
   pending: false,
@@ -61,14 +65,13 @@ const customerDebtSlice = createSlice({
     builder.addCase(getDebts.fulfilled, (state, action) => {
       setDone(state);
       // `GET /order/debt` answers via `results.message`:
-      // `data: { items, totals }`. One number governs the page — the
-      // balance — so the list is sorted largest-debtor-first here.
-      const data = dataOf<{
-        items: CustomerDebtItemType[];
-        totals: CustomerDebtTotalsType;
-      }>(action.payload);
-      state.items = sortDebtsByBalanceDesc(data?.items ?? []);
-      state.totals = data?.totals ?? null;
+      // `data: { items, total, totals }`. `total` is the real server count
+      // and drives paging; sorting stays page-local (the route has no sort
+      // query) so the page's balance order is unchanged.
+      const page = readDebtPage(action.payload);
+      state.items = sortDebtsByBalanceDesc(page.items);
+      state.total = page.total;
+      state.totals = page.totals;
     });
 
     builder.addCase(getDebtDetail.fulfilled, (state, action) => {
