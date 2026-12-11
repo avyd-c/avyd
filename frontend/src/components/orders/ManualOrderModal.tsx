@@ -6,7 +6,13 @@ import Modal from "@/components/Modal";
 import { Button } from "@/components/Button";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getMenus, getMenu } from "@/store/menu/action";
-import { createManualOrder } from "@/store/order/action";
+import {
+  buildModalManualOrderBody,
+  createManualOrder,
+  MANUAL_ORDER_PAYMENT_METHODS,
+  type ManualOrderPaymentMethod,
+} from "@/store/order/action";
+import { isEmployeeRole } from "@/store/user/role";
 import { formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 
@@ -19,11 +25,19 @@ type Props = {
 const inputClasses =
   "py-2 px-3 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100";
 
+const paymentLabels: Record<ManualOrderPaymentMethod, string> = {
+  cash: "نقدی",
+  card: "کارت",
+  credit: "اعتباری",
+};
+
 export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
   const dispatch = useAppDispatch();
   const { menus: menusRaw, menu, pending: menuPending } = useAppSelector((s) => s.menu);
   const menus = menusRaw ?? [];
   const orderPending = useAppSelector((s) => s.order.pending);
+  const userRole = useAppSelector((s) => s.user.user?.role);
+  const isEmployee = isEmployeeRole(userRole);
 
   const [menuId, setMenuId] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -32,6 +46,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [notes, setNotes] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("");
 
   useEffect(() => {
     if (open) {
@@ -43,6 +58,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
       setCustomerName("");
       setCustomerPhone("");
       setNotes("");
+      setPaymentMethod("");
     }
   }, [open, dispatch]);
 
@@ -77,18 +93,25 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!menuId || items.length === 0) return;
+    const built = buildModalManualOrderBody(
+      {
+        menuId,
+        items,
+        type,
+        table,
+        customerName,
+        customerPhone,
+        notes,
+        paymentMethod,
+      },
+      isEmployee
+    );
+    if (!built.body) {
+      notifyError(built.error ?? "ثبت سفارش انجام نشد.");
+      return;
+    }
     try {
-      const res = await dispatch(
-        createManualOrder({
-          menuId,
-          items,
-          type,
-          table: table.trim() || undefined,
-          customerName: customerName.trim() || "مشتری حضوری",
-          customerPhone: customerPhone.trim() || undefined,
-          notes: notes.trim() || undefined,
-        })
-      ).unwrap();
+      const res = await dispatch(createManualOrder(built.body)).unwrap();
       notifySuccess(res.message, "سفارش دستی ثبت شد");
       onCreated();
       onClose();
@@ -200,9 +223,39 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
           />
         </div>
 
+        {isEmployee && (
+          <div>
+            <label
+              htmlFor="manual-payment-method"
+              className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+            >
+              روش پرداخت <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="manual-payment-method"
+              aria-required
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+              className={`w-full ${inputClasses}`}
+            >
+              <option value="">انتخاب روش پرداخت</option>
+              {MANUAL_ORDER_PAYMENT_METHODS.map((method) => (
+                <option key={method} value={method}>
+                  {paymentLabels[method]}
+                </option>
+              ))}
+            </select>
+            {!paymentMethod && (
+              <p className="mt-1 text-xs text-red-500">
+                روش پرداخت را انتخاب کن.
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input
-            placeholder="تلفن مشتری (اختیاری)"
+            placeholder="تلفن مشتری (برای اعتباری الزامی)"
             value={customerPhone}
             onChange={(e) => setCustomerPhone(e.target.value)}
             className={inputClasses}
