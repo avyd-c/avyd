@@ -210,14 +210,16 @@ jobs:
           }
 
           # 4. The runbook itself: preflight, up -d --build, bounded health wait,
-          #    four smoke checks. DEPLOY_PROFILE records that this is production.
+          #    six smoke checks (HTML pages plus every built asset each references).
+          #    DEPLOY_PROFILE records that this is production.
           if ! DEPLOY_PROFILE=server-production ./scripts/deploy.sh prod; then
             rollback || true
             exit 1
           fi
 
-          # 5. deploy.sh does not cover /admin/ (skill §4). One check, through the
-          #    published port resolved from Docker, never from $NGINX_PORT.
+          # 5. deploy.sh now checks /admin/ assets too; this is the workflow's
+          #    independent /admin/ 200 assertion, through the published port
+          #    resolved from Docker, never from $NGINX_PORT.
           port="$(docker compose -f docker-compose.yml port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
           case "$port" in
             ''|*[!0-9]*)

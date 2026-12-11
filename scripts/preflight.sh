@@ -94,20 +94,27 @@ if [ "$missing" -ne 0 ]; then
   exit 1
 fi
 
-# Advisory, not fatal: these have compose defaults, but a wrong value is invisible
-# until a user request fails, so say it now rather than at the first 502.
-if grep -qE '^NEXT_PUBLIC_API_URL=..' "$ENV_FILE"; then
-  if ! grep -qE '^NEXT_PUBLIC_API_URL=/api[[:space:]]*$' "$ENV_FILE"; then
+# Fatal: both API URLs are BAKED INTO THE BUNDLE AT IMAGE BUILD TIME. Behind
+# Nginx the only value a browser can resolve is the relative '/api'; a service
+# name or an absolute internal host ships a UI whose every API call fails, and
+# the HTTP-only smoke cannot see that (#48). Report both in one pass.
+bad_build_arg=0
+for var in NEXT_PUBLIC_API_URL VITE_API_URL; do
+  if grep -qE "^${var}=.." "$ENV_FILE"; then
+    if ! grep -qE "^${var}=/api[[:space:]]*\$" "$ENV_FILE"; then
+      echo
+      echo "FAIL: $var is set but is not '/api'."
+      echo "      It is BAKED INTO THE BUNDLE AT IMAGE BUILD TIME, so behind Nginx"
+      echo "      the only browser-resolvable value is the relative '/api'."
+      echo "      Fix it and rebuild; a service name or an internal host ships a"
+      echo "      blank page or a UI whose every API call fails."
+      bad_build_arg=1
+    fi
+  else
     echo
-    echo "WARN  NEXT_PUBLIC_API_URL is set but is not '/api'."
-    echo "      It is BAKED INTO THE BUNDLE AT IMAGE BUILD TIME, so this only takes"
-    echo "      effect after a rebuild. Behind Nginx the value must be the relative"
-    echo "      '/api' — a browser cannot resolve a service name or an internal host."
+    echo "note  $var unset -> compose default /api (correct behind Nginx)."
   fi
-else
-  echo
-  echo "note  NEXT_PUBLIC_API_URL unset -> compose default /api (correct behind Nginx)."
-fi
+done
 
 if ! grep -qE '^DATABASE_URL=..' "$ENV_FILE"; then
   echo "note  DATABASE_URL unset -> correct. Compose synthesises it from"
@@ -143,6 +150,12 @@ if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' "$ENV_FILE"; then
   fi
 else
   echo "note  STORAGE_DRIVER unset/local -> files under /app/uploads (no S3 needed)."
+fi
+
+if [ "$bad_build_arg" -ne 0 ]; then
+  echo
+  echo "FAIL: invalid build-time API URL. Refusing to deploy a bundle that cannot reach the API (#48)."
+  exit 1
 fi
 
 echo
