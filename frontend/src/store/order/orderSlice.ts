@@ -133,6 +133,16 @@ export interface OrderState {
   ordersPage: number;
   ordersLimit: number;
   current: OrderType | null;
+  /**
+   * Detail-modal request state (#34). Kept separate from the board's shared
+   * `pending`/`error`: the detail must report its own loading and failure even
+   * while a list refresh is in flight, and never render another order's data.
+   */
+  detailRequestId: string | null;
+  detailPending: boolean;
+  detailError: SerializedError | null;
+  /** Id of the order the error belongs to, so a switch cannot show a stale one. */
+  detailErrorId: string | null;
   tracked: OrderType | null;
   lastCreated: OrderCreateResultType | null;
   summary: OrdersSummaryType | null;
@@ -165,6 +175,10 @@ const initialState: OrderState = {
   ordersPage: 1,
   ordersLimit: 20,
   current: null,
+  detailRequestId: null,
+  detailPending: false,
+  detailError: null,
+  detailErrorId: null,
   tracked: null,
   lastCreated: null,
   summary: null,
@@ -256,6 +270,10 @@ const orderSlice = createSlice({
   reducers: {
     clearCurrent(state) {
       state.current = null;
+      state.detailRequestId = null;
+      state.detailPending = false;
+      state.detailError = null;
+      state.detailErrorId = null;
     },
     clearTracked(state) {
       state.tracked = null;
@@ -271,7 +289,6 @@ const orderSlice = createSlice({
       cancelPublicOrder,
       trackPublicOrder,
       getOrders,
-      getOrder,
       changeOrderStatus,
       getOrdersSummary,
     ];
@@ -313,9 +330,40 @@ const orderSlice = createSlice({
       state.ordersLimit = meta?.limit ?? 20;
     });
 
+    /*
+      The detail modal has its own loading/error state. `getOrder` is kept out
+      of the shared `all` loop above so a board refresh cannot decide what the
+      modal shows, and so a failure leaves an explicit error for the retry
+      button instead of an endless spinner (#34).
+    */
+    builder.addCase(getOrder.pending, (state, action) => {
+      state.detailRequestId = action.meta.requestId;
+      state.detailPending = true;
+      state.detailError = null;
+      state.detailErrorId = null;
+      // The payload of the previously open order must be gone before the new
+      // one answers — otherwise the modal renders the wrong order while it
+      // loads, and keeps showing it forever if the new request fails.
+      state.current = null;
+    });
+
+    builder.addCase(getOrder.rejected, (state, action) => {
+      if (action.meta.requestId !== state.detailRequestId) return;
+      state.detailRequestId = null;
+      state.detailPending = false;
+      state.detailError = action.error;
+      state.detailErrorId = action.meta.arg ?? null;
+      state.current = null;
+    });
+
     builder.addCase(getOrder.fulfilled, (state, action) => {
-      setDone(state);
-      state.current = dataOf<OrderType>(action.payload);
+      // A slow answer for an order the user has already left is stale. The
+      // newest request is the only one allowed to write to the modal.
+      if (action.meta.requestId !== state.detailRequestId) return;
+      state.detailRequestId = null;
+      state.detailPending = false;
+      state.detailError = null;
+      state.current = dataOf<OrderType>(action.payload) ?? null;
     });
 
     /*
