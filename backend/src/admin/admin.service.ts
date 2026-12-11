@@ -18,6 +18,8 @@ import {
   PRISMA_NOT_FOUND,
 } from 'src/common/prisma/prisma-errors';
 import { toUuidOrNull } from 'src/common/utils/uuid';
+import { startOfLocalDay } from 'src/common/utils/date-range';
+import { localDayKey } from 'src/reports/reports.breakdowns';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { AdminUpdateUserDto } from './dto/admin-update-user.dto';
 import { ListUsersQueryDto } from 'src/user/dto/list-users.dto';
@@ -69,14 +71,6 @@ interface SubscriptionRow {
     name: string | null;
     price: number | null;
   } | null;
-}
-
-/** One bucket of the seven-day sales trend, as PostgreSQL aggregates it. */
-interface DailyAnalyticsRow {
-  /** `YYYY-MM-DD`, UTC. */
-  date: string;
-  orders: number;
-  revenue: number;
 }
 
 @Injectable()
@@ -556,8 +550,9 @@ export class AdminService {
   async getAnalytics() {
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
+    // The same helper the reports module uses, so "today" and the daily bucket
+    // key cannot disagree about where a local day begins.
+    const startOfToday = startOfLocalDay(now);
 
     const [
       userCount,
@@ -568,7 +563,7 @@ export class AdminService {
       orders7d,
       revenueAgg,
       statusAgg,
-      dailyRows,
+      trendOrders,
       topCustomerRows,
       subscriptions,
       discountsTotal,
@@ -577,9 +572,21 @@ export class AdminService {
       this.prisma.user.count(),
       this.prisma.user.count({ where: { isActive: true } }),
       this.prisma.user.count({ where: { createdAt: { gte: sevenDaysAgo } } }),
-      this.prisma.order.count(),
-      this.prisma.order.count({ where: { createdAt: { gte: startOfToday } } }),
-      this.prisma.order.count({ where: { createdAt: { gte: sevenDaysAgo } } }),
+      // "Order" figures share revenue's definition: a cancelled order is not
+      // a business order, wherever a count appears in this response.
+      this.prisma.order.count({ where: { status: { not: 'cancelled' } } }),
+      this.prisma.order.count({
+        where: {
+          createdAt: { gte: startOfToday },
+          status: { not: 'cancelled' },
+        },
+      }),
+      this.prisma.order.count({
+        where: {
+          createdAt: { gte: sevenDaysAgo },
+          status: { not: 'cancelled' },
+        },
+      }),
       this.prisma.order.aggregate({
         where: { status: { not: 'cancelled' } },
         _sum: { total: true },
@@ -589,22 +596,14 @@ export class AdminService {
         by: ['status'],
         _count: { _all: true },
       }),
-      // A per-day bucket needs a date function, which `groupBy` cannot
-      // express. The date is still a bound parameter; the truncation is forced
-      // to UTC so a tenant's evening never rolls into the next day.
-      this.prisma.$queryRaw<DailyAnalyticsRow[]>`
-        SELECT
-          to_char(
-            date_trunc('day', "createdAt" AT TIME ZONE 'UTC'),
-            'YYYY-MM-DD'
-          ) AS "date",
-          COUNT(*)::int AS "orders",
-          COALESCE(SUM(CASE WHEN "status" <> 'cancelled' THEN "total" ELSE 0 END), 0)::float8 AS "revenue"
-        FROM "orders"
-        WHERE "createdAt" >= ${sevenDaysAgo}
-        GROUP BY 1
-        ORDER BY 1 ASC
-      `,
+      // One bounded window read. Bucketing happens on the local calendar day
+      // with the same helper that derives `startOfToday`; a UTC `date_trunc`
+      // would file a Tehran evening under the previous day and disagree with
+      // "today". Only the columns the trend needs are selected.
+      this.prisma.order.findMany({
+        where: { createdAt: { gte: sevenDaysAgo } },
+        select: { createdAt: true, total: true, status: true },
+      }),
       this.prisma.order.groupBy({
         by: ['userId'],
         where: { status: { not: 'cancelled' } },
@@ -636,12 +635,21 @@ export class AdminService {
       byStatus[row.status] = row._count._all;
     }
 
-    const daily: Array<{ date: string; orders: number; revenue: number }> =
-      dailyRows.map((row) => ({
-        date: row.date,
-        orders: row.orders,
-        revenue: row.revenue,
-      }));
+    const buckets = new Map<
+      string,
+      { date: string; orders: number; revenue: number }
+    >();
+    for (const order of trendOrders) {
+      if (order.status === 'cancelled') continue;
+      const date = localDayKey(order.createdAt);
+      const bucket = buckets.get(date) ?? { date, orders: 0, revenue: 0 };
+      bucket.orders += 1;
+      bucket.revenue += order.total;
+      buckets.set(date, bucket);
+    }
+    const daily = [...buckets.values()].sort((left, right) =>
+      left.date < right.date ? -1 : left.date > right.date ? 1 : 0,
+    );
 
     const customerIds = topCustomerRows.map((row) => row.userId);
     const customers =
