@@ -318,13 +318,18 @@ AssistantTurnResponse                 { role, text, createdAt, report?, action?,
 - `messages[]` is OLDEST turn first — the order the next `/message` call replays.
 - `messageCount` counts stored TURNS, not exchanges. A client must not divide by two.
 - `POST /assistant/conversations` reads no body, so there is no `@Body()` on it.
-- `actionStatus` is `'applied' | 'dismissed'` and is **absent while the draft is
-  undecided** — absence is pending, so an undecided draft is stored exactly as it
-  was proposed. It lives beside `action`, not inside it, because the draft as
-  proposed carries no outcome. Without it a reloaded conversation re-offers
-  «تأیید و اجرا» for a change that was already applied, which is how an owner
-  double-prices their own menu. A client MUST render an `action` whose
-  `actionStatus` is set as decided and must not offer the confirm button.
+- `actionStatus` is `'executing' | 'applied' | 'dismissed'` and is **absent while
+  the draft is undecided** — absence is pending, so an undecided draft is stored
+  exactly as it was proposed. `executing` is an in-flight claim, not a decision:
+  a committed write changes it to `applied`, a failed write returns it to
+  absence, and a claim older than 15 minutes is released on startup. A client
+  MUST treat `applied`/`dismissed` as decided and must not offer the confirm
+  button; `executing` stays confirmable but a repeat execute gets
+  `409 assistant.action_in_progress` until the first write settles. It lives
+  beside `action`, not inside it, because the draft as proposed carries no
+  outcome. Without it a reloaded conversation re-offers «تأیید و اجرا» for a
+  change that was already applied, which is how an owner double-prices their own
+  menu.
 
 `POST /assistant/execute` takes `actionId: string` (UUID), alongside
 `tool` / `args` / `confirmation` / `conversationId`. It names the proposal turn the client is
@@ -336,9 +341,10 @@ proposal the request must also carry `confirmationText`, the exact phrase from t
 | --- | --- |
 | `actionId` omitted (default config) | `400 assistant.action_required` |
 | `actionId` omitted, legacy flag on | legacy path: the write runs, a result turn is appended and marked `applied` |
-| `actionId` matches a pending proposal turn | binding checks pass, the turn is claimed atomically (`actionStatus: null → applied`) and the write runs once |
-| `actionId` matches a proposal already claimed, applied or dismissed | `200` `{ ok: true, message, conversationId, replayed: true }` — no write and no new turn |
-| a concurrent confirmation loses the claim | the same replay answer, no write and no new turn (legacy mode omits `replayed`) |
+| `actionId` matches a pending proposal turn | binding checks pass, the turn is claimed atomically (`actionStatus: null → executing`) and the write runs once; only after the write commits is the turn `applied` |
+| `actionId` matches a proposal already applied or dismissed | `200` `{ ok: true, message, conversationId, replayed: true }` — no write and no new turn |
+| `actionId` matches a proposal whose write is still executing | `409 assistant.action_in_progress` — no write, no replay, no new turn |
+| a concurrent confirmation loses the claim | the re-read decides: `applied`/`dismissed` → the replay answer, otherwise `409 assistant.action_in_progress` (legacy mode keeps the old success answer) |
 | `actionId` is not a proposal in that conversation for that tool | `400 assistant.action_not_found` |
 | args differ from the proposal (recipe excluded), or a recipe ingredient is added/changed | `400 assistant.proposal_mismatch` |
 | the proposal is older than five minutes | `400 assistant.proposal_expired` |
@@ -350,8 +356,9 @@ time + 5 minutes). The client may choose `create` / `inventoryItemId` after seei
 may deselect ingredients, but cannot introduce or alter an ingredient. All binding checks run
 before the claim, so a rejected confirmation leaves the proposal pending and retryable. The
 claim is a single `updateMany` filtered on `actionStatus: null`, so two concurrent requests
-cannot both write. `replayed: true` appears only on the replay answer; a fresh execution omits
-it.
+cannot both write; its `claimedAt` timestamp lets startup release only stale claims. A failed
+write releases the claim to pending and stays retryable. `replayed: true` appears only on the
+replay answer; a fresh execution omits it.
 
 Both **responses** always carry one top-level field (the *request* field of the same name is
 `@IsOptional()` in both DTOs):

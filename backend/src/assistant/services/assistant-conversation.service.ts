@@ -35,6 +35,15 @@ export const ASSISTANT_MAX_CONVERSATIONS = 50;
 const TITLE_MAX_LENGTH = 60;
 
 /**
+ * How long an `executing` claim may live before startup treats it as orphaned.
+ *
+ * Fifteen minutes is far beyond any single write this assistant performs, so a
+ * live request is never released underneath a restart of another instance. A
+ * claim from a crashed process is back to pending on the next boot.
+ */
+export const ASSISTANT_CLAIM_STALE_MS = 15 * 60 * 1000;
+
+/**
  * A unique-index collision on `(conversationId, sortOrder)`.
  *
  * Two appends can read the same thread length before either writes. The index
@@ -269,6 +278,10 @@ export class AssistantConversationService {
    * One `updateMany` filtered on `actionStatus: null` is the whole gate: of two
    * concurrent confirmations for the same turn exactly one matches a row, so
    * only one of them goes on to write. `true` means this caller won the claim.
+   *
+   * The claim is `executing`, NOT `applied`: no write has run yet, so a second
+   * caller must never read this as a completed change. `claimedAt` dates the
+   * claim for startup recovery of a process that died before settling it.
    */
   async claimAction(
     userId: string,
@@ -283,9 +296,33 @@ export class AssistantConversationService {
         sortOrder: turnIndex,
         actionStatus: null,
       },
-      data: { actionStatus: 'applied' },
+      data: { actionStatus: 'executing', claimedAt: new Date() },
     });
     return count === 1;
+  }
+
+  /**
+   * Settle a claimed proposal after its write committed.
+   *
+   * Only an `executing` turn can be settled, so a dismissed turn is never
+   * overwritten. The claim is cleared: a stale row can no longer be recovered
+   * into a pending proposal that would allow the same write a second time.
+   */
+  async commitAction(
+    userId: string,
+    conversationId: string,
+    turnIndex: number,
+  ): Promise<void> {
+    const conversation = await this.ownedConversation(userId, conversationId);
+    if (!Number.isInteger(turnIndex) || turnIndex < 0) return;
+    await this.prisma.assistantConversationTurn.updateMany({
+      where: {
+        conversationId: conversation.id,
+        sortOrder: turnIndex,
+        actionStatus: 'executing',
+      },
+      data: { actionStatus: 'applied', claimedAt: null },
+    });
   }
 
   /**
@@ -328,10 +365,11 @@ export class AssistantConversationService {
   }
 
   /**
-   * Return a claimed proposal to pending after the write itself failed.
+   * Return an executing proposal to pending after the write itself failed.
    *
-   * Only an `applied` turn is released: a `dismissed` decision is the owner's
-   * and must not be overwritten by a failed execution.
+   * Only an `executing` turn is released: an `applied` write stands and a
+   * `dismissed` decision is the owner's, so neither can be overwritten by a
+   * failed execution.
    */
   async releaseAction(
     userId: string,
@@ -344,10 +382,30 @@ export class AssistantConversationService {
       where: {
         conversationId: conversation.id,
         sortOrder: turnIndex,
-        actionStatus: 'applied',
+        actionStatus: 'executing',
       },
-      data: { actionStatus: null },
+      data: { actionStatus: null, claimedAt: null },
     });
+  }
+
+  /**
+   * Startup recovery: pending again for claims no live process can still own.
+   *
+   * One bounded `updateMany` over all owners; a fresh claim is left alone. The
+   * same filter can be called directly by an operator after a crash.
+   */
+  async recoverStaleClaims(): Promise<void> {
+    await this.prisma.assistantConversationTurn.updateMany({
+      where: {
+        actionStatus: 'executing',
+        claimedAt: { lt: new Date(Date.now() - ASSISTANT_CLAIM_STALE_MS) },
+      },
+      data: { actionStatus: null, claimedAt: null },
+    });
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.recoverStaleClaims();
   }
 
   /** Delete the whole thread. Missing and foreign read the same. */

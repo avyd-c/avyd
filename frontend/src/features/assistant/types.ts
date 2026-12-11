@@ -188,8 +188,11 @@ export interface AssistantTurn {
    * The owner's decision, stored beside the draft rather than inside it. Its
    * absence IS pending; a reloaded applied/dismissed turn must not re-offer a
    * confirmation button for a change that already happened (W0-07).
+   * `executing` is an in-flight claim, not a decision: keep the action
+   * confirmable, but a repeated execute gets `assistant.action_in_progress`
+   * until the first write settles (#15).
    */
-  actionStatus?: "applied" | "dismissed";
+  actionStatus?: "executing" | "applied" | "dismissed";
 }
 
 /** A row of `GET /assistant/conversations`. `messageCount` counts stored turns. */

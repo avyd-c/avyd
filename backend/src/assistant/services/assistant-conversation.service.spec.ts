@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { ListConversationsQueryDto } from '../dto/conversation-assistant.dto';
 import {
+  ASSISTANT_CLAIM_STALE_MS,
   ASSISTANT_MAX_CONVERSATIONS,
   AssistantConversationService,
 } from './assistant-conversation.service';
@@ -29,7 +30,7 @@ interface TurnRow {
   createdAt: Date;
   report?: unknown;
   action?: unknown;
-  actionStatus?: 'applied' | 'dismissed' | null;
+  actionStatus?: 'applied' | 'dismissed' | 'executing' | null;
   argsHash?: string | null;
   recipeHash?: string | null;
   riskLevel?: number | null;
@@ -650,10 +651,11 @@ describe('AssistantConversationService', () => {
       ).resolves.toBe(true);
 
       // The `actionStatus: null` filter is the atomic gate: only one of two
-      // concurrent confirmations can match the pending row.
+      // concurrent confirmations can match the pending row. The claim is
+      // `executing`, never `applied`: the write has not run yet.
       expect(t.turnDelegate.updateMany).toHaveBeenCalledWith({
         where: { conversationId, sortOrder: 2, actionStatus: null },
-        data: { actionStatus: 'applied' },
+        data: { actionStatus: 'executing', claimedAt: anyValue(Date) },
       });
     });
 
@@ -688,14 +690,16 @@ describe('AssistantConversationService', () => {
   });
 
   describe('releaseAction', () => {
-    it('returns a claimed turn to pending', async () => {
+    it('returns an executing turn to pending after a failed write', async () => {
       const t = setup();
 
       await t.service.releaseAction(ownerId, conversationId, 2);
 
+      // Only an in-flight claim is released. The filter never matches an
+      // applied turn, so a committed write cannot be retried into a second one.
       expect(t.turnDelegate.updateMany).toHaveBeenCalledWith({
-        where: { conversationId, sortOrder: 2, actionStatus: 'applied' },
-        data: { actionStatus: null },
+        where: { conversationId, sortOrder: 2, actionStatus: 'executing' },
+        data: { actionStatus: null, claimedAt: null },
       });
     });
 
@@ -707,6 +711,61 @@ describe('AssistantConversationService', () => {
         t.service.releaseAction(ownerId, conversationId, 0),
       ).rejects.toThrow('assistant.conversation_not_found');
       expect(t.turnDelegate.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('commitAction', () => {
+    it('marks the claimed proposal applied with the write, clearing the claim', async () => {
+      const t = setup();
+
+      await t.service.commitAction(ownerId, conversationId, 2);
+
+      expect(t.turnDelegate.updateMany).toHaveBeenCalledWith({
+        where: { conversationId, sortOrder: 2, actionStatus: 'executing' },
+        data: { actionStatus: 'applied', claimedAt: null },
+      });
+    });
+
+    it('refuses to commit on another owner conversation', async () => {
+      const t = setup();
+      t.conversation.findFirst.mockResolvedValue(null);
+
+      await expect(
+        t.service.commitAction(ownerId, conversationId, 0),
+      ).rejects.toThrow('assistant.conversation_not_found');
+      expect(t.turnDelegate.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('ignores an index that is not a stored turn position', async () => {
+      const t = setup();
+
+      await expect(
+        t.service.commitAction(ownerId, conversationId, -1),
+      ).resolves.toBeUndefined();
+      expect(t.turnDelegate.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recoverStaleClaims', () => {
+    it('releases only claims older than the stale window on startup', async () => {
+      const t = setup();
+      const before = Date.now();
+
+      await t.service.onModuleInit();
+
+      const after = Date.now();
+      expect(t.turnDelegate.updateMany).toHaveBeenCalledTimes(1);
+      const [query] = t.turnDelegate.updateMany.mock.calls[0] as unknown as [
+        {
+          where: { actionStatus: string; claimedAt: { lt: Date } };
+          data: { actionStatus: string | null; claimedAt: Date | null };
+        },
+      ];
+      const cutoff = query.where.claimedAt.lt.getTime();
+      expect(query.where.actionStatus).toBe('executing');
+      expect(cutoff).toBeGreaterThanOrEqual(before - ASSISTANT_CLAIM_STALE_MS);
+      expect(cutoff).toBeLessThanOrEqual(after - ASSISTANT_CLAIM_STALE_MS);
+      expect(query.data).toEqual({ actionStatus: null, claimedAt: null });
     });
   });
 
