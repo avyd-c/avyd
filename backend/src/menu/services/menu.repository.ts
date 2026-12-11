@@ -621,12 +621,17 @@ export class MenuRepository {
       throw new NotFoundException('menu.menu_not_found');
     }
 
-    await this.categoryRepo.deleteCategories(mid);
+    // #20: items, categories and the menu itself are one indivisible change.
+    // A failure at any statement rolls the whole tree back instead of leaving
+    // deleted items under a menu that still exists.
+    await this.prisma.$transaction(async (tx) => {
+      await this.categoryRepo.deleteCategories(mid, tx);
 
-    // The menu image is deliberately NOT deleted: its Media row survives the
-    // cascade, and the owner deletes it explicitly via DELETE /media/:id.
-    // Ownership stays in the `where`, so a concurrent owner change can never
-    // turn this into a foreign delete.
-    await this.prisma.menu.deleteMany({ where: { id: mid, userId: uid } });
+      // The menu image is deliberately NOT deleted: its Media row survives the
+      // cascade, and the owner deletes it explicitly via DELETE /media/:id.
+      // Ownership stays in the `where`, so a concurrent owner change can never
+      // turn this into a foreign delete.
+      await tx.menu.deleteMany({ where: { id: mid, userId: uid } });
+    });
   }
 }
