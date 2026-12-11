@@ -20,11 +20,17 @@ import {
   DEBT_PAGE_SIZE,
   debtPageInfo,
 } from "@/features/customer-debt/pagination";
+import {
+  classifyDebtsResult,
+  debtsFailureView,
+  initialDebtsView,
+  type DebtsView,
+} from "@/features/customer-debt/load-state";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
-import { getApiMessage } from "@/libs/api-errors";
 import Modal from "@/components/Modal";
 import Pagination from "@/components/dashboard/Pagination";
+import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -47,18 +53,18 @@ const debtTone = (balance: number): DsTone =>
 const debtLabel = (balance: number) =>
   balance <= 0 ? "تسویه‌شده" : "بدهی";
 
-type PageState = "loading" | "ready" | "error";
-
 export default function CustomerDebtsPage() {
   const dispatch = useAppDispatch();
-  const { items, total, totals, pending, error, current } = useAppSelector(
+  const { items, total, totals, pending, current } = useAppSelector(
     (s) => s.customerDebt,
   );
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [pageState, setPageState] = useState<PageState>("loading");
+  const [view, setView] = useState<DebtsView>(() =>
+    initialDebtsView(items.length > 0),
+  );
   // Page count comes from the server's real `total`, never items.length.
   const { totalPages, safePage } = debtPageInfo(total, DEBT_PAGE_SIZE, page);
   const [settleOrderId, setSettleOrderId] = useState<string | null>(null);
@@ -89,13 +95,16 @@ export default function CustomerDebtsPage() {
   itemsEmptyRef.current = items.length === 0;
 
   const load = useCallback(() => {
-    if (itemsEmptyRef.current) setPageState("loading");
+    if (itemsEmptyRef.current) setView({ status: "loading" });
     dispatch(getDebts({ page: safePage, search: debouncedSearch || undefined }))
       .unwrap()
-      .then(() => setPageState("ready"))
+      .then(() => setView(classifyDebtsResult({ ok: true })))
       .catch((err) => {
-        if (itemsEmptyRef.current) setPageState("error");
-        else notifyError(err, "بروزرسانی بدهی‌ها انجام نشد");
+        const hasRows = !itemsEmptyRef.current;
+        if (hasRows) notifyError(err, "بروزرسانی بدهی‌ها انجام نشد");
+        // With rows on screen the list stays visible (toast only); an empty
+        // list is replaced by the classified failure.
+        setView(debtsFailureView(err, hasRows));
       });
   }, [dispatch, safePage, debouncedSearch]);
 
@@ -288,14 +297,20 @@ export default function CustomerDebtsPage() {
             </div>
           </div>
 
-          {pageState === "loading" ? (
+          {view.status === "plan-limit" ? (
+            <PlanUpgradePrompt
+              title="بدهی مشتریان در پلن فعلی فعال نیست"
+              description="برای مشاهده و تسویه بدهی مشتریان، پلن اشتراک خود را ارتقا دهید."
+              requiredPlan={view.requiredPlan}
+            />
+          ) : view.status === "loading" ? (
             <p className="text-center py-10 text-sm text-stone-500 dark:text-stone-400">
               در حال دریافت...
             </p>
-          ) : pageState === "error" ? (
+          ) : view.status === "error" ? (
             <div className="text-center py-10 space-y-3">
               <p className="text-sm text-red-600 dark:text-red-400">
-                {error ? getApiMessage(error, "دریافت بدهی‌ها انجام نشد") : "دریافت بدهی‌ها انجام نشد"}
+                {view.message}
               </p>
               <Button type="button" size="sm" onClick={load}>
                 تلاش مجدد
