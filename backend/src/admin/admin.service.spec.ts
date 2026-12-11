@@ -13,6 +13,7 @@ import { ListDiscountsQueryDto } from 'src/subscription/dto/list-discounts.dto';
 import { ListSubscriptionsQueryDto } from 'src/subscription/dto/list-subscriptions.dto';
 import { toPlanResponse } from 'src/subscription/services/subscription.service';
 import { startOfLocalDay } from 'src/common/utils/date-range';
+import { localDayKey } from 'src/reports/reports.breakdowns';
 
 const userId = randomUUID();
 const otherUserId = randomUUID();
@@ -1266,13 +1267,12 @@ describe('AdminService', () => {
       expect(prisma.user.findMany).not.toHaveBeenCalled();
     });
 
-    it('buckets by the business local day in a non-UTC timezone and excludes cancelled on both sides', async () => {
-      const originalTz = process.env.TZ;
-      process.env.TZ = 'Asia/Tehran';
+    it('buckets by local calendar day (midnight and noon) and excludes cancelled on both sides', async () => {
       jest.useFakeTimers();
       try {
-        // 21:00Z on 2026-06-27 is 00:30 on 2026-06-28 in Asia/Tehran (UTC+3:30).
-        jest.setSystemTime(new Date('2026-06-27T21:00:00.000Z'));
+        // Local wall-clock instants keep the assertions valid in every TZ;
+        // the suite is also run under TZ=Asia/Tehran to cover the non-UTC path.
+        jest.setSystemTime(new Date(2026, 5, 28, 0, 30));
         const { service, prisma } = analyticsSetup();
         prisma.order.count
           .mockReset()
@@ -1282,25 +1282,25 @@ describe('AdminService', () => {
         prisma.order.findMany.mockResolvedValue([
           // local 00:00 today
           {
-            createdAt: new Date('2026-06-27T20:30:00.000Z'),
+            createdAt: new Date(2026, 5, 28, 0, 0),
             total: 100,
             status: 'completed',
           },
-          // same local minute, cancelled
+          // same local day, cancelled
           {
-            createdAt: new Date('2026-06-27T20:35:00.000Z'),
+            createdAt: new Date(2026, 5, 28, 0, 5),
             total: 500,
             status: 'cancelled',
           },
           // local 12:00 today
           {
-            createdAt: new Date('2026-06-28T08:30:00.000Z'),
+            createdAt: new Date(2026, 5, 28, 12, 0),
             total: 200,
             status: 'completed',
           },
           // local 00:00 yesterday
           {
-            createdAt: new Date('2026-06-26T20:30:00.000Z'),
+            createdAt: new Date(2026, 5, 27, 0, 0),
             total: 999,
             status: 'completed',
           },
@@ -1308,10 +1308,16 @@ describe('AdminService', () => {
 
         const result = await service.getAnalytics();
 
-        // `ordersToday` uses the same local midnight as the bucket key.
+        // `ordersToday` starts at local midnight of the bucket's calendar day.
         const todayWhere = callWhere(prisma.order.count, 1).where;
         const todayGte = (todayWhere.createdAt as { gte: Date }).gte;
-        expect(todayGte.toISOString()).toBe('2026-06-27T20:30:00.000Z');
+        expect([
+          todayGte.getHours(),
+          todayGte.getMinutes(),
+          todayGte.getSeconds(),
+          todayGte.getMilliseconds(),
+        ]).toEqual([0, 0, 0, 0]);
+        expect(localDayKey(todayGte)).toBe('2026-06-28');
         expect(todayWhere.status).toEqual({ not: 'cancelled' });
         expect(result.orders.today).toBe(2);
 
@@ -1327,8 +1333,6 @@ describe('AdminService', () => {
         ).toBe(result.orders.today);
       } finally {
         jest.useRealTimers();
-        if (originalTz === undefined) delete process.env.TZ;
-        else process.env.TZ = originalTz;
       }
     });
   });
