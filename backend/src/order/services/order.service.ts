@@ -1525,13 +1525,17 @@ export class OrderService {
   /**
    * Non-mutating feasibility gate via recipe costing. Items without a recipe
    * carry no inventory control and are skipped; anything infeasible aborts
-   * the whole operation.
+   * the whole operation. A line whose catalogue item was deleted has no
+   * recipe to check either (`menuItemId` is SetNull by the schema), so it is
+   * skipped too — otherwise `idStr(null)` would probe the recipe service
+   * with an empty id and strand the order in `pending` forever (#14).
    */
   private async assertStockFeasible(
     ownerId: string,
     lines: FeasibleLine[],
   ): Promise<void> {
     for (const line of lines) {
+      if (line.menuItemId == null) continue;
       const menuItemId = idStr(line.menuItemId);
       const qty = Number(line.qty) || 1;
       let cost: { lines?: { feasible: boolean }[] };
@@ -1571,6 +1575,9 @@ export class OrderService {
     const debits: StockDebitInput[] = [];
     try {
       for (const line of lines) {
+        // A deleted catalogue item has no recipe, hence nothing to deduct.
+        // Keep it in sync with `assertStockFeasible`'s skip (#14).
+        if (line.menuItemId == null) continue;
         const menuItemId = idStr(line.menuItemId);
         const quantity = Number(line.qty) || 1;
         try {
