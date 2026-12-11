@@ -46,7 +46,10 @@ fi
 # Only built assets, deduplicated. `|| true` because grep exits 1 when there is
 # no match and this script runs under pipefail.
 assets="$(printf '%s\n' "$page_html" |
-  grep -oE '/(_next/static|admin/assets)/[^"'"'"'[:space:]<>]+' | sort -u || true)"
+  # Backslash is excluded too: Next.js escapes the closing quote in inline
+  # JSON as \", so a naive [^"]+ captures a trailing \ and probes a URL that
+  # does not exist (a 308 here), failing a healthy deploy (#48 follow-up).
+  grep -oE '/(_next/static|admin/assets)/[^"'"'"'\\[:space:]<>]+' | sort -u || true)"
 if [ -z "$assets" ]; then
   printf 'FAIL: no built asset URLs found in GET %s HTML (blank page)\n' "$PAGE" >&2
   printf 'checked=0 failed=1\n'

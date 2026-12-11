@@ -82,7 +82,12 @@ cmd="${1:-}"
 case "$cmd" in
   rev-parse) case "${!#}" in HEAD) printf 'abc1234\n' ;; HEAD~1) printf 'def5678\n' ;; *) printf '1111111111111111111111111111111111111111\n' ;; esac ;;
   log)       printf 'abc1234 mock commit\n' ;;
-  checkout)  printf 'mock checkout: %s\n' "$*" ;;
+  checkout)
+    printf 'mock checkout: %s\n' "$*"
+    # A rollback checks out the good commit BEFORE its smoke walk. Simulate the
+    # helper disappearing from the working tree at that moment.
+    [ -z "${MOCK_REMOVE_HELPER_PATH:-}" ] || rm -f -- "$MOCK_REMOVE_HELPER_PATH"
+    ;;
 esac
 exit 0
 MOCK
@@ -144,6 +149,18 @@ MOCK_ADMIN_CSS_CODE=503 run_case admin-css-503-deploy deploy.sh 1 'smoke F faile
 run_case external-links-ignored deploy.sh 0 '' PASS cdn.example.com
 MOCK_FRONT_HTML='<html><body>blank</body></html>' \
   run_case no-assets-blank-page-deploy deploy.sh 1 'no built asset URLs' FAIL
+
+# Real Next.js HTML escapes the quote after a built URL (href=\"/...css\").
+# A trailing backslash in the extracted path yields a 308, not the asset.
+MOCK_FRONT_HTML='<html><head><link rel="stylesheet" href=\"/_next/static/css/app.css\" /></head><body><script src=\"/_next/static/chunks/main.js\"></script></body></html>' \
+  run_case escaped-quote-urls-deploy deploy.sh 0 '' PASS 'app.css\'
+
+# The helper must survive the rollback's checkout of an older commit, which no
+# longer contains the file. Before the fix this died with "No such file".
+export MOCK_REMOVE_HELPER_PATH="$TMP/repo/scripts/smoke-assets.sh"
+run_case rollback-helper-survives-checkout rollback.sh 0 '' PASS
+unset MOCK_REMOVE_HELPER_PATH
+ln -s "$ROOT/scripts/smoke-assets.sh" "$TMP/repo/scripts/smoke-assets.sh"
 MOCK_FRONT_HTML_CODE=404 run_case front-page-404-deploy deploy.sh 1 'smoke B failed' FAIL
 
 # The helper itself must reject a page that is not HTTP 200, before any asset is
