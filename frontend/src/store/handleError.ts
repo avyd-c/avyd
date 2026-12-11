@@ -1,5 +1,6 @@
 import { GetThunkAPI } from "@reduxjs/toolkit";
 import { AppDispatch, RootState } from ".";
+import { isSessionDeadError } from "@/libs/session-error";
 import { logout } from "./auth/authSlice";
 import { setUser } from "./user/userSlice";
 
@@ -19,7 +20,7 @@ export function handleError(
     rejectValue: unknown;
   }>
 ) {
-  if (error.response?.status === 401) {
+  if (isSessionDeadError(error)) {
     thunkAPI.dispatch(logout());
     thunkAPI.dispatch(setUser(null));
   }
