@@ -148,6 +148,50 @@ export function resolveTotalBytes(
 }
 
 /**
+ * What the plan's storage allowance means for the next upload.
+ * `unknown` is its own state: no stats reading has landed yet, and it is not
+ * treated as unlimited (nor as blocked) by this helper.
+ */
+export type StorageGate =
+  | "unknown"
+  | "unlimited"
+  | "not-in-plan"
+  | "available"
+  | "full";
+
+/**
+ * Decide whether a new file can be stored from the library's byte total and
+ * the plan cap: `undefined` cap = unknown, `null` = unlimited, `0` = storage
+ * not in the plan, otherwise full once usage reaches the cap.
+ */
+export function storageGate(
+  usedBytes: number,
+  limitBytes: number | null | undefined
+): StorageGate {
+  if (limitBytes === undefined) return "unknown";
+  if (limitBytes === null) return "unlimited";
+  if (limitBytes === 0) return "not-in-plan";
+  if (!Number.isFinite(usedBytes)) return "available";
+  return usedBytes >= limitBytes ? "full" : "available";
+}
+
+/**
+ * Bytes left under the cap: `null` when there is no cap to measure against
+ * (unlimited or unknown), never negative when usage is over the cap.
+ */
+export function remainingStorageBytes(
+  usedBytes: number,
+  limitBytes: number | null | undefined
+): number | null {
+  if (limitBytes === null || limitBytes === undefined) return null;
+  const used =
+    typeof usedBytes === "number" && Number.isFinite(usedBytes) && usedBytes > 0
+      ? usedBytes
+      : 0;
+  return Math.max(0, limitBytes - used);
+}
+
+/**
  * Drop a deleted asset from the list and decrement the server total.
  * The total never goes below zero; deleting an id that is not listed still
  * decrements, because the server did delete one row.

@@ -5,8 +5,10 @@ import {
   formatByteSize,
   normalizeMediaSearch,
   normalizeMediaStats,
+  remainingStorageBytes,
   removeMediaItem,
   resolveTotalBytes,
+  storageGate,
   sumMediaBytes,
 } from "./library";
 
@@ -197,6 +199,63 @@ describe("normalizeMediaStats", () => {
     expect(normalizeMediaStats({ count: 1 })).toBeNull();
     expect(normalizeMediaStats({ bytes: 1 })).toBeNull();
     expect(normalizeMediaStats({ count: "7", bytes: 1 })).toBeNull();
+  });
+});
+
+describe("storageGate", () => {
+  it("is unknown without a cap reading", () => {
+    expect(storageGate(10, undefined)).toBe("unknown");
+  });
+
+  it("is unlimited for a null cap", () => {
+    expect(storageGate(10, null)).toBe("unlimited");
+    expect(storageGate(Number.MAX_SAFE_INTEGER, null)).toBe("unlimited");
+  });
+
+  it("is not-in-plan for a zero cap, even with usage", () => {
+    expect(storageGate(0, 0)).toBe("not-in-plan");
+    expect(storageGate(500, 0)).toBe("not-in-plan");
+  });
+
+  it("is available below the cap and full at or over it", () => {
+    expect(storageGate(0, 100)).toBe("available");
+    expect(storageGate(99, 100)).toBe("available");
+    expect(storageGate(100, 100)).toBe("full");
+    expect(storageGate(101, 100)).toBe("full");
+  });
+
+  it("keeps the free plan's 100MB usable below its cap", () => {
+    const hundredMb = 100 * 1024 * 1024;
+    expect(storageGate(0, hundredMb)).toBe("available");
+    expect(storageGate(hundredMb - 1, hundredMb)).toBe("available");
+    expect(storageGate(hundredMb, hundredMb)).toBe("full");
+  });
+
+  it("never claims full from unreadable usage", () => {
+    expect(storageGate(Number.NaN, 100)).toBe("available");
+    expect(storageGate(Number.POSITIVE_INFINITY, 100)).toBe("available");
+  });
+});
+
+describe("remainingStorageBytes", () => {
+  it("is null when there is no cap to measure against", () => {
+    expect(remainingStorageBytes(10, null)).toBeNull();
+    expect(remainingStorageBytes(10, undefined)).toBeNull();
+  });
+
+  it("is the cap minus usage", () => {
+    expect(remainingStorageBytes(40, 100)).toBe(60);
+    expect(remainingStorageBytes(0, 100)).toBe(100);
+  });
+
+  it("is zero for a zero cap and never negative", () => {
+    expect(remainingStorageBytes(0, 0)).toBe(0);
+    expect(remainingStorageBytes(150, 100)).toBe(0);
+  });
+
+  it("treats unreadable usage as zero", () => {
+    expect(remainingStorageBytes(Number.NaN, 100)).toBe(100);
+    expect(remainingStorageBytes(-5, 100)).toBe(100);
   });
 });
 

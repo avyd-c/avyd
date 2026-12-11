@@ -14,7 +14,11 @@
  * a number looks) rather than a second `toLocaleString` / digit map.
  */
 import { formatNumber, formatPrice } from "@/libs/price";
-import type { PlanLimitsResponse } from "./subscriptionSlice";
+import type {
+  PlanKey,
+  PlanLimitsResponse,
+  PlanResponse,
+} from "./subscriptionSlice";
 
 export type LimitCounter =
   | "menus"
@@ -179,6 +183,41 @@ export function isFeatureAllowed(
   if (feature === "inventory") return limits.inventory === true;
   if (feature === "receipts") return limits.receipts === true;
   return limits.ai === true;
+}
+
+/**
+ * The plan's answer for a boolean capability, keeping «not loaded» distinct:
+ * `unknown` (no snapshot yet) is never collapsed into `allowed`. A page that
+ * has not resolved the plan must show a neutral note or keep the action
+ * disabled instead of firing a request that can only 403.
+ */
+export type FeatureGate = "unknown" | "allowed" | "blocked";
+
+export function featureGate(
+  limits: PlanLimitsResponse | null | undefined,
+  feature: LimitFeature
+): FeatureGate {
+  if (!limits) return "unknown";
+  return isFeatureAllowed(limits, feature) ? "allowed" : "blocked";
+}
+
+/**
+ * The cheapest active catalogue plan that includes `feature`, for the
+ * `requiredPlan` line of `PlanUpgradePrompt`. `undefined` when the catalogue
+ * is not loaded (the dashboard does not fetch it), `null` when no active plan
+ * has the capability (already on the top plan).
+ */
+export function upgradeTargetForFeature(
+  plans: PlanResponse[] | null | undefined,
+  feature: LimitFeature
+): PlanKey | null | undefined {
+  if (!plans || plans.length === 0) return undefined;
+  const active = plans.filter((plan) => plan.isActive);
+  if (active.length === 0) return undefined;
+  const cheapest = [...active]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .find((plan) => isFeatureAllowed(plan.limits, feature));
+  return cheapest ? cheapest.key : null;
 }
 
 /** Whether a counted capability is part of the plan at all (`0` = not included). */
