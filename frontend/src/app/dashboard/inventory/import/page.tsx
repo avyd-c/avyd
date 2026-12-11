@@ -14,15 +14,14 @@ import {
 import {
   clearImportResult,
 } from "@/store/inventory/inventorySlice";
+import { IMPORT_CSV_MAX_ROWS } from "@/features/inventory/import-csv";
 import {
-  IMPORT_CSV_MAX_ROWS,
-  parseInventoryCsvReport,
-} from "@/features/inventory/import-csv";
-import {
-  importReasonLabel,
-  importInventoryRowSchema,
-  type ImportInventoryRowValues,
-} from "@/features/inventory/schemas";
+  draftAfterImport,
+  draftFromCsv,
+  emptyImportDraft,
+  type ImportDraft,
+} from "@/features/inventory/import-draft";
+import { importReasonLabel } from "@/features/inventory/schemas";
 import type { ImportRowResult } from "@/store/inventory/inventorySlice";
 import type { DsTone } from "@/libs/ds";
 import { Badge } from "@/components/Badge";
@@ -53,10 +52,7 @@ export default function InventoryImportPage() {
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const plans = useAppSelector((state) => state.subscription.plans);
   const planPending = useAppSelector((state) => state.subscription.pending);
-  const [rows, setRows] = useState<ImportInventoryRowValues[]>([]);
-  const [invalidCount, setInvalidCount] = useState(0);
-  const [truncated, setTruncated] = useState(0);
-  const [fileName, setFileName] = useState("");
+  const [draft, setDraft] = useState<ImportDraft>(emptyImportDraft);
   const [resultPage, setResultPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -112,29 +108,19 @@ export default function InventoryImportPage() {
   );
 
   const handleFile = async (file: File | undefined) => {
-    if (!file || !inventoryAllowed) return;
+    if (!file || !inventoryAllowed || importing) return;
     try {
       const text = await file.text();
-      const report = parseInventoryCsvReport(text);
-      const valid: ImportInventoryRowValues[] = [];
-      let invalid = 0;
-      for (const candidate of report.rows) {
-        const parsed = importInventoryRowSchema.safeParse(candidate);
-        if (parsed.success) valid.push(parsed.data);
-        else invalid += 1;
-      }
-      setRows(valid);
-      setInvalidCount(invalid);
-      setTruncated(report.truncated);
-      setFileName(file.name);
-      if (report.truncated > 0) {
+      const next = draftFromCsv(file.name, text);
+      setDraft(next);
+      if (next.truncated > 0) {
         notifyError(
-          `فقط ${IMPORT_CSV_MAX_ROWS} ردیف اول خوانده شد و ${report.truncated} ردیف نادیده گرفته شد`
+          `فقط ${IMPORT_CSV_MAX_ROWS} ردیف اول خوانده شد و ${next.truncated} ردیف نادیده گرفته شد`
         );
-      } else if (valid.length === 0) {
+      } else if (next.rows.length === 0) {
         notifyError("ردیفی برای ارسال در فایل پیدا نشد");
-      } else if (invalid > 0) {
-        notifyError(`${invalid} ردیف نامعتبر نادیده گرفته شد`);
+      } else if (next.invalidCount > 0) {
+        notifyError(`${next.invalidCount} ردیف نامعتبر نادیده گرفته شد`);
       }
     } catch {
       notifyError("خطا در خواندن فایل");
@@ -142,13 +128,16 @@ export default function InventoryImportPage() {
   };
 
   const handleImport = () => {
-    if (!inventoryAllowed || rows.length === 0 || importing) return;
+    if (!inventoryAllowed || draft.rows.length === 0 || importing) return;
     setImporting(true);
-    dispatch(importInventory({ items: rows }))
+    dispatch(importInventory({ items: draft.rows }))
       .unwrap()
       .then((res) => {
         notifySuccess(res.message, "درون‌ریزی انجام شد");
         setResultPage(1);
+        // The batch is spent: clearing it disables «ثبت درون‌ریزی» and the
+        // next import needs a fresh file. A failure keeps the draft to retry.
+        setDraft((current) => draftAfterImport(current, true));
       })
       .catch((err) => notifyError(err))
       .finally(() => setImporting(false));
@@ -265,9 +254,9 @@ export default function InventoryImportPage() {
           <p className="mt-2 text-sm font-medium text-stone-800 dark:text-stone-100">
             فایل CSV را اینجا رها کنید یا کلیک کنید
           </p>
-          {fileName ? (
+          {draft.fileName ? (
             <p className="mt-1 text-sm text-stone-600 dark:text-stone-300 truncate">
-              {fileName}
+              {draft.fileName}
             </p>
           ) : (
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
@@ -276,17 +265,17 @@ export default function InventoryImportPage() {
           )}
         </div>
 
-        {rows.length > 0 && (
+        {draft.rows.length > 0 && (
           <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 p-4">
             <p className="text-sm text-stone-700 dark:text-stone-200">
-              تعداد ردیف‌های آماده ارسال: {formatNumber(rows.length)}
-              {invalidCount > 0 && ` (${formatNumber(invalidCount)} ردیف نامعتبر نادیده گرفته شد)`}
-              {truncated > 0 && ` (${formatNumber(truncated)} ردیف اضافه نادیده گرفته شد)`}
+              تعداد ردیف‌های آماده ارسال: {formatNumber(draft.rows.length)}
+              {draft.invalidCount > 0 && ` (${formatNumber(draft.invalidCount)} ردیف نامعتبر نادیده گرفته شد)`}
+              {draft.truncated > 0 && ` (${formatNumber(draft.truncated)} ردیف اضافه نادیده گرفته شد)`}
             </p>
             <Button
               type="button"
               onClick={handleImport}
-              disabled={rows.length === 0 || importing}
+              disabled={draft.rows.length === 0 || importing}
             >
               <Upload size={18} className="ml-2" />
               {importing ? "لطفا صبر کنید..." : "ثبت درون‌ریزی"}
@@ -304,7 +293,7 @@ export default function InventoryImportPage() {
           </div>
         )}
 
-        {fileName && rows.length === 0 && !importing && (
+        {draft.fileName && draft.rows.length === 0 && !importing && (
           <p className="mt-6 text-sm text-center text-stone-500 dark:text-stone-400 py-4">
             ردیفی برای ارسال پیدا نشد
           </p>
