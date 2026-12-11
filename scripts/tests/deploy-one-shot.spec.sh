@@ -30,9 +30,22 @@ if [ "${1:-}" = -f ]; then shift 2; fi
 cmd="${1:-}"; shift || true
 case "$cmd" in
   config)
-    if [ "${1:-}" = --services ]; then printf '%s\n' "${MOCK_SVCS:-}"; fi
+    if [ "${1:-}" = --services ]; then
+      if [ "${MOCK_PROFILE_GATE:-0}" = 1 ] \
+        && [[ " ${COMPOSE_PROFILES:-} " != *" storage "* ]]; then
+        # Issue #46: Compose hides profile-gated services until the profile is
+        # enabled, so a script that never exports it cannot see minio at all.
+        for s in ${MOCK_SVCS:-}; do
+          case "$s" in minio|minio-init) ;; *) printf '%s\n' "$s" ;; esac
+        done
+      else
+        printf '%s\n' "${MOCK_SVCS:-}"
+      fi
+    fi
     exit 0 ;;
-  up) exit 0 ;;
+  up)
+    printf 'up COMPOSE_PROFILES=%s\n' "${COMPOSE_PROFILES:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
+    exit 0 ;;
   ps) printf '%s\n' "${!#}"; exit 0 ;;
   port) printf '0.0.0.0:8080\n'; exit 0 ;;
   wait)
@@ -100,6 +113,7 @@ fail=0
 run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substring] [expect PASS|FAIL]
   local label="$1" script="$2" want_rc="$3" want_wait="$4" cause="${5:-}" want_result="${6:-}"
   : > "$TMP/wait.log"
+  : > "$TMP/up.log"
   {
     printf 'JWT_ACCESS_SECRET=x\n'
     printf 'JWT_REFRESH_SECRET=y\n'
@@ -113,7 +127,9 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   fi
   out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" DEPLOY_TIMEOUT=2 \
     MOCK_WAIT_LOG="$TMP/wait.log" MOCK_WAIT_RC="${RUN_WAIT_RC:-0}" \
+    MOCK_UP_LOG="$TMP/up.log" MOCK_PROFILE_GATE="${RUN_PROFILE_GATE:-0}" \
     MOCK_SVCS="${RUN_SVCS:-}" MOCK_STATE_minio_init="${RUN_MINIO_STATE:-exited no-healthcheck}" \
+    MOCK_STATE_minio="${RUN_MINIO_SVC_STATE:-running healthy}" \
     MOCK_STATE_backend="${RUN_BACKEND_STATE:-running healthy}" \
     MOCK_READY="${RUN_READY:-ok}" MOCK_SMOKE_D_CODE="${RUN_SMOKE_D:-404}" \
     "${extra[@]}" "$TMP/repo/scripts/$script" prod 2>&1)" && rc=0 || rc=$?
@@ -128,6 +144,19 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     why="$why result!=$want_result;"
   fi
   if [ -n "$cause" ] && ! grep -qF "$cause" <<< "$out"; then why="$why no[$cause];"; fi
+  if [ -n "${RUN_EXPECT_TEXT:-}" ] && ! grep -qF "$RUN_EXPECT_TEXT" <<< "$out"; then
+    why="$why no[$RUN_EXPECT_TEXT];"
+  fi
+  if [ -n "${RUN_FORBID_TEXT:-}" ] && grep -qF "$RUN_FORBID_TEXT" <<< "$out"; then
+    why="$why has[$RUN_FORBID_TEXT];"
+  fi
+  if [ -n "${RUN_EXPECT_UP_STORAGE:-}" ]; then
+    local up_storage=no
+    grep -qF 'COMPOSE_PROFILES=storage' "$TMP/up.log" && up_storage=yes
+    if [ "$up_storage" != "$RUN_EXPECT_UP_STORAGE" ]; then
+      why="$why up-storage=$up_storage(want $RUN_EXPECT_UP_STORAGE);"
+    fi
+  fi
 
   if [ -z "$why" ]; then
     pass=$((pass + 1)); printf 'ok   %s\n' "$label"
@@ -185,6 +214,33 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_SMOKE_D=500 \
 # dead dependency cannot report PASS.
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_READY=db \
   run_case rollback-readiness-db-down rollback.sh 1 no 'smoke A failed' FAIL
+
+# 14. Issue #46: an S3 rollback must enable the storage profile ITSELF — not
+# rely on the caller having exported it — so `up` and `config --services` see
+# minio/minio-init. This is the exact case the old rollback.sh got wrong.
+RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
+  RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
+  RUN_EXPECT_UP_STORAGE=yes \
+  run_case rollback-s3-enables-storage-profile rollback.sh 0 yes 'RESULT          : PASS' PASS
+
+# 15. Issue #46: with the profile on, minio is a real health candidate. A dead
+# MinIO must fail the rollback; before the fix it was invisible and skipped.
+RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
+  RUN_MINIO_SVC_STATE='exited no-healthcheck' \
+  run_case rollback-s3-minio-unhealthy-fails rollback.sh 1 yes 'health deadline reached' FAIL
+
+# 16. Issue #46: a local-driver rollback is untouched — no profile, no MinIO
+# services, still PASS.
+RUN_PROFILE=local RUN_PROFILE_GATE=1 RUN_SVCS="$LOCAL_SVCS" \
+  RUN_FORBID_TEXT='profile: storage' RUN_EXPECT_UP_STORAGE=no \
+  run_case rollback-local-profile-unchanged rollback.sh 0 no 'RESULT          : PASS' PASS
+
+# 17. Issue #46: deploy is the reference behaviour — the same profile line and
+# the same `up` environment, so rollback and deploy stay identical.
+RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
+  RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
+  RUN_EXPECT_UP_STORAGE=yes \
+  run_case deploy-s3-enables-storage-profile deploy.sh 0 yes 'RESULT          : PASS' PASS
 
 printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

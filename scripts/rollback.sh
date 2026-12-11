@@ -411,6 +411,17 @@ printf 'checked out: %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
 
 # ── up (skill §4 step 2) ─────────────────────────────────────────────────────
 
+# Object storage is opt-in: the minio/minio-init services carry the `storage`
+# profile, so a local-driver stack never pulls their images (a bad minio tag
+# must not break a rollback that does not use S3). Enable the profile only when
+# this rollback actually stores bytes in S3. This is the same block deploy.sh
+# uses, so `config --services`, `up` and the health wait see the same services
+# on a rollback as they did on the deploy.
+if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+  export COMPOSE_PROFILES=storage
+  printf 'profile: storage (STORAGE_DRIVER=s3 in .env)\n'
+fi
+
 printf '\n== up ==\n'
 if docker compose -f "$CFILE" up -d --build --remove-orphans; then
   printf 'up: containers created\n'
