@@ -162,6 +162,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
             if (state.failure != null)
               _ErrorBanner(
                 message: localizeFailure(l10n, state.failure!),
+                hint: state.planLimited ? l10n.errorPlanUpgrade : null,
                 onRetry: () => unawaited(controller.refresh()),
                 onClose: controller.clearFailure,
               ),
@@ -186,7 +187,9 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                         hasScrollBody: false,
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    else if (state.orders.isEmpty)
+                    // «سفارشی نیست» فقط بعد از یک دور موفق معنا دارد؛ با خطا،
+                    // بنر بالای صفحه حرف آخر را می‌زند.
+                    else if (state.orders.isEmpty && state.failure == null)
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: Center(
@@ -502,9 +505,14 @@ class _ErrorBanner extends StatelessWidget {
     required this.message,
     required this.onRetry,
     required this.onClose,
+    this.hint,
   });
 
   final String message;
+
+  /// راهنمای تکمیلی (مثلاً ارتقای پلن برای ۴۰۳).
+  final String? hint;
+
   final VoidCallback onRetry;
   final VoidCallback onClose;
 
@@ -529,7 +537,35 @@ class _ErrorBanner extends StatelessWidget {
           const Icon(Icons.error_outline, color: AppColors.danger, size: 18),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
-            child: Text(message, style: Theme.of(context).textTheme.bodySmall),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(message, style: Theme.of(context).textTheme.bodySmall),
+                if (hint != null) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.workspace_premium_outlined,
+                        size: 14,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          hint!,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
           TextButton(onPressed: onRetry, child: Text(l10n.actionRetry)),
           IconButton(
