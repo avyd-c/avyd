@@ -490,38 +490,42 @@ describe('InventoryService stock proposals', () => {
   });
 
   describe('rejectProposal', () => {
-    it('flips a pending proposal to rejected without writing any ledger rows', async () => {
+    it('claims a pending proposal conditionally and reads it back without ledger writes', async () => {
       const { service, prisma, tx } = setup();
       const doc = proposalRow({ status: 'pending' });
-      prisma.stockProposal.findFirst.mockResolvedValue(doc);
-      prisma.stockProposal.update.mockResolvedValue(
-        proposalRow({
-          id: doc.id,
-          status: 'rejected',
-          decidedBy: deciderId,
-          decidedAt: new Date('2026-01-02T00:00:00.000Z'),
-        }),
-      );
+      prisma.stockProposal.findFirst
+        .mockResolvedValueOnce(doc)
+        .mockResolvedValueOnce(
+          proposalRow({
+            id: doc.id,
+            status: 'rejected',
+            decidedBy: deciderId,
+            decidedAt: new Date('2026-01-02T00:00:00.000Z'),
+          }),
+        );
 
       const out = (await service.rejectProposal(ownerId, deciderId, {
         proposalId: doc.id,
       } as never)) as Record<string, unknown>;
 
-      expect(prisma.stockProposal.update).toHaveBeenCalledWith({
-        where: { id: doc.id },
+      expect(prisma.stockProposal.updateMany).toHaveBeenCalledWith({
+        where: { id: doc.id, userId: ownerId, status: 'pending' },
         data: {
           status: 'rejected',
           decidedBy: deciderId,
           decidedAt: anyValue(Date),
         },
       });
+      // A conditional claim replaces the unconditional status update: a loser
+      // of the race must never flip status based on a stale read.
+      expect(prisma.stockProposal.update).not.toHaveBeenCalled();
       expect(out).toMatchObject({ status: 'rejected', decidedBy: deciderId });
       expect(out.decidedAt).toBeInstanceOf(Date);
       expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
       expect(tx.stockBatch.create).not.toHaveBeenCalled();
     });
 
-    it('returns 409 when rejecting an already-decided proposal', async () => {
+    it('returns 409 without claiming when rejecting an already-decided proposal', async () => {
       const { service, prisma } = setup();
       prisma.stockProposal.findFirst.mockResolvedValue(
         proposalRow({ status: 'rejected' }),
@@ -534,7 +538,72 @@ describe('InventoryService stock proposals', () => {
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ConflictException);
       expect((err as Error).message).toBe('inventory.proposal_not_pending');
+      expect(prisma.stockProposal.updateMany).not.toHaveBeenCalled();
       expect(prisma.stockProposal.update).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for a foreign proposal instead of claiming or forbidding', async () => {
+      const { service, prisma } = setup();
+      prisma.stockProposal.findFirst.mockResolvedValue(null);
+
+      const err = await service
+        .rejectProposal(ownerId, deciderId, {
+          proposalId: randomUUID(),
+        } as never)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as Error).message).toBe('inventory.proposal_not_found');
+      expect(prisma.stockProposal.updateMany).not.toHaveBeenCalled();
+      expect(prisma.stockProposal.update).not.toHaveBeenCalled();
+    });
+
+    it('loses a concurrent approval with 409 and no status flip or ledger write', async () => {
+      const { service, prisma, tx } = setup();
+      const pending = proposalRow({ status: 'pending' });
+      const approved = proposalRow({
+        id: pending.id,
+        status: 'approved',
+        decidedBy: deciderId,
+        decidedAt: new Date('2026-01-02T00:00:00.000Z'),
+      });
+
+      // Both decisions read the same pending row before either commits.
+      prisma.stockProposal.findFirst
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValueOnce(pending);
+      prisma.inventoryItem.findFirst.mockResolvedValue(itemRow());
+      prisma.stockProposal.update.mockResolvedValue(approved);
+      const stockIn = jest
+        .spyOn(service, 'stockIn')
+        .mockResolvedValue({ balanceAfter: 7000 } as never);
+      // Serialized conditional claim: approve claims the pending row, then
+      // reject's `status: 'pending'` claim matches zero rows.
+      prisma.stockProposal.updateMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 });
+
+      const approvedOut = (await service.approveProposal(ownerId, deciderId, {
+        proposalId: pending.id,
+      } as never)) as Record<string, unknown>;
+      const err = await service
+        .rejectProposal(ownerId, deciderId, {
+          proposalId: pending.id,
+        } as never)
+        .catch((e: unknown) => e);
+
+      expect(approvedOut).toMatchObject({ status: 'approved' });
+      expect(stockIn).toHaveBeenCalledTimes(1);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toBe('inventory.proposal_not_pending');
+      // Only approve's final `resultingGroupId` flip writes status/row; reject
+      // never writes `rejected`, so status and ledger stay consistent.
+      expect(prisma.stockProposal.update).toHaveBeenCalledTimes(1);
+      expect(prisma.stockProposal.update).toHaveBeenCalledWith({
+        where: { id: pending.id },
+        data: { resultingGroupId: null },
+      });
+      expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
+      expect(tx.stockBatch.create).not.toHaveBeenCalled();
     });
   });
 
