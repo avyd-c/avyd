@@ -12,7 +12,7 @@
 # every variable it added, even when a step fails (trap on EXIT/INT/TERM).
 #
 # What this script does, all asserted:
-#   1. pick a working proxy from the candidate list (first success wins)
+#   1. require an explicit proxy (--proxy or PROXY_URL) and prove it works
 #   2. export it for every child process (shell, git, docker, npm, curl)
 #      with a no_proxy bypass for localhost and the compose network, and
 #      arm the cleanup trap BEFORE anything that can fail
@@ -27,12 +27,16 @@
 #   6. remove the proxy on exit (restore previous values when there were
 #      any, otherwise unset) and report the before/after commit
 #
-# Idempotent: a second run picks the same proxy, pulls "Already up to
-# date", rebuilds from cache, re-passes health/smoke, and reports the
+# There is NO default proxy: running without --proxy or PROXY_URL exits 2
+# before any network or Docker call, so traffic is never silently routed
+# through a third-party host chosen by this script.
+#
+# Idempotent: a second run uses the same supplied proxy, pulls "Already up
+# to date", rebuilds from cache, re-passes health/smoke, and reports the
 # same preserved state with a clean environment afterwards.
 #
-#   ./scripts/update-with-proxy.sh [prod|dev] [--proxy URL]
-#   ./scripts/update-with-proxy.sh prod
+#   ./scripts/update-with-proxy.sh [prod|dev] --proxy URL
+#   ./scripts/update-with-proxy.sh prod --proxy http://127.0.0.1:8080
 #   ./scripts/update-with-proxy.sh dev --proxy http://127.0.0.1:8080
 #
 # Exit codes: 0 = proxy cleaned, updated, healthy, smoke green;
@@ -47,15 +51,6 @@
 
 set -euo pipefail
 
-# ── default proxy candidates (first success wins) ─────────────────────
-# Given by the operator: port 3128 is tried first, 8888 is the fallback.
-# Override for one run with `--proxy URL` or PROXY_URL; the default list
-# below is only the fallback when neither is given.
-DEFAULT_PROXIES=(
-  'http://141.11.45.127:3128'
-  'http://141.11.45.127:8888'
-)
-
 # Hosts that must NEVER go through the proxy: the loopback smoke target,
 # the compose service names on the internal `app` network, and the private
 # ranges. Without this, deploy.sh smoke curls to 127.0.0.1 would be sent
@@ -64,17 +59,18 @@ NO_PROXY_VALUE='localhost,127.0.0.1,::1,postgres,redis,backend,frontend,admin,ng
 
 usage() {
   cat <<'EOF'
-usage: update-with-proxy.sh [prod|dev] [--proxy URL]
+usage: update-with-proxy.sh [prod|dev] --proxy URL
 
   prod  (default)  the production stack: docker-compose.yml, project avyd
   dev              the development stack: docker-compose.dev.yml, project
                    avyd-dev (local testing only, never a deploy target)
 
-  --proxy URL      use this proxy instead of the built-in candidate list.
-                   May be repeated; each value is tried in order.
+  --proxy URL      the proxy to use for this run; REQUIRED (there is no
+                   default proxy). May be repeated; each value is tried in
+                   order.
 
 Updates the checkout and the stack through a temporary proxy:
-  1. pick the first reachable proxy (curl through it to github.com)
+  1. require an explicit proxy and prove it works (curl through it to github.com)
   2. export http_proxy/https_proxy (+ upper case + all_proxy) and a
      no_proxy bypass for localhost and the compose network
   3. clean-tree + branch guards, then git fetch + git pull --ff-only
@@ -159,6 +155,14 @@ if [ "$PROXY_TIMEOUT" -lt 1 ]; then
   exit 2
 fi
 
+# No silent fallback: the operator always names the proxy. This check runs
+# before anything that touches the network, git or Docker.
+if [ "${#PROXY_ARGS[@]}" -eq 0 ] && [ -z "${PROXY_URL:-}" ]; then
+  printf 'update-with-proxy.sh: no proxy configured - pass --proxy URL or set PROXY_URL (there is no default proxy)\n' >&2
+  usage >&2
+  exit 2
+fi
+
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd -- "$ROOT"
 
@@ -215,14 +219,12 @@ printf '== avyd update-with-proxy ==\n'
 printf 'root   : %s\n' "$ROOT"
 printf 'target : %s (%s)\n' "$TARGET" "$CFILE"
 
-# ── 1. pick a working proxy (before anything else needs the network) ──
+# ── 1. prove the operator-supplied proxy works before any real work ───
 CANDIDATES=()
 if [ "${#PROXY_ARGS[@]}" -gt 0 ]; then
   CANDIDATES=("${PROXY_ARGS[@]}")
-elif [ -n "${PROXY_URL:-}" ]; then
-  CANDIDATES=("$PROXY_URL")
 else
-  CANDIDATES=("${DEFAULT_PROXIES[@]}")
+  CANDIDATES=("$PROXY_URL")
 fi
 
 command -v curl >/dev/null 2>&1 || fail 'curl is not installed' \
@@ -240,7 +242,7 @@ for p in "${CANDIDATES[@]}"; do
   esac
   printf 'probing proxy: %s ... ' "$p"
   # A 200 from github.com through the proxy proves TCP + HTTP CONNECT work.
-  # Kept short by PROXY_TIMEOUT so two dead proxies fail in ~20s, not minutes.
+  # Kept short by PROXY_TIMEOUT so a dead proxy fails quickly.
   if curl -x "$p" --max-time "$PROXY_TIMEOUT" -fsS -o /dev/null https://github.com 2>/dev/null; then
     printf 'ok\n'
     ACTIVE_PROXY="$p"
