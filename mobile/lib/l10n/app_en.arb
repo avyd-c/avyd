@@ -9,6 +9,7 @@
   "passwordLabel": "Password",
   "codeLabel": "Verification code",
   "actionContinue": "Continue",
+  "actionChangeNumber": "Change number",
   "actionLogin": "Sign in",
   "actionSendCode": "Send code",
   "actionResendCode": "Send again",

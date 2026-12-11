@@ -36,6 +36,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get actionContinue => 'ادامه';
 
   @override
+  String get actionChangeNumber => 'تغییر شماره';
+
+  @override
   String get actionLogin => 'ورود';
 
   @override
@@ -200,10 +203,12 @@ class AppLocalizationsFa extends AppLocalizations {
       'با تأیید، این تغییر روی منو و انبار شما اعمال می‌شود.';
 
   @override
-  String get assistantActionFailed => 'تأیید ناموفق بود؛ پیشنهاد هنوز اجرا نشده است.';
+  String get assistantActionFailed =>
+      'تأیید ناموفق بود؛ پیشنهاد هنوز اجرا نشده است.';
 
   @override
-  String get assistantActionExpired => 'این پیشنهاد منقضی شده است؛ دوباره درخواست دهید.';
+  String get assistantActionExpired =>
+      'این پیشنهاد منقضی شده است؛ دوباره درخواست دهید.';
 
   @override
   String assistantActionExpires(String time) {

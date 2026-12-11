@@ -9,6 +9,7 @@
   "passwordLabel": "رمز عبور",
   "codeLabel": "کد تأیید",
   "actionContinue": "ادامه",
+  "actionChangeNumber": "تغییر شماره",
   "actionLogin": "ورود",
   "actionSendCode": "ارسال کد",
   "actionResendCode": "ارسال دوباره",
