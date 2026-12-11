@@ -167,6 +167,16 @@ fi
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd -- "$ROOT"
 
+# A rollback checks out the good commit below, BEFORE the smoke walk.
+# smoke-assets.sh belongs to THIS (newer) tree: once the checkout swaps the
+# working tree it is gone, so keep a private copy made now. Without it the
+# rollback dies at its first asset check with "No such file or directory"
+# (production #48 follow-up).
+ASSET_SMOKE_HELPER="$(mktemp "${TMPDIR:-/tmp}/avyd-smoke-assets.XXXXXX")"
+cp -- "$ROOT/scripts/smoke-assets.sh" "$ASSET_SMOKE_HELPER"
+chmod +x "$ASSET_SMOKE_HELPER"
+trap 'rm -f -- "$ASSET_SMOKE_HELPER"' EXIT
+
 case "$TARGET" in
   prod) CFILE=docker-compose.yml ;;
   dev)  CFILE=docker-compose.dev.yml ;;
@@ -714,7 +724,7 @@ check_assets() { # <row label> <page path> <service> <smoke letter>
   local label="$1" page="$2" service="$3" letter="$4"
   local out rc=0 summary detail
   out="$(SMOKE_ASSETS_CURL_MAX_TIME="$CURL_MAX_TIME" \
-    "$ROOT/scripts/smoke-assets.sh" "$BASE" "$page" 2>&1)" || rc=$?
+    "$ASSET_SMOKE_HELPER" "$BASE" "$page" 2>&1)" || rc=$?
   summary="$(printf '%s\n' "$out" | tail -n1)"
   detail="${out//$'\n'/ | }"
   if [ "$rc" -eq 0 ]; then
