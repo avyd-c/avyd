@@ -225,6 +225,13 @@ export interface OrdersListParams {
 export interface OrdersFeedParams {
   /** Watermark from the previous response, sent back verbatim. */
   since?: string;
+  /**
+   * Keyset continuation of a change set cut short by `limit`, echoed verbatim
+   * from the previous response's `nextCursor*`. Both or neither: the server
+   * rejects half a pair.
+   */
+  cursorUpdatedAt?: string;
+  cursorId?: string;
   limit?: number;
 }
 
@@ -319,10 +326,11 @@ export const getOrders = createAsyncThunk(
 
 /**
  * Lightweight change feed for the owner board — the poll that replaced the
- * full-list `getOrders()` poll. `since` is the `serverTime` of the previous
- * response, verbatim; the answer is the changed rows (not an `OrderType`, a
- * nine-field projection), the counters, and the next watermark. Authenticated,
- * so a 401 goes through `handleError` rather than a local reject.
+ * full-list `getOrders()` poll. `since` is the walk's floor and the cursor pair
+ * continues a change set the server cut short; the answer is the changed rows
+ * (not an `OrderType`, a nine-field projection), the counters, the next
+ * watermark and the next cursor. Authenticated, so a 401 goes through
+ * `handleError` rather than a local reject.
  */
 export const getOrdersFeed = createAsyncThunk(
   "order/getOrdersFeed",

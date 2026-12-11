@@ -1837,6 +1837,8 @@ describe('OrderService', () => {
         ownerId,
         undefined,
         20,
+        undefined,
+        undefined,
       );
     });
 
@@ -1854,6 +1856,8 @@ describe('OrderService', () => {
         ownerId,
         new Date('2026-01-01T00:00:00.000Z'),
         5,
+        undefined,
+        undefined,
       );
       // Scoped to the caller's own rows: no other tenant's orders can reach
       // this read, and the owner board's own listing is never touched.
@@ -1980,6 +1984,127 @@ describe('OrderService', () => {
 
       expect(feed.updated[0].updatedAt).toBe('');
       expect(feed.updated[0].createdAt).toBe('');
+    });
+
+    it('sends the cursor pair down with the same since floor', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+      seedSummary(ctx);
+      const cursorId = randomUUID();
+
+      await ctx.service.getFeed(ownerId, {
+        since: '2026-01-01T00:00:00.000Z',
+        cursorUpdatedAt: '2026-01-01T10:00:00.123Z',
+        cursorId,
+        feedLimit: 5,
+      } as never);
+
+      expect(ctx.orderRepository.findUpdatedSince).toHaveBeenCalledWith(
+        ownerId,
+        // The floor of the walk is carried unchanged onto every page.
+        new Date('2026-01-01T00:00:00.000Z'),
+        5,
+        undefined,
+        { updatedAt: new Date('2026-01-01T10:00:00.123Z'), id: cursorId },
+      );
+    });
+
+    it('hands back the last served row as the cursor, never the probe row', async () => {
+      const ctx = setup();
+      const lastServed = orderRow({
+        updatedAt: new Date('2026-01-01T10:00:00.123Z'),
+      });
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow({ updatedAt: new Date('2026-01-01T10:00:00.124Z') }),
+        lastServed,
+        // The probe row: it only answers "is there more" and is not served.
+        orderRow({ updatedAt: new Date('2026-01-01T09:00:00.000Z') }),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, {
+        feedLimit: 2,
+      } as never);
+
+      expect(feed.hasMore).toBe(true);
+      expect(feed.nextCursorUpdatedAt).toBe('2026-01-01T10:00:00.123Z');
+      expect(feed.nextCursorId).toBe(lastServed.id);
+    });
+
+    it('clears the cursor on the last page even when rows were served', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([
+        orderRow(),
+        orderRow(),
+      ]);
+      seedSummary(ctx);
+
+      const feed = await ctx.service.getFeed(ownerId, {
+        feedLimit: 2,
+      } as never);
+
+      expect(feed.updated).toHaveLength(2);
+      expect(feed.hasMore).toBe(false);
+      expect(feed.nextCursorUpdatedAt).toBeNull();
+      expect(feed.nextCursorId).toBeNull();
+    });
+
+    it('serves sixty changes that share one millisecond exactly once across the walk', async () => {
+      const ctx = setup();
+      const instant = new Date('2026-01-01T10:00:00.000Z');
+      const all = Array.from({ length: 60 }, () =>
+        orderRow({ updatedAt: instant }),
+      );
+      // The keyset read the repository performs, in memory: only a cursor that
+      // carries the id tie-breaker can walk sixty rows sharing one timestamp
+      // without repeating or skipping any of them.
+      ctx.orderRepository.findUpdatedSince.mockImplementation(
+        (
+          _owner: string,
+          since: Date | undefined,
+          limit: number,
+          _registers?: string[],
+          cursor?: { updatedAt: Date; id: string },
+        ) => {
+          const ordered = [...all].sort(
+            (a, b) =>
+              b.updatedAt.getTime() - a.updatedAt.getTime() ||
+              (a.id < b.id ? 1 : -1),
+          );
+          const remaining = ordered.filter((row) => {
+            if (since && row.updatedAt < since) return false;
+            if (!cursor) return true;
+            if (row.updatedAt < cursor.updatedAt) return true;
+            const sameInstant =
+              row.updatedAt.getTime() === cursor.updatedAt.getTime();
+            return sameInstant && row.id < cursor.id;
+          });
+          return Promise.resolve(remaining.slice(0, limit + 1));
+        },
+      );
+      seedSummary(ctx);
+
+      const served: string[] = [];
+      let cursor: { cursorUpdatedAt?: string; cursorId?: string } = {};
+      for (let page = 0; page < 30; page += 1) {
+        const feed = await ctx.service.getFeed(ownerId, {
+          feedLimit: 7,
+          ...cursor,
+        } as never);
+        served.push(...feed.updated.map((row) => row.id));
+        if (!feed.hasMore) {
+          expect(feed.nextCursorUpdatedAt).toBeNull();
+          expect(feed.nextCursorId).toBeNull();
+          break;
+        }
+        cursor = {
+          cursorUpdatedAt: feed.nextCursorUpdatedAt ?? undefined,
+          cursorId: feed.nextCursorId ?? undefined,
+        };
+      }
+
+      expect(served).toHaveLength(60);
+      expect(new Set(served).size).toBe(60);
     });
   });
 
@@ -3435,6 +3560,32 @@ describe('OrderService', () => {
         undefined,
         20,
         [ownRegisterId],
+        undefined,
+      );
+    });
+
+    it('keeps the employee register scope when the feed walks with a cursor', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.findUpdatedSince.mockResolvedValue([]);
+      const cursorId = randomUUID();
+
+      await ctx.service.getFeed(
+        ownerId,
+        {
+          cursorUpdatedAt: '2026-01-01T00:00:00.123Z',
+          cursorId,
+          feedLimit: 20,
+        } as never,
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.findUpdatedSince).toHaveBeenCalledWith(
+        ownerId,
+        undefined,
+        20,
+        [ownRegisterId],
+        { updatedAt: new Date('2026-01-01T00:00:00.123Z'), id: cursorId },
       );
     });
 

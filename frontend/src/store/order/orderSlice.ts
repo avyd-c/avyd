@@ -118,6 +118,9 @@ export type OrdersFeedType = {
   updated: OrderFeedItemType[];
   /** The change set was cut short by `limit` — do not advance the watermark. */
   hasMore: boolean;
+  /** Keyset continuation of a cut-short change set; `null` on the last page. */
+  nextCursorUpdatedAt: string | null;
+  nextCursorId: string | null;
   summary: OrdersSummaryType | null;
 };
 
@@ -392,21 +395,31 @@ const orderSlice = createSlice({
 
       state.feed.hasChanges = !!data.hasChanges;
       state.feed.hasMore = !!data.hasMore;
-      if (data.serverTime) state.feed.serverTime = data.serverTime;
+      // Only the first page of a walk may move the resume watermark. A later
+      // page's `serverTime` is stamped after the walk began; seeding a remount
+      // from it would skip an update written while the walk was in flight.
+      // (`useOrdersLive` keeps the walk's own floor and is not affected.)
+      if (data.serverTime && !action.meta.arg?.cursorUpdatedAt) {
+        state.feed.serverTime = data.serverTime;
+      }
       if (data.summary) state.summary = data.summary;
 
       // Nothing moved: the watermark and the counters are the whole payload.
       if (!data.hasChanges) return;
 
       /*
-        A response to a poll that carried no `since` is not a delta — the server
-        answered "your newest rows", an arbitrary slice of the board rather than
-        a set of changes. Pushing those into the list would inject rows that do
-        not belong on the page being looked at (a status filter is active, or the
-        owner is on page 3), so that one response only moves the watermark; the
-        full reload the poller fires on `hasChanges` fills the board properly.
+        A response to a poll that carried neither `since` nor a cursor is not a
+        delta — the server answered "your newest rows", an arbitrary slice of
+        the board rather than a set of changes. Pushing those into the list
+        would inject rows that do not belong on the page being looked at (a
+        status filter is active, or the owner is on page 3), so that one
+        response only moves the watermark; the full reload the poller fires on
+        `hasChanges` fills the board properly. A cursor continuation with no
+        `since` (a walk that started from the newest rows) IS a delta.
       */
-      if (!action.meta.arg?.since) return;
+      const request = action.meta.arg;
+      const continuesWalk = !!request?.cursorUpdatedAt && !!request?.cursorId;
+      if (!request?.since && !continuesWalk) return;
 
       const updated = Array.isArray(data.updated) ? data.updated : [];
       if (updated.length === 0) return;

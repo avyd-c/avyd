@@ -216,6 +216,13 @@ export interface OrderFeedResponse {
   hasChanges: boolean;
   updated: OrderFeedItemResponse[];
   hasMore: boolean;
+  /**
+   * Keyset continuation of this page: the raw `updatedAt` and `id` of the
+   * last SERVED row, echoed verbatim by the client on the next request.
+   * `null` once `hasMore` is false.
+   */
+  nextCursorUpdatedAt: string | null;
+  nextCursorId: string | null;
   summary: OrderSummaryResponse;
 }
 
@@ -1388,15 +1395,24 @@ export class OrderService {
     const serverTime = new Date();
     const since = query.since ? new Date(query.since) : undefined;
     const limit = query.feedLimit;
+    // A continuation page: both halves of the pair, exactly as the previous
+    // response handed them over. Half a pair is no cursor (the DTO rejects it
+    // at the edge; a direct caller falls back to the first page).
+    const cursor =
+      query.cursorUpdatedAt && query.cursorId
+        ? { updatedAt: new Date(query.cursorUpdatedAt), id: query.cursorId }
+        : undefined;
     // Employee callers only ever see their own registers' rows in the delta.
     const cashRegisterIds = employeeId
       ? await this.employeeRegisterIds(employeeId)
       : undefined;
-    // The owner path keeps the three-argument read; only an employee scope
-    // adds the register bound.
-    const delta = cashRegisterIds
-      ? this.orderRepo.findUpdatedSince(userId, since, limit, cashRegisterIds)
-      : this.orderRepo.findUpdatedSince(userId, since, limit);
+    const delta = this.orderRepo.findUpdatedSince(
+      userId,
+      since,
+      limit,
+      cashRegisterIds,
+      cursor,
+    );
 
     const [rows, summary] = await Promise.all([
       delta,
@@ -1407,13 +1423,20 @@ export class OrderService {
     // more"; that row must not be served to the client, or the next poll would
     // receive it again.
     const hasMore = rows.length > limit;
-    const updated = rows.slice(0, limit).map((o) => this.toFeedResponse(o));
+    const page = rows.slice(0, limit);
+    const updated = page.map((o) => this.toFeedResponse(o));
+    // The cursor is built from the raw row, never from the serialized row: the
+    // wire mapping renders an unreadable timestamp as `''`, and an empty
+    // cursor is worse than none. Only the last SERVED row continues the walk.
+    const last = hasMore ? page[page.length - 1] : undefined;
 
     return {
       serverTime: serverTime.toISOString(),
       hasChanges: updated.length > 0,
       updated,
       hasMore,
+      nextCursorUpdatedAt: last ? last.updatedAt.toISOString() : null,
+      nextCursorId: last ? last.id : null,
       summary,
     };
   }

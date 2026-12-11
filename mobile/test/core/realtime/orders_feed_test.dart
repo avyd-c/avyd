@@ -49,6 +49,27 @@ void main() {
       expect(page.updated, isEmpty);
       expect(page.hasChanges, isFalse);
     });
+
+    test('جفت کِرسر ادامه را می‌خواند و غایب را null می‌گذارد', () {
+      final page = parseOrderFeed(<String, dynamic>{
+        'serverTime': '2026-10-16T08:05:00.000Z',
+        'hasChanges': true,
+        'hasMore': true,
+        'nextCursorUpdatedAt': '2026-10-16T08:04:59.123Z',
+        'nextCursorId': 'a9',
+      });
+      expect(page.nextCursorUpdatedAt, '2026-10-16T08:04:59.123Z');
+      expect(page.nextCursorId, 'a9');
+
+      // سرور قدیمی این فیلدها را ندارد.
+      final old = parseOrderFeed(<String, dynamic>{
+        'serverTime': '2026-10-16T08:05:00.000Z',
+        'hasChanges': false,
+        'hasMore': true,
+      });
+      expect(old.nextCursorUpdatedAt, isNull);
+      expect(old.nextCursorId, isNull);
+    });
   });
 
   group('نشانهٔ زمانی (watermark)', () {
@@ -76,6 +97,114 @@ void main() {
 
     test('اولین دور (current == null) نشانه را می‌سازد', () {
       expect(nextWatermark(current: null, page: page), '2026-10-16T08:05:00.000Z');
+    });
+  });
+
+  group('قدم فید (walk)', () {
+    OrderFeedPage page(
+      String serverTime, {
+      bool hasMore = false,
+      String? cursorUpdatedAt,
+      String? cursorId,
+      List<OrderFeedItem> updated = const <OrderFeedItem>[],
+    }) => OrderFeedPage(
+      serverTime: serverTime,
+      hasChanges: updated.isNotEmpty,
+      updated: updated,
+      hasMore: hasMore,
+      nextCursorUpdatedAt: cursorUpdatedAt,
+      nextCursorId: cursorId,
+    );
+
+    test('صفحهٔ اول قدم را باز می‌کند و serverTime را نگه می‌دارد', () {
+      final walk = advanceWalk(
+        const FeedWalk(since: 's0'),
+        page('t1', hasMore: true, cursorUpdatedAt: 'u1', cursorId: 'c1'),
+      );
+      expect(walk.since, 's0');
+      expect(walk.walkSince, 't1');
+      expect(walk.cursorUpdatedAt, 'u1');
+      expect(walk.cursorId, 'c1');
+    });
+
+    test('hasMore با کِرسر، since را عوض نمی‌کند', () {
+      const walk = FeedWalk(
+        since: 's0',
+        walkSince: 't1',
+        cursorUpdatedAt: 'u1',
+        cursorId: 'c1',
+      );
+      final next = advanceWalk(
+        walk,
+        page('t2', hasMore: true, cursorUpdatedAt: 'u2', cursorId: 'c2'),
+      );
+      expect(next.since, 's0');
+      expect(next.walkSince, 't1');
+      expect(next.cursorUpdatedAt, 'u2');
+      expect(next.cursorId, 'c2');
+    });
+
+    test('پایان قدم، نشانه را به serverTime صفحهٔ اول می‌رساند نه آخر', () {
+      const walk = FeedWalk(
+        since: 's0',
+        walkSince: 't1',
+        cursorUpdatedAt: 'u1',
+        cursorId: 'c1',
+      );
+      final next = advanceWalk(walk, page('t3'));
+      expect(next.since, 't1');
+      expect(next.walkSince, isNull);
+      expect(next.cursorUpdatedAt, isNull);
+      expect(next.cursorId, isNull);
+    });
+
+    test('سرور قدیمی: hasMore بدون کِرسر، since را نگه می‌دارد و کِرسر را پاک می‌کند', () {
+      const walk = FeedWalk(
+        since: 's0',
+        walkSince: 't1',
+        cursorUpdatedAt: 'u1',
+        cursorId: 'c1',
+      );
+      final next = advanceWalk(walk, page('t2', hasMore: true));
+      expect(next.since, 's0');
+      expect(next.hasCursor, isFalse);
+    });
+
+    test('پاسخ خالی قدم را تکان نمی‌دهد', () {
+      const walk = FeedWalk(
+        since: 's0',
+        walkSince: 't1',
+        cursorUpdatedAt: 'u1',
+        cursorId: 'c1',
+      );
+      expect(advanceWalk(walk, null), walk);
+    });
+
+    test('نیمهٔ جفت هرگز فرستاده نمی‌شود', () {
+      final half = feedWalkQuery(
+        const FeedWalk(since: 's0', cursorUpdatedAt: 'u1'),
+      );
+      expect(half.since, 's0');
+      expect(half.cursorUpdatedAt, isNull);
+      expect(half.cursorId, isNull);
+
+      final full = feedWalkQuery(
+        const FeedWalk(since: 's0', cursorUpdatedAt: 'u1', cursorId: 'c1'),
+      );
+      expect(full.cursorUpdatedAt, 'u1');
+      expect(full.cursorId, 'c1');
+    });
+  });
+
+  group('یکسان‌سازی ردیف‌ها', () {
+    test('ردیف تکراری با همان id یک سطر می‌شود و آخرین نسخه می‌ماند', () {
+      final rows = dedupeFeedRows(<OrderFeedItem>[
+        OrderFeedItem.fromJson(itemJson('1')),
+        OrderFeedItem.fromJson(itemJson('2')),
+        OrderFeedItem.fromJson(itemJson('1', status: 'ready')),
+      ]);
+      expect(rows.map((row) => row.id), <String>['1', '2']);
+      expect(rows.first.status, 'ready');
     });
   });
 

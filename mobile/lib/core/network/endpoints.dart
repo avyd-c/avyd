@@ -35,8 +35,9 @@ abstract final class Endpoints {
   /// `GET /user/me` — تنها بررسی هویت اپ. (وب همین را صدا می‌زند، نه `/auth/me`.)
   static const String userMe = '/user/me';
 
-  /// `GET /orders/feed?since=<serverTime>&limit=<n>` — کانال بلادرنگ فعلی
-  /// اپ: پولینگ اختلافی. سقف ۶۰ در دقیقه، یعنی یک درخواست در ۳۰ ثانیه.
+  /// `GET /orders/feed?since=&cursorUpdatedAt=&cursorId=&limit=` — کانال
+  /// بلادرنگ فعلی اپ: پولینگ اختلافی با قدم صفحه‌به‌صفحه. سقف ۶۰ در دقیقه،
+  /// یعنی یک درخواست در ۳۰ ثانیه.
   static const String ordersFeed = '/orders/feed';
 
   /// `GET /orders?page=&limit=&status=&type=&search=` — فهرست صفحه‌ای مالک.

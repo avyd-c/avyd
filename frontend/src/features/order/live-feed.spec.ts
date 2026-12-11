@@ -4,15 +4,17 @@ import {
   POLL_BACKOFF_STEP_MS,
   POLL_MAX_MS,
   TRACK_POLL_MS,
+  advanceWalk,
   backoffDelay,
   canPoll,
   detectNewIds,
+  feedWalkQuery,
   freshItems,
   isTerminalStatus,
   isThrottled,
-  nextSince,
   shouldRefetch,
   statusOf,
+  walkHasCursor,
 } from "./live-feed";
 import type { OrderFeedItemType } from "@/store/order/orderSlice";
 
@@ -112,29 +114,175 @@ describe("backoffDelay", () => {
   });
 });
 
-describe("nextSince", () => {
-  it("advances to the server time on a complete page", () => {
-    expect(nextSince("2026-10-15T10:00:00.000Z", "2026-10-15T10:05:00.000Z", false))
-      .toBe("2026-10-15T10:05:00.000Z");
+/** Fixed instants so a page's serverTime is easy to tell apart from the floor. */
+const S0 = "2026-12-11T08:00:00.000Z";
+const T1 = "2026-12-11T08:05:00.000Z";
+const T2 = "2026-12-11T08:06:00.000Z";
+const T3 = "2026-12-11T08:07:00.000Z";
+const C1 = "2026-12-11T08:04:59.123Z";
+const C2 = "2026-12-11T08:04:58.123Z";
+const I1 = "11111111-1111-4111-8111-111111111111";
+const I2 = "22222222-2222-4222-8222-222222222222";
+
+describe("feedWalkQuery", () => {
+  it("sends only the floor on a fresh poll", () => {
+    expect(feedWalkQuery({ since: S0 })).toEqual({ since: S0 });
+    expect(feedWalkQuery({})).toEqual({});
   });
 
-  it("keeps the previous boundary while more changes are waiting", () => {
-    expect(nextSince("2026-10-15T10:00:00.000Z", "2026-10-15T10:05:00.000Z", true))
-      .toBe("2026-10-15T10:00:00.000Z");
+  it("sends the cursor pair next to the unchanged floor", () => {
+    expect(
+      feedWalkQuery({ since: S0, cursorUpdatedAt: C1, cursorId: I1 })
+    ).toEqual({ since: S0, cursorUpdatedAt: C1, cursorId: I1 });
   });
 
-  it("returns the watermark verbatim, including a non-ISO boundary", () => {
-    expect(nextSince(undefined, "not-a-date", false)).toBe("not-a-date");
-    expect(nextSince(undefined, undefined, false)).toBeUndefined();
+  it("never sends half a pair", () => {
+    expect(feedWalkQuery({ since: S0, cursorUpdatedAt: C1 })).toEqual({
+      since: S0,
+    });
+    expect(feedWalkQuery({ since: S0, cursorId: I1 })).toEqual({ since: S0 });
   });
+});
 
-  it("never moves the boundary backwards on an empty server time", () => {
-    expect(nextSince("2026-10-15T10:00:00.000Z", "  ", false)).toBe(
-      "2026-10-15T10:00:00.000Z"
+describe("walkHasCursor", () => {
+  it("needs both halves", () => {
+    expect(walkHasCursor({ cursorUpdatedAt: C1, cursorId: I1 })).toBe(true);
+    expect(walkHasCursor({ cursorUpdatedAt: C1 })).toBe(false);
+    expect(walkHasCursor({ cursorId: I1 })).toBe(false);
+    expect(walkHasCursor({})).toBe(false);
+  });
+});
+
+describe("advanceWalk", () => {
+  it("walks page 1 → page 2 → final page and advances to the FIRST page's serverTime", () => {
+    let walk = advanceWalk(
+      { since: S0 },
+      { serverTime: T1, hasMore: true, nextCursorUpdatedAt: C1, nextCursorId: I1 }
     );
-    expect(nextSince("2026-10-15T10:00:00.000Z", null, true)).toBe(
-      "2026-10-15T10:00:00.000Z"
+    expect(walk).toEqual({
+      since: S0,
+      walkSince: T1,
+      cursorUpdatedAt: C1,
+      cursorId: I1,
+    });
+    expect(feedWalkQuery(walk)).toEqual({
+      since: S0,
+      cursorUpdatedAt: C1,
+      cursorId: I1,
+    });
+
+    walk = advanceWalk(walk, {
+      serverTime: T2,
+      hasMore: true,
+      nextCursorUpdatedAt: C2,
+      nextCursorId: I2,
+    });
+    // The cursor moves; the floor and the walk's own serverTime do not.
+    expect(walk).toEqual({
+      since: S0,
+      walkSince: T1,
+      cursorUpdatedAt: C2,
+      cursorId: I2,
+    });
+
+    walk = advanceWalk(walk, {
+      serverTime: T3,
+      hasMore: false,
+      nextCursorUpdatedAt: null,
+      nextCursorId: null,
+    });
+    // T1, never T3: the later pages can miss a concurrent update.
+    expect(walk).toEqual({ since: T1 });
+    expect(feedWalkQuery(walk)).toEqual({ since: T1 });
+  });
+
+  it("opens a walk on a fresh poll and advances to its serverTime when the page is complete", () => {
+    expect(advanceWalk({}, { serverTime: T1, hasMore: false })).toEqual({
+      since: T1,
+    });
+  });
+
+  it("stops the walk on an old server that has more but sends no cursor", () => {
+    const walk = {
+      since: S0,
+      walkSince: T1,
+      cursorUpdatedAt: C1,
+      cursorId: I1,
+    };
+    expect(
+      advanceWalk(walk, {
+        serverTime: T2,
+        hasMore: true,
+        nextCursorUpdatedAt: null,
+        nextCursorId: null,
+      })
+    ).toEqual({ since: S0 });
+  });
+
+  it("ignores a half cursor pair from the server", () => {
+    expect(
+      advanceWalk(
+        { since: S0 },
+        {
+          serverTime: T1,
+          hasMore: true,
+          nextCursorUpdatedAt: C1,
+          nextCursorId: null,
+        }
+      )
+    ).toEqual({ since: S0 });
+  });
+
+  it("does not move on a failed or empty response", () => {
+    const walk = {
+      since: S0,
+      walkSince: T1,
+      cursorUpdatedAt: C1,
+      cursorId: I1,
+    };
+    expect(advanceWalk(walk, null)).toBe(walk);
+    expect(advanceWalk(walk, undefined)).toBe(walk);
+  });
+
+  it("keeps the floor when the server time is missing or blank", () => {
+    expect(advanceWalk({ since: S0 }, { hasMore: false })).toEqual({
+      since: S0,
+    });
+    expect(advanceWalk({ since: S0 }, { serverTime: "  ", hasMore: false })).toEqual(
+      { since: S0 }
     );
+  });
+
+  it("never moves the floor backwards on a continuation page", () => {
+    // A malformed walk with a cursor but no walkSince still keeps `since`.
+    expect(
+      advanceWalk(
+        { since: S0, cursorUpdatedAt: C1, cursorId: I1 },
+        { serverTime: T2, hasMore: false }
+      )
+    ).toEqual({ since: S0 });
+  });
+});
+
+describe("walk page dedupe", () => {
+  it("drops the boundary row repeated across two pages (inclusive floor)", () => {
+    const ts = "2026-12-11T08:04:59.123Z";
+    const page1 = [
+      item({ id: "b", updatedAt: ts }),
+      item({ id: "a", updatedAt: ts }),
+    ];
+    const page2 = [
+      item({ id: "a", updatedAt: ts }),
+      item({ id: "c", updatedAt: ts }),
+    ];
+
+    const seen = new Set<string>();
+    const first = freshItems([...seen], page1);
+    first.forEach((row) => seen.add(row.id));
+    const second = freshItems([...seen], page2);
+
+    expect(first.map((row) => row.id)).toEqual(["b", "a"]);
+    expect(second.map((row) => row.id)).toEqual(["c"]);
   });
 });
 

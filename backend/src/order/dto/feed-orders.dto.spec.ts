@@ -57,6 +57,61 @@ describe('FeedOrdersDto', () => {
     expect(await validateQuery({ limit: '0' })).toHaveLength(1);
   });
 
+  it('accepts a continuation cursor pair', async () => {
+    const cursorUpdatedAt = '2026-01-01T00:00:00.123Z';
+    const cursorId = '3f0c8a2e-9d4b-4d7a-8a3e-2b6f1c5d9e10';
+    const instance = plainToInstance(FeedOrdersDto, {
+      cursorUpdatedAt,
+      cursorId,
+    });
+
+    expect(instance.cursorUpdatedAt).toBe(cursorUpdatedAt);
+    expect(instance.cursorId).toBe(cursorId);
+    expect(
+      await validateQuery({
+        since: '2026-01-01T00:00:00.000Z',
+        cursorUpdatedAt,
+        cursorId,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('rejects half a cursor pair', async () => {
+    const onlyDate = await validateQuery({
+      cursorUpdatedAt: '2026-01-01T00:00:00.123Z',
+    });
+    expect(onlyDate).toHaveLength(1);
+    expect(onlyDate[0].property).toBe('cursorId');
+
+    const onlyId = await validateQuery({
+      cursorId: '3f0c8a2e-9d4b-4d7a-8a3e-2b6f1c5d9e10',
+    });
+    expect(onlyId).toHaveLength(1);
+    expect(onlyId[0].property).toBe('cursorUpdatedAt');
+  });
+
+  it('rejects a cursor timestamp that is not a date', async () => {
+    const errors = await validateQuery({
+      cursorUpdatedAt: 'yesterday',
+      cursorId: '3f0c8a2e-9d4b-4d7a-8a3e-2b6f1c5d9e10',
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('cursorUpdatedAt');
+    expect(Object.keys(errors[0].constraints ?? {})).toContain('isDateString');
+  });
+
+  it('rejects a cursor id that is not a uuid', async () => {
+    const errors = await validateQuery({
+      cursorUpdatedAt: '2026-01-01T00:00:00.123Z',
+      cursorId: 'order-42',
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('cursorId');
+    expect(Object.keys(errors[0].constraints ?? {})).toContain('isUuid');
+  });
+
   it('rejects an undeclared field with the whitelist constraint', async () => {
     const errors = await validateQuery({ status: 'pending' });
 

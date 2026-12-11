@@ -32,6 +32,8 @@ export interface FeedLike {
   hasChanges?: boolean;
   hasMore?: boolean;
   serverTime?: string | null;
+  nextCursorUpdatedAt?: string | null;
+  nextCursorId?: string | null;
   updated?: readonly OrderFeedItemType[] | null;
 }
 
@@ -98,22 +100,102 @@ export function backoffDelay(
 }
 
 /**
- * The `since` to send next.
+ * The walk state one feed poller keeps between ticks.
+ *
+ * A change set larger than `limit` is read as a *walk*: the first page is
+ * bounded below by `since`, and every later page continues strictly below the
+ * last served row with the cursor pair the server returned. `since` must not
+ * move while the walk runs, and `walkSince` remembers the **first** page's
+ * `serverTime` — the only watermark that is safe to advance to, because a later
+ * page's `serverTime` is stamped later and would skip an update written while
+ * the walk was in flight.
+ */
+export interface FeedWalk {
+  /** Inclusive floor of the walk; unchanged until the walk finishes. */
+  since?: string;
+  /** `serverTime` of the first page; becomes `since` when the walk finishes. */
+  walkSince?: string;
+  /** Keyset continuation of the walk; always both or neither. */
+  cursorUpdatedAt?: string;
+  cursorId?: string;
+}
+
+/** The exact query the next tick sends for a walk. */
+export type FeedWalkQuery = Pick<
+  FeedWalk,
+  "since" | "cursorUpdatedAt" | "cursorId"
+>;
+
+/** Trims a server string; blank and absent are the same thing on the wire. */
+function wireText(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** Does this walk have a continuation page to ask for? */
+export function walkHasCursor(walk: FeedWalk): boolean {
+  return !!walk.cursorUpdatedAt && !!walk.cursorId;
+}
+
+/**
+ * The query for the next tick: `since` plus the cursor pair when the walk has
+ * one. Half a pair is never sent (the server rejects it with a 400), and a
+ * cursor is never fabricated from a row id.
+ */
+export function feedWalkQuery(walk: FeedWalk): FeedWalkQuery {
+  const query: FeedWalkQuery = {};
+  const since = wireText(walk.since);
+  if (since) query.since = since;
+  if (walkHasCursor(walk)) {
+    query.cursorUpdatedAt = walk.cursorUpdatedAt;
+    query.cursorId = walk.cursorId;
+  }
+  return query;
+}
+
+/**
+ * The walk state after one feed response.
  *
  * The watermark may only move when the server has actually delivered every
- * change since it: `hasMore` means the change set was cut short by `limit`, and
- * advancing past it would skip rows nobody ever sent. So a truncated page keeps
- * the previous boundary (the merge dedupes the rows it repeats) and a complete
- * one moves it to `serverTime`.
+ * change since it, and only to the FIRST page's `serverTime`:
+ *
+ * - a response to a cursor-less request opens a walk and remembers its
+ *   `serverTime` as `walkSince`;
+ * - `hasMore` with a `nextCursor*` pair continues the walk, keeping `since`;
+ * - `hasMore` without one means an old server: keep `since`, drop the cursor so
+ *   no half-walk is ever sent, and let the next poll re-read page one (ids
+ *   dedupe the repeats);
+ * - `!hasMore` finishes the walk: `since` moves to `walkSince` and the cursor
+ *   is cleared.
+ *
+ * A failed or empty response never moves the walk.
  */
-export function nextSince(
-  previous: string | null | undefined,
-  serverTime: string | null | undefined,
-  hasMore: boolean
-): string | undefined {
-  if (hasMore) return previous ?? undefined;
-  const next = serverTime?.trim();
-  return next ? next : (previous ?? undefined);
+export function advanceWalk(
+  walk: FeedWalk,
+  feed: FeedLike | null | undefined
+): FeedWalk {
+  if (!feed) return walk;
+
+  const requestedCursor = walkHasCursor(walk);
+  const serverTime = wireText(feed.serverTime);
+  // Only a cursor-less request may open the walk: a later page's serverTime is
+  // stamped after the walk began and is not a safe watermark.
+  const walkSince = requestedCursor
+    ? walk.walkSince
+    : (serverTime ?? walk.walkSince);
+
+  if (feed.hasMore) {
+    const cursorUpdatedAt = wireText(feed.nextCursorUpdatedAt);
+    const cursorId = wireText(feed.nextCursorId);
+    if (cursorUpdatedAt && cursorId) {
+      return { since: walk.since, walkSince, cursorUpdatedAt, cursorId };
+    }
+    // Old server: it has more rows but cannot continue them.
+    return { since: walk.since };
+  }
+
+  return { since: walkSince ?? walk.since };
 }
 
 /** A hidden tab and a disconnected browser are both reasons not to ask. */

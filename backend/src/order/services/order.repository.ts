@@ -660,16 +660,21 @@ export class OrderRepository {
 
   /**
    * Owner-scoped delta read for the live feed: everything touched at or after
-   * `since`, newest first.
+   * `since`, newest first, optionally continuing strictly below a keyset
+   * cursor.
    *
    * `since` is INCLUSIVE on purpose. The client feeds back the previous
    * response's `serverTime`, which was stamped before that read ran, so an
    * order written during the read window is still on or after it — an
-   * exclusive bound would drop that row and it would never be sent.
+   * exclusive bound would drop that row and it would never be sent. It stays
+   * the floor on every page of a walk.
    *
    * `id` breaks ties on `updatedAt`: two rows saved inside the same
    * millisecond would otherwise come back in an unstable order, and a cursor
-   * client could walk past one of them forever.
+   * client could walk past one of them forever. The cursor is the
+   * `(updatedAt, id)` pair of the last served row, compared exactly like the
+   * ordering: strictly older, or the same instant with a smaller id. A plain
+   * `updatedAt < cursor` would skip every row sharing that millisecond.
    *
    * One row beyond `limit` is fetched so the caller can tell "this page is the
    * whole delta" from "there is more" without a second count query.
@@ -679,6 +684,7 @@ export class OrderRepository {
     since: Date | undefined,
     limit: number,
     cashRegisterIds?: string[],
+    cursor?: { updatedAt: Date; id: string },
   ): Promise<OrderFeedRow[]> {
     const uid = toUuidOrNull(userId);
     if (!uid) return [];
@@ -688,6 +694,17 @@ export class OrderRepository {
         ...(since ? { updatedAt: { gte: since } } : {}),
         // Employee scope: same rule as the list — `in: []` reads nothing.
         ...(cashRegisterIds ? { cashRegisterId: { in: cashRegisterIds } } : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { updatedAt: { lt: cursor.updatedAt } },
+                {
+                  updatedAt: cursor.updatedAt,
+                  id: { lt: cursor.id },
+                },
+              ],
+            }
+          : {}),
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,

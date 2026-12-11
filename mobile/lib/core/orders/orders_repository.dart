@@ -64,6 +64,8 @@ class OrdersRepository {
   /// همان map را دوباره برای خلاصه می‌خوانیم.
   Future<({OrderFeedPage page, OrderSummary? summary})> feed({
     String? since,
+    String? cursorUpdatedAt,
+    String? cursorId,
     int limit = FeedDefaults.pageSize,
   }) async {
     final response = await _client.get<Map<String, dynamic>>(
@@ -71,6 +73,14 @@ class OrdersRepository {
       query: <String, String>{
         'limit': '$limit',
         if (since != null && since.isNotEmpty) 'since': since,
+        // جفت یا هیچ‌کدام؛ نیمهٔ جفت را سرور با ۴۰۰ رد می‌کند.
+        if (cursorUpdatedAt != null &&
+            cursorUpdatedAt.isNotEmpty &&
+            cursorId != null &&
+            cursorId.isNotEmpty) ...<String, String>{
+          'cursorUpdatedAt': cursorUpdatedAt,
+          'cursorId': cursorId,
+        },
       },
       decode: asJsonMap,
     );

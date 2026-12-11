@@ -6,12 +6,14 @@ import {
   FEED_POLL_MS,
   POLL_MAX_MS,
   POLL_RECHECK_MS,
+  advanceWalk,
   backoffDelay,
   canPoll,
+  feedWalkQuery,
   freshItems,
   isThrottled,
-  nextSince,
   shouldRefetch,
+  type FeedWalk,
 } from "@/features/order/live-feed";
 import { getOrdersFeed } from "@/store/order/action";
 import type { OrderFeedItemType, OrdersFeedType } from "@/store/order/orderSlice";
@@ -51,8 +53,9 @@ function isPollable(): boolean {
  * network, and hammer on after a failure (the wait stretches, and a throttled
  * poll waits the full backoff).
  *
- * The watermark is kept across polls and sent back verbatim, and is only moved
- * once the server has delivered everything since it — see `nextSince`.
+ * The walk is kept across polls: `since` is the floor of the whole walk, the
+ * cursor pair continues it, and `walkSince` is the first page's `serverTime` —
+ * see `advanceWalk`. Nothing but a finished walk moves the floor.
  *
  * `onNewOrders` only ever hears about orders this session has not shown before,
  * on any page — that set is the whole difference between "a new order arrived"
@@ -92,10 +95,22 @@ export function useOrdersLive({
     // page being looked at comes back through it too — without this, every such
     // change would be announced as a new order.
     const seen = new Set<string>();
-    // Resume the watermark the store already holds, so coming back to the board
+    // Resume the floor the store already holds, so coming back to the board
     // asks for what changed while away rather than for the newest rows again.
-    let since: string | undefined =
-      store.getState().order.feed.serverTime ?? undefined;
+    // The cursor only ever comes from a server response, never from storage.
+    let walk: FeedWalk = {
+      since: store.getState().order.feed.serverTime ?? undefined,
+    };
+
+    // The walk belongs to the session. A logout or a tenant switch resets the
+    // order slice (see `sessionReducer`), and a watermark or cursor from the
+    // previous session must never be sent to the next one.
+    let sessionWatermark = store.getState().order.feed.serverTime;
+    const unsubscribeSession = store.subscribe(() => {
+      const next = store.getState().order.feed.serverTime;
+      if (sessionWatermark !== null && next === null) walk = {};
+      sessionWatermark = next;
+    });
 
     const cancelTimer = () => {
       if (timer !== null) {
@@ -129,15 +144,21 @@ export function useOrdersLive({
       const knownIds = warmed ? Array.from(seen) : [];
 
       try {
+        const query = feedWalkQuery(walk);
+        // A new order always sorts into the first page (`updatedAt DESC`), so a
+        // continuation page can only carry older rows. On a walk that started
+        // without a floor those are the whole order history and must never
+        // toast as new.
+        const firstPage = !query.cursorUpdatedAt;
         const res = await dispatch(
-          getOrdersFeed({ since, limit: FEED_PAGE_SIZE })
+          getOrdersFeed({ ...query, limit: FEED_PAGE_SIZE })
         ).unwrap();
         const feed = feedOf(res);
 
         failures = 0;
-        since = nextSince(since, feed?.serverTime, !!feed?.hasMore);
+        walk = advanceWalk(walk, feed);
 
-        if (warmed && feed?.updated?.length) {
+        if (warmed && firstPage && feed?.updated?.length) {
           const fresh = freshItems(knownIds, feed.updated);
           if (fresh.length) onNewOrdersRef.current?.(fresh);
         }
@@ -179,6 +200,7 @@ export function useOrdersLive({
     return () => {
       stopped = true;
       cancelTimer();
+      unsubscribeSession();
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", wake);
