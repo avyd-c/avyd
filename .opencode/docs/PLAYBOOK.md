@@ -259,7 +259,7 @@ Detection snippet and full procedure: `.opencode/skills/deploy/SKILL.md`. Issue 
   including `/admin/`.
 - Never edit a compose file or `.env` mid-deploy to make it succeed.
 - `NEXT_PUBLIC_API_URL` and `VITE_API_URL` are build args; a wrong value is invisible until a
-  request fails. Check them before the build.
+  request fails. `scripts/preflight.sh` now fails a non-`/api` value before the build (#48).
 
 ---
 

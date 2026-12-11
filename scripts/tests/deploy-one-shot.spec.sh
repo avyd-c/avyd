@@ -11,6 +11,8 @@ mkdir -p "$TMP/bin" "$TMP/repo/scripts"
 
 ln -s "$ROOT/scripts/deploy.sh" "$TMP/repo/scripts/deploy.sh"
 ln -s "$ROOT/scripts/rollback.sh" "$TMP/repo/scripts/rollback.sh"
+# #48: both scripts now source the built-asset smoke helper.
+ln -s "$ROOT/scripts/smoke-assets.sh" "$TMP/repo/scripts/smoke-assets.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/repo/scripts/preflight.sh"
 chmod +x "$TMP/repo/scripts/preflight.sh"
 
@@ -64,6 +66,8 @@ for ((i = 1; i <= $#; i++)); do
   if [ "${!i}" = -w ]; then j=$((i + 1)); wfmt="${!j}"; fi
 done
 hdr=''
+ctype='text/plain'
+size=100
 case "$url" in
   # Readiness is a separate probe: a dead dependency makes it 503 even though
   # the process is still up and the greeting route still answers 200.
@@ -82,10 +86,18 @@ case "$url" in
     fi ;;
   *'/api/') body='{"success":true,"message":"Hello World!"}'; code=200 ;;
   *'/api') code=301; hdr=$'HTTP/1.1 301 Moved Permanently\r\nLocation: /api/' ;;
+  # #48: the pages carry built assets, so the asset smoke has real work to do.
+  */_next/static/chunks/main.js) code=200; ctype='application/javascript'; size=1234 ;;
+  */admin/assets/index.js) code=200; ctype='text/javascript'; size=2048 ;;
+  *'/admin/') body='<html><script src="/admin/assets/index.js"></script></html>'; code=200 ;;
+  */) body='<html><script src="/_next/static/chunks/main.js"></script></html>'; code=200 ;;
   *) body=''; code=200 ;;
 esac
 if [ -n "$hdr" ]; then printf '%s\r\n\r\n' "$hdr"; exit 0; fi
-if [[ " $* " == *' -o /dev/null '* ]]; then printf '%s\n' "$code"; exit 0; fi
+if [[ " $* " == *' -o /dev/null '* ]]; then
+  if [[ "$wfmt" == *content_type* ]]; then printf '%s\n%s\n%s\n' "$code" "$ctype" "$size"; else printf '%s\n' "$code"; fi
+  exit 0
+fi
 if [[ "$wfmt" == *http_code* ]]; then printf '%s\n%s\n' "$body" "$code"; else printf '%s\n' "$body"; fi
 MOCK
 

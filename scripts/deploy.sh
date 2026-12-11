@@ -3,7 +3,7 @@
 # avyd deploy — one commit, one command.
 #
 # The runbook in .opencode/skills/deploy/SKILL.md was a hand-typed sequence
-# (§3 preflight, §4 the bounded health wait, §5 the four smoke checks, §4 step 5
+# (§3 preflight, §4 the bounded health wait, §5 the six smoke checks, §4 step 5
 # the report). This script is that sequence, transcribed and made assertive: each
 # step either passes an assertion or exits non-zero, and the report block prints
 # the same evidence a human used to paste by hand.
@@ -48,7 +48,7 @@ Deploys the current commit in four steps, all asserted:
                    clean tree (prod only)
   2. up -d --build
   3. a health wait bounded by DEPLOY_TIMEOUT, failing at the deadline
-  4. four smoke checks through the published Nginx port, with the port resolved
+  4. six smoke checks through the published Nginx port, with the port resolved
                    from Docker and never from a shell variable
 
 Then it prints the report block: profile, stack, commit, per-service health,
@@ -509,7 +509,7 @@ printf 'smoke test target: %s  (resolved from docker compose -f %s port nginx 80
 
 smoke_abort() { # <cause> <detail> <service to read next> <row label> <row observed>
   # The failing check still gets its row, so a report whose SMOKE section reads
-  # only "not run" cannot hide which of the four assertions actually failed.
+  # only "not run" cannot hide which of the six assertions actually failed.
   add_line SMOKE_TABLE "$(printf '  %-30s -> %s' "$4" "$5")"
   # One line saying the rest did not run, rather than four placeholder rows: the
   # cause above already says where the walk stopped.
@@ -603,6 +603,30 @@ else
     "curl exit $d_rc, HTTP $d_code (expected 404), body shape: $(body_shape "$d_body") — an HTML body means nginx never rewrote the prefix" \
     backend 'GET /api/menu/public/__smoke__' "$d_code $(body_shape "$d_body")"
 fi
+
+# E/F. Built assets. A 200 on the page HTML is not proof the UI loads: the admin
+# SPA fallback answers a missing chunk with index.html (200, non-empty, HTML),
+# and a wrong build-time API URL or a deleted chunk otherwise ships a blank page
+# behind a green deploy (#48). The helper fetches each page, extracts the built
+# asset URLs it references and verifies every one is 200, non-empty and served
+# with a matching content type. External links are ignored.
+check_assets() { # <row label> <page path> <service> <smoke letter>
+  local label="$1" page="$2" service="$3" letter="$4"
+  local out rc=0 summary detail
+  out="$(SMOKE_ASSETS_CURL_MAX_TIME="$CURL_MAX_TIME" \
+    "$ROOT/scripts/smoke-assets.sh" "$BASE" "$page" 2>&1)" || rc=$?
+  summary="$(printf '%s\n' "$out" | tail -n1)"
+  detail="${out//$'\n'/ | }"
+  if [ "$rc" -eq 0 ]; then
+    add_line SMOKE_TABLE "$(printf '  %-30s -> %s' "$label" "$summary")"
+  else
+    smoke_abort "smoke $letter failed: built assets referenced by $page are broken" \
+      "$detail — a missing chunk, an empty file or an SPA HTML fallback fails the deploy (#48)" \
+      "$service" "$label" "$summary"
+  fi
+}
+check_assets 'GET / assets' '/' frontend E
+check_assets 'GET /admin/ assets' '/admin/' admin F
 
 # ── report (skill §4 step 5) ─────────────────────────────────────────────────
 

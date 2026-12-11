@@ -211,11 +211,20 @@ Expected:
   502/HTML means the prefix rewrite or the backend is broken. `GET /api/` (the greeting) is no
   longer the health assertion.
 - `/` → 200 (frontend).
-- `/admin/` → 200 HTML (admin SPA). `deploy.sh` does **not** cover this; run it yourself.
+- `/admin/` → 200 HTML (admin SPA). Covered by `deploy.sh` and `rollback.sh` since #48.
 - `/api` → 301 to `/api/`.
 - `/api/menu/public/__smoke__` → **404** with a JSON body containing `success` and `statusCode`;
   the status is asserted as well as the envelope — a 500 envelope has the same keys and must fail
   (#41). An HTML 404 or a 502 means the prefix rewrite or the backend is broken.
+
+A 200 on the HTML is **not** proof the UI loads. `scripts/deploy.sh` and `scripts/rollback.sh`
+also fetch each page's HTML, extract the built URLs under `/_next/static/` and `/admin/assets/`
+and verify every one returns 200 with a non-empty body and a matching content type
+(`scripts/smoke-assets.sh`; external links are ignored). This fails a deleted chunk, an empty
+file and the admin SPA fallback that answers a missing asset with `index.html` — 200, non-empty,
+`text/html` — which used to ship a blank page as a green deploy (#48). `scripts/preflight.sh`
+makes a non-`/api` `NEXT_PUBLIC_API_URL`/`VITE_API_URL` fatal, since those values are baked into
+the bundles at build time.
 
 Check C's `Location` may omit the port on a non-80 published port — assert the 301 and `/api/`,
 not the host. Do not edit `nginx/nginx.conf` during a smoke run.
@@ -235,6 +244,7 @@ HEALTH
 SMOKE
   GET /api/health/ready -> <code> <json|html|empty> | GET / -> <code> | GET /admin/ -> <code>
   GET /api -> <code> | GET /api/menu/public/__smoke__ -> <code> <json|html|empty>
+  GET / assets -> checked=<n> failed=<n> | GET /admin/ assets -> checked=<n> failed=<n>
 RESULT          : PASS | FAIL
 TRIAGE          : <the triage row below you matched, and the log line that supports it>
 ROLLBACK        : not needed | attempted <command> -> <result>
@@ -256,6 +266,7 @@ On `FAIL`, the result line is `FAIL` even if most services are green.
 | `/api/` returns HTML | request hit the frontend, prefix not stripped | check `location /api/` and `set` before `rewrite` |
 | `/` 502 | frontend not healthy or not listening on 3000 | `docker compose logs frontend` |
 | `/admin/` 404/502 | admin not healthy, `/admin/` base mismatch, or upstream wrong | check `admin` logs, `admin/nginx-admin.conf`, `base` in `vite.config.ts` |
+| asset smoke fails with HTTP 200 but `text/html` | `try_files … /index.html` served the SPA shell for a missing chunk, or the wrong API URL was baked in | rebuild with `VITE_API_URL`/`NEXT_PUBLIC_API_URL=/api`; check the asset path in the served HTML, do not edit `nginx.conf` mid-deploy |
 | login fails but stack is "healthy" | `COOKIE_SECURE=true` on plain HTTP, wrong `CORS_ORIGIN`, or `NEXT_PUBLIC_API_URL` baked wrong | inspect cookies and the built bundle; rebuild with the right arg |
 | every request 429 | no `trustProxy`, so all traffic shares the proxy IP | expected behind Nginx; size limits or add proxy trust deliberately |
 | smoke fails but containers are healthy and the port looks right | `docker compose port` returned multiple bindings, so `P` contains a newline | pipe through `head -n1` |
