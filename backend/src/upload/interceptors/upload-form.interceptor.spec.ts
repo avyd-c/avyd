@@ -84,6 +84,67 @@ describe('UploadFormInterceptor', () => {
       });
     });
 
+    it('keeps all-digit identifier fields strings so `@IsString()` accepts them', async () => {
+      // Root cause #37: the content-based numeric coercion turned
+      // "14012345678" into a number, which UpdateUserInfoDto's @IsString()
+      // rejected with a 400. Saving an untouched user became impossible.
+      expect(
+        await bodyOf([
+          fieldPart('business_license_number', '14012345678'),
+          fieldPart('tax_id', '1234567890'),
+        ]),
+      ).toEqual({
+        business_license_number: '14012345678',
+        tax_id: '1234567890',
+      });
+    });
+
+    it('keeps leading-zero, Persian-digit and mixed identifiers strings', async () => {
+      // Leading zeros and non-ASCII digits already fail the canonical
+      // roundtrip; assert them alongside an all-digit one so a future
+      // "simplification" to a bare isNaN check cannot regress them.
+      expect(await bodyOf([fieldPart('tax_id', '0012345678')])).toEqual({
+        tax_id: '0012345678',
+      });
+      expect(
+        await bodyOf([fieldPart('business_license_number', '۱۴۰۱۲۳۴۵۶۷۸')]),
+      ).toEqual({ business_license_number: '۱۴۰۱۲۳۴۵۶۷۸' });
+      expect(await bodyOf([fieldPart('tax_id', 'AB-12345')])).toEqual({
+        tax_id: 'AB-12345',
+      });
+    });
+
+    it('keeps a long all-digit identifier a string without precision loss', async () => {
+      const longId = '140123456789012345678';
+      expect(
+        await bodyOf([fieldPart('business_license_number', longId)]),
+      ).toEqual({ business_license_number: longId });
+    });
+
+    it('keeps a nested identifier field a string as well', async () => {
+      expect(
+        await bodyOf([
+          fieldPart('user[business_license_number]', '14012345678'),
+        ]),
+      ).toEqual({ user: { business_license_number: '14012345678' } });
+    });
+
+    it('keeps real numeric fields numeric when the identifier fields are present', async () => {
+      expect(
+        await bodyOf([
+          fieldPart('business_license_number', '14012345678'),
+          fieldPart('tax_id', '1234567890'),
+          fieldPart('seatingCapacity', '50'),
+          fieldPart('location[0]', '35.6892'),
+        ]),
+      ).toEqual({
+        business_license_number: '14012345678',
+        tax_id: '1234567890',
+        seatingCapacity: 50,
+        location: [35.6892],
+      });
+    });
+
     it('turns boolean spellings into booleans', async () => {
       expect(await bodyOf([fieldPart('available', 'true')])).toEqual({
         available: true,
