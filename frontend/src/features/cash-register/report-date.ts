@@ -7,3 +7,15 @@ export const toDateInput = (iso: string | null): string => {
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 };
+
+/**
+ * Local-noon ISO for a `YYYY-MM-DD` day, the value the Jalali picker expects.
+ * A bare date parses as UTC midnight (`new Date("2026-09-30")`), which lands on
+ * the previous local day west of UTC; noon keeps the picked day in every
+ * timezone. Empty or unparseable input maps to "" (an empty picker).
+ */
+export const toPickerValue = (dateInput: string): string => {
+  if (!dateInput) return "";
+  const d = new Date(`${dateInput}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+};
