@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
   NotFoundException,
@@ -245,6 +246,7 @@ function setup(env: Record<string, string> = ENV) {
     appendTurn: jest.fn(),
     markAction: jest.fn(),
     claimAction: jest.fn(),
+    commitAction: jest.fn(),
     releaseAction: jest.fn(),
   };
 
@@ -342,6 +344,7 @@ function setup(env: Record<string, string> = ENV) {
     }),
   );
   conversationService.claimAction.mockResolvedValue(true);
+  conversationService.commitAction.mockResolvedValue(undefined);
   conversationService.releaseAction.mockResolvedValue(undefined);
 
   const fetchMock = jest.fn();
@@ -446,6 +449,27 @@ function withBinding(
       ...(recipe ? { recipe: { ingredients } } : {}),
     },
   });
+}
+
+/** A stored proposal whose only variable is its current phase. */
+function bindingWithStatus(
+  actionStatus: 'applied' | 'dismissed' | 'executing' | null,
+  tool = 'price_update',
+  args: Record<string, unknown> = {
+    itemIds: [itemA],
+    percent: 10,
+    direction: 'increase',
+  },
+) {
+  return {
+    turnIndex: 0,
+    argsHash: canonicalArgsHash(args),
+    recipeHash: null,
+    riskLevel: 1,
+    expiresAt: new Date(Date.now() + ASSISTANT_ACTION_TTL_MS),
+    actionStatus,
+    action: { tool, args },
+  };
 }
 
 function executeConfirmed(
@@ -1768,13 +1792,96 @@ describe('AssistantService', () => {
       expect(result.replayed).toBeUndefined();
     });
 
-    it('answers 200 without a write or a new turn when the claim is already taken', async () => {
+    it('two concurrent confirmations write once and the loser sees the true phase', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      const request = {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId,
+      } as never;
+
+      // Hold the first write open until the second request has lost the claim.
+      let openWrite!: () => void;
+      const writeGate = new Promise<void>((resolve) => {
+        openWrite = resolve;
+      });
+      let reachedWrite!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        reachedWrite = resolve;
+      });
+      t.itemRepository.findOwnedItemById.mockImplementation(
+        (_userId: string, id: string) => {
+          reachedWrite();
+          return writeGate.then(() => menuItem(id, 'برگر', 100000));
+        },
+      );
+      t.conversationService.claimAction
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      const first = executeConfirmed(t, request);
+      await reached;
+      // The second request reads pending, loses the claim, then re-reads the
+      // turn while the first write is still in flight: `executing`.
+      t.conversationService.findProposalBinding
+        .mockResolvedValueOnce(bindingWithStatus(null))
+        .mockResolvedValueOnce(bindingWithStatus('executing'));
+      const second = t.service.execute(ownerId, request);
+
+      await expect(second).rejects.toThrow('assistant.action_in_progress');
+      openWrite();
+      await expect(first).resolves.toMatchObject({ ok: true });
+
+      expect(t.conversationService.claimAction).toHaveBeenCalledTimes(2);
+      expect(t.menuService.repriceItems).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.commitAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
+      );
+    });
+
+    it('refuses a losing claimant while the first write is still executing', async () => {
       const t = setup();
       restoreAll = t.restore;
       withProposal(t);
       t.conversationService.claimAction.mockResolvedValue(false);
+      t.conversationService.findProposalBinding
+        .mockResolvedValueOnce(bindingWithStatus(null))
+        .mockResolvedValueOnce(bindingWithStatus('executing'));
 
-      const result = await executeConfirmed(t, {
+      const failure = t.service.execute(ownerId, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId,
+      } as never);
+
+      await expect(failure).rejects.toThrow(ConflictException);
+      await expect(failure).rejects.toThrow('assistant.action_in_progress');
+      expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      // A refused duplicate is not AI work: the charged quota is returned.
+      expect(t.planLimits.refundAiQuota).toHaveBeenCalledWith(ownerId);
+    });
+
+    it('replays only when a losing claimant sees the write was committed', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      withProposal(t);
+      t.conversationService.claimAction.mockResolvedValue(false);
+      t.conversationService.findProposalBinding
+        .mockResolvedValueOnce(bindingWithStatus(null))
+        .mockResolvedValueOnce(bindingWithStatus('applied'));
+
+      const result = await t.service.execute(ownerId, {
         tool: 'price_update',
         args: { itemIds: [itemA], percent: 10, direction: 'increase' },
         confirmation: true,
@@ -1783,7 +1890,6 @@ describe('AssistantService', () => {
       } as never);
 
       expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
-      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
       expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
       expect(result).toEqual({
         ok: true,
@@ -1834,6 +1940,7 @@ describe('AssistantService', () => {
       );
       expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
       expect(t.conversationService.markAction).not.toHaveBeenCalled();
+      expect(t.conversationService.commitAction).not.toHaveBeenCalled();
     });
 
     describe('proposal binding', () => {
@@ -1926,6 +2033,29 @@ describe('AssistantService', () => {
           replayed: true,
         });
         expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+        expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
+      });
+
+      it('refuses an executing proposal before claiming or charging', async () => {
+        const t = setup();
+        restoreAll = t.restore;
+        t.conversationService.findProposalBinding.mockResolvedValue(
+          strictBinding({ actionStatus: 'executing' }),
+        );
+
+        const failure = t.service.execute(ownerId, {
+          tool: 'price_update',
+          args: priceArgs,
+          confirmation: true,
+          conversationId,
+          actionId,
+        } as never);
+
+        await expect(failure).rejects.toThrow(ConflictException);
+        await expect(failure).rejects.toThrow('assistant.action_in_progress');
+        expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+        expect(t.planLimits.consumeAiQuota).not.toHaveBeenCalled();
         expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
         expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
       });
@@ -3375,6 +3505,13 @@ describe('AssistantService', () => {
         conversationId,
         0,
         'applied',
+      );
+      // The proposal turn itself must be settled: a stale claim that recovery
+      // released later must never make this write executable a second time.
+      expect(t.conversationService.commitAction).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        0,
       );
     });
 

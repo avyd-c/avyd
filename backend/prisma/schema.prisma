@@ -200,6 +200,7 @@ enum AssistantRole {
 }
 
 enum AssistantActionStatus {
+  executing
   applied
   dismissed
 }
@@ -1091,6 +1092,9 @@ model AssistantConversationTurn {
   report       Json?
   action       Json?
   actionStatus AssistantActionStatus?
+  // #15: when the claim was taken. Only a stale executing claim is recovered
+  // on startup; a successful write clears it when the proposal is settled.
+  claimedAt  DateTime? @db.Timestamptz(3)
 
   // Proposal binding (W0-03). Only assistant turns that carried a write draft
   // have these; `/execute` re-checks them before claiming the turn.

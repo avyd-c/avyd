@@ -6,6 +6,7 @@
   "confirmation_required": "You must confirm this change before it runs.",
   "invalid_tool_args": "The arguments for this tool are not valid.",
   "action_executed": "Change applied successfully.",
+  "action_in_progress": "This change is still being applied. Please wait and try again.",
   "action_not_found": "The proposed action was not found.",
   "conversation_created": "Conversation created successfully.",
   "conversation_deleted": "Conversation deleted successfully.",

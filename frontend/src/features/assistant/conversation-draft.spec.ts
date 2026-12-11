@@ -14,6 +14,7 @@ import type {
   AssistantRecipeBlock,
   AssistantRecipeIngredient,
   AssistantRole,
+  AssistantTurn,
 } from "./types";
 import type { AssistantTurnResponse } from "./wire";
 
@@ -394,6 +395,15 @@ describe("W0-07 reloaded decisions", () => {
     ]);
 
     expect(messages[0].action?.status).toBe("dismissed");
+  });
+
+  it("treats an executing turn as in flight, not as a committed change", () => {
+    const inFlight: AssistantTurn["actionStatus"] = "executing";
+    const { messages } = turnsToMessages([
+      turn({ actionStatus: inFlight, action: boundAction }),
+    ]);
+
+    expect(messages[0].action?.status).toBe("pending");
   });
 
   it("leaves an undecided turn pending", () => {

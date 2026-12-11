@@ -6,6 +6,7 @@
   "confirmation_required": "برای اجرای این تغییر باید آن را تأیید کنید.",
   "invalid_tool_args": "پارامترهای این ابزار معتبر نیست.",
   "action_executed": "تغییر با موفقیت اعمال شد.",
+  "action_in_progress": "این تغییر در حال اجرا است. کمی صبر کرده و دوباره تلاش کنید.",
   "action_not_found": "پیشنهاد موردنظر یافت نشد.",
   "conversation_created": "گفتگو با موفقیت ایجاد شد.",
   "conversation_deleted": "گفتگو با موفقیت حذف شد.",

@@ -846,6 +846,8 @@ docker compose run --rm -v "$PWD/docs:/knowledge:ro" backend \
 
 > `W0-15` (parity موبایل) پیاده شد (۲۰۲۶-۱۲-۰۹) — `risk`/`expiresAt`/`confirmationText` در `AssistantActionDraft` و `replayed` در جواب execute؛ بدنههای خالص `buildMessageBody`/`buildExecuteBody` و گارد انقضاء/عبارت L3 و failed→retry در `core/assistant/`؛ ارسال عبارت تأیید، نشان failed و عدم ایجاد پیام موفقیت تازه برای `replayed:true` در کنترلر؛ کادر عبارت، کپشن انقضاء و دکمهٔ «تلاش دوباره» در صفحه. تست pure و تست کنترلر اضافه شد.
 >
+> `#15` (فاز claim) پیاده شد (۲۰۲۶-۱۲-۱۱) — claim وضعیت `executing` میگیرد، تنها post-commit به `applied` تغییر میکند و write شکستخورده دوباره pending میشود؛ اجرای همزمان replay کاذب نمیدهد بلکه `409 assistant.action_in_progress` برمیگرداند، و claimهای قدیمیتر از ۱۵ دقیقه هنگام شروع آزاد میشوند. migration additive (`executing` + `claimedAt`) و یک کلید i18n در هر دو زبان؛ type وب نیز برای `executing` باز شد.
+
 > **وضعیت موج ۰:** تمام تسکهای `W0-01`…`W0-15` پیاده شدند. بکاند: eslint پاک، ۱۴۰ سوئیت / ۲۴۴۵ تست، build موفق. وب: lint/test/build سبز (۵۳ فایل / ۵۹۲ تست). موبایل: gate BLOCKED (نبود Flutter SDK)؛ `lib/l10n/gen/` دستی بهروز شد و با SDK باید دوباره generate و diff آن تایید شود.
 >
 > **پیشنهاد اولیه (بایگانی):** `W0-01` (نقش/مستأجر) — کوچک، بدون migration، و پیش‌نیاز امنیتی بقیه.

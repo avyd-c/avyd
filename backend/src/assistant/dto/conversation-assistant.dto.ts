@@ -55,10 +55,18 @@ export interface AssistantTurnResponse {
 
 /**
  * The lifecycle of a proposed change. Mirrors the frontend's
- * `ProposedAction['status']`. There is no `pending` member: absence of this
+ * `AssistantTurn.actionStatus`. There is no `pending` member: absence of this
  * field IS pending, so an undecided draft is stored exactly as it was proposed.
+ *
+ * `executing` is the claim phase: the owner accepted the proposal and one
+ * write is in flight, but nothing has been committed yet. It becomes `applied`
+ * only after the write succeeds; a failed write returns it to absence.
  */
-export const ASSISTANT_ACTION_STATUSES = ['applied', 'dismissed'] as const;
+export const ASSISTANT_ACTION_STATUSES = [
+  'executing',
+  'applied',
+  'dismissed',
+] as const;
 
 export type AssistantActionStatus = (typeof ASSISTANT_ACTION_STATUSES)[number];
 

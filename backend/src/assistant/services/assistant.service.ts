@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   HttpException,
   Injectable,
   InternalServerErrorException,
@@ -543,6 +544,11 @@ export class AssistantService {
         throw new BadRequestException('assistant.action_not_found');
       }
       proposalIndex = binding.turnIndex;
+      // An `executing` turn belongs to a write that is still in flight: it is
+      // not a decision, so it must never answer with a successful replay.
+      if (binding.actionStatus === 'executing') {
+        throw new ConflictException('assistant.action_in_progress');
+      }
       // A decided turn has already been applied or dismissed by the owner:
       // answer like the original success, with no write and no second turn.
       if (binding.actionStatus !== null) {
@@ -601,17 +607,34 @@ export class AssistantService {
         conversationId,
         proposalIndex,
       );
-      // The claim already belongs to an earlier confirmation: the write has
-      // happened (or the proposal was dismissed), so answer exactly like a
-      // successful execution without touching anything.
+      // The claim belongs to an earlier confirmation. Read the proposal again
+      // instead of assuming success: the winner may still be writing.
       if (!claimed) {
-        return binding
-          ? this.replay(conversationId)
-          : {
-              ok: true,
-              message: this.i18n.t('assistant.action_executed'),
-              conversationId,
-            };
+        if (!binding) {
+          // The legacy path has no stored proposal to re-read.
+          return {
+            ok: true,
+            message: this.i18n.t('assistant.action_executed'),
+            conversationId,
+          };
+        }
+        const fresh = await this.conversationService.findProposalBinding(
+          userId,
+          conversationId,
+          dto.actionId as string,
+          dto.tool,
+        );
+        // Only a committed (or previously decided) turn is a true replay.
+        if (
+          fresh?.actionStatus === 'applied' ||
+          fresh?.actionStatus === 'dismissed'
+        ) {
+          return this.replay(conversationId);
+        }
+        // No write ran on this request, so the charge is given back and the
+        // owner is told the truth: the first write is still in flight.
+        await this.refundQuota(userId);
+        throw new ConflictException('assistant.action_in_progress');
       }
     }
 
@@ -633,6 +656,16 @@ export class AssistantService {
         );
       }
       throw err;
+    }
+
+    // The write is committed. Settle the proposal NOW, before any later step
+    // can fail: a retry must replay this change, never write it a second time.
+    if (proposalIndex >= 0) {
+      await this.conversationService.commitAction(
+        userId,
+        conversationId,
+        proposalIndex,
+      );
     }
 
     // Audit is a separate step AFTER the write: an audit outage must not undo
