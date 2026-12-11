@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ItemRepository } from './item.repository';
 import { FileService } from 'src/upload/file.service';
@@ -229,31 +230,43 @@ export class CategoryRepository {
     const cid = toUuidOrNull(categoryId);
     if (!cid) throw new NotFoundException('menu.category_not_found');
 
-    await this.itemRepo.deleteItemsCategories([cid]);
-    const removed = await this.prisma.category.deleteMany({
-      where: { id: cid },
+    // #20: the items and the category row are one indivisible change. A
+    // failure in either statement rolls the other back — a transient DB error
+    // can no longer leave a category with half of its items missing.
+    await this.prisma.$transaction(async (tx) => {
+      await this.itemRepo.deleteItemsCategories([cid], tx);
+      const removed = await tx.category.deleteMany({
+        where: { id: cid },
+      });
+      if (removed.count === 0) {
+        throw new NotFoundException('menu.category_not_found');
+      }
     });
-    if (removed.count === 0) {
-      throw new NotFoundException('menu.category_not_found');
-    }
 
     // The category image is deliberately NOT deleted: its Media row survives
     // the cascade, and the owner deletes it explicitly via DELETE /media/:id.
   }
 
-  async deleteCategories(menuId: string) {
+  async deleteCategories(menuId: string, tx?: Prisma.TransactionClient) {
     const mid = toUuidOrNull(menuId);
     if (!mid) return;
 
-    const categories = await this.findCategoriesByMenuId(mid);
-    const categoryIds = categories.map((category) => category.id);
+    const run = async (db: Prisma.TransactionClient) => {
+      const categories = await this.findCategoriesByMenuId(mid);
+      const categoryIds = categories.map((category) => category.id);
 
-    if (categoryIds.length > 0) {
-      await this.itemRepo.deleteItemsCategories(categoryIds);
-    }
+      if (categoryIds.length > 0) {
+        await this.itemRepo.deleteItemsCategories(categoryIds, db);
+      }
 
-    // Category images are deliberately NOT deleted: their Media rows survive
-    // the cascade, and the owner deletes them explicitly via DELETE /media/:id.
-    await this.prisma.category.deleteMany({ where: { menuId: mid } });
+      // Category images are deliberately NOT deleted: their Media rows survive
+      // the cascade, and the owner deletes them explicitly via DELETE /media/:id.
+      await db.category.deleteMany({ where: { menuId: mid } });
+    };
+
+    // A parent menu delete already owns a transaction: join it instead of
+    // opening a nested one that could commit independently (#20).
+    if (tx) await run(tx);
+    else await this.prisma.$transaction(run);
   }
 }

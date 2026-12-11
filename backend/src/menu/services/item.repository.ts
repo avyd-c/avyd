@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateItemDto } from '../dto/create-item.dto';
 import { FileService } from 'src/upload/file.service';
@@ -331,13 +332,21 @@ export class ItemRepository {
     return owned;
   }
 
-  async deleteItemsCategories(categoryIds: string[]) {
+  /**
+   * Delete the items of whole categories. An interactive transaction client
+   * may be supplied by a parent delete so this statement and the parent row
+   * commit or roll back together (#20); without one, the statement stands
+   * alone. The Media rows (and files) behind the images deliberately survive.
+   */
+  async deleteItemsCategories(
+    categoryIds: string[],
+    tx?: Prisma.TransactionClient,
+  ) {
     const ids = categoryIds
       .map((categoryId) => toUuidOrNull(categoryId))
       .filter((categoryId): categoryId is string => categoryId !== null);
     if (ids.length === 0) return;
-    // One statement: the item rows die with their category, and the Media rows
-    // (and files) behind their images deliberately survive.
-    await this.prisma.item.deleteMany({ where: { categoryId: { in: ids } } });
+    const db = tx ?? this.prisma;
+    await db.item.deleteMany({ where: { categoryId: { in: ids } } });
   }
 }

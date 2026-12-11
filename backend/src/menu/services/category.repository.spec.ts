@@ -39,11 +39,35 @@ interface SetupOptions {
   categories?: Record<string, unknown>[];
   /** Rejection for the `category.update` call (e.g. a P2025). */
   updateError?: Error;
-  /** How many rows the `deleteMany` call reports removing. */
+  /** How many rows the transactional `deleteMany` call reports removing. */
   deletedCount?: number;
+  /** Error injected into `tx.category.deleteMany` mid-delete. */
+  deleteError?: Error;
 }
 
 function setup(options: SetupOptions = {}) {
+  const staged: string[] = [];
+  const committed: string[] = [];
+  const tx = {
+    item: {
+      deleteMany: jest
+        .fn<Promise<{ count: number }>, [unknown]>()
+        .mockImplementation(() => {
+          staged.push('item.deleteMany');
+          return Promise.resolve({ count: 1 });
+        }),
+    },
+    category: {
+      deleteMany: jest
+        .fn<Promise<{ count: number }>, [unknown]>()
+        .mockImplementation(() => {
+          staged.push('category.deleteMany');
+          return options.deleteError
+            ? Promise.reject(options.deleteError)
+            : Promise.resolve({ count: options.deletedCount ?? 1 });
+        }),
+    },
+  };
   const prisma = {
     category: {
       create: jest.fn(() =>
@@ -71,9 +95,28 @@ function setup(options: SetupOptions = {}) {
         Promise.resolve({ count: options.deletedCount ?? 1 }),
       ),
     },
+    // A fake interactive transaction: staged writes are published only when
+    // the callback resolves, so a mid-step rejection leaves `committed` empty.
+    $transaction: jest.fn(async (fn: (client: unknown) => unknown) => {
+      try {
+        const result = await fn(tx);
+        committed.push(...staged);
+        staged.length = 0;
+        return result;
+      } catch (err) {
+        staged.length = 0;
+        throw err;
+      }
+    }),
   };
   const itemRepo = {
-    deleteItemsCategories: jest.fn(() => Promise.resolve(undefined)),
+    deleteItemsCategories: jest.fn((ids: string[], db?: typeof tx) =>
+      db
+        ? db.item
+            .deleteMany({ where: { categoryId: { in: ids } } })
+            .then(() => undefined)
+        : Promise.resolve(undefined),
+    ),
   };
   const fileService = { deleteFile: jest.fn<void, [string]>() };
   const repository = new CategoryRepository(
@@ -81,7 +124,7 @@ function setup(options: SetupOptions = {}) {
     itemRepo as never,
     fileService as never,
   );
-  return { repository, prisma, itemRepo, fileService };
+  return { repository, prisma, itemRepo, fileService, tx, committed };
 }
 
 /** The `data` object handed to `category.create()` by the first (only) call. */
@@ -389,18 +432,35 @@ describe('CategoryRepository', () => {
   });
 
   describe('deleteCategory', () => {
-    it('deletes row and items but keeps the image file (#137)', async () => {
+    it('deletes items and the row in one transaction but keeps the image file (#137)', async () => {
       const ctx = setup();
 
       await ctx.repository.deleteCategory(ownerId, categoryId);
 
-      expect(ctx.itemRepo.deleteItemsCategories).toHaveBeenCalledWith([
-        categoryId,
-      ]);
-      expect(ctx.prisma.category.deleteMany).toHaveBeenCalledWith({
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.itemRepo.deleteItemsCategories).toHaveBeenCalledWith(
+        [categoryId],
+        ctx.tx,
+      );
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledWith({
         where: { id: categoryId },
       });
+      expect(ctx.prisma.category.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual(['item.deleteMany', 'category.deleteMany']);
       // #137: the Media row (and its file) survives; owner deletes via media.
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('rolls back the item delete when the category delete fails mid-transaction', async () => {
+      const ctx = setup({ deleteError: new Error('db down') });
+
+      await expect(
+        ctx.repository.deleteCategory(ownerId, categoryId),
+      ).rejects.toThrow('db down');
+
+      expect(ctx.tx.item.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.committed).toEqual([]);
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
     });
 
@@ -411,9 +471,11 @@ describe('CategoryRepository', () => {
         await rawKey(ctx.repository.deleteCategory(ownerId, categoryId)),
       ).toBe('menu.category_not_found');
       // A foreign id reports as absent: the row, its items and its file stand.
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.prisma.category.deleteMany).not.toHaveBeenCalled();
       expect(ctx.itemRepo.deleteItemsCategories).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual([]);
     });
 
     it('throws category_not_found for an invalid id without touching anything', async () => {
@@ -422,22 +484,25 @@ describe('CategoryRepository', () => {
       expect(await rawKey(ctx.repository.deleteCategory(ownerId, 'nope'))).toBe(
         'menu.category_not_found',
       );
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.prisma.category.deleteMany).not.toHaveBeenCalled();
       expect(ctx.itemRepo.deleteItemsCategories).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
     });
 
-    it('reports a row that vanished between the read and the delete', async () => {
+    it('reports a row that vanished between the read and the delete, committing nothing', async () => {
       const ctx = setup({ deletedCount: 0 });
 
       expect(
         await rawKey(ctx.repository.deleteCategory(ownerId, categoryId)),
       ).toBe('menu.category_not_found');
+      expect(ctx.tx.item.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.committed).toEqual([]);
     });
   });
 
   describe('deleteCategories', () => {
-    it('deletes the items and then the category rows of one menu', async () => {
+    it('deletes items and category rows of one menu in one transaction', async () => {
       const secondId = randomUUID();
       const ctx = setup({
         categories: [categoryRow(), categoryRow({ id: secondId })],
@@ -448,14 +513,31 @@ describe('CategoryRepository', () => {
       expect(ctx.prisma.category.findMany).toHaveBeenCalledWith(
         objectContaining({ where: { menuId } }),
       );
-      expect(ctx.itemRepo.deleteItemsCategories).toHaveBeenCalledWith([
-        categoryId,
-        secondId,
-      ]);
-      expect(ctx.prisma.category.deleteMany).toHaveBeenCalledWith({
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.itemRepo.deleteItemsCategories).toHaveBeenCalledWith(
+        [categoryId, secondId],
+        ctx.tx,
+      );
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledWith({
         where: { menuId },
       });
+      expect(ctx.prisma.category.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual(['item.deleteMany', 'category.deleteMany']);
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('rolls back the item delete when the bulk category delete fails', async () => {
+      const ctx = setup({
+        categories: [categoryRow()],
+        deleteError: new Error('db down'),
+      });
+
+      await expect(ctx.repository.deleteCategories(menuId)).rejects.toThrow(
+        'db down',
+      );
+
+      expect(ctx.tx.item.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.committed).toEqual([]);
     });
 
     it('deletes no item rows when the menu has no categories', async () => {
@@ -464,7 +546,23 @@ describe('CategoryRepository', () => {
       await ctx.repository.deleteCategories(menuId);
 
       expect(ctx.itemRepo.deleteItemsCategories).not.toHaveBeenCalled();
-      expect(ctx.prisma.category.deleteMany).toHaveBeenCalledWith({
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledWith({
+        where: { menuId },
+      });
+      expect(ctx.committed).toEqual(['category.deleteMany']);
+    });
+
+    it('runs on a supplied client without opening a nested transaction', async () => {
+      const ctx = setup({ categories: [categoryRow()] });
+
+      await ctx.repository.deleteCategories(menuId, ctx.tx as never);
+
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.itemRepo.deleteItemsCategories).toHaveBeenCalledWith(
+        [categoryId],
+        ctx.tx,
+      );
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledWith({
         where: { menuId },
       });
     });
@@ -475,6 +573,7 @@ describe('CategoryRepository', () => {
       await ctx.repository.deleteCategories('nope');
 
       expect(ctx.prisma.category.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.prisma.category.deleteMany).not.toHaveBeenCalled();
     });
   });

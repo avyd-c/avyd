@@ -80,10 +80,46 @@ interface SetupOptions {
   updateError?: Error;
   /** Stored Media rows the batched path lookup resolves. */
   mediaRows?: { id: string; path: string }[];
+  /** Error injected into `tx.category.deleteMany` mid-delete. */
+  categoryDeleteError?: Error;
+  /** Error injected into `tx.menu.deleteMany` mid-delete. */
+  menuDeleteError?: Error;
 }
 
 function setup(options: SetupOptions = {}) {
   const findFirstResults = [...(options.findFirstResults ?? [])];
+  const staged: string[] = [];
+  const committed: string[] = [];
+  const tx = {
+    item: {
+      deleteMany: jest
+        .fn<Promise<{ count: number }>, [unknown]>()
+        .mockImplementation(() => {
+          staged.push('item.deleteMany');
+          return Promise.resolve({ count: 1 });
+        }),
+    },
+    category: {
+      deleteMany: jest
+        .fn<Promise<{ count: number }>, [unknown]>()
+        .mockImplementation(() => {
+          staged.push('category.deleteMany');
+          return options.categoryDeleteError
+            ? Promise.reject(options.categoryDeleteError)
+            : Promise.resolve({ count: 1 });
+        }),
+    },
+    menu: {
+      deleteMany: jest
+        .fn<Promise<{ count: number }>, [unknown]>()
+        .mockImplementation(() => {
+          staged.push('menu.deleteMany');
+          return options.menuDeleteError
+            ? Promise.reject(options.menuDeleteError)
+            : Promise.resolve({ count: 1 });
+        }),
+    },
+  };
   const prisma = {
     menu: {
       create: jest.fn(() => {
@@ -111,9 +147,30 @@ function setup(options: SetupOptions = {}) {
     media: {
       findMany: jest.fn(() => Promise.resolve(options.mediaRows ?? [])),
     },
+    // A fake interactive transaction: staged writes are published only when
+    // the callback resolves. A mid-step rejection simulates a DB rollback, so
+    // `committed` proves whether any row could have survived.
+    $transaction: jest.fn(async (fn: (client: unknown) => unknown) => {
+      try {
+        const result = await fn(tx);
+        committed.push(...staged);
+        staged.length = 0;
+        return result;
+      } catch (err) {
+        staged.length = 0;
+        throw err;
+      }
+    }),
   };
   const categoryRepo = {
-    deleteCategories: jest.fn(() => Promise.resolve(undefined)),
+    deleteCategories: jest.fn((mid: string, db?: typeof tx) =>
+      db
+        ? db.item
+            .deleteMany({ where: { category: { menuId: mid } } })
+            .then(() => db.category.deleteMany({ where: { menuId: mid } }))
+            .then(() => undefined)
+        : Promise.resolve(undefined),
+    ),
   };
   const fileService = { deleteFile: jest.fn<void, [string]>() };
   const repository = new MenuRepository(
@@ -121,7 +178,7 @@ function setup(options: SetupOptions = {}) {
     categoryRepo as never,
     fileService as never,
   );
-  return { repository, prisma, categoryRepo, fileService };
+  return { repository, prisma, categoryRepo, fileService, tx, committed };
 }
 
 /** The `data` object handed to `menu.create()` by the first (only) call. */
@@ -838,20 +895,64 @@ describe('MenuRepository', () => {
   });
 
   describe('deleteMenuWithRelations', () => {
-    it('cascades to categories and the row but keeps the image file (#137)', async () => {
+    it('deletes items, categories and the menu in one transaction; keeps the image file (#137)', async () => {
       const ctx = setup({ findFirstResults: [{ id: menuId }] });
 
       await ctx.repository.deleteMenuWithRelations(menuId, ownerId);
 
       expect(firstWhere(ctx.prisma)).toEqual({ id: menuId, userId: ownerId });
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(ctx.categoryRepo.deleteCategories).toHaveBeenCalledTimes(1);
-      expect(ctx.categoryRepo.deleteCategories).toHaveBeenCalledWith(menuId);
-      // #137: the Media row (and its file) survives; owner deletes via media.
-      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
-      expect(ctx.prisma.menu.deleteMany).toHaveBeenCalledTimes(1);
-      expect(ctx.prisma.menu.deleteMany).toHaveBeenCalledWith({
+      expect(ctx.categoryRepo.deleteCategories).toHaveBeenCalledWith(
+        menuId,
+        ctx.tx,
+      );
+      expect(ctx.tx.menu.deleteMany).toHaveBeenCalledWith({
         where: { id: menuId, userId: ownerId },
       });
+      // Every write went through the transaction client, never the root one.
+      expect(ctx.prisma.menu.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual([
+        'item.deleteMany',
+        'category.deleteMany',
+        'menu.deleteMany',
+      ]);
+      // #137: the Media row (and its file) survives; owner deletes via media.
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('rolls back items and categories when the menu delete fails mid-transaction', async () => {
+      const ctx = setup({
+        findFirstResults: [{ id: menuId }],
+        menuDeleteError: new Error('connection lost'),
+      });
+
+      await expect(
+        ctx.repository.deleteMenuWithRelations(menuId, ownerId),
+      ).rejects.toThrow('connection lost');
+
+      // Both earlier statements ran; the injected failure still leaves zero
+      // committed rows — the whole tree stands or nothing is removed.
+      expect(ctx.tx.item.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.category.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.menu.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.committed).toEqual([]);
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('skips the menu delete when an earlier statement fails', async () => {
+      const ctx = setup({
+        findFirstResults: [{ id: menuId }],
+        categoryDeleteError: new Error('db down'),
+      });
+
+      await expect(
+        ctx.repository.deleteMenuWithRelations(menuId, ownerId),
+      ).rejects.toThrow('db down');
+
+      expect(ctx.tx.item.deleteMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.menu.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual([]);
     });
 
     it('throws menu_not_found for a foreign menu and deletes nothing', async () => {
@@ -861,10 +962,12 @@ describe('MenuRepository', () => {
         await rawKey(ctx.repository.deleteMenuWithRelations(menuId, ownerId)),
       ).toBe('menu.menu_not_found');
       // A foreign id reports as absent: the categories, the file and the row
-      // all stand.
+      // all stand; no transaction is even opened.
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.categoryRepo.deleteCategories).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
       expect(ctx.prisma.menu.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.committed).toEqual([]);
     });
 
     it('throws menu_not_found for invalid ids without touching anything', async () => {
@@ -874,6 +977,7 @@ describe('MenuRepository', () => {
         await rawKey(ctx.repository.deleteMenuWithRelations('nope', ownerId)),
       ).toBe('menu.menu_not_found');
       expect(ctx.prisma.menu.findFirst).not.toHaveBeenCalled();
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.categoryRepo.deleteCategories).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
       expect(ctx.prisma.menu.deleteMany).not.toHaveBeenCalled();
@@ -886,6 +990,7 @@ describe('MenuRepository', () => {
         await rawKey(ctx.repository.deleteMenuWithRelations(menuId, 'nope')),
       ).toBe('menu.menu_not_found');
       expect(ctx.prisma.menu.findFirst).not.toHaveBeenCalled();
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       expect(ctx.categoryRepo.deleteCategories).not.toHaveBeenCalled();
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
       expect(ctx.prisma.menu.deleteMany).not.toHaveBeenCalled();

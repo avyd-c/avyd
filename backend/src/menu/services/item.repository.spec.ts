@@ -574,6 +574,25 @@ describe('ItemRepository', () => {
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
     });
 
+    it('writes through a supplied transaction client instead of the root one', async () => {
+      const ctx = setup();
+      const tx = {
+        item: {
+          deleteMany: jest.fn<Promise<{ count: number }>, [unknown]>(() =>
+            Promise.resolve({ count: 1 }),
+          ),
+        },
+      };
+
+      await ctx.repository.deleteItemsCategories([categoryId], tx as never);
+
+      expect(tx.item.deleteMany).toHaveBeenCalledWith({
+        where: { categoryId: { in: [categoryId] } },
+      });
+      expect(ctx.prisma.item.deleteMany).not.toHaveBeenCalled();
+      expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
+    });
+
     it('drops malformed ids instead of sending them to the driver', async () => {
       const ctx = setup();
 
