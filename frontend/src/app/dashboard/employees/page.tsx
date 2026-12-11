@@ -191,7 +191,7 @@ export default function EmployeesPage() {
                 ابتدا از{" "}
                 <Link
                   href="/dashboard/cash-registers"
-                  className="text-ember-600 dark:text-ember-200 hover:underline transition-colors motion-reduce:transition-none"
+                  className="text-ember-600 dark:text-ember-200 underline underline-offset-4 transition-colors motion-reduce:transition-none"
                 >
                   صفحهٔ صندوق‌ها
                 </Link>{" "}
@@ -203,7 +203,7 @@ export default function EmployeesPage() {
                 برای باز کردن شیفت کارمندان،{" "}
                 <Link
                   href="/dashboard/settings/billing"
-                  className="text-ember-600 dark:text-ember-200 hover:underline transition-colors motion-reduce:transition-none"
+                  className="text-ember-600 dark:text-ember-200 underline underline-offset-4 transition-colors motion-reduce:transition-none"
                 >
                   پلن اشتراک
                 </Link>{" "}
