@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle, ChevronDown, Sparkles, XCircle, Shield, Headphones, Zap } from "lucide-react";
 import MainHeader from "@/components/MainHeader";
 import MainFooter from "@/components/MainFooter";
@@ -11,6 +11,11 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getPlans, purchaseSubscription } from "@/store/subscription/action";
 import { purchaseFailure, purchaseStart } from "@/features/subscription/purchase-gate";
+import {
+  buyButtonState,
+  canStartPurchase,
+  type InFlightPlan,
+} from "@/features/subscription/purchase-lock";
 import type { PlanResponse } from "@/store/subscription/subscriptionSlice";
 import type { PlanDuration } from "@/store/subscription/format";
 import {
@@ -106,10 +111,16 @@ export default function PricingPage() {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
 
   const [discountCode, setDiscountCode] = useState("");
-  const [buying, setBuying] = useState<string | null>(null);
+  const [buying, setBuying] = useState<InFlightPlan>(null);
+  // The synchronous half of the lock: two clicks can land before React
+  // re-renders the disabled buttons, so `handleBuy` guards on the ref too.
+  const purchaseInFlight = useRef<InFlightPlan>(null);
   const [duration, setDuration] = useState<PlanDuration>(1);
 
   const handleBuy = async (plan: PlanResponse) => {
+    // At most one purchase may be in flight: ignore a second click instead
+    // of starting a parallel checkout.
+    if (!canStartPurchase(purchaseInFlight.current)) return;
     // The current URL (including `?duration=6`) is the return target, so the
     // same plan term is selected again after login.
     const returnTo = window.location.pathname + window.location.search;
@@ -120,6 +131,7 @@ export default function PricingPage() {
       router.push(start.href);
       return;
     }
+    purchaseInFlight.current = plan.id;
     setBuying(plan.id);
     try {
       const result = await dispatch(
@@ -147,6 +159,9 @@ export default function PricingPage() {
         notifyError(err, "خرید ناموفق بود.");
       }
     } finally {
+      // Success (redirect), error and a missing payment link all release the
+      // lock, so the buttons re-enable.
+      purchaseInFlight.current = null;
       setBuying(null);
     }
   };
@@ -250,6 +265,7 @@ export default function PricingPage() {
               const popular = plan.key === "plus";
               const features = planFeatureRows(plan.limits);
               const cta = ctaFor(plan);
+              const buy = buyButtonState(buying, plan.id);
               return (
                 <div
                   key={plan.id}
@@ -326,15 +342,15 @@ export default function PricingPage() {
                   ) : (
                     <button
                       type="button"
-                      disabled={buying === plan.id}
+                      disabled={buy.disabled}
                       onClick={() => handleBuy(plan)}
-                      className={`block w-full text-center py-2.5 rounded-full font-semibold text-sm transition-all motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer ${
+                      className={`block w-full text-center py-2.5 rounded-full font-semibold text-sm transition-all motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer disabled:cursor-not-allowed ${
                         popular
                           ? "bg-gradient-to-l from-ember-500 to-ember-600 text-white shadow-md hover:opacity-90 disabled:opacity-60"
                           : "border border-ember-500 text-ember-700 dark:text-ember-200 hover:bg-ember-500 hover:text-white disabled:opacity-60"
                       }`}
                     >
-                      {buying === plan.id ? "لطفا صبر کنید..." : cta.label}
+                      {buy.pending ? "لطفا صبر کنید..." : cta.label}
                     </button>
                   )}
                 </div>
