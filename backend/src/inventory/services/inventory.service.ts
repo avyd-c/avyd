@@ -1254,7 +1254,10 @@ export class InventoryService {
 
   /**
    * Refuses a pending proposal. Paperwork only: no ledger or batch row is
-   * written, and the ledger is never mutated or deleted.
+   * written, and the ledger is never mutated or deleted. The decision is
+   * claimed with a conditional `updateMany`, mirroring `approveProposal`: a
+   * concurrent approval cannot be overwritten by a stale `pending` read, so
+   * exactly one decision wins and the loser gets a 409.
    */
   async rejectProposal(
     ownerId: string,
@@ -1265,15 +1268,18 @@ export class InventoryService {
     if (proposal.status !== 'pending') {
       throw new ConflictException('inventory.proposal_not_pending');
     }
-    const updated = await this.prisma.stockProposal.update({
-      where: { id: proposal.id },
+    const claimed = await this.prisma.stockProposal.updateMany({
+      where: { id: proposal.id, userId: ownerId, status: 'pending' },
       data: {
         status: 'rejected',
         decidedBy,
         decidedAt: new Date(),
       },
     });
-    return mapProposal(updated);
+    if (claimed.count === 0) {
+      throw new ConflictException('inventory.proposal_not_pending');
+    }
+    return mapProposal(await this.findOwnedProposal(ownerId, proposal.id));
   }
 
   async listProposals(
