@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CheckCircle, ChevronDown, Sparkles, XCircle, Shield, Headphones, Zap } from "lucide-react";
 import MainHeader from "@/components/MainHeader";
@@ -9,6 +10,7 @@ import AuthCtaLink from "@/components/AuthCtaLink";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getPlans, purchaseSubscription } from "@/store/subscription/action";
+import { purchaseFailure, purchaseStart } from "@/features/subscription/purchase-gate";
 import type { PlanResponse } from "@/store/subscription/subscriptionSlice";
 import type { PlanDuration } from "@/store/subscription/format";
 import {
@@ -97,15 +99,27 @@ function FaqItem({ question, answer }: { question: string; answer: string }) {
 
 export default function PricingPage() {
   const dispatch = useAppDispatch();
+  const router = useRouter();
   const { plans, pending, error } = useAppSelector(
     (state) => state.subscription
   );
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
 
   const [discountCode, setDiscountCode] = useState("");
   const [buying, setBuying] = useState<string | null>(null);
   const [duration, setDuration] = useState<PlanDuration>(1);
 
   const handleBuy = async (plan: PlanResponse) => {
+    // The current URL (including `?duration=6`) is the return target, so the
+    // same plan term is selected again after login.
+    const returnTo = window.location.pathname + window.location.search;
+    const start = purchaseStart(isAuthenticated, returnTo);
+    if (start.action === "login") {
+      // A guest never reaches `POST /subscription/purchase` - and therefore
+      // never the refresh interceptor's technical auth message.
+      router.push(start.href);
+      return;
+    }
     setBuying(plan.id);
     try {
       const result = await dispatch(
@@ -122,7 +136,16 @@ export default function PricingPage() {
         notifyError(null, "لینک پرداخت دریافت نشد. دوباره تلاش کنید.");
       }
     } catch (err) {
-      notifyError(err, "خرید ناموفق بود.");
+      // A 401 here means the session died mid-click (the interceptor already
+      // spent its one refresh): send the owner to login instead of painting
+      // the refresh-token message. Domain rejections (e.g. plan not
+      // purchasable) keep their translated server message.
+      const failure = purchaseFailure(err, returnTo);
+      if (failure.action === "login") {
+        router.push(failure.href);
+      } else {
+        notifyError(err, "خرید ناموفق بود.");
+      }
     } finally {
       setBuying(null);
     }
