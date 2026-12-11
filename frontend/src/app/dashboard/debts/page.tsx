@@ -16,6 +16,10 @@ import {
   type SettleDebtInput,
   type SettleDebtValues,
 } from "@/features/customer-debt/schemas";
+import {
+  DEBT_PAGE_SIZE,
+  debtPageInfo,
+} from "@/features/customer-debt/pagination";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
@@ -25,8 +29,6 @@ import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
-
-const PAGE_SIZE = 10;
 
 const faDateTime = (iso?: string) =>
   !iso
@@ -49,7 +51,7 @@ type PageState = "loading" | "ready" | "error";
 
 export default function CustomerDebtsPage() {
   const dispatch = useAppDispatch();
-  const { items, totals, pending, error, current } = useAppSelector(
+  const { items, total, totals, pending, error, current } = useAppSelector(
     (s) => s.customerDebt,
   );
 
@@ -57,6 +59,8 @@ export default function CustomerDebtsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageState, setPageState] = useState<PageState>("loading");
+  // Page count comes from the server's real `total`, never items.length.
+  const { totalPages, safePage } = debtPageInfo(total, DEBT_PAGE_SIZE, page);
   const [settleOrderId, setSettleOrderId] = useState<string | null>(null);
 
   const form = useForm<SettleDebtInput, unknown, SettleDebtValues>({
@@ -72,7 +76,12 @@ export default function CustomerDebtsPage() {
     : 0;
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    // Reset the page in the same batch as the new query so one render fires
+    // one request — never a fetch for the old page followed by a refetch.
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 400);
     return () => clearTimeout(t);
   }, [search]);
 
@@ -81,22 +90,18 @@ export default function CustomerDebtsPage() {
 
   const load = useCallback(() => {
     if (itemsEmptyRef.current) setPageState("loading");
-    dispatch(getDebts(debouncedSearch || undefined))
+    dispatch(getDebts({ page: safePage, search: debouncedSearch || undefined }))
       .unwrap()
       .then(() => setPageState("ready"))
       .catch((err) => {
         if (itemsEmptyRef.current) setPageState("error");
         else notifyError(err, "بروزرسانی بدهی‌ها انجام نشد");
       });
-  }, [dispatch, debouncedSearch]);
+  }, [dispatch, safePage, debouncedSearch]);
 
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch]);
 
   const openSettle = (orderId: string) => {
     setSettleOrderId(orderId);
@@ -130,12 +135,6 @@ export default function CustomerDebtsPage() {
       })
       .catch((err) => notifyError(err, "ثبت تسویه انجام نشد"));
   };
-
-  // Client-side paging over the balance-sorted list (backend caps at 200
-  // rows newest-first; the governing order here is balance-desc).
-  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paged = items.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
     <>
@@ -316,14 +315,14 @@ export default function CustomerDebtsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {paged.length === 0 ? (
+                  {items.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="text-center py-6 text-stone-500 dark:text-stone-400">
                         بدهی بازی پیدا نشد
                       </td>
                     </tr>
                   ) : (
-                    paged.map((d) => (
+                    items.map((d) => (
                       <tr
                         key={d.orderId}
                         className="border-b border-stone-100 dark:border-white/5 hover:bg-stone-50 dark:hover:bg-white/5 transition-colors motion-reduce:transition-none"
