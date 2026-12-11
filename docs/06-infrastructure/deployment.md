@@ -25,6 +25,12 @@ secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
 ## اسکریپت‌ها
 
 - `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/preflight.sh` (موجود و executable).
+  `preflight.sh` در production سه متغیر `MELIPAYAMAK_USERNAME` /
+  `MELIPAYAMAK_PASSWORD` / `MELIPAYAMAK_SENDER` را هم الزامی میکند (#49): بدون آنها
+  adapter کنسول انتخاب میشود که «ارسال شد» میگوید ولی OTP نمیرسد.
+  `MELIPAYAMAK_BASE_URL`، `MELIPAYAMAK_PATTERN_ID` و `MELIPAYAMAK_TIMEOUT_MS`
+  پیشفرض دارند و الزامی نیستند. این بررسی فقط برای هدف `prod` اجرا میشود و با
+  `DEPLOY_PROFILE=local-dev` میتوان از آن صرفنظر کرد.
 - `scripts/backup.sh` (بکاپ pg_dump + والیوم uploads؛ جزئیات: `backup-restore.md`).
 - `scripts/update.sh` برای hostهایی که با CD مدیریت **نمی‌شوند**.
 - `scripts/update-with-proxy.sh [prod|dev] --proxy URL` برای hostهایی که دسترسی مستقیم به

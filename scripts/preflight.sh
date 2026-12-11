@@ -14,6 +14,12 @@
 #                                         # resolves against the repo root, not
 #                                         # the caller's working directory
 #
+# In production every SMS credential below is required as well: without a real
+# vendor the backend selects ConsoleSmsAdapter, which answers success while
+# delivering no OTP (#49). Pass DEPLOY_PROFILE=local-dev to opt out when running
+# this script against a local/dev file; deploy.sh/rollback.sh call it only for
+# the prod target, so dev stacks never see this check.
+#
 # Exit codes: 0 = every required variable present, non-empty and not a placeholder
 #             1 = .env missing, or at least one required variable unusable
 #             2 = bad usage
@@ -37,6 +43,17 @@ REQUIRED=(
 # the access and refresh tokens, so the public placeholder is an auth bypass on a
 # stack that otherwise looks perfectly healthy. Treat one as missing.
 PLACEHOLDER='replace-me'
+
+# The only SMS provider in the code is Melipayamak. messaging.module.ts selects
+# its real adapter on exactly these three settings; BASE_URL, PATTERN_ID and
+# TIMEOUT_MS all have defaults and are deliberately NOT required here.
+SMS_REQUIRED=(
+  MELIPAYAMAK_USERNAME
+  MELIPAYAMAK_PASSWORD
+  MELIPAYAMAK_SENDER
+)
+
+is_production() { [ "${DEPLOY_PROFILE:-server-production}" != local-dev ]; }
 
 if [ "$#" -gt 1 ]; then
   echo "usage: $0 [env-file]" >&2
@@ -70,8 +87,15 @@ if [ ! -f "$ENV_FILE" ]; then
   for var in "${REQUIRED[@]}"; do
     echo "  MISSING $var"
   done
+  unavailable=${#REQUIRED[@]}
+  if is_production; then
+    for var in "${SMS_REQUIRED[@]}"; do
+      echo "  MISSING $var"
+    done
+    unavailable=$((unavailable + ${#SMS_REQUIRED[@]}))
+  fi
   echo
-  echo "FAIL: ${#REQUIRED[@]} required variables unavailable."
+  echo "FAIL: $unavailable required variables unavailable."
   exit 1
 fi
 
@@ -92,6 +116,33 @@ if [ "$missing" -ne 0 ]; then
   echo "  MISSING name above. Never deploy the sample's own placeholders:"
   echo "  JWT_ACCESS_SECRET and JWT_REFRESH_SECRET sign the auth tokens."
   exit 1
+fi
+
+# Production SMS gate (#49). A missing vendor leaves ConsoleSmsAdapter active:
+# it reports send success without delivering anything, so send-otp falsely says
+# "sent" and no new user can receive a code. Report all three in one pass.
+if is_production; then
+  sms_missing=0
+  for var in "${SMS_REQUIRED[@]}"; do
+    if has_value "$var"; then
+      printf 'ok      %s\n' "$var"
+    else
+      printf 'MISSING %s\n' "$var"
+      sms_missing=$((sms_missing + 1))
+    fi
+  done
+  if [ "$sms_missing" -ne 0 ]; then
+    echo
+    echo "FAIL: $sms_missing required SMS setting(s) missing, empty or still a placeholder."
+    echo "      All three MELIPAYAMAK_USERNAME, MELIPAYAMAK_PASSWORD and"
+    echo "      MELIPAYAMAK_SENDER are needed: otherwise the backend uses"
+    echo "      ConsoleSmsAdapter, which answers success while delivering no OTP."
+    echo "      MELIPAYAMAK_BASE_URL, MELIPAYAMAK_PATTERN_ID and"
+    echo "      MELIPAYAMAK_TIMEOUT_MS have defaults and are not required."
+    exit 1
+  fi
+else
+  echo "note  DEPLOY_PROFILE=local-dev -> SMS vendor check skipped; the console adapter is fine locally."
 fi
 
 # Fatal: both API URLs are BAKED INTO THE BUNDLE AT IMAGE BUILD TIME. Behind
