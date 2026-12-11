@@ -158,6 +158,7 @@ export default function MenuList() {
             <input
               type="text"
               placeholder="جستجو در منوها..."
+              aria-label="جستجوی منوها"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"

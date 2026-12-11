@@ -355,6 +355,7 @@ export default function OrdersPage() {
               <input
                 type="text"
                 placeholder="جستجو با شماره سفارش، نام، تلفن یا میز..."
+                aria-label="جستجوی سفارش‌ها"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
