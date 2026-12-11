@@ -211,15 +211,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         child: Text(busy ? l10n.busy : l10n.actionLogin),
       ),
       const SizedBox(height: AppSpacing.sm),
-      TextButton(
-        onPressed: busy
-            ? null
-            : () {
-                ref.read(sessionControllerProvider.notifier).clearFailure();
-                setState(() => _step = LoginStep.phone);
-              },
-        child: Text(l10n.actionContinue),
-      ),
+      _buildChangeNumber(l10n, busy),
     ],
   );
 
@@ -267,10 +259,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         onPressed: busy ? null : _submitOtp,
         child: Text(busy ? l10n.busy : l10n.actionLogin),
       ),
+      const SizedBox(height: AppSpacing.sm),
+      _buildChangeNumber(l10n, busy),
     ],
   );
 
   // ── منطق ───────────────────────────────────────────────────────────────────
+
+  /// دکمهٔ مشترک بازگشت به قدم شماره از قدم رمز یا کد تأیید.
+  Widget _buildChangeNumber(AppLocalizations l10n, bool busy) => TextButton(
+    onPressed: busy ? null : _backToPhone,
+    child: Text(l10n.actionChangeNumber),
+  );
+
+  /// بازگشت به قدم شماره.
+  ///
+  /// رمز، کد و خطاهایشان پاک می‌شوند و شمارش معکوس ارسال دوباره متوقف
+  /// می‌شود: کد به شمارهٔ قبلی فرستاده شده و رمز هم مال همان شماره است؛
+  /// نگه‌داشتن‌شان بعد از تغییر شماره گمراه‌کننده است.
+  void _backToPhone() {
+    ref.read(sessionControllerProvider.notifier).clearFailure();
+    _resendTimer?.cancel();
+    _password.clear();
+    _code.clear();
+    setState(() {
+      _step = LoginStep.phone;
+      _resendIn = 0;
+      _passwordToken = null;
+      _codeToken = null;
+    });
+  }
 
   Future<void> _submitPhone() async {
     final token = Validators.phoneError(_phone.text);

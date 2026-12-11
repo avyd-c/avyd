@@ -152,6 +152,12 @@ abstract class AppLocalizations {
   /// **'ادامه'**
   String get actionContinue;
 
+  /// No description provided for @actionChangeNumber.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییر شماره'**
+  String get actionChangeNumber;
+
   /// No description provided for @actionLogin.
   ///
   /// In fa, this message translates to:

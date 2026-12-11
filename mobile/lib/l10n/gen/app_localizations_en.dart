@@ -37,6 +37,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionContinue => 'Continue';
 
   @override
+  String get actionChangeNumber => 'Change number';
+
+  @override
   String get actionLogin => 'Sign in';
 
   @override
