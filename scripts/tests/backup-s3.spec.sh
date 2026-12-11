@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Regression harness for issue #43 — mocked docker/git, never a real backup.
+# Runs the real scripts/backup.sh from a throwaway checkout with a fake PATH so
+# every external command is canned and all state stays local to this process.
+set -uo pipefail
+
+ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
+TMP="$(mktemp -d /tmp/opencode/avyd-backup-s3.XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin" "$TMP/repo/scripts"
+
+ln -s "$ROOT/scripts/backup.sh" "$TMP/repo/scripts/backup.sh"
+
+cat > "$TMP/bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+set -uo pipefail
+sub="${1:-}"; shift || true
+case "$sub" in
+  compose)
+    if [ "${1:-}" = -f ]; then shift 2; fi
+    cmd="${1:-}"; shift || true
+    case "$cmd" in
+      ps)
+        if [ "${1:-}" = --format ]; then
+          printf '%s\n' "${MOCK_SVCS:-}"
+          exit 0
+        fi
+        svc="${!#}"
+        case "$svc" in
+          postgres) printf 'fake-postgres\n' ;;
+          backend)  printf 'fake-backend\n' ;;
+          minio)
+            # A profile-gated service is invisible to compose unless the
+            # storage profile is active — exactly what backup.sh used to miss.
+            if [ "${MOCK_MINIO:-0}" = 1 ] && [[ " ${COMPOSE_PROFILES:-} " == *" storage "* ]]; then
+              printf 'fake-minio\n'
+            fi ;;
+        esac
+        exit 0 ;;
+      exec)
+        svc=''
+        for a in "$@"; do
+          case "$a" in
+            -T | -i) ;;
+            *) if [ -z "$svc" ]; then svc="$a"; fi ;;
+          esac
+        done
+        if [ "$svc" = minio ]; then
+          # The real minio/minio image has no tar: this command fails.
+          printf 'tar: not found\n' >&2
+          exit 127
+        fi
+        if [ "${MOCK_EXEC_RC:-0}" -ne 0 ]; then exit "$MOCK_EXEC_RC"; fi
+        case "$svc" in
+          postgres) printf 'FAKE-PG-DUMP-BYTES\n' ;;
+          backend)  printf 'FAKE-UPLOADS-TAR-BYTES\n' ;;
+          *)        printf 'FAKE-BYTES\n' ;;
+        esac
+        exit 0 ;;
+      *) exit 0 ;;
+    esac
+    ;;
+  volume)
+    if [ "${1:-}" = ls ]; then printf '%s\n' "${MOCK_VOLUMES:-}"; fi
+    exit 0 ;;
+  run)
+    outdir=''; target=''
+    for a in "$@"; do
+      case "$a" in
+        *:/backup) outdir="${a%:/backup}" ;;
+        /backup/*) target="${a#/backup/}" ;;
+      esac
+    done
+    if [ -n "$outdir" ] && [ -n "$target" ]; then
+      rc=0
+      if [ "$target" = minio.tar.gz ]; then
+        rc="${MOCK_MINIO_RUN_RC:-0}"
+        [ "${MOCK_MINIO_EMPTY:-0}" = 1 ] && : > "$outdir/$target" && exit 0
+      fi
+      if [ "$rc" -eq 0 ]; then printf 'FAKE-TAR-BYTES\n' > "$outdir/$target"; fi
+      exit "$rc"
+    fi
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+MOCK
+
+cat > "$TMP/bin/git" <<'MOCK'
+#!/usr/bin/env bash
+case "${1:-}" in
+  rev-parse) printf 'abc1234\n' ;;
+  log)       printf 'abc1234 mock commit\n' ;;
+esac
+exit 0
+MOCK
+
+chmod +x "$TMP/bin/docker" "$TMP/bin/git"
+
+pass=0
+fail=0
+
+run_case() { # <label> <want_rc> <want_result> <cause substring>
+  local label="$1" want_rc="$2" want_result="$3" cause="${4:-}"
+  local dir="$TMP/out/$label"
+  mkdir -p "$dir"
+  {
+    printf 'JWT_ACCESS_SECRET=x\n'
+    printf 'JWT_REFRESH_SECRET=y\n'
+    if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
+  } > "$TMP/repo/.env"
+
+  local out rc
+  out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" \
+    MOCK_SVCS="${RUN_SVCS:-}" \
+    MOCK_MINIO="${RUN_MINIO:-0}" \
+    MOCK_VOLUMES="${RUN_VOLUMES:-}" \
+    MOCK_MINIO_RUN_RC="${RUN_MINIO_RC:-0}" \
+    MOCK_MINIO_EMPTY="${RUN_MINIO_EMPTY:-0}" \
+    MOCK_EXEC_RC="${RUN_EXEC_RC:-0}" \
+    COMPOSE_PROFILES="${RUN_COMPOSE_PROFILES:-}" \
+    "$TMP/repo/scripts/backup.sh" "${RUN_TARGET:-prod}" --out "$dir" 2>&1)" && rc=0 || rc=$?
+
+  local why=''
+  if [ "$rc" -ne "$want_rc" ]; then why="$why rc=$rc(want $want_rc);"; fi
+  if ! grep -qF "RESULT: $want_result" <<< "$out"; then why="$why result!=$want_result;"; fi
+  if [ -n "$cause" ] && ! grep -qF "$cause" <<< "$out"; then why="$why no[$cause];"; fi
+  if [ -n "${RUN_MANIFEST_HAS:-}" ] && ! grep -qF "$RUN_MANIFEST_HAS" "$dir/manifest.txt" 2>/dev/null; then
+    why="$why manifest-missing[$RUN_MANIFEST_HAS];"
+  fi
+  if [ -n "${RUN_MANIFEST_NOT:-}" ] && grep -qF "$RUN_MANIFEST_NOT" "$dir/manifest.txt" 2>/dev/null; then
+    why="$why manifest-has[$RUN_MANIFEST_NOT];"
+  fi
+
+  if [ -z "$why" ]; then
+    pass=$((pass + 1)); printf 'ok   %s\n' "$label"
+  else
+    fail=$((fail + 1)); printf 'FAIL %s:%s\n' "$label" "$why"
+    printf '%s\n' "$out" | sed 's/^/       | /' | tail -n 12
+  fi
+}
+
+S3_SVCS=$'postgres\nbackend\nminio\nnginx'
+LOCAL_SVCS=$'postgres\nbackend\nnginx'
+PROD_VOLS=$'avyd_postgres-data\navyd_uploads-data\navyd_minio-data'
+DEV_VOLS=$'avyd-dev_postgres-dev-data\navyd-dev_minio-dev-data'
+
+# 1. The reported bug: an s3 stack must never PASS while objects are unbacked.
+RUN_PROFILE=s3 RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$PROD_VOLS" \
+  RUN_MANIFEST_HAS='object storage' RUN_MANIFEST_NOT='skipped — local driver' \
+  run_case s3-objects-backed-up 0 PASS 'minio.tar.gz'
+
+# 2. s3 selected but MinIO absent → explicit FAIL, never a silent skip.
+RUN_PROFILE=s3 RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 RUN_VOLUMES="$PROD_VOLS" \
+  run_case s3-minio-missing-fails 1 FAIL 'minio'
+
+# 3. MinIO present but its volume cannot be read → FAIL, not a swallowed error.
+RUN_PROFILE=s3 RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$PROD_VOLS" \
+  RUN_MINIO_RC=1 \
+  run_case s3-minio-read-error-fails 1 FAIL 'minio'
+
+# 4. Empty archive must fail too (the old code deleted it and still passed).
+RUN_PROFILE=s3 RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$PROD_VOLS" \
+  RUN_MINIO_EMPTY=1 \
+  run_case s3-minio-empty-fails 1 FAIL 'minio.tar.gz is empty'
+
+# 5. Local-driver stack is unchanged: PASS with an honest "skipped" manifest.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 RUN_VOLUMES="$PROD_VOLS" \
+  RUN_MANIFEST_HAS='skipped — local driver' \
+  run_case local-driver-unchanged 0 PASS 'postgres.dump'
+
+# 6. Dev s3 stack must use the dev MinIO volume, also honestly manifested.
+RUN_PROFILE=s3 RUN_TARGET=dev RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$DEV_VOLS" \
+  RUN_MANIFEST_HAS='object storage' RUN_MANIFEST_NOT='skipped — local driver' \
+  run_case dev-s3-objects-backed-up 0 PASS 'minio.tar.gz'
+
+# 7. Regression: postgres failure still fails the whole backup.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_EXEC_RC=1 \
+  run_case postgres-failure-still-fails 1 FAIL 'pg_dump failed'
+
+printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ] || exit 1

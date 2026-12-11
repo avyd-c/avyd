@@ -7,11 +7,12 @@
 #     inventory ledger, recipes, media rows — the state that cannot be rebuilt)
 #   * uploads-data (prod) / /app/uploads inside the backend container (dev,
 #     which has no uploads volume) -> uploads.tar.gz
-#   * minio bucket (/data in the minio container) -> minio.tar.gz when the
-#     service exists (STORAGE_DRIVER=s3); skipped on local-only stacks
+#   * minio-data / minio-dev-data -> minio.tar.gz, REQUIRED when
+#     STORAGE_DRIVER=s3 or the minio service is present; a "skipped" entry is
+#     honest only on a local-driver stack. Read/empty errors are RESULT: FAIL.
 #   * redis is disposable (auth/OTP sessions only) and is NOT backed up.
 #
-# Read-only by design: pg_dump reads, the uploads tar mounts `:ro`. Nothing
+# Read-only by design: pg_dump reads, the uploads/object tars mount `:ro`. Nothing
 # here stops, removes or rebuilds a container, and it never runs
 # `down -v`, `prune` or `volume rm`. The worst a bug can do is write a bad
 # file under ./backups, never destroy state.
@@ -20,7 +21,8 @@
 #   ./scripts/backup.sh prod                 # -> ./backups/<ts>-prod/
 #   ./scripts/backup.sh dev --out /tmp/bak   # dev stack into /tmp/bak
 #
-# Exit codes: 0 = both archives written and listed; 1 = failure; 2 = bad usage.
+# Exit codes: 0 = all archives written and listed; 1 = failure (RESULT: FAIL);
+# 2 = bad usage.
 #
 # Restore is documented in docs/06-infrastructure/backup-restore.md (pg_restore
 # --clean --if-exists + volume restore; the full restore run against the dev
@@ -39,9 +41,9 @@ usage: backup.sh [prod|dev] [--out DIR]
 
   --out DIR        destination directory (default ./backups/<UTC-ts>-<target>).
                    Created when missing. A manifest.txt is written next to the
-                   two archives.
+                   archives.
 
-Backs up in two read-only steps, both asserted:
+Backs up in three read-only steps, all asserted:
   1. postgres — pg_dump -Fc inside the postgres container (credentials come
                 from the container's own POSTGRES_* env, never from the host
                 shell, so no secret is printed or exported)
@@ -49,7 +51,12 @@ Backs up in two read-only steps, both asserted:
                container mounted :ro; dev: tar of /app/uploads from the running
                backend container (the dev stack declares no uploads volume)
 
-Then it lists both archives (sizes + contents sample) and prints the report.
+  3. objects  — minio-data (dev: minio-dev-data) through the same throwaway
+                alpine container mounted :ro. REQUIRED when STORAGE_DRIVER=s3 or
+                the minio service is present; missing/unreadable/empty => FAIL.
+                No MinIO credentials are read or printed.
+
+Then it lists the archives (sizes + contents sample) and prints the report.
 Redis is intentionally out of scope: sessions/OTP only, disposable.
 EOF
 }
@@ -115,14 +122,43 @@ OUT_ABS="$(cd -- "$OUT" && pwd)"
 
 fail() {
   printf '\nFAIL: %s\n' "$1" >&2
-  [ -n "${2:-}" ] && printf '      %s\n' "$2" >&2
+  if [ -n "${2:-}" ]; then
+    printf '      %s\n' "$2" >&2
+  fi
+  printf '\nRESULT: FAIL\n' >&2
   exit 1
 }
+
+# Object storage is profile-gated in Compose: without the profile, `ps -aq
+# minio` hides a running MinIO and the old script reported PASS while the
+# canonical bytes stayed in the bucket (#43). Enable it exactly as deploy.sh
+# does, from STORAGE_DRIVER in .env (or the shell), before asking compose.
+OBJECT_BACKUP=skip
+MINIO_SERVICE=absent
+if [ "${STORAGE_DRIVER:-}" = s3 ] || \
+  grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+  case " ${COMPOSE_PROFILES:-} " in
+    *" storage "*) ;;
+    *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+${COMPOSE_PROFILES} }storage" ;;
+  esac
+  OBJECT_BACKUP=required
+fi
+# A MinIO container brought up manually with --profile storage also owns
+# objects, even if .env still says local.
+if docker compose -f "$CFILE" ps -aq minio 2>/dev/null | grep -q .; then
+  MINIO_SERVICE=present
+  OBJECT_BACKUP=required
+fi
 
 printf '== avyd backup ==\n'
 printf 'root   : %s\n' "$ROOT"
 printf 'target : %s (%s, project %s)\n' "$TARGET" "$CFILE" "$PROJECT"
 printf 'out    : %s\n' "$OUT_ABS"
+if [ "$OBJECT_BACKUP" = required ]; then
+  printf 'driver : s3 (object backup required)\n'
+else
+  printf 'driver : local (object backup optional)\n'
+fi
 
 # ── guard: the stack must be running (read-only check) ──────────────────────
 if ! docker compose -f "$CFILE" ps --format '{{.Name}}' 2>/dev/null | grep -q .; then
@@ -183,22 +219,40 @@ fi
 printf 'wrote %s (%s bytes)\n' "$UPLOADS_TAR" "$(wc -c <"$UPLOADS_TAR" | tr -d ' ')"
 tar tzf "$UPLOADS_TAR" 2>/dev/null | head -n 5 || true
 
-# ── 3. object storage (MinIO bucket, best-effort) ───────────────────────────
-# Local-driver files are already in uploads.tar.gz above. When
-# STORAGE_DRIVER=s3 the canonical bytes live in the minio bucket instead, so
-# mirror it too. Missing minio (local-only stack) is not a failure.
+# ── 3. object storage (required on an s3 stack) ─────────────────────────────
+# Local-driver files are already in uploads.tar.gz. With STORAGE_DRIVER=s3 (or
+# a minio container) the canonical bytes live in the MinIO volume, so they must
+# be archived. The minio/minio image has no tar, so use the same read-only
+# alpine throwaway container as uploads: no credentials, no new image, no
+# swallowed stderr. A missing volume, a failed tar or an empty archive fails
+# the whole backup.
 printf '\n== object storage ==\n'
 MINIO_TAR="$OUT_ABS/minio.tar.gz"
-if docker compose -f "$CFILE" ps -aq minio 2>/dev/null | grep -q .; then
-  if docker compose -f "$CFILE" exec -T minio sh -c \
-    'tar czf - -C /data .' >"$MINIO_TAR" 2>/dev/null; then
-    printf 'wrote %s (%s bytes)\n' "$MINIO_TAR" "$(wc -c <"$MINIO_TAR" | tr -d ' ')"
+if [ "$OBJECT_BACKUP" = required ]; then
+  [ "$MINIO_SERVICE" = present ] || fail 'no minio service found for s3 stack' \
+    "STORAGE_DRIVER=s3 but compose has no minio container. Start the storage profile; objects are NOT backed up."
+  case "$TARGET" in
+    prod) MINIO_PATTERN='(^|_)minio-data$' ;;
+    dev)  MINIO_PATTERN='(^|_)minio-dev-data$' ;;
+  esac
+  MINIO_VOL="$(docker volume ls --format '{{.Name}}' 2>/dev/null \
+    | grep -E "$MINIO_PATTERN" | grep "^${PROJECT}[_-]" | head -n1 || true)"
+  [ -n "$MINIO_VOL" ] || fail "no minio object volume found for $TARGET" \
+    "Expected a <project>_minio* volume; the s3 stack's objects cannot be backed up without it."
+  printf 'volume : %s (mounted :ro)\n' "$MINIO_VOL"
+  if docker run --rm -v "${MINIO_VOL}:/data:ro" -v "${OUT_ABS}:/backup" \
+    alpine:3.21 tar czf /backup/minio.tar.gz -C /data .; then
+    :
   else
-    printf 'note: minio backup skipped (bucket unreadable).\n'
-    rm -f "$MINIO_TAR"
+    fail 'minio object backup failed' \
+      "Could not tar ${MINIO_VOL} read-only; no objects were backed up."
   fi
+  [ -s "$MINIO_TAR" ] || fail 'minio.tar.gz is empty' \
+    'The MinIO volume archive is 0 bytes; objects are NOT backed up.'
+  printf 'wrote %s (%s bytes, object storage)\n' "$MINIO_TAR" "$(wc -c <"$MINIO_TAR" | tr -d ' ')"
+  tar tzf "$MINIO_TAR" 2>/dev/null | head -n 5 || true
 else
-  printf 'note: no minio service (local driver) — skipped.\n'
+  printf 'note: no object storage (local driver) — skipped.\n'
 fi
 
 # ── manifest ────────────────────────────────────────────────────────────────
@@ -210,8 +264,9 @@ fi
   printf 'files   :\n'
   printf '  postgres.dump (%s bytes)\n' "$(wc -c <"$POSTGRES_ARCHIVE" | tr -d ' ')"
   printf '  uploads.tar.gz (%s bytes)\n' "$(wc -c <"$UPLOADS_TAR" | tr -d ' ')"
-  if [ -f "$MINIO_TAR" ]; then
-    printf '  minio.tar.gz (%s bytes)\n' "$(wc -c <"$MINIO_TAR" | tr -d ' ')"
+  if [ "$OBJECT_BACKUP" = required ]; then
+    printf '  minio.tar.gz (%s bytes, object storage via %s)\n' \
+      "$(wc -c <"$MINIO_TAR" | tr -d ' ')" "$MINIO_VOL"
   else
     printf '  minio.tar.gz (skipped — local driver)\n'
   fi
