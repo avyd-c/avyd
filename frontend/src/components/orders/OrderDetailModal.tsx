@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ClipboardList, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, ClipboardList, CheckCircle2, Loader2 } from "lucide-react";
 import Modal from "@/components/Modal";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
@@ -18,6 +18,7 @@ import {
 } from "@/features/order/constants";
 import { changeOrderStatus, getOrder } from "@/store/order/action";
 import { clearCurrent } from "@/store/order/orderSlice";
+import { detailForId } from "@/store/order/detail-state";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 
 interface OrderDetailModalProps {
@@ -32,7 +33,12 @@ export default function OrderDetailModal({
   onChanged,
 }: OrderDetailModalProps) {
   const dispatch = useAppDispatch();
-  const order = useAppSelector((s) => s.order.current);
+  const current = useAppSelector((s) => s.order.current);
+  // The detail owns its loading/error flags: the board's shared `pending`
+  // flips on other order requests and must not drive this modal (#34).
+  const detailPending = useAppSelector((s) => s.order.detailPending);
+  const detailError = useAppSelector((s) => s.order.detailError);
+  const detailErrorId = useAppSelector((s) => s.order.detailErrorId);
   // Local, per-request busy marker. The slice-wide `s.order.pending` also flips
   // on the board's 20s poll, which would grey these buttons mid-interaction.
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -43,6 +49,13 @@ export default function OrderDetailModal({
   const [etaInput, setEtaInput] = useState("");
 
   useEffect(() => {
+    // Reset local per-order state on every open/switch; a confirm dialog or a
+    // busy status button from the previous order must not carry over.
+    setPendingAction(null);
+    setConfirmCancel(false);
+    setCancelReason("");
+    setEtaInput("");
+
     if (orderId) {
       dispatch(getOrder(orderId));
     } else {
@@ -50,7 +63,15 @@ export default function OrderDetailModal({
     }
   }, [dispatch, orderId]);
 
-  const detail = orderId ? order : null;
+  // The id guard covers the render before the pending action lands, so a
+  // previously opened order is never shown for the new one.
+  const detail = detailForId(current, orderId);
+  // Only the failure for the order actually open may be shown: switching to a
+  // different id must never inherit the previous order's error message.
+  const detailFailed = !!detailError && detailErrorId === orderId;
+  const retry = () => {
+    if (orderId) dispatch(getOrder(orderId));
+  };
   const registers = useAppSelector((s) => s.cashRegister.items);
   const registerName = detail?.cashRegisterId
     ? registers.find((r) => r._id === detail.cashRegisterId)?.name
@@ -89,9 +110,9 @@ export default function OrderDetailModal({
   const etaInvalid = etaInput.trim() !== "" && etaToSend === undefined;
 
   const run = (to: string, note?: string) => {
-    if (!order) return;
+    if (!detail) return;
     setPendingAction(to);
-    dispatch(changeOrderStatus({ orderId: order.id, to, note, etaMinutes: etaToSend }))
+    dispatch(changeOrderStatus({ orderId: detail.id, to, note, etaMinutes: etaToSend }))
       .unwrap()
       .then((res) => {
         notifySuccess(
@@ -114,7 +135,7 @@ export default function OrderDetailModal({
     run("cancelled", note);
   };
 
-  const next = order ? ownerAllowedNext(order.status) : [];
+  const next = detail ? ownerAllowedNext(detail.status) : [];
   const busy = pendingAction !== null || etaInvalid;
 
   return (
@@ -129,8 +150,22 @@ export default function OrderDetailModal({
         }
         maxWidth="max-w-2xl"
       >
-        {!detail ? (
-          <p className="text-sm text-stone-500 dark:text-stone-400">
+        {detailFailed && !detailPending && !detail ? (
+          <div className="space-y-4">
+            <p className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+              <AlertCircle size={16} className="shrink-0" />
+              جزئیات سفارش بارگذاری نشد. دوباره تلاش کنید.
+            </p>
+            <Button variant="outline" size="sm" onClick={retry}>
+              تلاش مجدد
+            </Button>
+          </div>
+        ) : !detail ? (
+          <p className="flex items-center gap-2 text-sm text-stone-500 dark:text-stone-400">
+            <Loader2
+              size={16}
+              className="animate-spin text-ember-600 dark:text-ember-200"
+            />
             در حال دریافت جزئیات...
           </p>
         ) : (
