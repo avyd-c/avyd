@@ -18,6 +18,7 @@ import AssistantSpotlight from "@/components/assistant/AssistantSpotlight";
 import AlertList from "@/components/dashboard/AlertList";
 import InsightTabs from "@/components/dashboard/InsightTabs";
 import KpiCard from "@/components/dashboard/KpiCard";
+import OnboardingChecklist from "@/components/dashboard/OnboardingChecklist";
 import QuickLink from "@/components/dashboard/QuickLink";
 import RecentOrders from "@/components/dashboard/RecentOrders";
 import DoughnutChart from "@/components/dashboard/charts/DoughnutChart";
@@ -392,6 +393,9 @@ export default function DashboardPage() {
           </div>
         </div>
       </Card>
+
+      {/* First-run guide: real-state steps only, persisted dismissal. */}
+      <OnboardingChecklist />
 
       {!planReady ? (
         <SectionNote>در حال بررسی پلن اشتراک...</SectionNote>
