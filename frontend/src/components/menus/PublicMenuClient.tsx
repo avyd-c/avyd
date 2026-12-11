@@ -18,6 +18,10 @@ import RecommendationStrip from "@/components/menus/RecommendationStrip";
 import { CartBar, type CartApi } from "@/components/orders/CartBar";
 import { useCart, buildQtyByItem } from "@/features/order/cart";
 import { readMenuLang, storeMenuLang } from "@/features/menu/lang-store";
+import {
+  tableFromSearch,
+  tableQuerySuffix,
+} from "@/features/menu/table-param";
 
 /**
  * Interactive island inside the server-rendered public menu page.
@@ -51,14 +55,16 @@ export default function PublicMenuClient({
       ? freshMenu
       : menu;
   const [isOffline, setIsOffline] = useState(false);
-  const [table] = useState(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("table") ?? "";
-    } catch {
-      return "";
-    }
-  });
+  // QR table is browser state: reading it in an initializer made the server
+  // HTML (always "") disagree with the first client render (?table=12) and
+  // raised a hydration error. Start empty on both sides, then apply it after
+  // mount — language and checkout hrefs pick it up on the following render.
+  const [table, setTable] = useState("");
   const redirected = useRef(false);
+
+  useEffect(() => {
+    setTable(tableFromSearch(window.location.search));
+  }, []);
 
   useEffect(() => {
     storeMenuLang(slug, lang);
@@ -112,6 +118,9 @@ export default function PublicMenuClient({
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.has("lang")) return;
+      // This effect can run before the table state is applied, so read the
+      // current URL here rather than losing the QR table on the redirect.
+      const currentTable = tableFromSearch(window.location.search);
       const stored = readMenuLang(slug);
       const enabled = displayMenu.languages?.length
         ? displayMenu.languages
@@ -119,13 +128,13 @@ export default function PublicMenuClient({
       if (stored && stored !== lang && enabled.includes(stored)) {
         redirected.current = true;
         router.replace(
-          `/menu/${encodeURIComponent(slug)}?lang=${encodeURIComponent(stored)}${table ? `&table=${encodeURIComponent(table)}` : ""}`
+          `/menu/${encodeURIComponent(slug)}?lang=${encodeURIComponent(stored)}${tableQuerySuffix(currentTable)}`
         );
       }
     } catch {
       // Storage or navigation unavailable — the painted language stands.
     }
-  }, [slug, lang, displayMenu.languages, router, table]);
+  }, [slug, lang, displayMenu.languages, router]);
 
   const availableLanguages = displayMenu.languages?.length
     ? displayMenu.languages
@@ -258,7 +267,7 @@ export default function PublicMenuClient({
             {availableLanguages.map((code) => (
               <Link
                 key={code}
-                href={`/menu/${encodeURIComponent(slug)}?lang=${encodeURIComponent(code)}${table ? `&table=${encodeURIComponent(table)}` : ""}`}
+                href={`/menu/${encodeURIComponent(slug)}?lang=${encodeURIComponent(code)}${tableQuerySuffix(table)}`}
                 aria-current={code === lang ? "true" : undefined}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition motion-reduce:transition-none ${
                   code === lang
@@ -286,7 +295,7 @@ export default function PublicMenuClient({
             remove={cart.remove}
             clear={cart.clear}
             variant={dark ? "dark" : "light"}
-            checkoutHref={`/menu/${encodeURIComponent(slug)}/checkout?lang=${lang}${table ? `&table=${encodeURIComponent(table)}` : ""}`}
+            checkoutHref={`/menu/${encodeURIComponent(slug)}/checkout?lang=${lang}${tableQuerySuffix(table)}`}
           />
         )}
       </div>
