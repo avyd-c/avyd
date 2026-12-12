@@ -45,6 +45,7 @@ import {
 } from '../subscription.constants';
 import { ZarinpalService } from './zarinpal.service';
 import { MessagingService } from 'src/messaging/messaging.service';
+import { calculateUpgradeCredit } from '../upgrade-credit';
 
 import { PurchaseSubscriptionDto } from '../dto/purchase-subscription.dto';
 import { VerifyPaymentDto } from '../dto/verify-payment.dto';
@@ -85,7 +86,7 @@ export function addMonths(date: Date, months: number): Date {
   return d;
 }
 
-/** The owner-facing subscription row for history/cancel/renew. */
+/** The owner-facing subscription row for the history ledger. */
 export interface UserSubscriptionItem {
   id: string;
   /** The plan id; the row is read without a relation, so no key/name here. */
@@ -117,6 +118,14 @@ function isoOrNull(value: unknown): string | null {
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
 }
+
+/**
+ * What activating a pending row did: a fresh term, or a replay of one a
+ * concurrent callback had already activated.
+ */
+type ActivationOutcome =
+  | { kind: 'replay'; refId: string | null; endDate: Date }
+  | { kind: 'activation'; startDate: Date; endDate: Date };
 
 export function toUserSubscriptionResponse(
   row: UserSubscriptionRow,
@@ -252,6 +261,17 @@ export class SubscriptionService {
 
     const baseAmount = durationPrice(plan.price, months);
 
+    // Tier changes are decided before any write or gateway call. The
+    // catalogue's `sortOrder` is the only ranking, and a lower plan is refused
+    // outright - there is no downgrade. Resolution already carries the grace
+    // window: an owner whose term just ended still counts as the paid plan.
+    const currentPlan = await this.planLimits.resolvePlan(userId);
+    if (plan.sortOrder < currentPlan.sortOrder) {
+      throw new BadRequestException(
+        this.i18n.t('subscription.downgrade_not_allowed'),
+      );
+    }
+
     // discount: validated before anything is written, so a refused code never
     // leaves a pending subscription behind. The use is then reserved here —
     // before the gateway call — with a conditional increment: two buyers
@@ -299,42 +319,117 @@ export class SubscriptionService {
       reservedCode = code;
     }
 
-    const payable = baseAmount - discountAmount;
-    if (payable <= 0) {
-      throw new BadRequestException(
-        this.i18n.t('subscription.discount_invalid'),
-      );
-    }
-
     const callbackBase =
       this.config.get<string>('FRONTEND_URL') ||
       this.config.get<string>('CORS_ORIGIN') ||
       'http://localhost:3000';
     const callbackUrl = `${callbackBase.replace(/\/$/, '')}/subscription/callback`;
 
-    // create pending subscription
-    const startDate = new Date();
-    let sub: UserSubscription;
+    // The period, the credit and the pending row are one unit under a
+    // per-owner lock: a second concurrent purchase must see the first one's
+    // row before deciding its own credit, or both would spend the same
+    // remaining days of the old term. The row keeps the full base price next
+    // to what was actually charged, so credit and coupon stay auditable.
+    let purchase: { sub: UserSubscription; payable: number };
     try {
-      sub = await this.prisma.userSubscription.create({
-        data: {
-          userId,
-          planId: plan.id,
-          durationInMonths: months,
-          pricePaid: payable,
-          originalAmount: baseAmount,
-          discountAmount,
-          discountCode: discountDoc?.code ?? null,
-          startDate,
-          endDate: addMonths(startDate, months),
-          status: 'pending',
-        },
+      purchase = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
+        `;
+        const owner = await tx.user.findUnique({
+          where: { id: userId },
+          select: { subscriptionEndDate: true },
+        });
+        const currentEnd = owner?.subscriptionEndDate ?? null;
+        const now = new Date();
+        const isRenewal = plan.sortOrder === currentPlan.sortOrder;
+        let startDate = now;
+        let credit = 0;
+        if (isRenewal) {
+          // A renewal continues the paid window: the next term starts when
+          // the current one ends, or now when it already has (including grace).
+          if (currentEnd && currentEnd.getTime() > now.getTime()) {
+            startDate = currentEnd;
+          }
+        } else if (currentPlan.key !== 'free') {
+          // An upgrade starts now and credits the unused remainder of the
+          // period the owner is leaving. رایگان is not a paid period, so
+          // nothing is read.
+          const currentTerm = await tx.userSubscription.findFirst({
+            where: { userId, planId: currentPlan.id, status: 'completed' },
+            orderBy: { createdAt: 'desc' },
+          });
+          // A pending purchase for another plan already holds this term's
+          // remaining value: crediting it again would pay the same days
+          // twice. The second buyer pays full price instead.
+          const claimant = currentTerm
+            ? await tx.userSubscription.findFirst({
+                where: {
+                  userId,
+                  status: 'pending',
+                  planId: { not: currentPlan.id },
+                  startDate: {
+                    gte: currentTerm.startDate,
+                    lt: currentTerm.endDate,
+                  },
+                },
+                select: { id: true },
+              })
+            : null;
+          if (currentTerm && !claimant) {
+            credit = calculateUpgradeCredit({
+              pricePaid: currentTerm.pricePaid,
+              startDate: currentTerm.startDate,
+              endDate: currentTerm.endDate,
+              now,
+            });
+          }
+        }
+
+        const payable = Math.max(0, baseAmount - discountAmount - credit);
+        const row = await tx.userSubscription.create({
+          data: {
+            userId,
+            planId: plan.id,
+            durationInMonths: months,
+            pricePaid: payable,
+            originalAmount: baseAmount,
+            discountAmount: baseAmount - payable,
+            discountCode: discountDoc?.code ?? null,
+            startDate,
+            endDate: addMonths(startDate, months),
+            status: 'pending',
+          },
+        });
+        return { sub: row, payable };
       });
     } catch (err) {
       // No pending row means no payment and no future verify: give the
       // reserved use straight back instead of leaking the cap.
       await this.releaseDiscount(reservedCode);
       throw err;
+    }
+    const { sub, payable } = purchase;
+
+    if (payable === 0) {
+      // The credit (and any coupon) covers the whole price, so there is
+      // nothing to charge and no gateway authority to obtain. The pending row
+      // is activated exactly like a verified payment. The response keeps its
+      // shape with an empty `authority`/`paymentUrl` and `amount: 0`: callers
+      // must branch on `amount === 0`, never redirect to an empty URL.
+      try {
+        await this.activatePendingTerm(userId, sub, plan, null);
+      } catch (err) {
+        // The row can never be verified (no authority), so it must not stay
+        // pending, and its reserved discount use must go back.
+        await this.prisma.userSubscription.update({
+          where: { id: sub.id },
+          data: { status: 'failed' },
+        });
+        await this.releaseDiscount(sub.discountCode);
+        throw err;
+      }
+      return { authority: '', amount: 0, paymentUrl: '' };
     }
 
     let authority: string;
@@ -474,70 +569,9 @@ export class SubscriptionService {
     // reserved by purchase; redeeming it again here would double-spend the
     // cap after the money was captured. The user row is locked first, so both
     // the claim and the term calculation are serialized per owner.
-    let outcome:
-      | { kind: 'replay'; refId: string | null; endDate: Date }
-      | { kind: 'activation'; startDate: Date; endDate: Date };
+    let outcome: ActivationOutcome;
     try {
-      outcome = await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`
-          SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
-        `;
-
-        const current = await tx.user.findUnique({
-          where: { id: userId },
-          select: { subscriptionEndDate: true },
-        });
-        const existingEnd = current?.subscriptionEndDate ?? null;
-        const now = new Date();
-        const startDate =
-          existingEnd && existingEnd.getTime() > now.getTime()
-            ? existingEnd
-            : now;
-        const endDate = addMonths(startDate, sub.durationInMonths);
-
-        const claim = await tx.userSubscription.updateMany({
-          where: { id: sub.id, status: 'pending' },
-          data: { status: 'completed', refId, startDate, endDate },
-        });
-        if (claim.count === 0) {
-          // A concurrent callback claimed the row. Only a completed record may
-          // replay; any other transition is a real conflict, never a 200.
-          const fresh = await tx.userSubscription.findUnique({
-            where: { id: sub.id },
-            select: { status: true, refId: true, endDate: true },
-          });
-          if (fresh?.status === 'completed' && fresh.endDate) {
-            return {
-              kind: 'replay' as const,
-              refId: fresh.refId,
-              endDate: fresh.endDate,
-            };
-          }
-          throw new ConflictException(
-            this.i18n.t('subscription.payment_not_pending'),
-          );
-        }
-
-        // Single live record: every prior completed subscription for this
-        // owner closes as expired. The record just completed is excluded so it
-        // is not expired by its own verification; corrections stay new rows,
-        // never edits.
-        await tx.userSubscription.updateMany({
-          where: { userId, status: 'completed', id: { not: sub.id } },
-          data: { status: 'expired' },
-        });
-
-        await tx.user.update({
-          where: { id: userId },
-          data: {
-            currentPlanId: plan.id,
-            subscriptionStartDate: startDate,
-            subscriptionEndDate: endDate,
-          },
-        });
-
-        return { kind: 'activation' as const, startDate, endDate };
-      });
+      outcome = await this.activatePendingTerm(userId, sub, plan, refId);
     } catch (err) {
       // The row vanished between the read and the write: absent, not a 500.
       if (isPrismaCode(err, PRISMA_NOT_FOUND)) {
@@ -596,7 +630,87 @@ export class SubscriptionService {
     };
   }
 
-  // ---------- Owner lifecycle: history, cancel, renew ----------
+  /**
+   * Claims a pending row and switches the owner onto its plan in one
+   * transaction, serialized by a lock on the user row.
+   *
+   * Shared by the gateway callback (`verify`) and the fully-credited purchase
+   * that has nothing to charge: both must leave the same rows behind.
+   */
+  private async activatePendingTerm(
+    userId: string,
+    sub: UserSubscription,
+    plan: SubscriptionPlan,
+    refId: string | null,
+  ): Promise<ActivationOutcome> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
+      `;
+
+      const current = await tx.user.findUnique({
+        where: { id: userId },
+        select: { currentPlanId: true, subscriptionEndDate: true },
+      });
+      const existingEnd = current?.subscriptionEndDate ?? null;
+      const now = new Date();
+      // A renewal continues the committed window, so two paid terms stack
+      // even when both callbacks run. An upgrade replaces it: its credit
+      // already paid for the remaining days, so keeping them too would
+      // charge for the same period twice.
+      const isRenewal = current?.currentPlanId === sub.planId;
+      const startDate =
+        isRenewal && existingEnd && existingEnd.getTime() > now.getTime()
+          ? existingEnd
+          : new Date(Math.max(now.getTime(), sub.startDate.getTime()));
+      const endDate = addMonths(startDate, sub.durationInMonths);
+
+      const claim = await tx.userSubscription.updateMany({
+        where: { id: sub.id, status: 'pending' },
+        data: { status: 'completed', refId, startDate, endDate },
+      });
+      if (claim.count === 0) {
+        // A concurrent callback claimed the row. Only a completed record may
+        // replay; any other transition is a real conflict, never a 200.
+        const fresh = await tx.userSubscription.findUnique({
+          where: { id: sub.id },
+          select: { status: true, refId: true, endDate: true },
+        });
+        if (fresh?.status === 'completed' && fresh.endDate) {
+          return {
+            kind: 'replay' as const,
+            refId: fresh.refId,
+            endDate: fresh.endDate,
+          };
+        }
+        throw new ConflictException(
+          this.i18n.t('subscription.payment_not_pending'),
+        );
+      }
+
+      // Single live record: every prior completed subscription for this
+      // owner closes as expired. The record just completed is excluded so it
+      // is not expired by its own verification; corrections stay new rows,
+      // never edits.
+      await tx.userSubscription.updateMany({
+        where: { userId, status: 'completed', id: { not: sub.id } },
+        data: { status: 'expired' },
+      });
+
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          currentPlanId: plan.id,
+          subscriptionStartDate: startDate,
+          subscriptionEndDate: endDate,
+        },
+      });
+
+      return { kind: 'activation' as const, startDate, endDate };
+    });
+  }
+
+  // ---------- Owner lifecycle: history ----------
 
   /**
    * The owner's own ledger, newest first. Ownership is the filter itself, so
@@ -630,75 +744,6 @@ export class SubscriptionService {
       page,
       limit,
     };
-  }
-
-  /**
-   * Gives up the owner's latest completed subscription. The record is closed
-   * as `cancelled`, never deleted: the ledger stays append-only.
-   */
-  async cancel(userId: string): Promise<UserSubscriptionItem> {
-    const latest = await this.prisma.userSubscription.findFirst({
-      where: { userId, status: 'completed' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!latest) {
-      throw new NotFoundException('subscription.no_active_subscription');
-    }
-    let cancelled: UserSubscription;
-    try {
-      cancelled = await this.prisma.userSubscription.update({
-        where: { id: latest.id },
-        data: { status: 'cancelled' },
-      });
-    } catch (err) {
-      // The row vanished between the read and the write: absent, not a 500.
-      if (isPrismaCode(err, PRISMA_NOT_FOUND)) {
-        throw new NotFoundException('subscription.no_active_subscription');
-      }
-      throw err;
-    }
-    return toUserSubscriptionResponse(cancelled);
-  }
-
-  /**
-   * Opens a pending extension on the same plan and duration as the owner's
-   * latest completed subscription. Payment still goes through the purchase
-   * flow: no gateway call and no plan switch happen here.
-   */
-  async renew(userId: string): Promise<UserSubscriptionItem> {
-    const latest = await this.prisma.userSubscription.findFirst({
-      where: { userId, status: 'completed' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!latest) {
-      throw new NotFoundException('subscription.no_active_subscription');
-    }
-    const plan = await this.prisma.subscriptionPlan.findUnique({
-      where: { id: latest.planId },
-    });
-    if (!plan) {
-      throw new NotFoundException('subscription.plan_not_found');
-    }
-    const now = new Date();
-    const startDate =
-      latest.endDate && new Date(latest.endDate).getTime() > now.getTime()
-        ? new Date(latest.endDate)
-        : now;
-    const amount = durationPrice(plan.price, latest.durationInMonths);
-    const created = await this.prisma.userSubscription.create({
-      data: {
-        userId,
-        planId: plan.id,
-        durationInMonths: latest.durationInMonths,
-        pricePaid: amount,
-        originalAmount: amount,
-        discountAmount: 0,
-        startDate,
-        endDate: addMonths(startDate, latest.durationInMonths),
-        status: 'pending',
-      },
-    });
-    return toUserSubscriptionResponse(created);
   }
 
   // ---------- Discount validation ----------

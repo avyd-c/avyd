@@ -5,6 +5,7 @@ import { SubscriptionController } from './subscription.controller';
 import { SubscriptionService } from './services/subscription.service';
 import { PlanLimitsService } from './services/plan-limits.service';
 import { PlanSeederService } from './services/plan-seeder.service';
+import { SubscriptionReminderService } from './services/subscription-reminder.service';
 import { ZarinpalService } from './services/zarinpal.service';
 
 /**
@@ -19,6 +20,7 @@ import { ZarinpalService } from './services/zarinpal.service';
     SubscriptionService,
     PlanLimitsService,
     PlanSeederService,
+    SubscriptionReminderService,
     ZarinpalService,
   ],
   controllers: [SubscriptionController],

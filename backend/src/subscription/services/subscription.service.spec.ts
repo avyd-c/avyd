@@ -24,6 +24,20 @@ const anyValue = (type: unknown): unknown => expect.any(type);
 const objectContaining = (expected: object): unknown =>
   expect.objectContaining(expected);
 
+/**
+ * Freezes `Date` at `iso` for the duration of `run`, so a purchase window
+ * (period start, credit days) is asserted exactly instead of approximately.
+ */
+async function withNow<T>(iso: string, run: () => Promise<T>): Promise<T> {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(iso));
+  try {
+    return await run();
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
 const userId = randomUUID();
 const otherUserId = randomUUID();
 const freePlanId = randomUUID();
@@ -167,6 +181,8 @@ function setup() {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
     userSubscription: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn(),
@@ -180,7 +196,11 @@ function setup() {
   const runTransaction = (fn: (client: unknown) => unknown) => fn(tx);
   prisma.$transaction.mockImplementation(runTransaction);
 
-  const planLimits = { resolvePlan: jest.fn(), usageFor: jest.fn() };
+  const planLimits = {
+    // Default: an owner with no paid plan, so a purchase is a first buy.
+    resolvePlan: jest.fn().mockResolvedValue(freePlanRow()),
+    usageFor: jest.fn(),
+  };
   const zarinpal = {
     requestPayment: jest.fn(),
     verifyPayment: jest.fn(),
@@ -392,8 +412,8 @@ describe('SubscriptionService', () => {
         cashRegisters: 0,
         aiRequestsThisMonth: 0,
       });
-      // cancel() closes the row as `cancelled` but the owner keeps the plan
-      // until endDate; the billing page must still see the purchased term.
+      // A historical `cancelled` row still carries the term the owner paid
+      // for; the billing page must see it while its window lasts.
       ctx.prisma.userSubscription.findFirst.mockResolvedValue({
         planId: proPlanId,
         durationInMonths: 12,
@@ -587,7 +607,7 @@ describe('SubscriptionService', () => {
       await expect(failure).rejects.toThrow(
         'subscription.plan_not_purchasable',
       );
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
     });
 
@@ -602,7 +622,7 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toThrow('subscription.duration_invalid');
       // No pending row and no gateway call: the refusal happens before both.
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
     });
 
@@ -615,11 +635,11 @@ describe('SubscriptionService', () => {
         durationInMonths: 3,
       } as never);
 
-      // 3 months left the catalogue: it survives only on historical rows,
-      // which `renew()` still extends at the plain monthly rate.
+      // 3 months left the catalogue: it survives only in history, and
+      // renewal is the purchase route.
       await expect(failure).rejects.toBeInstanceOf(BadRequestException);
       await expect(failure).rejects.toThrow('subscription.duration_invalid');
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.findUnique).not.toHaveBeenCalled();
     });
@@ -642,7 +662,7 @@ describe('SubscriptionService', () => {
       expect(ctx.prisma.discountCode.findUnique).toHaveBeenCalledWith({
         where: { code: 'WELCOME10' },
       });
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
     });
@@ -654,7 +674,7 @@ describe('SubscriptionService', () => {
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-R' });
@@ -670,7 +690,7 @@ describe('SubscriptionService', () => {
         where: { code: 'WELCOME10', isActive: true, usedCount: { lt: 1 } },
         data: { usedCount: { increment: 1 } },
       });
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledTimes(1);
       expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
     });
 
@@ -692,7 +712,7 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toBeInstanceOf(BadRequestException);
       await expect(failure).rejects.toThrow('subscription.discount_used_up');
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
     });
@@ -702,7 +722,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-U' });
@@ -727,7 +747,7 @@ describe('SubscriptionService', () => {
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         discountCode: 'WELCOME10',
       });
@@ -760,7 +780,7 @@ describe('SubscriptionService', () => {
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockRejectedValue(
+      ctx.tx.userSubscription.create.mockRejectedValue(
         new Error('database down'),
       );
 
@@ -785,7 +805,7 @@ describe('SubscriptionService', () => {
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         discountCode: 'WELCOME10',
       });
@@ -816,7 +836,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
       ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-9' });
@@ -829,7 +849,7 @@ describe('SubscriptionService', () => {
 
       // 129000 * 6 = 774000 less the 10% term discount = 696600; the coupon
       // takes another 10% (69660), so 626940 is payable.
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledWith({
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
         data: objectContaining({
           userId,
           planId: plusPlanId,
@@ -859,7 +879,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(
         planRow({ id: plusPlanId, key: 'plus', price: 450000, sortOrder: 2 }),
       );
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-1M' });
@@ -870,7 +890,7 @@ describe('SubscriptionService', () => {
       } as never);
 
       // 1 month is never discounted: 450000, no code involved.
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledWith({
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
         data: objectContaining({
           durationInMonths: 1,
           pricePaid: 450000,
@@ -887,7 +907,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(
         planRow({ id: plusPlanId, key: 'plus', price: 450000, sortOrder: 2 }),
       );
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-6M' });
@@ -898,7 +918,7 @@ describe('SubscriptionService', () => {
       } as never);
 
       // 450000 * 6 = 2700000 less 10% = 2430000.
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledWith({
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
         data: objectContaining({
           durationInMonths: 6,
           pricePaid: 2430000,
@@ -915,7 +935,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(
         planRow({ id: plusPlanId, key: 'plus', price: 450000, sortOrder: 2 }),
       );
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-12M' });
@@ -926,7 +946,7 @@ describe('SubscriptionService', () => {
       } as never);
 
       // 450000 * 12 = 5400000 less 20% = 4320000.
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledWith({
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
         data: objectContaining({
           durationInMonths: 12,
           pricePaid: 4320000,
@@ -938,10 +958,397 @@ describe('SubscriptionService', () => {
       expect(result.amount).toBe(4320000);
     });
 
+    it('refuses a downgrade before writing a row or calling the gateway', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(planRow()); // پرو owner
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow()); // wants پلاس
+
+      const failure = ctx.service.purchase(userId, {
+        planKey: 'plus',
+        durationInMonths: 1,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'subscription.downgrade_not_allowed',
+      );
+      // A refused tier never leaves a pending row, calls the gateway or
+      // spends a discount lookup.
+      expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
+      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('renews from the committed end date at the full price', async () => {
+      const ctx = setup();
+      const currentEnd = new Date('2026-12-20T00:00:00.000Z');
+      ctx.planLimits.resolvePlan.mockResolvedValue(planRow()); // already پرو
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.user.findUnique.mockResolvedValue({
+        subscriptionEndDate: currentEnd,
+      });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-RN' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // The next term starts when the current one ends, not today, so no paid
+      // day is thrown away. The price is the full catalogue price: a renewal
+      // earns no credit.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 399000,
+          originalAmount: 399000,
+          discountAmount: 0,
+          startDate: currentEnd,
+          endDate: addMonths(currentEnd, 1),
+        }),
+      });
+      expect(ctx.tx.userSubscription.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('starts a renewal now when the paid window is already over', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(planRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.user.findUnique.mockResolvedValue({
+        subscriptionEndDate: new Date('2026-11-01T00:00:00.000Z'),
+      });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-EX' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          startDate: new Date('2026-12-02T00:00:00.000Z'),
+          endDate: addMonths(new Date('2026-12-02T00:00:00.000Z'), 1),
+        }),
+      });
+    });
+
+    it('credits the unused remainder of the current period on an upgrade', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow()); // on پلاس
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow()); // buys پرو
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            pricePaid: 129000,
+            startDate: new Date('2026-11-12T00:00:00.000Z'),
+            endDate: new Date('2026-12-12T00:00:00.000Z'), // 30-day period
+          }),
+        )
+        // No other pending purchase claimed the term first.
+        .mockResolvedValueOnce(null);
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-UP' });
+
+      const result = await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // 10 of 30 days left at 129000/30 per day = 43000 credited off 399000.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          planId: proPlanId,
+          pricePaid: 356000,
+          originalAmount: 399000,
+          discountAmount: 43000,
+          startDate: new Date('2026-12-02T00:00:00.000Z'),
+          endDate: addMonths(new Date('2026-12-02T00:00:00.000Z'), 1),
+        }),
+      });
+      // The gateway is asked for the credited amount, not the list price.
+      expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith(
+        objectContaining({ amount: 356000 }),
+      );
+      expect(result.amount).toBe(356000);
+    });
+
+    it('credits one upgrade per term: a second concurrent purchase pays full price', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      const term = completedSub({
+        planId: plusPlanId,
+        pricePaid: 129000,
+        startDate: new Date('2026-11-12T00:00:00.000Z'),
+        endDate: new Date('2026-12-12T00:00:00.000Z'),
+      });
+      // The user-row lock serializes the two purchases: the first sees no
+      // claimant and takes the credit, the second sees the first one's pending
+      // row and pays full price instead of crediting the same days again.
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(term) // first: the current term
+        .mockResolvedValueOnce(null) // first: nobody claimed it yet
+        .mockResolvedValueOnce(term) // second: the same term
+        .mockResolvedValueOnce({ id: subscriptionId }); // second: already held
+      let row = 0;
+      ctx.tx.userSubscription.create.mockImplementation(() =>
+        Promise.resolve({ id: `row-${++row}`, discountCode: null }),
+      );
+      ctx.zarinpal.requestPayment
+        .mockResolvedValueOnce({ authority: 'AUTH-1' })
+        .mockResolvedValueOnce({ authority: 'AUTH-2' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      const charged = ctx.zarinpal.requestPayment.mock.calls.map(
+        (call: unknown[]) => (call[0] as { amount: number }).amount,
+      );
+      // 399000 - 43000 credit first, then the catalogue price.
+      expect(charged).toEqual([356000, 399000]);
+    });
+
+    it('reads the credit from the completed row of the current plan', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst.mockResolvedValue(null);
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-NC' });
+
+      await ctx.service.purchase(userId, {
+        planKey: 'pro',
+        durationInMonths: 1,
+      } as never);
+
+      expect(ctx.tx.userSubscription.findFirst).toHaveBeenCalledWith({
+        where: { userId, planId: plusPlanId, status: 'completed' },
+        orderBy: { createdAt: 'desc' },
+      });
+      // No completed row: nothing is credited, the owner pays in full.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 399000,
+          originalAmount: 399000,
+          discountAmount: 0,
+        }),
+      });
+    });
+
+    it('charges a first purchase in full: رایگان has nothing to credit', async () => {
+      const ctx = setup(); // resolvePlan defaults to رایگان
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-FR' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'plus',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // No paid plan means no period to prorate: no row is even read.
+      expect(ctx.tx.userSubscription.findFirst).not.toHaveBeenCalled();
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 129000,
+          originalAmount: 129000,
+          discountAmount: 0,
+          startDate: new Date('2026-12-02T00:00:00.000Z'),
+        }),
+      });
+    });
+
+    it('applies the coupon on top of the credit', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            pricePaid: 129000,
+            startDate: new Date('2026-11-12T00:00:00.000Z'),
+            endDate: new Date('2026-12-12T00:00:00.000Z'),
+          }),
+        )
+        .mockResolvedValueOnce(null);
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
+      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-CP' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+          discountCode: 'welcome10',
+        } as never),
+      );
+
+      // Coupon 10% of 399000 = 39900, plus the 43000 credit: 316100 payable.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 316100,
+          originalAmount: 399000,
+          discountAmount: 82900,
+          discountCode: 'WELCOME10',
+        }),
+      });
+    });
+
+    it('never charges a negative amount when the credit exceeds the new price', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            // More paid value left than the target plan costs.
+            pricePaid: 3900000,
+            startDate: new Date('2026-12-02T00:00:00.000Z'),
+            endDate: new Date('2027-01-01T00:00:00.000Z'),
+          }),
+        )
+        .mockResolvedValueOnce(null);
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+        userId,
+        planId: proPlanId,
+        durationInMonths: 1,
+        startDate: new Date('2026-12-02T00:00:00.000Z'),
+        endDate: addMonths(new Date('2026-12-02T00:00:00.000Z'), 1),
+        discountCode: null,
+        status: 'pending',
+      });
+
+      const result = await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // Payable is floored at zero; the row records the whole base as
+      // discounted so the ledger still adds up.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 0,
+          originalAmount: 399000,
+          discountAmount: 399000,
+        }),
+      });
+      // Nothing to charge: no gateway call. The pending row is activated
+      // exactly as a verified payment would be (one transaction for the
+      // purchase, one for the activation).
+      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(ctx.tx.userSubscription.updateMany).toHaveBeenCalledWith({
+        where: { id: subscriptionId, status: 'pending' },
+        data: objectContaining({ status: 'completed' }),
+      });
+      expect(ctx.tx.user.update).toHaveBeenCalledWith({
+        where: { id: userId },
+        data: objectContaining({ currentPlanId: proPlanId }),
+      });
+      // The response keeps its shape; empty authority/paymentUrl is the
+      // documented signal that there is no gateway step.
+      expect(result).toEqual({ authority: '', amount: 0, paymentUrl: '' });
+    });
+
+    it('fails the row and releases the discount when the zero-price activation throws', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            pricePaid: 3900000,
+            startDate: new Date('2026-12-02T00:00:00.000Z'),
+            endDate: new Date('2027-01-01T00:00:00.000Z'),
+          }),
+        )
+        .mockResolvedValueOnce(null);
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
+      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+        planId: proPlanId,
+        durationInMonths: 1,
+        startDate: new Date('2026-12-02T00:00:00.000Z'),
+        discountCode: 'WELCOME10',
+      });
+      // The purchase transaction succeeds; the activation transaction fails.
+      ctx.prisma.$transaction
+        .mockImplementationOnce((fn: (client: unknown) => unknown) =>
+          fn(ctx.tx),
+        )
+        .mockRejectedValueOnce(new Error('lock timeout'));
+
+      const failure = withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      await expect(failure).rejects.toThrow('lock timeout');
+      // The row can never be verified (no authority), so it is closed, not
+      // left pending.
+      expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
+        where: { id: subscriptionId },
+        data: { status: 'failed' },
+      });
+      // The reservation goes back exactly once (the increment happened
+      // first, the decrement is the only one).
+      const decrements = ctx.prisma.discountCode.updateMany.mock.calls.filter(
+        (call: unknown[]) =>
+          (
+            call[0] as {
+              data?: { usedCount?: { decrement?: number } };
+            }
+          ).data?.usedCount?.decrement === 1,
+      );
+      expect(decrements).toHaveLength(1);
+    });
+
     it('marks the pending row failed when the gateway request throws', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
-      ctx.prisma.userSubscription.create.mockResolvedValue({
+      ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
       ctx.zarinpal.requestPayment.mockRejectedValue(new Error('gateway down'));
@@ -1315,8 +1722,12 @@ describe('SubscriptionService', () => {
       // The second transaction only sees the end the first committed once it
       // holds the same user row lock.
       ctx.tx.user.findUnique
-        .mockResolvedValueOnce({ subscriptionEndDate: priorEnd })
         .mockResolvedValueOnce({
+          currentPlanId: proPlanId,
+          subscriptionEndDate: priorEnd,
+        })
+        .mockResolvedValueOnce({
+          currentPlanId: proPlanId,
           subscriptionEndDate: addMonths(priorEnd, 3),
         });
 
@@ -1348,6 +1759,35 @@ describe('SubscriptionService', () => {
       const lockSql = String(lockCall?.[0]);
       expect(lockSql).toContain('users');
       expect(lockSql).toContain('FOR UPDATE');
+    });
+
+    it('starts an upgrade now instead of extending the old plan window', async () => {
+      const ctx = setup();
+      const oldEnd = addMonths(new Date(), 2);
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+      // The owner is still on پلاس while verifying a پرو upgrade: its credit
+      // already paid for the remaining days, so the window must not also keep
+      // them.
+      ctx.tx.user.findUnique.mockResolvedValue({
+        currentPlanId: plusPlanId,
+        subscriptionEndDate: oldEnd,
+      });
+
+      await ctx.service.verify(userId, { authority: 'AUTH-1' } as never);
+
+      const call = (ctx.tx.user.update.mock.calls as unknown[][])[0]?.[0] as {
+        data: Record<string, Date>;
+      };
+      const startDate = call.data.subscriptionStartDate;
+      const endDate = call.data.subscriptionEndDate;
+      expect(startDate.getTime()).toBeGreaterThanOrEqual(Date.now() - 1000);
+      expect(startDate.getTime()).toBeLessThan(oldEnd.getTime());
+      expect(endDate).toEqual(addMonths(startDate, 3));
     });
 
     it('replays only a completed row when a concurrent verify won the claim', async () => {
@@ -1397,65 +1837,6 @@ describe('SubscriptionService', () => {
     });
   });
 
-  describe('cancel', () => {
-    it("cancels the owner's latest completed subscription", async () => {
-      const ctx = setup();
-      const sub = completedSub();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(sub);
-      ctx.prisma.userSubscription.update.mockResolvedValue({
-        ...sub,
-        status: 'cancelled',
-      });
-
-      const result = await ctx.service.cancel(userId);
-
-      // Ownership is a filter, never a second check: a foreign record reads
-      // as absent.
-      expect(ctx.prisma.userSubscription.findFirst).toHaveBeenCalledWith({
-        where: { userId, status: 'completed' },
-        orderBy: { createdAt: 'desc' },
-      });
-      expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
-        where: { id: sub.id },
-        data: { status: 'cancelled' },
-      });
-      expect(result).toEqual({
-        id: subscriptionId,
-        plan: proPlanId,
-        status: 'cancelled',
-        durationInMonths: 3,
-        pricePaid: 1197000,
-        startDate: '2026-01-01T00:00:00.000Z',
-        endDate: '2026-04-01T00:00:00.000Z',
-        createdAt: '2026-01-01T00:00:00.000Z',
-      });
-    });
-
-    it('throws no_active_subscription without touching any record when none is live', async () => {
-      const ctx = setup();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(null);
-
-      const failure = ctx.service.cancel(userId);
-
-      await expect(failure).rejects.toThrow(
-        'subscription.no_active_subscription',
-      );
-      expect(ctx.prisma.userSubscription.update).not.toHaveBeenCalled();
-    });
-
-    it('reports a row that vanished mid-write as no active subscription', async () => {
-      const ctx = setup();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(completedSub());
-      ctx.prisma.userSubscription.update.mockRejectedValue({ code: 'P2025' });
-
-      const failure = ctx.service.cancel(userId);
-
-      await expect(failure).rejects.toThrow(
-        'subscription.no_active_subscription',
-      );
-    });
-  });
-
   describe('history', () => {
     it("lists only the owner's subscriptions, newest first", async () => {
       const ctx = setup();
@@ -1500,57 +1881,6 @@ describe('SubscriptionService', () => {
         take: 5,
       });
       expect(result).toEqual({ items: [], total: 0, page: 2, limit: 5 });
-    });
-  });
-
-  describe('renew', () => {
-    it('opens a pending extension on the same plan and duration', async () => {
-      const ctx = setup();
-      const sub = completedSub();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(sub);
-      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.prisma.userSubscription.create.mockResolvedValue({
-        id: subscriptionId,
-        planId: proPlanId,
-        durationInMonths: 3,
-        pricePaid: 1197000,
-        status: 'pending',
-      });
-
-      const result = await ctx.service.renew(userId);
-
-      expect(ctx.prisma.subscriptionPlan.findUnique).toHaveBeenCalledWith({
-        where: { id: sub.planId },
-      });
-      expect(ctx.prisma.userSubscription.create).toHaveBeenCalledWith({
-        data: objectContaining({
-          userId,
-          planId: sub.planId,
-          durationInMonths: sub.durationInMonths,
-          // A historical 3-month row renews at the plain monthly rate:
-          // 399000 * 3 = 1197000, with no catalogue discount to apply.
-          pricePaid: 1197000,
-          status: 'pending',
-        }),
-      });
-      expect(result.status).toBe('pending');
-      // A renewal is only a pending record: no gateway call and no plan
-      // switch until the new payment verifies.
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
-      expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
-    });
-
-    it('throws no_active_subscription without creating anything when there is nothing to extend', async () => {
-      const ctx = setup();
-      ctx.prisma.userSubscription.findFirst.mockResolvedValue(null);
-
-      const failure = ctx.service.renew(userId);
-
-      await expect(failure).rejects.toThrow(
-        'subscription.no_active_subscription',
-      );
-      expect(ctx.prisma.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
     });
   });
 

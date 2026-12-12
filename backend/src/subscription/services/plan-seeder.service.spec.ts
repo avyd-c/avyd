@@ -290,8 +290,8 @@ describe('PlanSeederService', () => {
 
       await ctx.seeder.onModuleInit();
 
-      // 3 months was withdrawn from the catalogue; only the historical
-      // `user_subscriptions` rows keep it alive, for `renew()`.
+      // 3 months was withdrawn from the catalogue; it is history only, and
+      // renewal is the purchase route.
       expect(
         ctx.durations.rows.map((row) => row.durationInMonths),
       ).not.toContain(3);

@@ -15,6 +15,7 @@ import {
   PlanUsageResponse,
   type PlanKey,
 } from '../dto/plan-response';
+import { SUBSCRIPTION_GRACE_DAYS } from '../subscription.constants';
 import { PlanLimitExceededException } from '../exceptions/plan-limit-exceeded.exception';
 
 /**
@@ -154,14 +155,19 @@ export class PlanLimitsService {
       : null;
 
     if (referenced) {
-      // Subscription expiry: once the end date has passed, fall back to the free
-      // plan (and persist the downgrade so the next request is consistent).
+      // Subscription expiry: the paid plan survives SUBSCRIPTION_GRACE_DAYS
+      // after the end date (renewal is manual, so the owner needs a window to
+      // pay), then falls back to free - and the downgrade is persisted so the
+      // next request is consistent.
       const end = user?.subscriptionEndDate ?? null;
       const now = new Date();
+      const graceCutoff = new Date(
+        now.getTime() - SUBSCRIPTION_GRACE_DAYS * 86_400_000,
+      );
       if (
         userUuid &&
         end &&
-        end.getTime() < now.getTime() &&
+        end.getTime() < graceCutoff.getTime() &&
         referenced.key !== 'free'
       ) {
         const free = await this.findFreePlan();
@@ -173,7 +179,7 @@ export class PlanLimitsService {
             where: {
               id: userUuid,
               currentPlanId: referenced.id,
-              subscriptionEndDate: { lt: now },
+              subscriptionEndDate: { lt: graceCutoff },
             },
             data: {
               currentPlanId: free.id,
