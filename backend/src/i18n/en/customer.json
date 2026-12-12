@@ -1,0 +1,7 @@
+{
+  "customer_not_found": "Customer not found.",
+  "customer_created": "Customer created successfully.",
+  "customer_updated": "Customer updated successfully.",
+  "customer_deleted": "Customer deleted.",
+  "customer_exists": "Another customer with this phone number already exists in this business."
+}

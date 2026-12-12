@@ -267,6 +267,7 @@ model User {
   orders                       Order[]
   orderCounter                 OrderCounter?
   customerDebts                CustomerDebt[]
+  customers                    Customer[]
   inventoryItems               InventoryItem[]
   inventoryTransactions        InventoryTransaction[]  @relation("InventoryTransactionOwner")
   inventoryTransactionsCreated InventoryTransaction[]  @relation("InventoryTransactionCreator")
@@ -565,6 +566,10 @@ model Order {
   menuId String? @db.Uuid
   menu   Menu?   @relation(fields: [menuId], references: [id], onDelete: SetNull)
 
+  // #194: optional CRM link, resolved from the customer phone at creation.
+  customerId String?   @db.Uuid
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
   orderNumber   String
   type          OrderType
   table         String    @default("")
@@ -598,6 +603,7 @@ model Order {
   @@index([cashRegisterId, createdAt(sort: Desc)])
   @@index([employeeId, createdAt(sort: Desc)])
   @@index([menuId])
+  @@index([customerId])
   @@map("orders")
 }
 
@@ -683,6 +689,10 @@ model CustomerDebt {
   orderId String @unique @db.Uuid
   order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
+  // #194: the CRM customer this ledger row belongs to, linked by phone.
+  customerId String?   @db.Uuid
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
   customerPhone String
   total         Int
   paid          Int    @default(0)
@@ -691,6 +701,7 @@ model CustomerDebt {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@index([userId, customerPhone, createdAt(sort: Desc)])
+  @@index([customerId])
   @@map("customer_debts")
 }
 
@@ -706,6 +717,42 @@ model OrderCounter {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("order_counters")
+}
+
+// ─── Customers (CRM) ───────────────────────────────────────────────────────
+
+// Tenant-scoped customer record (#194).
+//
+// [userId, phone] is the identity of a customer within one business: the
+// order flow resolves a phone to exactly one row, and another tenant's row
+// with the same phone is a different customer, never a merge.
+//
+// Soft delete: deletedAt hides the row from every read while orders and the
+// debt ledger keep their FK. The unique pair still covers deleted rows, so
+// recreating a phone RESTORES the row instead of inserting a duplicate.
+model Customer {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name        String
+  phone       String
+  notes       String  @default("")
+  preferences Json?
+
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  orders Order[]
+  debts  CustomerDebt[]
+
+  @@unique([userId, phone])
+  @@index([userId, deletedAt])
+  @@index([userId, name])
+  @@map("customers")
 }
 
 // ─── Inventory ──────────────────────────────────────────────────────────────

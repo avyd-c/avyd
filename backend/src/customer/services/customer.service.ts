@@ -1,0 +1,187 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
+import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+import { withWireId, withWireIds } from '../../common/utils/wire';
+import { CreateCustomerDto } from '../dto/create-customer.dto';
+import { ListCustomersDto } from '../dto/list-customers.dto';
+import { UpdateCustomerDto } from '../dto/update-customer.dto';
+import { CustomerRepository } from './customer.repository';
+import type { CustomerRow } from './customer.repository';
+
+/**
+ * One customer on the wire. Deliberately not the Prisma row: the tenant key
+ * and the soft-delete marker are internal, and `_id` is added at the return
+ * boundary so the shape matches the rest of the API.
+ */
+export interface CustomerResponse {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  preferences: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Customer (CRM) orchestration (#194).
+ *
+ * Ownership is reported as absence, never `Forbidden`: every repository read
+ * is tenant-scoped, so another business's id is indistinguishable from a
+ * missing one and answers 404 with the same key.
+ */
+@Injectable()
+export class CustomerService {
+  constructor(private readonly customerRepo: CustomerRepository) {}
+
+  async create(userId: string, dto: CreateCustomerDto) {
+    const existing = await this.customerRepo.findByPhone(userId, dto.phone);
+    if (existing && !existing.deletedAt) {
+      throw new ConflictException('customer.customer_exists');
+    }
+    try {
+      // A soft-deleted row still owns [tenant, phone], so a recreate is a
+      // restore of that row: inserting would collide with the unique pair.
+      const row = existing
+        ? await this.customerRepo.restore(userId, existing.id, {
+            name: dto.name,
+            ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+            ...(dto.preferences !== undefined
+              ? { preferences: dto.preferences }
+              : {}),
+          })
+        : await this.customerRepo.create({
+            userId,
+            name: dto.name,
+            phone: dto.phone,
+            notes: dto.notes ?? '',
+            ...(dto.preferences !== undefined
+              ? { preferences: dto.preferences }
+              : {}),
+          });
+      if (!row) {
+        throw new NotFoundException('customer.customer_not_found');
+      }
+      return withWireId(this.toResponse(row));
+    } catch (err) {
+      // The pre-check above is a read; a concurrent create can still win the
+      // unique pair between it and the write. Same answer either way.
+      if (isUniqueViolation(err)) {
+        throw new ConflictException('customer.customer_exists');
+      }
+      throw err;
+    }
+  }
+
+  async list(userId: string, query: ListCustomersDto) {
+    const { items, total } = await this.customerRepo.list(userId, {
+      search: query.search,
+      skip: (query.pageNumber - 1) * query.pageSize,
+      limit: query.pageSize,
+    });
+    return {
+      items: withWireIds(items.map((row) => this.toResponse(row))),
+      total,
+    };
+  }
+
+  async getById(userId: string, id: string) {
+    const row = await this.customerRepo.findOwnedById(userId, id);
+    if (!row) {
+      throw new NotFoundException('customer.customer_not_found');
+    }
+    return withWireId(this.toResponse(row));
+  }
+
+  async update(userId: string, dto: UpdateCustomerDto) {
+    try {
+      const row = await this.customerRepo.update(userId, dto.id, {
+        name: dto.name,
+        phone: dto.phone,
+        notes: dto.notes,
+        preferences: dto.preferences,
+      });
+      if (!row) {
+        throw new NotFoundException('customer.customer_not_found');
+      }
+      return withWireId(this.toResponse(row));
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new ConflictException('customer.customer_exists');
+      }
+      throw err;
+    }
+  }
+
+  async remove(userId: string, id: string): Promise<void> {
+    const deleted = await this.customerRepo.softDelete(userId, id);
+    if (!deleted) {
+      throw new NotFoundException('customer.customer_not_found');
+    }
+  }
+
+  /**
+   * The tenant's live customer for an explicit id, or 404. Used by order
+   * creation when the caller names a customer directly.
+   */
+  async requireOwned(
+    userId: string,
+    id: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CustomerRow> {
+    const row = await this.customerRepo.findOwnedById(userId, id, tx);
+    if (!row) {
+      throw new NotFoundException('customer.customer_not_found');
+    }
+    return row;
+  }
+
+  /**
+   * Resolves a phone to exactly one customer id inside one tenant, creating
+   * (or restoring) the row when needed.
+   *
+   * `[userId, phone]` is the lookup key, so another business's customer with
+   * the same phone is never returned or merged into. The upsert is atomic, so
+   * two concurrent orders cannot mint two rows for one phone.
+   */
+  async resolveOrCreateByPhone(
+    userId: string,
+    phone: string,
+    name: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string> {
+    const existing = await this.customerRepo.findByPhone(userId, phone, tx);
+    if (existing && !existing.deletedAt) return existing.id;
+    const row = await this.customerRepo.upsertByPhone(
+      { userId, phone, name: name || phone },
+      tx,
+    );
+    return row.id;
+  }
+
+  /** Links the tenant's unlinked debt rows of one phone to the customer. */
+  async linkDebtsByPhone(
+    userId: string,
+    phone: string,
+    customerId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    return this.customerRepo.linkDebtsByPhone(userId, phone, customerId, tx);
+  }
+
+  private toResponse(row: CustomerRow): CustomerResponse {
+    return {
+      id: row.id,
+      name: row.name,
+      phone: row.phone,
+      notes: row.notes,
+      preferences: row.preferences,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+}

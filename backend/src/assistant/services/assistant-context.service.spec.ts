@@ -167,6 +167,11 @@ function setupOrderInvalidation() {
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
+  const customerService = {
+    requireOwned: jest.fn(),
+    resolveOrCreateByPhone: jest.fn().mockResolvedValue(randomUUID()),
+    linkDebtsByPhone: jest.fn().mockResolvedValue(0),
+  };
   const service = new OrderService(
     orderRepository as never,
     menuRepository as never,
@@ -179,6 +184,7 @@ function setupOrderInvalidation() {
     planLimits as never,
     shiftService as never,
     prisma as never,
+    customerService as never,
     cache as never,
   );
   return {

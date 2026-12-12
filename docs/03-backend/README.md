@@ -41,6 +41,7 @@
 | `user/` | `/user/*` | ✅ |
 | `menu/` | `/menu` `/category` `/item` | ✅ |
 | `order/` | `/order` `/orders` | ✅ |
+| `customer/` | `/customer` | ✅ |
 | `inventory/` | `/inventory` `/recipe` | ✅ |
 | `media/` | `/media` | ✅ |
 | `assistant/` | `/assistant` | ✅ |

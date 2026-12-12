@@ -88,6 +88,8 @@ export interface OrderCreateInput {
   paymentMethod?: OrderPaymentMethod;
   employeeId?: string;
   cashRegisterId?: string;
+  /** #194: the resolved CRM customer, attached in the same write. */
+  customerId?: string;
 }
 
 /** One internally-recorded batch deduction, safe to append to an order. */
@@ -132,6 +134,8 @@ export interface CustomerDebtInput {
   orderId: string;
   customerPhone: string;
   total: number;
+  /** #194: set when the order was linked to a CRM customer. */
+  customerId?: string;
 }
 
 /** A ledger row as Prisma returns it. */
@@ -256,6 +260,7 @@ export class OrderRepository {
       ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
       ...(input.employeeId ? { employeeId: input.employeeId } : {}),
       ...(input.cashRegisterId ? { cashRegisterId: input.cashRegisterId } : {}),
+      ...(input.customerId ? { customerId: input.customerId } : {}),
       items: {
         create: input.items.map((line, sortOrder) => ({
           menuItemId: line.menuItemId || null,
@@ -352,6 +357,7 @@ export class OrderRepository {
           orderId: input.orderId,
           customerPhone: input.customerPhone,
           total: input.total,
+          ...(input.customerId ? { customerId: input.customerId } : {}),
         },
       });
     } catch (err) {

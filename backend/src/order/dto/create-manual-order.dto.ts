@@ -31,4 +31,13 @@ export class CreateManualOrderDto extends CreatePublicOrderDto {
   @IsOptional()
   @IsIn([...ORDER_PAYMENT_METHODS])
   paymentMethod?: string;
+
+  /**
+   * Optional CRM link (#194). Must be a customer of the caller's own
+   * business (else `customer.customer_not_found`, never 403). When absent,
+   * a `customerPhone` resolves or creates the customer by phone instead.
+   */
+  @IsOptional()
+  @IsUUID('all')
+  customerId?: string;
 }

@@ -24,6 +24,11 @@ function setup() {
     {
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
     } as never,
+    {
+      requireOwned: jest.fn(),
+      resolveOrCreateByPhone: jest.fn(),
+      linkDebtsByPhone: jest.fn(),
+    } as never,
   );
   return { service, orderRepository };
 }

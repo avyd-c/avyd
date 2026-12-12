@@ -33,6 +33,7 @@ const NAMESPACES = [
   'cash_register',
   'reports',
   'recommendations',
+  'customer',
 ] as const;
 
 const KEY_RE = new RegExp(

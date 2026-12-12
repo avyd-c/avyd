@@ -29,7 +29,8 @@
 | سفارش | `OrderItemOption` | `order_item_options` | گزینه‌های انتخاب‌شده در همان لحظه |
 | سفارش | `OrderStatusEntry` | `order_status_entries` | تاریخچهٔ تغییر وضعیت |
 | سفارش | `OrderStockDebit` | `order_stock_debits` | مصرف انبار در تأیید سفارش |
-| سفارش | `CustomerDebt` | `customer_debts` | بدهی نقدی، یک ردیف per order |
+| سفارش | `CustomerDebt` | `customer_debts` | بدهی نقدی، یک ردیف per order؛ FK اختیاری به `Customer` |
+| مشتری | `Customer` | `customers` | مشتری per-tenant؛ یکتا با `[userId, phone]`، حذف نرم با `deletedAt` |
 | سفارش | `OrderCounter` | `order_counters` | شمارندهٔ شمارهٔ سفارش per owner |
 | کارمند | `Employee` | `employees` | کارمند (رمز hashشده) |
 | کارمند | `CashRegister` | `cash_registers` | صندوق |

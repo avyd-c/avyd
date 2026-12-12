@@ -188,6 +188,14 @@ function setup(cache?: unknown) {
   const shiftService = {
     getOpenShift: jest.fn().mockResolvedValue({ shift: null }),
   };
+  // #194: the CRM boundary. A phone resolves to a fresh id by default so
+  // the order flow always gets a usable link; tests that assert the exact id
+  // override it.
+  const customerService = {
+    requireOwned: jest.fn(),
+    resolveOrCreateByPhone: jest.fn().mockResolvedValue(randomUUID()),
+    linkDebtsByPhone: jest.fn().mockResolvedValue(0),
+  };
   const prisma = {
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
     cashRegister: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -208,6 +216,7 @@ function setup(cache?: unknown) {
     planLimits as never,
     shiftService as never,
     prisma as never,
+    customerService as never,
     cache as never,
   );
   return {
@@ -223,6 +232,7 @@ function setup(cache?: unknown) {
     pushService,
     planLimits,
     shiftService,
+    customerService,
   };
 }
 
@@ -3821,6 +3831,214 @@ describe('OrderService', () => {
       expect(cache.del).toHaveBeenCalledWith(`order:summary:${ownerId}`);
       expect(cache._store.has(`order:summary:${ownerId}`)).toBe(false);
       expect(cache.del).toHaveBeenCalledWith(`assistant:ctx:${ownerId}`);
+    });
+  });
+
+  describe('customer linkage (#194)', () => {
+    function wireCreate(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+    }
+
+    it('resolves the phone in the order transaction and attaches the customer', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      const customerId = randomUUID();
+      ctx.customerService.resolveOrCreateByPhone.mockResolvedValue(customerId);
+
+      const result = await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, customerPhone: '09123456789' }),
+      );
+
+      // Tenant, canonical phone and the order's name go in; the id comes out.
+      expect(ctx.customerService.resolveOrCreateByPhone).toHaveBeenCalledWith(
+        ownerId,
+        '09123456789',
+        'علی',
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId }),
+        expect.anything(),
+      );
+      // Existing ledger rows of that phone are relinked in the same tx.
+      expect(ctx.customerService.linkDebtsByPhone).toHaveBeenCalledWith(
+        ownerId,
+        '09123456789',
+        customerId,
+        expect.anything(),
+      );
+      expect(result.customerId).toBe(customerId);
+    });
+
+    it('uses an explicitly owned customer id without resolving the phone', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      const customerId = randomUUID();
+      ctx.customerService.requireOwned.mockResolvedValue({
+        id: customerId,
+        phone: '09120000000',
+      });
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, customerId, customerPhone: '09123456789' }),
+      );
+
+      expect(ctx.customerService.requireOwned).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+        expect.anything(),
+      );
+      expect(ctx.customerService.resolveOrCreateByPhone).not.toHaveBeenCalled();
+      // An explicit id is not a phone resolution: the ledger is not relinked.
+      expect(ctx.customerService.linkDebtsByPhone).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId }),
+        expect.anything(),
+      );
+    });
+
+    it('writes a credit ledger row under the explicit customer’s phone, not a mismatched typed one', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      const customerId = randomUUID();
+      const customerPhone = '09120000000';
+      ctx.customerService.requireOwned.mockResolvedValue({
+        id: customerId,
+        phone: customerPhone,
+      });
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({
+          menuId,
+          customerId,
+          customerPhone: '09123456789',
+          paymentMethod: 'credit',
+        }),
+      );
+
+      // The order keeps the typed contact phone...
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customerPhone: '09123456789' }),
+        expect.anything(),
+      );
+      // ...but the ledger row belongs to the customer it was linked to, so
+      // phone and customerId can never disagree on one debt row.
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId, customerPhone }),
+        expect.anything(),
+      );
+    });
+
+    it('public QR order resolves the phone inside the transaction under the menu owner', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const customerId = randomUUID();
+      ctx.customerService.resolveOrCreateByPhone.mockResolvedValue(customerId);
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ customerPhone: '09123456789' }),
+      );
+
+      // The tenant is the menu owner (publicMenu().userId), never the caller.
+      expect(ctx.customerService.resolveOrCreateByPhone).toHaveBeenCalledWith(
+        ownerId,
+        '09123456789',
+        'علی',
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId }),
+        expect.anything(),
+      );
+      expect(ctx.customerService.linkDebtsByPhone).toHaveBeenCalledWith(
+        ownerId,
+        '09123456789',
+        customerId,
+        expect.anything(),
+      );
+    });
+
+    it('public order for a soft-deleted customer phone links to the restored row', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const restoredId = randomUUID();
+      // CustomerService.resolveOrCreateByPhone upserts on [tenant, phone]:
+      // a soft-deleted row is restored and its id returned (covered in the
+      // customer service spec). The order flow must attach that same id.
+      ctx.customerService.resolveOrCreateByPhone.mockResolvedValue(restoredId);
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ customerPhone: '09123456789' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: restoredId }),
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a foreign customer id as absent and creates nothing', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      ctx.customerService.requireOwned.mockRejectedValue(
+        new NotFoundException('customer.customer_not_found'),
+      );
+
+      const failure = ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, customerId: randomUUID() }),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('customer.customer_not_found');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.customerService.linkDebtsByPhone).not.toHaveBeenCalled();
+    });
+
+    it('leaves an order without a phone or id unlinked', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+
+      await ctx.service.createManualOrder(ownerId, createDto({ menuId }));
+
+      expect(ctx.customerService.resolveOrCreateByPhone).not.toHaveBeenCalled();
+      expect(ctx.customerService.requireOwned).not.toHaveBeenCalled();
+      expect(ctx.customerService.linkDebtsByPhone).not.toHaveBeenCalled();
+      const input = (
+        ctx.orderRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      expect(input).not.toHaveProperty('customerId');
+    });
+
+    it('links a credit ledger row to the same customer', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      const customerId = randomUUID();
+      ctx.customerService.resolveOrCreateByPhone.mockResolvedValue(customerId);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({
+          menuId,
+          paymentMethod: 'credit',
+          customerPhone: '09123456789',
+        }),
+      );
+
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId }),
+        expect.anything(),
+      );
     });
   });
 });

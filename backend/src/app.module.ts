@@ -24,6 +24,7 @@ import { menuModule } from './menu/menu.module';
 import { CommonModule } from './common/Common.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { OrderModule } from './order/order.module';
+import { CustomerModule } from './customer/customer.module';
 import { MediaModule } from './media/media.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { EmployeeModule } from './employee/employee.module';
@@ -74,6 +75,9 @@ import { PrismaModule } from './prisma/prisma.module';
     menuModule,
     InventoryModule,
     OrderModule,
+    // #194: tenant-scoped CRM foundation; the order flow resolves/creates
+    // customers through its exported service.
+    CustomerModule,
     MediaModule,
     CommonModule,
     // Reads orders, inventory and menus; registers POST /assistant/{message,execute}.
