@@ -1,21 +1,36 @@
 import api from "@/libs/axios";
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { ErrorResponse, handleError } from "../handleError";
+import type { ItemOptionGroupType } from "@/store/menu/menuSlice";
+import {
+  normalizeLineSelections,
+  validateLineSelections,
+  type LineSelection,
+} from "@/features/order/line-options";
 
 /**
  * One single-select pick on an order line. Must exactly match a group and an
  * option name on the item — the server resolves the priceDelta, so the client
  * never sends money for these. At most one pick per group, max 10 picks.
  */
-export interface OrderLineSelection {
-  groupName: string;
-  optionName: string;
-}
+export type OrderLineSelection = LineSelection;
 
 export interface PublicOrderLine {
   menuItemId: string;
   qty: number;
   selections?: OrderLineSelection[];
+}
+
+/**
+ * One line of a manual order as the UIs hold it. `optionGroups` is the item's
+ * groups when the caller knows them: the builder then enforces the backend's
+ * own rules before the request. It is client-only and never sent.
+ */
+export interface ManualOrderLine {
+  menuItemId: string;
+  qty: number;
+  selections?: OrderLineSelection[];
+  optionGroups?: ItemOptionGroupType[];
 }
 
 export interface CreatePublicOrderBody {
@@ -32,7 +47,11 @@ export interface CreatePublicOrderBody {
 export interface CreateManualOrderBody {
   menuId?: string;
   slug?: string;
-  items: { menuItemId: string; qty: number }[];
+  items: {
+    menuItemId: string;
+    qty: number;
+    selections?: OrderLineSelection[];
+  }[];
   type: string;
   table?: string;
   customerName: string;
@@ -63,7 +82,7 @@ export interface BuildManualOrderInput {
   isEmployee: boolean;
   menuId?: string;
   slug?: string;
-  items: { menuItemId: string; qty: number }[];
+  items: ManualOrderLine[];
   type: string;
   table?: string;
   customerName: string;
@@ -93,6 +112,9 @@ function trimOrUndefined(value: unknown): string | undefined {
  *
  * Guards (all Persian):
  * - empty cart / blank customer name are rejected for every role;
+ * - a line's option picks are checked against the item's groups when the
+ *   caller supplies them (`validateLineSelections`), so a missing required
+ *   option is caught before the backend's 400;
  * - employee calls require `paymentMethod` and never carry `cashRegisterId`;
  * - `credit` requires a customer phone for every role (owner source included);
  * - blank optionals (`table`, `customerPhone`, `notes`, `cashRegisterId`,
@@ -113,6 +135,12 @@ export function buildManualOrderBody(
     : [];
   if (lines.length === 0) {
     return { error: "سبد خالی است — حداقل یک آیتم اضافه کن." };
+  }
+  for (const line of lines) {
+    // Unconditional: with `optionGroups` unknown the helper still enforces
+    // the structural rules (one pick per group, the backend's max of 10).
+    const invalid = validateLineSelections(line.optionGroups, line.selections);
+    if (invalid) return { error: invalid };
   }
   const customerName = trimOrUndefined(input.customerName);
   if (!customerName) {
@@ -151,10 +179,14 @@ export function buildManualOrderBody(
   const body: CreateManualOrderBody = {
     ...(menuId ? { menuId } : {}),
     ...(slug ? { slug } : {}),
-    items: lines.map((line) => ({
-      menuItemId: line.menuItemId.trim(),
-      qty: line.qty,
-    })),
+    items: lines.map((line) => {
+      const selections = normalizeLineSelections(line.selections);
+      return {
+        menuItemId: line.menuItemId.trim(),
+        qty: line.qty,
+        ...(selections.length > 0 ? { selections } : {}),
+      };
+    }),
     type,
     ...(table ? { table } : {}),
     customerName,
@@ -173,7 +205,7 @@ export function buildManualOrderBody(
 /** The exact fields ManualOrderModal holds in local state (#31). */
 export interface ManualOrderModalDraft {
   menuId: string;
-  items: { menuItemId: string; qty: number }[];
+  items: ManualOrderLine[];
   type: string;
   table?: string;
   customerName?: string;
