@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { LogOut, Menu } from "lucide-react";
 import { Button } from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
+import { MOBILE_MENU_TRIGGER_ID } from "@/libs/focus-trap";
 import { resolveTitle } from "@/libs/shell";
 import { useUiStore } from "@/stores/ui-store";
 import { useAuthStore } from "@/stores/auth-store";
@@ -18,6 +19,7 @@ export default function AdminHeader({ links }: { links: AdminNavLink[] }) {
   const navigate = useNavigate();
   const [loggingOut, setLoggingOut] = useState(false);
   const toggleMobileSidebar = useUiStore((s) => s.toggleMobileSidebar);
+  const isSidebarMobileOpen = useUiStore((s) => s.isSidebarMobileOpen);
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
 
@@ -43,9 +45,13 @@ export default function AdminHeader({ links }: { links: AdminNavLink[] }) {
       <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm px-3 sm:px-4 md:px-6 py-3 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <button
+            id={MOBILE_MENU_TRIGGER_ID}
+            type="button"
             onClick={() => toggleMobileSidebar()}
             className="md:hidden w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 shadow-sm cursor-pointer shrink-0"
             aria-label="باز کردن منو"
+            aria-expanded={isSidebarMobileOpen}
+            aria-haspopup="dialog"
           >
             <Menu className="w-5 h-5 text-stone-600 dark:text-stone-300" />
           </button>

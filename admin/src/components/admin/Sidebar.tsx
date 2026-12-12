@@ -1,7 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ArrowRightFromLine, X } from "lucide-react";
 import { cn } from "@/libs/utils";
+import {
+  FOCUSABLE_SELECTOR,
+  MOBILE_MENU_TRIGGER_ID,
+  trapTabIndex,
+} from "@/libs/focus-trap";
 import { groupSections, isActiveLink } from "@/libs/shell";
 import { useUiStore } from "@/stores/ui-store";
 import type { AdminNavLink } from "@/libs/admin-nav";
@@ -18,10 +23,60 @@ export default function Sidebar({ links }: { links: AdminNavLink[] }) {
   const toggleMobileSidebar = useUiStore((s) => s.toggleMobileSidebar);
   const setMobileSidebar = useUiStore((s) => s.setMobileSidebar);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const asideRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setMobileSidebar(false);
   }, [pathname, setMobileSidebar]);
+
+  // The drawer is a modal surface below md: Escape closes it, Tab stays
+  // inside, and focus returns to the hamburger that opened it. From md the
+  // same aside is the permanent column, so a resize closes the drawer instead
+  // of trapping Tab in a sidebar that is no longer modal.
+  useEffect(() => {
+    if (!isSidebarMobileOpen) return;
+    const desktop = window.matchMedia("(min-width: 768px)");
+    if (desktop.matches) {
+      setMobileSidebar(false);
+      return;
+    }
+
+    closeRef.current?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileSidebar(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const container = asideRef.current;
+      if (!container) return;
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.getClientRects().length > 0);
+      const next = trapTabIndex({
+        count: focusable.length,
+        activeIndex: focusable.indexOf(document.activeElement as HTMLElement),
+        shiftKey: e.shiftKey,
+      });
+      if (next === null) return;
+      e.preventDefault();
+      focusable[next]?.focus();
+    };
+
+    const onViewportChange = () => {
+      if (desktop.matches) setMobileSidebar(false);
+    };
+
+    document.addEventListener("keydown", onKey);
+    desktop.addEventListener("change", onViewportChange);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onViewportChange);
+      document.getElementById(MOBILE_MENU_TRIGGER_ID)?.focus();
+    };
+  }, [isSidebarMobileOpen, setMobileSidebar]);
 
   const sections = groupSections(links);
 
@@ -30,11 +85,16 @@ export default function Sidebar({ links }: { links: AdminNavLink[] }) {
       {isSidebarMobileOpen && (
         <div
           onClick={() => toggleMobileSidebar()}
+          aria-hidden="true"
           className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm md:hidden"
         />
       )}
 
       <aside
+        ref={asideRef}
+        role={isSidebarMobileOpen ? "dialog" : undefined}
+        aria-modal={isSidebarMobileOpen ? true : undefined}
+        aria-label={isSidebarMobileOpen ? "منوی پنل مدیریت" : undefined}
         className={cn(
           // Below md this is an overlay drawer sized against the viewport; from
           // md it is a column and must not eat the page.
@@ -44,6 +104,8 @@ export default function Sidebar({ links }: { links: AdminNavLink[] }) {
         )}
       >
         <button
+          ref={closeRef}
+          type="button"
           onClick={() => toggleMobileSidebar()}
           aria-label="بستن منو"
           className="md:hidden absolute end-3 top-3 p-2 rounded-lg text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white transition-colors motion-reduce:transition-none cursor-pointer"
