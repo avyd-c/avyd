@@ -17,6 +17,27 @@ import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
 /// کاربر نبود یا رمز نداشت، مسیر OTP، وگرنه مسیر رمز.
 enum LoginStep { phone, password, otp }
 
+/// پیکربندی دسترس‌پذیری تنها فیلد هر قدم.
+///
+/// `autofillHints` به مدیر رمز می‌گوید چه چیزی را پر کند و
+/// `textInputAction` می‌گوید کلید کیبورد «بعدی» است (ادامهٔ ورود) یا
+/// «تمام» (ارسال همان قدم). تابع خالص است تا بدون ویجت تست شود.
+({List<String> autofillHints, TextInputAction textInputAction})
+loginFieldInput(LoginStep step) => switch (step) {
+  LoginStep.phone => (
+    autofillHints: const <String>[AutofillHints.telephoneNumber],
+    textInputAction: TextInputAction.next,
+  ),
+  LoginStep.password => (
+    autofillHints: const <String>[AutofillHints.password],
+    textInputAction: TextInputAction.done,
+  ),
+  LoginStep.otp => (
+    autofillHints: const <String>[AutofillHints.oneTimeCode],
+    textInputAction: TextInputAction.done,
+  ),
+};
+
 /// فاصلهٔ ارسال دوبارهٔ کد — هم‌ریتم با شمارش معکوس وب (۱۸۰ ثانیه).
 const int _resendCooldownSeconds = 180;
 
@@ -141,11 +162,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         message: localizeFailure(l10n, session.failure!),
                       ),
                     ),
-                  switch (_step) {
-                    LoginStep.phone => _buildPhoneStep(l10n, session.busy),
-                    LoginStep.password => _buildPasswordStep(l10n, session.busy),
-                    LoginStep.otp => _buildOtpStep(l10n, session.busy),
-                  },
+                  AutofillGroup(
+                    child: switch (_step) {
+                      LoginStep.phone => _buildPhoneStep(l10n, session.busy),
+                      LoginStep.password => _buildPasswordStep(
+                        l10n,
+                        session.busy,
+                      ),
+                      LoginStep.otp => _buildOtpStep(l10n, session.busy),
+                    },
+                  ),
                 ],
               ),
             ),
@@ -157,112 +183,126 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   // ── قدم ۱: شماره ────────────────────────────────────────────────────────────
 
-  Widget _buildPhoneStep(AppLocalizations l10n, bool busy) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: <Widget>[
-      TextField(
-        controller: _phone,
-        keyboardType: TextInputType.phone,
-        textDirection: TextDirection.ltr, // شماره همیشه لاتین خوانده می‌شود
-        textAlign: TextAlign.left,
-        inputFormatters: <TextInputFormatter>[
-          NormalizingDigitFormatter(
-            maxLength: 11,
-            normalize: Validators.normalizePhone,
+  Widget _buildPhoneStep(AppLocalizations l10n, bool busy) {
+    final input = loginFieldInput(LoginStep.phone);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          textInputAction: input.textInputAction,
+          autofillHints: input.autofillHints,
+          textDirection: TextDirection.ltr, // شماره همیشه لاتین خوانده می‌شود
+          textAlign: TextAlign.left,
+          inputFormatters: <TextInputFormatter>[
+            NormalizingDigitFormatter(
+              maxLength: 11,
+              normalize: Validators.normalizePhone,
+            ),
+          ],
+          decoration: InputDecoration(
+            labelText: l10n.phoneLabel,
+            hintText: l10n.phoneHint,
+            errorText: _phoneToken == null
+                ? null
+                : localizeValidationToken(l10n, _phoneToken!, field: 'phone'),
           ),
-        ],
-        decoration: InputDecoration(
-          labelText: l10n.phoneLabel,
-          hintText: l10n.phoneHint,
-          errorText: _phoneToken == null
-              ? null
-              : localizeValidationToken(l10n, _phoneToken!, field: 'phone'),
+          onSubmitted: busy ? null : (_) => _submitPhone(),
         ),
-      ),
-      const SizedBox(height: AppSpacing.lg),
-      FilledButton(
-        onPressed: busy ? null : _submitPhone,
-        child: Text(busy ? l10n.busy : l10n.actionContinue),
-      ),
-    ],
-  );
+        const SizedBox(height: AppSpacing.lg),
+        FilledButton(
+          onPressed: busy ? null : _submitPhone,
+          child: Text(busy ? l10n.busy : l10n.actionContinue),
+        ),
+      ],
+    );
+  }
 
   // ── قدم ۲: رمز ────────────────────────────────────────────────────────────
 
-  Widget _buildPasswordStep(AppLocalizations l10n, bool busy) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: <Widget>[
-      Text(l10n.passwordLabel, style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: AppSpacing.sm),
-      TextField(
-        controller: _password,
-        obscureText: true,
-        textDirection: TextDirection.ltr,
-        decoration: InputDecoration(
-          errorText: _passwordToken == null
-              ? null
-              : localizeValidationToken(l10n, _passwordToken!),
+  Widget _buildPasswordStep(AppLocalizations l10n, bool busy) {
+    final input = loginFieldInput(LoginStep.password);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _password,
+          obscureText: true,
+          autofocus: true,
+          autofillHints: input.autofillHints,
+          textInputAction: input.textInputAction,
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(
+            labelText: l10n.passwordLabel,
+            errorText: _passwordToken == null
+                ? null
+                : localizeValidationToken(l10n, _passwordToken!),
+          ),
+          onSubmitted: busy ? null : (_) => _submitPassword(),
         ),
-        onSubmitted: busy ? null : (_) => _submitPassword(),
-      ),
-      const SizedBox(height: AppSpacing.lg),
-      FilledButton(
-        onPressed: busy ? null : _submitPassword,
-        child: Text(busy ? l10n.busy : l10n.actionLogin),
-      ),
-      const SizedBox(height: AppSpacing.sm),
-      _buildChangeNumber(l10n, busy),
-    ],
-  );
+        const SizedBox(height: AppSpacing.lg),
+        FilledButton(
+          onPressed: busy ? null : _submitPassword,
+          child: Text(busy ? l10n.busy : l10n.actionLogin),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _buildChangeNumber(l10n, busy),
+      ],
+    );
+  }
 
   // ── قدم ۳: کد تأیید ───────────────────────────────────────────────────────
 
-  Widget _buildOtpStep(AppLocalizations l10n, bool busy) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: <Widget>[
-      Text(l10n.codeLabel, style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: AppSpacing.sm),
-      TextField(
-        controller: _code,
-        keyboardType: TextInputType.number,
-        textDirection: TextDirection.ltr,
-        textAlign: TextAlign.center,
-        maxLength: 6,
-        inputFormatters: <TextInputFormatter>[
-          NormalizingDigitFormatter(
-            maxLength: 6,
-            normalize: Validators.normalizeOtp,
+  Widget _buildOtpStep(AppLocalizations l10n, bool busy) {
+    final input = loginFieldInput(LoginStep.otp);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _code,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          autofillHints: input.autofillHints,
+          textInputAction: input.textInputAction,
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.center,
+          maxLength: 6,
+          inputFormatters: <TextInputFormatter>[
+            NormalizingDigitFormatter(
+              maxLength: 6,
+              normalize: Validators.normalizeOtp,
+            ),
+          ],
+          decoration: InputDecoration(
+            labelText: l10n.codeLabel,
+            counterText: '',
+            errorText: _codeToken == null
+                ? null
+                : localizeValidationToken(l10n, _codeToken!, field: 'otp'),
           ),
-        ],
-        decoration: InputDecoration(
-          counterText: '',
-          errorText: _codeToken == null
-              ? null
-              : localizeValidationToken(l10n, _codeToken!, field: 'otp'),
+          onSubmitted: busy ? null : (_) => _submitOtp(),
         ),
-        onSubmitted: busy ? null : (_) => _submitOtp(),
-      ),
-      const SizedBox(height: AppSpacing.sm),
-      Text(
-        _resendIn > 0
-            ? l10n.resendIn(_resendIn)
-            : l10n.actionResendCode,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-      const SizedBox(height: AppSpacing.lg),
-      FilledButton(
-        onPressed: busy || _resendIn > 0 ? null : _resend,
-        child: Text(l10n.actionSendCode),
-      ),
-      const SizedBox(height: AppSpacing.sm),
-      FilledButton(
-        onPressed: busy ? null : _submitOtp,
-        child: Text(busy ? l10n.busy : l10n.actionLogin),
-      ),
-      const SizedBox(height: AppSpacing.sm),
-      _buildChangeNumber(l10n, busy),
-    ],
-  );
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          _resendIn > 0 ? l10n.resendIn(_resendIn) : l10n.actionResendCode,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        FilledButton(
+          onPressed: busy || _resendIn > 0 ? null : _resend,
+          child: Text(l10n.actionSendCode),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        FilledButton(
+          onPressed: busy ? null : _submitOtp,
+          child: Text(busy ? l10n.busy : l10n.actionLogin),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _buildChangeNumber(l10n, busy),
+      ],
+    );
+  }
 
   // ── منطق ───────────────────────────────────────────────────────────────────
 
