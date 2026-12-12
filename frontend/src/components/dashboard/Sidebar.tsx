@@ -11,6 +11,7 @@ import { toggleSidebarSmall } from "@/store/ui/uiSlice";
 import React, { JSX } from "react";
 import { UserType } from "@/store/user/userSlice";
 import { canSeeLink, groupSections, isActiveLink } from "@/libs/shell";
+import { visibleNavLinks } from "@/features/subscription/nav-gate";
 
 interface SidebarLink {
   href: string;
@@ -37,11 +38,17 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
   const businessName = useAppSelector(
     (state) => state.user.user?.businessName
   );
+  const planLimits = useAppSelector(
+    (state) => state.subscription.current?.plan.limits
+  );
 
   const pathname = usePathname();
   const reduceMotion = useReducedMotion();
 
-  const visibleLinks = links.filter((link) => canSeeLink(link, userRole));
+  const visibleLinks = visibleNavLinks(
+    links.filter((link) => canSeeLink(link, userRole)),
+    planLimits
+  );
 
   // Sections keep the order they were declared in, so the nav reads top-down.
   const sections = groupSections(visibleLinks);

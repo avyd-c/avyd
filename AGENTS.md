@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-12**: 24 controllers / 144 routes / 18 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-145 backend specs, 80 frontend specs, 20 admin specs, 27 mobile test files.
+145 backend specs, 83 frontend specs, 20 admin specs, 27 mobile test files.
 
 ---
 
@@ -174,7 +174,7 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
 - **Server state lives in `createAsyncThunk` + `createSlice`**, never React Query.
   `@tanstack/react-query` is still an unused dependency and there is no `QueryClientProvider`.
   Add every new reducer to `src/store/index.ts`; the persist whitelist is `["ui", "auth"]`.
-- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 45 files). There
+- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 83 files). There
   is no DOM/component test setup. Don't add one unless asked; the gate is
   `npm run lint && npm run test && npm run build`.
 - UI is Persian RTL: `<html lang="fa" dir="rtl">`, Vazirmatn, toast `rtl`. Keep new UI RTL-aware,

@@ -25,6 +25,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { logoutAPI } from "@/store/auth/action";
 import { getUnreadCount } from "@/store/messaging/action";
 import { canSeeLink, countBadgeLabel, groupSections, isActiveLink } from "@/libs/shell";
+import { visibleNavLinks } from "@/features/subscription/nav-gate";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -179,6 +180,9 @@ export default function MorePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const user = useAppSelector((state) => state.user.user);
   const userRole = user?.role;
+  const planLimits = useAppSelector(
+    (state) => state.subscription.current?.plan.limits
+  );
   const unreadMessages = useAppSelector(
     (state) => state.messaging.unreadTotal
   );
@@ -192,7 +196,10 @@ export default function MorePage() {
       .catch(() => undefined);
   }, [dispatch]);
 
-  const visibleLinks = MORE_LINKS.filter((link) => canSeeLink(link, userRole));
+  const visibleLinks = visibleNavLinks(
+    MORE_LINKS.filter((link) => canSeeLink(link, userRole)),
+    planLimits
+  );
 
   // Sections keep the order they were declared in, so the nav reads top-down.
   const sections = groupSections(visibleLinks);

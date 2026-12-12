@@ -14,6 +14,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getUnreadCount } from "@/store/messaging/action";
 import { UserType } from "@/store/user/userSlice";
+import { visibleNavLinks } from "@/features/subscription/nav-gate";
 
 interface MobileTabLink {
   href: string;
@@ -43,8 +44,6 @@ const PRIMARY_TABS = [
   { href: "/dashboard/reports", label: "گزارش‌ها", icon: FileText },
 ] as const;
 
-const PRIMARY_HREFS = PRIMARY_TABS.map((tab) => tab.href);
-
 const ITEM_CLASSES =
   "relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 py-2 text-[10px] font-medium transition-colors motion-reduce:transition-none";
 const ACTIVE_CLASSES = "text-ember-700 dark:text-caramel-300";
@@ -62,6 +61,9 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
   const dispatch = useAppDispatch();
   const pathname = usePathname();
   const userRole = useAppSelector((state) => state.user.user?.role);
+  const planLimits = useAppSelector(
+    (state) => state.subscription.current?.plan.limits
+  );
   // The header bell owns this fetch on desktop, but the header is hidden on
   // the phone — so the tab bar loads the count itself. A failure is silent:
   // the bubble simply does not show.
@@ -84,13 +86,19 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
   const unreadBadge = countBadgeLabel(unreadMessages);
 
   const visibleHrefs = new Set(
-    links
-      .filter((link) => canSeeLink(link, userRole))
-      .map((link) => link.href)
+    visibleNavLinks(
+      links.filter((link) => canSeeLink(link, userRole)),
+      planLimits
+    ).map((link) => link.href)
   );
   const tabs = PRIMARY_TABS.filter((tab) => visibleHrefs.has(tab.href));
 
-  const moreActive = moreTabActive(pathname, PRIMARY_HREFS);
+  // Only the tabs actually rendered own "primary": on a plan-filtered bar a
+  // hidden destination must fall through to «بیشتر», not leave every tab dim.
+  const moreActive = moreTabActive(
+    pathname,
+    tabs.map((tab) => tab.href)
+  );
 
   return (
     <nav
