@@ -1,5 +1,6 @@
 {
   "rating_saved": "Your rating has been saved successfully.",
   "rating_updated": "Rating updated successfully.",
-  "rating_not_found": "Rating not found."
+  "rating_not_found": "Rating not found.",
+  "rate_limited": "The daily rating limit for this item has been reached. Please try again later."
 }

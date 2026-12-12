@@ -38,17 +38,20 @@ export class RatingsController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
-  async createRating(@Body() dto: CreateRatingDto) {
-    const data = await this.ratingsService.createRating(dto);
+  async createRating(@Body() dto: CreateRatingDto, @Req() req: FastifyRequest) {
+    // `req.ip` is the trustProxy-resolved client IP; it keys the daily write
+    // counter and is never persisted.
+    const data = await this.ratingsService.createRating(dto, req.ip);
     return this.results.message(data, 'rating.rating_saved');
   }
 
-  // Public aggregate read — visible ratings only, no pagination: the full
-  // visible set folds into one average/count/items aggregate. When the caller
-  // is a signed-in owner of the item, each row also carries its `id` and
-  // `visible` flag on this same endpoint (no new wire, #177) so the owner
-  // dashboard can hide and re-show reviews; everyone else keeps the public
-  // shape and `deviceId` never reaches the wire either way.
+  // Public aggregate read — visible ratings only. The aggregate average and
+  // count always describe the full visible set; only `items` is a bounded page
+  // (`page`/`limit`, default 1/20, max 100). When the caller is a signed-in
+  // owner of the item, each row also carries its `id` and `visible` flag on
+  // this same endpoint (no new wire, #177) so the owner dashboard can hide and
+  // re-show reviews; everyone else keeps the public shape and `deviceId` never
+  // reaches the wire either way.
   @Get('/')
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   @UseGuards(ThrottlerGuard, OptionalJwtAuthGuard)
@@ -62,11 +65,12 @@ export class RatingsController {
       const owned = await this.ratingsService.listOwnerRatings(
         ownerId,
         query.itemId,
+        query,
       );
       if (owned) return this.results.data(owned);
     }
     return this.results.data(
-      await this.ratingsService.listRatings(query.itemId),
+      await this.ratingsService.listRatings(query.itemId, query),
     );
   }
 
