@@ -171,6 +171,12 @@ export interface PublicStrings {
   /** `{minutes}` is already formatted in the menu's language. */
   track_eta_line: string;
   track_last_updated_line: string;
+  /** Connection-failure card on the tracking page (title / body). */
+  track_error_connection_title: string;
+  track_error_connection_body: string;
+  /** Temporary server-failure card on the tracking page (title / body). */
+  track_error_temporary_title: string;
+  track_error_temporary_body: string;
   track_cancel_title: string;
   track_cancel_reason_label: string;
   track_cancel_reason_placeholder: string;
@@ -387,6 +393,12 @@ export const PUBLIC_STRINGS: Record<
     track_created_at_line: "زمان ثبت: {date}",
     track_eta_line: "زمان تقریبی آماده‌سازی: {minutes} دقیقه",
     track_last_updated_line: "آخرین بروزرسانی وضعیت: {relative}",
+    track_error_connection_title: "اتصال برقرار نشد",
+    track_error_connection_body:
+      "اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید.",
+    track_error_temporary_title: "خطای موقت در سرور",
+    track_error_temporary_body:
+      "مشکلی موقت پیش آمده است؛ لطفاً کمی بعد دوباره تلاش کنید.",
     track_cancel_title: "لغو سفارش",
     track_cancel_reason_label: "دلیل لغو سفارش (اختیاری)",
     track_cancel_reason_placeholder: "مثلاً سفارش به‌اشتباه ثبت شده است",
@@ -576,6 +588,12 @@ export const PUBLIC_STRINGS: Record<
     track_created_at_line: "Placed at: {date}",
     track_eta_line: "Estimated prep time: {minutes} min",
     track_last_updated_line: "Last status update: {relative}",
+    track_error_connection_title: "Connection failed",
+    track_error_connection_body:
+      "Check your internet connection and try again.",
+    track_error_temporary_title: "Temporary server error",
+    track_error_temporary_body:
+      "Something went wrong on our side; please try again in a moment.",
     track_cancel_title: "Cancel order",
     track_cancel_reason_label: "Reason for cancelling (optional)",
     track_cancel_reason_placeholder: "e.g. the order was placed by mistake",
@@ -763,6 +781,11 @@ export const PUBLIC_STRINGS: Record<
     track_created_at_line: "وقت تقديم الطلب: {date}",
     track_eta_line: "وقت التحضير التقريبي: {minutes} دقيقة",
     track_last_updated_line: "آخر تحديث للحالة: {relative}",
+    track_error_connection_title: "تعذر الاتصال",
+    track_error_connection_body:
+      "يرجى التحقق من اتصالك بالإنترنت والمحاولة مرة أخرى.",
+    track_error_temporary_title: "خطأ مؤقت في الخادم",
+    track_error_temporary_body: "حدثت مشكلة مؤقتة؛ يرجى المحاولة بعد قليل.",
     track_cancel_title: "إلغاء الطلب",
     track_cancel_reason_label: "سبب الإلغاء (اختياري)",
     track_cancel_reason_placeholder: "مثلاً تم تقديم الطلب عن طريق الخطأ",
@@ -949,6 +972,12 @@ export const PUBLIC_STRINGS: Record<
     track_created_at_line: "Sipariş zamanı: {date}",
     track_eta_line: "Tahmini hazırlık süresi: {minutes} dk",
     track_last_updated_line: "Son durum güncellemesi: {relative}",
+    track_error_connection_title: "Bağlantı kurulamadı",
+    track_error_connection_body:
+      "İnternet bağlantınızı kontrol edip tekrar deneyin.",
+    track_error_temporary_title: "Geçici sunucu hatası",
+    track_error_temporary_body:
+      "Geçici bir sorun oluştu; lütfen biraz sonra tekrar deneyin.",
     track_cancel_title: "Siparişi iptal et",
     track_cancel_reason_label: "İptal nedeni (isteğe bağlı)",
     track_cancel_reason_placeholder: "örn. sipariş yanlışlıkla verildi",
