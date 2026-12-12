@@ -331,7 +331,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ordersOffline =>
-      'Offline; polling paused. Refresh when back online.';
+      'Offline; retrying automatically. Tap try again for an immediate retry.';
 
   @override
   String ordersFromTable(String table) {

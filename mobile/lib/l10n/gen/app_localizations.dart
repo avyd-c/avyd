@@ -689,7 +689,7 @@ abstract class AppLocalizations {
   /// No description provided for @ordersOffline.
   ///
   /// In fa, this message translates to:
-  /// **'اتصال قطع است؛ پولر متوقف شد. با وصل شدن، تازه‌کردن بزنید.'**
+  /// **'اتصال قطع است؛ تلاش مجدد خودکار ادامه دارد. «تلاش دوباره» را برای یک دور فوری بزنید.'**
   String get ordersOffline;
 
   /// No description provided for @ordersFromTable.

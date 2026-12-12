@@ -328,7 +328,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get ordersOffline =>
-      'اتصال قطع است؛ پولر متوقف شد. با وصل شدن، تازه‌کردن بزنید.';
+      'اتصال قطع است؛ تلاش مجدد خودکار ادامه دارد. «تلاش دوباره» را برای یک دور فوری بزنید.';
 
   @override
   String ordersFromTable(String table) {

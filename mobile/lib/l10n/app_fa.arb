@@ -147,7 +147,7 @@
   "ordersCancelReasonHint": "دلیل لغو (اختیاری، حداکثر ۵۰۰ کاراکتر)",
   "ordersConfirmCancel": "بله، لغو کن",
   "ordersNewArrived": "سفارش جدید ثبت شد: {number}",
-  "ordersOffline": "اتصال قطع است؛ پولر متوقف شد. با وصل شدن، تازه‌کردن بزنید.",
+  "ordersOffline": "اتصال قطع است؛ تلاش مجدد خودکار ادامه دارد. «تلاش دوباره» را برای یک دور فوری بزنید.",
   "ordersFromTable": "میز {table}",
   "navOrders": "سفارش‌ها",
   "navAssistant": "دستیار",
