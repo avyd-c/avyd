@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { planKeySchema, type PlanKey } from "./plan";
 
 export const couponTypeSchema = z.enum(["percent", "amount"]);
 export type CouponType = z.infer<typeof couponTypeSchema>;
 
+/** Wire row of `GET /admin/discounts` and the body of the admin discount routes. */
 export interface Coupon {
   id: string;
   code: string;
@@ -11,15 +13,41 @@ export interface Coupon {
   maxUses: number | null;
   usedCount: number;
   expiresAt: string | null;
-  applicablePlans: string[];
+  /** Empty = applies to every plan. Values are exactly the backend PLAN_KEYS. */
+  applicablePlans: PlanKey[];
   isActive: boolean;
 }
 
-export const createCouponSchema = z.object({
-  code: z.string().min(1, "کد الزامی است").max(40, "کد باید حداکثر ۴۰ کاراکتر باشد"),
+/**
+ * The editable fields shared by create and edit. Mirrors CreateDiscountDto:
+ * `usedCount` is deliberately absent — the server owns it and an edit must
+ * never reset it.
+ */
+const couponFields = {
+  code: z
+    .string()
+    .trim()
+    .min(1, "کد الزامی است")
+    .max(40, "کد باید حداکثر ۴۰ کاراکتر باشد"),
   type: couponTypeSchema,
-  value: z.coerce.number().min(0, "مقدار نمی‌تواند منفی باشد"),
-  maxUses: z.coerce.number().int().min(1).optional().nullable().catch(null),
+  value: z.coerce
+    .number({ error: "مقدار باید عدد باشد" })
+    .min(0, "مقدار نمی‌تواند منفی باشد"),
+  // No `.catch(null)`: an invalid ceiling (0, 1.5, …) must surface its Persian
+  // message instead of silently becoming "unlimited". An emptied number input
+  // emits undefined, which `.optional()` accepts.
+  maxUses: z.coerce
+    .number()
+    .int("سقف استفاده باید عدد صحیح باشد")
+    .min(1, "سقف استفاده باید حداقل ۱ باشد")
+    .optional()
+    .nullable(),
+  applicablePlans: z.array(planKeySchema).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+};
+
+export const createCouponSchema = z.object({
+  ...couponFields,
   expiresAt: z
     .string()
     .optional()
@@ -28,27 +56,48 @@ export const createCouponSchema = z.object({
     .refine((v) => !v || new Date(v).getTime() > Date.now(), {
       message: "تاریخ انقضا نباید در گذشته باشد",
     }),
-  applicablePlans: z.array(z.string()).optional().default([]),
-  isActive: z.boolean().optional().default(true),
 });
 
 export type CreateCouponValues = z.infer<typeof createCouponSchema>;
 export type CreateCouponInput = z.input<typeof createCouponSchema>;
 
+/**
+ * Edit mode: same fields without the "not in the past" rule, because an
+ * already-expired coupon is still editable (fix a typo, extend the date) and
+ * the backend accepts any ISO date on update.
+ */
+export const editCouponSchema = z.object({
+  ...couponFields,
+  expiresAt: z.string().optional().nullable().catch(null),
+});
+
+/**
+ * Exact UpdateDiscountDto body plus `id`. Every editable field is optional,
+ * mirroring the backend DTO, so the isActive toggle can send `{ id, isActive }`.
+ * `usedCount` is not in the DTO and must never be added here: the global
+ * ValidationPipe forbids unknown fields (400) and an edit must not reset it.
+ */
 export const updateCouponSchema = z.object({
   id: z.string().min(1, "شناسه نامعتبر است"),
-  code: z.string().min(1).max(40).optional(),
-  type: z.enum(["percent", "amount"]).optional(),
-  value: z.coerce.number().min(0).optional(),
-  maxUses: z.coerce.number().int().min(1).optional().nullable(),
-  expiresAt: z
+  code: z
     .string()
-    .optional()
+    .trim()
+    .min(1, "کد الزامی است")
+    .max(40, "کد باید حداکثر ۴۰ کاراکتر باشد")
+    .optional(),
+  type: couponTypeSchema.optional(),
+  value: z.coerce
+    .number({ error: "مقدار باید عدد باشد" })
+    .min(0, "مقدار نمی‌تواند منفی باشد")
+    .optional(),
+  maxUses: z.coerce
+    .number()
+    .int("سقف استفاده باید عدد صحیح باشد")
+    .min(1, "سقف استفاده باید حداقل ۱ باشد")
     .nullable()
-    .refine((v) => !v || new Date(v).getTime() > Date.now(), {
-      message: "تاریخ انقضا نباید در گذشته باشد",
-    }),
-  applicablePlans: z.array(z.string()).optional(),
+    .optional(),
+  expiresAt: z.string().nullable().optional(),
+  applicablePlans: z.array(planKeySchema).optional(),
   isActive: z.boolean().optional(),
 });
 

@@ -85,6 +85,25 @@ describe("coupons-store", () => {
     );
   });
 
+  it("discards a stale list response", async () => {
+    const meta = { page: 1, limit: 10, total: 1, totalPages: 1 };
+    vi.mocked(api.get)
+      .mockResolvedValueOnce(
+        envelope([{ ...coupon, id: "old", code: "OLD" }], "ok", meta),
+      )
+      .mockResolvedValueOnce(envelope([coupon], "ok", meta));
+
+    // Both requests start before either resolves: the first is already stale
+    // when its continuation runs, so the requestId guard must drop it.
+    const stale = useCouponsStore.getState().fetchCoupons(1, 10);
+    const fresh = useCouponsStore.getState().fetchCoupons(2, 10);
+
+    expect(await stale).toBe(false);
+    expect(await fresh).toBe(true);
+    expect(useCouponsStore.getState().coupons).toEqual([coupon]);
+    expect(useCouponsStore.getState().pending).toBe(false);
+  });
+
   it("prepends the created coupon and returns the server message", async () => {
     vi.mocked(api.post).mockResolvedValue(envelope(coupon, "ایجاد شد"));
     const msg = await useCouponsStore.getState().createCoupon({
@@ -96,6 +115,54 @@ describe("coupons-store", () => {
     });
     expect(msg).toBe("ایجاد شد");
     expect(useCouponsStore.getState().coupons[0]).toEqual(coupon);
+  });
+
+  it("does not add a row when create fails", async () => {
+    useCouponsStore.setState({ coupons: [coupon] });
+    vi.mocked(api.post).mockRejectedValue({
+      response: { status: 409, data: { message: "کد تخفیف تکراری است" } },
+    });
+    const msg = await useCouponsStore.getState().createCoupon({
+      code: "SUMMER20",
+      type: "percent",
+      value: 20,
+      applicablePlans: [],
+      isActive: true,
+    });
+    expect(msg).toBeNull();
+    expect(useCouponsStore.getState().coupons).toEqual([coupon]);
+    expect(useCouponsStore.getState().pending).toBe(false);
+    expect(useCouponsStore.getState().error).toBe("کد تخفیف تکراری است");
+  });
+
+  it("posts the exact update body and swaps the saved row", async () => {
+    useCouponsStore.setState({ coupons: [coupon] });
+    const saved: Coupon = { ...coupon, isActive: false };
+    vi.mocked(api.post).mockResolvedValue(envelope(saved, "به‌روزرسانی شد"));
+    const msg = await useCouponsStore
+      .getState()
+      .updateCoupon({ id: "c1", isActive: false });
+    expect(msg).toBe("به‌روزرسانی شد");
+    expect(vi.mocked(api.post).mock.calls[0][0]).toBe("/admin/discount/update");
+    expect(vi.mocked(api.post).mock.calls[0][1]).toEqual({
+      id: "c1",
+      isActive: false,
+    });
+    expect(useCouponsStore.getState().coupons[0]).toEqual(saved);
+  });
+
+  it("keeps the row and resets pending when an update fails", async () => {
+    useCouponsStore.setState({ coupons: [coupon] });
+    vi.mocked(api.post).mockRejectedValue({
+      response: { status: 409, data: { message: "کد تخفیف تکراری است" } },
+    });
+    const msg = await useCouponsStore
+      .getState()
+      .updateCoupon({ id: "c1", code: "DUPLICATE" });
+    expect(msg).toBeNull();
+    expect(useCouponsStore.getState().coupons).toEqual([coupon]);
+    expect(useCouponsStore.getState().pending).toBe(false);
+    expect(useCouponsStore.getState().error).toBe("کد تخفیف تکراری است");
   });
 
   it("removes the deleted coupon and returns the server message", async () => {
