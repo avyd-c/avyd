@@ -66,38 +66,17 @@ export const complaintStatusActionLabel: Record<ComplaintStatusValue, string> =
     rejected: "رد شکایت",
   };
 
-const ID_MESSAGE = "شناسه معتبر نیست";
-
 // ------------------------------------------------------- public create
 
-export const createPublicComplaintSchema = z.object({
-  slug: z.string().min(1, "شناسه منو الزامی است"),
-  type: z.enum(COMPLAINT_TYPES, { message: "نوع شکایت را انتخاب کنید" }),
-  text: z
-    .string()
-    .min(10, "متن شکایت حداقل ۱۰ حرف باشد")
-    .max(2000, "متن شکایت حداکثر ۲۰۰۰ حرف باشد"),
-  contact: z
-    .string()
-    .max(100, "راه ارتباطی حداکثر ۱۰۰ حرف باشد")
-    .optional()
-    .default(""),
-  orderId: z
-    .string()
-    .refine(
-      (v) => v === "" || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v),
-      ID_MESSAGE,
-    )
-    .optional()
-    .default(""),
-});
-
-export type CreatePublicComplaintValues = z.infer<
-  typeof createPublicComplaintSchema
->;
-export type CreatePublicComplaintInput = z.input<
-  typeof createPublicComplaintSchema
->;
+// The public form's schema lives in `public-schema.ts` because it is
+// translated (it reads `PublicStrings`). The dashboard's complaints page
+// imports this file, so it must never reach the customer dictionaries
+// (AGENTS §8.15). Only the types are re-exported here — a type-only export is
+// erased at build time and keeps the existing importers compiling unchanged.
+export type {
+  CreatePublicComplaintInput,
+  CreatePublicComplaintValues,
+} from "./public-schema";
 
 // ------------------------------------------------------- owner update
 
