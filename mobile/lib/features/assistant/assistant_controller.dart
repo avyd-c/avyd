@@ -183,8 +183,21 @@ class AssistantController extends AsyncNotifier<AssistantState> {
   }
 
   /// `GET /assistant/conversations/:id` — باز کردن یک گفتگوی موجود.
+  ///
+  /// در حین لود، پیام‌های گفتگوی قبلی پاک می‌شوند: ماندنشان زیر spinner یعنی مالک
+  /// ممکن است گزارش/کارت گفتگوی قبلی را به گفتگوی تازه نسبت دهد. اگر درخواست
+  /// شکست بخورد، همان گفتگوی قبلی (پیام‌ها، id و مجموعه‌های تصمیم) برمی‌گردد تا
+  /// صفحه در وضعیت امن و قابل بازگشت بماند.
   Future<bool> selectConversation(String id) async {
-    state = AsyncData<AssistantState>(_with(busy: true));
+    final previous = _current;
+    state = AsyncData<AssistantState>(
+      AssistantState(
+        conversations: previous.conversations,
+        activeId: id,
+        draft: previous.draft,
+        busy: true,
+      ),
+    );
     try {
       final conversation = await _fetchConversation(
         ref.read(apiClientProvider),
@@ -203,7 +216,20 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       );
       return true;
     } on ApiFailure catch (failure) {
-      state = AsyncData<AssistantState>(_with(failure: failure));
+      state = AsyncData<AssistantState>(
+        AssistantState(
+          conversations: previous.conversations,
+          activeId: previous.activeId,
+          messages: previous.messages,
+          // متنِ در حال تایپ مالک در طول درخواست از بین نمی‌رود.
+          draft: _current.draft,
+          appliedActions: previous.appliedActions,
+          dismissedActions: previous.dismissedActions,
+          failedActions: previous.failedActions,
+          replayedActions: previous.replayedActions,
+          failure: failure,
+        ),
+      );
       return false;
     }
   }

@@ -217,7 +217,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                     onDelete: _confirmDelete,
                   ),
                 Expanded(
-                  child: providerState.isLoading
+                  // در حین باز کردن گفتگوی تازه، پیام‌های گفتگوی قبلی از state
+                  // پاک شده‌اند؛ پیام‌خالیِ «هنوز پیامی ندارد» را نشان ندهیم.
+                  child: providerState.isLoading ||
+                          (busy && state.messages.isEmpty)
                       ? const Center(child: CircularProgressIndicator())
                       : _buildMessages(l10n, theme, state, busy),
                 ),

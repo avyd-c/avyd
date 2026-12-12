@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -290,5 +291,116 @@ void main() {
       expect(afterRetry.failedActions, isEmpty);
       expect(afterRetry.appliedActions, <String>{message.id});
     });
+  });
+
+  group('conversation switching', () {
+    Map<String, dynamic> summary(String id, String title, int count) =>
+        <String, dynamic>{
+          'id': id,
+          'title': title,
+          'messageCount': count,
+          'createdAt': '2026-01-01T00:00:00Z',
+          'updatedAt': '2026-01-02T00:00:00Z',
+        };
+
+    Map<String, dynamic> conversation(String id, String title, String text) =>
+        <String, dynamic>{
+          ...summary(id, title, 1),
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'text': text,
+              'createdAt': '2026-01-01T00:00:00Z',
+            },
+          ],
+        };
+
+    Future<ProviderContainer> seed(
+      Future<ResponseBody> Function(RequestOptions options) onDetail,
+    ) async {
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path == Endpoints.assistantConversations &&
+              options.method == 'GET') {
+            return _json(
+              _envelope(<Object?>[
+                summary('conv-1', 'اول', 1),
+                summary('conv-2', 'دوم', 1),
+              ]),
+              200,
+            );
+          }
+          if (options.path == Endpoints.conversationOf('conv-1') &&
+              options.method == 'GET') {
+            return _json(
+              _envelope(conversation('conv-1', 'اول', 'پیام قدیمی')),
+              200,
+            );
+          }
+          if (options.path == Endpoints.conversationOf('conv-2') &&
+              options.method == 'GET') {
+            return onDetail(options);
+          }
+          return _json(_envelope(null), 200);
+        });
+      final client = ApiClient.forTest(dio);
+      final container = ProviderContainer.test(
+        overrides: [apiClientProvider.overrideWithValue(client)],
+      );
+      addTearDown(container.dispose);
+      await container.read(assistantControllerProvider.future);
+      return container;
+    }
+
+    test(
+      'during a switch the previous messages are gone and the target is active',
+      () async {
+        final pending = Completer<ResponseBody>();
+        final container = await seed((options) => pending.future);
+        final controller = container.read(
+          assistantControllerProvider.notifier,
+        );
+
+        final future = controller.selectConversation('conv-2');
+        final loading = container.read(assistantControllerProvider).value!;
+        expect(loading.busy, isTrue);
+        expect(loading.activeId, 'conv-2');
+        expect(loading.messages, isEmpty);
+
+        pending.complete(
+          _json(_envelope(conversation('conv-2', 'دوم', 'پیام تازه')), 200),
+        );
+        expect(await future, isTrue);
+        final done = container.read(assistantControllerProvider).value!;
+        expect(done.busy, isFalse);
+        expect(done.activeId, 'conv-2');
+        expect(done.messages.single.text, 'پیام تازه');
+      },
+    );
+
+    test(
+      'a failed switch restores the previous conversation and reports the error',
+      () async {
+        final container = await seed(
+          (options) async => throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionTimeout,
+          ),
+        );
+        final controller = container.read(
+          assistantControllerProvider.notifier,
+        );
+
+        final ok = await controller.selectConversation('conv-2');
+
+        expect(ok, isFalse);
+        final state = container.read(assistantControllerProvider).value!;
+        expect(state.busy, isFalse);
+        expect(state.activeId, 'conv-1');
+        expect(state.messages.single.text, 'پیام قدیمی');
+        expect(state.failure, isNotNull);
+        expect(state.failure!.kind, FailureKind.timeout);
+      },
+    );
   });
 }
