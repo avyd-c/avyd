@@ -2,28 +2,61 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  XCircle,
+} from "lucide-react";
+import { Button } from "@/components/Button";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { verifyPayment } from "@/store/subscription/action";
+import {
+  callbackView,
+  parseCallbackParams,
+  type CallbackStatus,
+} from "@/features/subscription/payment-callback";
+
+const BILLING_PATH = "/dashboard/settings/billing";
 
 export default function SubscriptionCallbackPage() {
   const dispatch = useAppDispatch();
   const { verifyResult, pending, error } = useAppSelector((s) => s.subscription);
   const [authority, setAuthority] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<CallbackStatus | null>(null);
+  const [paramsReady, setParamsReady] = useState(false);
   const [started, setStarted] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setAuthority(params.get("Authority"));
-    setStatus(params.get("Status"));
+    const params = parseCallbackParams(window.location.search);
+    setAuthority(params.authority);
+    setStatus(params.status);
+    setParamsReady(true);
   }, []);
 
   useEffect(() => {
     if (!authority || started) return;
     setStarted(true);
-    dispatch(verifyPayment({ authority, status: status || undefined }));
+    // A NOK callback still goes to verify: the backend closes the pending
+    // subscription and releases the reserved discount on that call.
+    dispatch(verifyPayment({ authority, status: status ?? undefined }));
   }, [authority, status, started, dispatch]);
+
+  const view = callbackView({
+    authority,
+    status,
+    pending,
+    attempted: started,
+    paramsReady,
+    verifyResult,
+    error,
+  });
+
+  const retry = () => {
+    if (!authority) return;
+    dispatch(verifyPayment({ authority, status: status ?? undefined }));
+  };
 
   return (
     <div className="min-h-dvh grid place-items-center bg-sand-50 dark:bg-night-900 p-4">
@@ -36,7 +69,8 @@ export default function SubscriptionCallbackPage() {
             نتیجه پرداخت
           </h1>
         </div>
-        {pending && (
+
+        {view.kind === "pending" && (
           <div className="flex items-center justify-center gap-2 text-sm text-stone-500 dark:text-stone-400">
             <Loader2
               size={20}
@@ -45,29 +79,61 @@ export default function SubscriptionCallbackPage() {
             در حال تأیید پرداخت...
           </div>
         )}
-        {!pending && verifyResult && (
+
+        {view.kind === "success" && (
           <div className="space-y-2">
             <p className="flex items-center gap-2 text-green-600 dark:text-green-400 font-medium">
               <CheckCircle2 size={20} className="shrink-0" />
               پرداخت با موفقیت تأیید شد.
             </p>
-            {verifyResult.refId !== "" && (
-              <p className="text-sm text-stone-600 dark:text-stone-300">کد پیگیری: {String(verifyResult.refId)}</p>
+            {view.refId && (
+              <p className="text-sm text-stone-600 dark:text-stone-300">
+                کد پیگیری: {view.refId}
+              </p>
             )}
-            <p className="text-sm text-stone-600 dark:text-stone-300">
-              اشتراک شما تا {new Date(verifyResult.endDate).toLocaleDateString("fa-IR")} فعال است.
+            {view.endDateLabel && (
+              <p className="text-sm text-stone-600 dark:text-stone-300">
+                اشتراک شما تا {view.endDateLabel} فعال است.
+              </p>
+            )}
+          </div>
+        )}
+
+        {view.kind === "failed" && (
+          <div className="space-y-4">
+            <p className="flex items-center gap-2 text-red-500 text-sm">
+              <XCircle size={20} className="shrink-0" />
+              {view.message}
+            </p>
+            {view.canRetry && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={retry}
+              >
+                <RotateCcw size={16} className="me-1.5" />
+                تلاش دوباره
+              </Button>
+            )}
+          </div>
+        )}
+
+        {view.kind === "invalid" && (
+          <div className="space-y-3">
+            <p className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-medium">
+              <AlertTriangle size={20} className="shrink-0" />
+              پرداخت ناتمام / لینک نامعتبر
+            </p>
+            <p className="text-sm leading-relaxed text-stone-500 dark:text-stone-400">
+              {view.message}
             </p>
           </div>
         )}
-        {!pending && !verifyResult && (error || status === "NOK") && (
-          <p className="flex items-center gap-2 text-red-500 text-sm">
-            <XCircle size={20} className="shrink-0" />
-            {error || "پرداخت ناموفق بود."}
-          </p>
-        )}
+
         <div className="mt-6 text-center">
           <Link
-            href="/dashboard/settings/billing"
+            href={BILLING_PATH}
             className="text-sm text-stone-500 hover:text-ember-600 dark:text-stone-400 dark:hover:text-ember-400 underline transition-colors motion-reduce:transition-none"
           >
             بازگشت به صفحه اشتراک
