@@ -10,10 +10,14 @@ import { formatFaDateTime } from "@/features/order/constants";
 import { formatShiftDuration } from "@/features/shift/summary";
 import { ShiftVariance } from "@/features/shift/Variance";
 import { formatNumber, formatPrice } from "@/libs/price";
-import { getApiMessage } from "@/libs/api-errors";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 import type { DsTone } from "@/libs/ds";
 
 /** Shift lifecycle on the wire is `open` / `closed` — nothing else. */
@@ -63,10 +67,20 @@ export default function ShiftsPage() {
   const performance = useSelector(
     (s: RootState) => s.shift.performance,
   ) as unknown as PerformanceRow[];
-  const error = useSelector((s: RootState) => s.shift.error);
 
   type PageState = "loading" | "ready" | "error";
   const [pageState, setPageState] = useState<PageState>("loading");
+  // `getPerformance` has no pending/fulfilled handling in the slice, so a
+  // rejected slice `error` would survive a successful retry. Keep the
+  // performance failure and its in-flight flag local so retry can clear them.
+  const [performanceError, setPerformanceError] = useState<unknown>(null);
+  // Starts true: the effect dispatches getPerformance on mount, and the first
+  // paint must read «loading», not «empty».
+  const [performancePending, setPerformancePending] = useState(true);
+  // The shift list keeps its own failure too: the shared slice error is also
+  // written by performance/open-shift/clock requests, and a performance
+  // failure must not put a stale banner on the shift table.
+  const [shiftsError, setShiftsError] = useState<unknown>(null);
   const employees = useSelector(
     (s: RootState) => s.employee.items,
   ) as unknown as EmployeeOption[];
@@ -81,18 +95,56 @@ export default function ShiftsPage() {
     // Contract: these reads allow user/admin/employee; employee calls are
     // forced to the caller server-side, so no employeeId is ever sent here.
     if (itemsEmptyRef.current) setPageState("loading");
+    setShiftsError(null);
     dispatch(getShifts())
       .unwrap()
       .then(() => setPageState("ready"))
-      .catch(() => {
+      .catch((err) => {
+        setShiftsError(err);
         if (itemsEmptyRef.current) setPageState("error");
       });
-    dispatch(getPerformance());
+    setPerformancePending(true);
+    dispatch(getPerformance())
+      .unwrap()
+      .catch((err) => setPerformanceError(err))
+      .finally(() => setPerformancePending(false));
     dispatch(getCashRegisters());
     // The roster endpoint is owner/admin-only; an employee already gets their
     // own performance row and their linked registers.
     if (!isEmployee) dispatch(getEmployees());
   }, [dispatch, isEmployee]);
+
+  const retryShifts = () => {
+    const hasRows = items.length > 0;
+    setShiftsError(null);
+    if (!hasRows) setPageState("loading");
+    dispatch(getShifts())
+      .unwrap()
+      .then(() => setPageState("ready"))
+      .catch((err) => {
+        setShiftsError(err);
+        // With rows on screen the list stays (stale + warning); only an
+        // empty list is replaced by the error state.
+        if (!hasRows) setPageState("error");
+      });
+  };
+
+  const retryPerformance = () => {
+    setPerformanceError(null);
+    setPerformancePending(true);
+    dispatch(getPerformance())
+      .unwrap()
+      .catch((err) => setPerformanceError(err))
+      .finally(() => setPerformancePending(false));
+  };
+
+  // One decision for loading / empty / error / stale (#100): a failed fetch
+  // must never render as «دادهای وجود ندارد».
+  const performanceState = classifyLoad({
+    pending: performancePending,
+    error: performanceError,
+    count: performance.length,
+  });
 
   const employeeName = (id?: string | null) => {
     if (!id) return "صاحب کسب‌وکار";
@@ -130,12 +182,30 @@ export default function ShiftsPage() {
           فروش عملکرد، مجموع سفارش‌هایی است که خود کارمند ثبت کرده (فارغ از
           روش پرداخت). فروش نقدی صندوق در جدول پایین جدا نشان داده می‌شود.
         </p>
-        {performance.length === 0 ? (
+        {performanceState === "loading" ? (
+          <p className="text-stone-500 dark:text-stone-400 text-center py-6 text-sm">
+            در حال بارگذاری...
+          </p>
+        ) : performanceState === "error" ? (
+          <ErrorState
+            compact
+            message={loadErrorMessage(
+              performanceError,
+              "دریافت عملکرد کارمندان انجام نشد"
+            )}
+            onRetry={retryPerformance}
+          />
+        ) : performanceState === "empty" ? (
           <p className="text-stone-500 dark:text-stone-400 text-center py-6 text-sm">
             داده‌ای وجود ندارد.
           </p>
         ) : (
           <>
+            {performanceState === "stale" && (
+              <div className="mb-3">
+                <StaleNotice onRetry={retryPerformance} />
+              </div>
+            )}
             {/* Desktop */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm text-right">
@@ -229,11 +299,9 @@ export default function ShiftsPage() {
         {pageState === "error" && (
           <div className="text-center py-10 space-y-3">
             <p className="text-sm text-red-600 dark:text-red-400">
-              {error
-                ? getApiMessage(error, "دریافت شیفت‌ها انجام نشد")
-                : "دریافت شیفت‌ها انجام نشد"}
+              {loadErrorMessage(shiftsError, "دریافت شیفت‌ها انجام نشد")}
             </p>
-            <Button type="button" size="sm" onClick={() => dispatch(getShifts()).unwrap().then(()=>setPageState("ready")).catch(()=>setPageState("error"))}>
+            <Button type="button" size="sm" onClick={retryShifts}>
               تلاش مجدد
             </Button>
           </div>
@@ -250,6 +318,11 @@ export default function ShiftsPage() {
         )}
         {pageState !== "error" && items.length > 0 && (
           <>
+            {shiftsError && (
+              <div className="mb-3">
+                <StaleNotice onRetry={retryShifts} />
+              </div>
+            )}
             {/* Desktop */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm text-right">

@@ -11,6 +11,11 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Badge } from "@/components/Badge";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 import { InputField } from "@/components/forms/fields/InputField";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
 import { ThemeSelectField } from "@/components/forms/fields/ThemeSelectField";
@@ -136,6 +141,7 @@ export default function EditMenuPage() {
   const menu = useAppSelector((state) => state.menu.menu);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const pending = useAppSelector((state) => state.menu.pending);
+  const menuError = useAppSelector((state) => state.menu.error);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -762,7 +768,15 @@ export default function EditMenuPage() {
       .finally(() => setConfirmDelete(false));
   };
 
-  if (!menu && pending) {
+  // One decision for loading / empty / error / stale (#100): a failed fetch
+  // must never render as «منویی پیدا نشد».
+  const detailState = classifyLoad({
+    pending,
+    error: menuError,
+    count: menu ? 1 : 0,
+  });
+
+  if (detailState === "loading") {
     return (
       <div className="p-6 text-center text-sm text-stone-500 dark:text-stone-400">
         در حال دریافت...
@@ -770,7 +784,26 @@ export default function EditMenuPage() {
     );
   }
 
-  if (!menu && !pending) {
+  if (detailState === "error") {
+    return (
+      <div className="p-6 text-center space-y-4">
+        <ErrorState
+          message={loadErrorMessage(menuError, "دریافت منو انجام نشد")}
+          onRetry={() => dispatch(getMenu(id))}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => router.push("/dashboard/menus")}
+        >
+          بازگشت به لیست منوها
+        </Button>
+      </div>
+    );
+  }
+
+  if (detailState === "empty") {
     return (
       <div className="p-6 text-center space-y-4">
         <p className="text-sm text-stone-500 dark:text-stone-400">
@@ -808,6 +841,9 @@ export default function EditMenuPage() {
         onCancel={() => setConfirmDelete(false)}
       />
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {detailState === "stale" && (
+          <StaleNotice onRetry={() => dispatch(getMenu(id))} />
+        )}
         <Card>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="min-w-0 flex-1">
