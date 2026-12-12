@@ -25,6 +25,12 @@ interface CategoryListProps {
   continueLabel?: string;
   hideContinue?: boolean;
   /**
+   * When set, the «مشاهده منوها» exit goes through the caller instead of
+   * `router.push` directly, so the wizard can confirm before leaving
+   * (issue #104). The edit page omits it and keeps the plain push.
+   */
+  onExit?: (href: string) => void;
+  /**
    * Present only on `/dashboard/menus/[id]`: the draft controller plus the
    * rows it currently holds. With it nothing here sends anything — the page's
    * one save button writes the whole menu. Without it — the creation wizard —
@@ -39,6 +45,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
   prevStep,
   continueLabel = "ادامه",
   hideContinue = false,
+  onExit,
   draft,
   draftCategories,
 }) => {
@@ -145,7 +152,11 @@ const CategoryList: React.FC<CategoryListProps> = ({
             <Button
               type="button"
               variant="outline"
-              onClick={() => menu?.id && router.push("/dashboard/menus")}
+              onClick={() => {
+                if (!menu?.id) return;
+                if (onExit) onExit("/dashboard/menus");
+                else router.push("/dashboard/menus");
+              }}
               className="motion-reduce:transition-none w-full sm:w-auto"
             >
               <Eye size={16} /> مشاهده منوها

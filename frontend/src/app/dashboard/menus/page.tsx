@@ -136,13 +136,14 @@ export default function MenuList() {
           </h1>
 
           {menuLimitReached ? (
-            <span
-              title="برای ایجاد منوی جدید پلن خود را ارتقا دهید"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-stone-200 dark:bg-white/10 text-stone-500 dark:text-stone-400 text-sm cursor-not-allowed"
+            <Link
+              href="/dashboard/menu/create"
+              title="پلن خود را ارتقا دهید یا پیش‌نویس‌های ناتمام را حذف کنید"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-stone-200 dark:bg-white/10 text-stone-600 dark:text-stone-300 text-sm hover:bg-stone-300 dark:hover:bg-white/15 transition motion-reduce:transition-none cursor-pointer"
             >
               <Plus size={18} />
               ایجاد منوی جدید (سقف پلن)
-            </span>
+            </Link>
           ) : (
             <Link
               href="/dashboard/menu/create"
