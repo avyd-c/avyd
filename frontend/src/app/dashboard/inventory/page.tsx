@@ -31,6 +31,11 @@ import Pagination from "@/components/dashboard/Pagination";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 import { InventoryItemForm } from "@/features/inventory/forms/InventoryItemForm";
 import {
   baseUnitLabel,
@@ -50,7 +55,7 @@ type StockFilter = "all" | "low";
 
 export default function InventoryListPage() {
   const dispatch = useAppDispatch();
-  const { items, itemsTotal, valuation, lowStock, expiring, pending } =
+  const { items, itemsTotal, valuation, lowStock, expiring, pending, error } =
     useAppSelector((state) => state.inventory);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const inventoryAllowed =
@@ -122,6 +127,11 @@ export default function InventoryListPage() {
     dispatch(getLowStock());
     dispatch(getExpiring(30));
   }, [dispatch, debounced, stockFilter, currentPage]);
+
+  // One decision for loading / empty / error / stale (#100): a failed fetch
+  // must never render as "آیتمی پیدا نشد", and a failed refresh keeps the
+  // rows already on screen with a warning instead of wiping them.
+  const listState = classifyLoad({ pending, error, count: items.length });
 
   const confirmDelete = () => {
     if (!deleteId) return;
@@ -285,6 +295,11 @@ export default function InventoryListPage() {
           </div>
 
           {/* Desktop table */}
+          {listState === "stale" && (
+            <div className="mb-4">
+              <StaleNotice onRetry={reloadInventory} />
+            </div>
+          )}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-right">
               <thead className="text-xs uppercase text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-white/10">
@@ -353,7 +368,20 @@ export default function InventoryListPage() {
                       colSpan={5}
                       className="text-center py-6 text-stone-500 dark:text-stone-400"
                     >
-                      {pending ? "در حال دریافت..." : "آیتمی پیدا نشد"}
+                      {listState === "loading" ? (
+                        "در حال دریافت..."
+                      ) : listState === "error" ? (
+                        <ErrorState
+                          compact
+                          message={loadErrorMessage(
+                            error,
+                            "دریافت آیتم‌های انبار انجام نشد"
+                          )}
+                          onRetry={reloadInventory}
+                        />
+                      ) : (
+                        "آیتمی پیدا نشد"
+                      )}
                     </td>
                   </tr>
                 )}
@@ -398,11 +426,23 @@ export default function InventoryListPage() {
                 </button>
               </div>
             ))}
-            {items.length === 0 && (
-              <p className="rounded-xl border border-stone-200 dark:border-white/10 p-6 text-center text-sm text-stone-500 dark:text-stone-400">
-                {pending ? "در حال دریافت..." : "آیتمی پیدا نشد"}
-              </p>
-            )}
+            {items.length === 0 &&
+              (listState === "error" ? (
+                <div className="rounded-xl border border-stone-200 dark:border-white/10 p-3">
+                  <ErrorState
+                    compact
+                    message={loadErrorMessage(
+                      error,
+                      "دریافت آیتم‌های انبار انجام نشد"
+                    )}
+                    onRetry={reloadInventory}
+                  />
+                </div>
+              ) : (
+                <p className="rounded-xl border border-stone-200 dark:border-white/10 p-6 text-center text-sm text-stone-500 dark:text-stone-400">
+                  {listState === "loading" ? "در حال دریافت..." : "آیتمی پیدا نشد"}
+                </p>
+              ))}
           </div>
 
           <Pagination

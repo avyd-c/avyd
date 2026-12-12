@@ -22,6 +22,11 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { NumericField } from "@/components/forms/fields/NumericField";
 import { useRouter } from "next/navigation";
@@ -35,9 +40,8 @@ export default function RecipesPage() {
   const dispatch = useAppDispatch();
   const menus = useAppSelector((state) => state.menu.menus ?? []);
   const menu = useAppSelector((state) => state.menu.menu);
-  const { recipe, recipeCost, recipeVersions = [], pending } = useAppSelector(
-    (state) => state.inventory
-  );
+  const { recipe, recipeCost, recipeVersions = [], pending, error } =
+    useAppSelector((state) => state.inventory);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const recipesAllowed =
     currentPlan === null ||
@@ -73,6 +77,31 @@ export default function RecipesPage() {
       dispatch(getRecipeVersions(itemId));
     }
   }, [dispatch, itemId]);
+
+  const reloadRecipe = () => {
+    if (!itemId) return;
+    dispatch(getRecipe(itemId));
+    dispatch(getRecipeCost({ menuItemId: itemId }));
+    dispatch(getRecipeVersions(itemId));
+  };
+
+  // One decision for loading / empty / error / stale (#100): a failed fetch
+  // must never render as "برای این آیتم رسپی ثبت نشده است."
+  const recipeState = classifyLoad({
+    pending,
+    error,
+    count: recipe ? 1 : 0,
+  });
+  const versionsState = classifyLoad({
+    pending,
+    error,
+    count: recipeVersions.length,
+  });
+  const costState = classifyLoad({
+    pending,
+    error,
+    count: recipeCost?.lines?.length ?? 0,
+  });
 
   const flatItems: FlatItem[] = useMemo(() => {
     if (!menu) return [];
@@ -217,14 +246,22 @@ export default function RecipesPage() {
                 </div>
               </div>
 
-              {!recipe ? (
+              {recipeState === "loading" ? (
+                <p className="text-center py-4 text-sm text-stone-500 dark:text-stone-400">
+                  در حال دریافت...
+                </p>
+              ) : recipeState === "error" ? (
+                <ErrorState
+                  compact
+                  message={loadErrorMessage(error, "دریافت رسپی انجام نشد")}
+                  onRetry={reloadRecipe}
+                />
+              ) : !recipe ? (
                 <div className="text-center py-4 space-y-2">
                   <p className="text-sm text-stone-500 dark:text-stone-400">
-                    {pending
-                      ? "در حال دریافت..."
-                      : "برای این آیتم رسپی ثبت نشده است."}
+                    برای این آیتم رسپی ثبت نشده است.
                   </p>
-                  {!pending && menuId && (
+                  {menuId && (
                     <Button
                       type="button"
                       size="sm"
@@ -236,6 +273,9 @@ export default function RecipesPage() {
                 </div>
               ) : (
                 <>
+                  {recipeState === "stale" && (
+                    <StaleNotice onRetry={reloadRecipe} />
+                  )}
                   <div className="rounded-xl bg-stone-50 dark:bg-white/5 p-4">
                     <p className="text-sm text-stone-500 dark:text-stone-400">
                       بهای تمام‌شده
@@ -289,7 +329,20 @@ export default function RecipesPage() {
                               colSpan={3}
                               className="text-center py-6 text-stone-500 dark:text-stone-400"
                             >
-                              {pending ? "در حال دریافت..." : "ماده‌ای ثبت نشده است"}
+                              {costState === "loading" ? (
+                                "در حال دریافت..."
+                              ) : costState === "error" ? (
+                                <ErrorState
+                                  compact
+                                  message={loadErrorMessage(
+                                    error,
+                                    "دریافت بهای تمام‌شده انجام نشد"
+                                  )}
+                                  onRetry={reloadRecipe}
+                                />
+                              ) : (
+                                "ماده‌ای ثبت نشده است"
+                              )}
                             </td>
                           </tr>
                         )}
@@ -322,16 +375,31 @@ export default function RecipesPage() {
               <History size={20} className="text-ember-600 dark:text-ember-200" />
               تاریخچه نسخه‌ها
             </h2>
-            {pending && recipeVersions.length === 0 ? (
+            {versionsState === "loading" ? (
               <p className="text-sm text-stone-500 dark:text-stone-400 py-4 text-center">
                 در حال دریافت...
               </p>
-            ) : recipeVersions.length === 0 ? (
+            ) : versionsState === "error" ? (
+              <ErrorState
+                compact
+                message={loadErrorMessage(
+                  error,
+                  "دریافت تاریخچه نسخه‌ها انجام نشد"
+                )}
+                onRetry={reloadRecipe}
+              />
+            ) : versionsState === "empty" ? (
               <p className="text-sm text-stone-500 dark:text-stone-400 py-4 text-center">
                 نسخه‌ای ثبت نشده است
               </p>
             ) : (
-              <div className="space-y-2">
+              <>
+                {versionsState === "stale" && (
+                  <div className="mb-2">
+                    <StaleNotice onRetry={reloadRecipe} />
+                  </div>
+                )}
+                <div className="space-y-2">
                 {recipeVersions.map((v) => (
                   <div
                     key={v._id}
@@ -356,7 +424,8 @@ export default function RecipesPage() {
                     </span>
                   </div>
                 ))}
-              </div>
+                </div>
+              </>
             )}
           </Card>
         )}

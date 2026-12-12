@@ -1,9 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { Edit, Trash2, Search, Plus, Eye, Copy, Check, QrCode } from "lucide-react";
 import Link from "next/link";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 import Pagination from "@/components/dashboard/Pagination";
 import { Badge } from "@/components/Badge";
 import { Card } from "@/components/Card";
@@ -23,6 +28,7 @@ export default function MenuList() {
   const menus = useAppSelector((state) => state.menu.menus ?? []);
   const menusTotal = useAppSelector((state) => state.menu.menusTotal ?? 0);
   const pending = useAppSelector((state) => state.menu.pending);
+  const error = useAppSelector((state) => state.menu.error);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const dispatch = useAppDispatch();
   const [searchTerm, setSearchTerm] = useState("");
@@ -40,7 +46,7 @@ export default function MenuList() {
     setCurrentPage(1);
   }, [debouncedSearch]);
 
-  useEffect(() => {
+  const reloadMenus = useCallback(() => {
     dispatch(
       getMenus({
         page: currentPage,
@@ -49,6 +55,14 @@ export default function MenuList() {
       })
     );
   }, [dispatch, currentPage, debouncedSearch]);
+
+  useEffect(() => {
+    reloadMenus();
+  }, [reloadMenus]);
+
+  // One decision for loading / empty / error / stale (#100). A failed fetch
+  // must never fall through to "منویی پیدا نشد".
+  const loadState = classifyLoad({ pending, error, count: menus.length });
 
   const themeLabel = (theme: string) =>
     MENU_THEME_OPTIONS.find((t) => t.id === normalizeMenuTheme(theme))
@@ -167,13 +181,28 @@ export default function MenuList() {
           </div>
         </div>
 
-        {menus.length === 0 ? (
+        {loadState === "loading" ? (
           <p className="text-center py-6 text-stone-500 dark:text-stone-400">
-            {pending ? "در حال دریافت..." : "منویی پیدا نشد"}
+            در حال دریافت...
+          </p>
+        ) : loadState === "error" ? (
+          <ErrorState
+            message={loadErrorMessage(error, "دریافت منوها انجام نشد")}
+            onRetry={reloadMenus}
+          />
+        ) : loadState === "empty" ? (
+          <p className="text-center py-6 text-stone-500 dark:text-stone-400">
+            منویی پیدا نشد
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {menus.map((menu) => (
+          <>
+            {loadState === "stale" && (
+              <div className="mb-4">
+                <StaleNotice onRetry={reloadMenus} />
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {menus.map((menu) => (
               <div
                 key={menu.id}
                 className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-5"
@@ -255,8 +284,9 @@ export default function MenuList() {
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
 
         <Pagination

@@ -31,6 +31,11 @@ import { notifySuccess, notifyError } from "@/libs/toast";
 import { Button } from "@/components/Button";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+} from "@/features/dashboard/load-state";
 
 const PAYMENT_METHODS = [
   { value: "cash", label: "نقدی" },
@@ -74,6 +79,7 @@ export default function StaffPosPage() {
   const menus = useAppSelector((state) => state.menu.menus);
   const menu = useAppSelector((state) => state.menu.menu);
   const menuPending = useAppSelector((state) => state.menu.pending);
+  const menuError = useAppSelector((state) => state.menu.error);
   const orderPending = useAppSelector((state) => state.order.pending);
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
@@ -185,6 +191,19 @@ export default function StaffPosPage() {
       for (const item of category.items ?? []) map.set(item.id, item);
     return map;
   }, [menu]);
+
+  const reloadCatalog = () => {
+    dispatch(getMenus(undefined));
+    if (menuId) dispatch(getMenu(menuId));
+  };
+
+  // One decision for loading / empty / error / stale (#100): a failed menu
+  // fetch must never render as «آیتم موجودی پیدا نشد».
+  const catalogState = classifyLoad({
+    pending: menuPending,
+    error: menuError,
+    count: catalog.length,
+  });
 
   const lines = useMemo(
     () => Object.values(cart).filter((line) => line.qty > 0),
@@ -488,6 +507,14 @@ export default function StaffPosPage() {
             ))}
           </select>
         )}
+        {openShiftError && openShift && (
+          <div className="w-full">
+            <StaleNotice
+              message="بروزرسانی شیفت انجام نشد؛ اطلاعات قبلی نمایش داده می‌شود."
+              onRetry={() => dispatch(getOpenShift())}
+            />
+          </div>
+        )}
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
@@ -506,16 +533,28 @@ export default function StaffPosPage() {
             />
           </div>
 
-          {menuPending && catalog.length === 0 ? (
+          {catalogState === "loading" ? (
             <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
               در حال دریافت...
             </p>
-          ) : catalog.length === 0 ? (
+          ) : catalogState === "error" ? (
+            <ErrorState
+              compact
+              message={loadErrorMessage(menuError, "دریافت منو انجام نشد")}
+              onRetry={reloadCatalog}
+            />
+          ) : catalogState === "empty" ? (
             <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
               آیتم موجودی پیدا نشد
             </p>
           ) : (
-            <ul className="space-y-2">
+            <>
+              {catalogState === "stale" && (
+                <div className="mb-3">
+                  <StaleNotice onRetry={reloadCatalog} />
+                </div>
+              )}
+              <ul className="space-y-2">
               {catalog.map((item) => {
                 const groups = item.optionGroups ?? [];
                 const itemPicks = picks[item.id] ?? {};
@@ -630,7 +669,8 @@ export default function StaffPosPage() {
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+            </>
           )}
         </Card>
 

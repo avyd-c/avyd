@@ -9,12 +9,13 @@ import { getCashRegisters, createCashRegister, deleteCashRegister } from "@/stor
 import { getCurrentPlan } from "@/store/subscription/action";
 import { getShiftReport } from "@/store/shift/action";
 import { notifySuccess, notifyError } from "@/libs/toast";
-import { getApiMessage } from "@/libs/api-errors";
 import { isCounterAllowed, canCreateCounter, upgradeTargetForCounter } from "@/store/subscription/format";
 import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import { loadErrorMessage } from "@/features/dashboard/load-state";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
@@ -26,7 +27,6 @@ export default function CashRegistersPage() {
   const dispatch = useDispatch<AppDispatch>();
   const items = useSelector((s: RootState) => s.cashRegister.items);
   const pending = useSelector((s: RootState) => s.cashRegister.pending);
-  const error = useSelector((s: RootState) => s.cashRegister.error);
   const current = useSelector((s: RootState) => s.subscription.current);
   const plans = useSelector((s: RootState) => s.subscription.plans);
   const report = useSelector((s: RootState) => s.shift.report);
@@ -34,6 +34,13 @@ export default function CashRegistersPage() {
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [reportRegisterId, setReportRegisterId] = useState<string | null>(null);
+  // A failed report fetch must not render as «جلسه‌ای ثبت نشده است.» (#100).
+  const [reportError, setReportError] = useState<unknown>(null);
+  // The register list keeps its own failure: `getRegisterReport.rejected`
+  // also writes the shared slice error, and a failed report must not make
+  // the table claim it is stale (and its retry must reload the list, not
+  // the report).
+  const [registersError, setRegistersError] = useState<unknown>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   type PageState = "loading" | "ready" | "error";
@@ -47,10 +54,12 @@ export default function CashRegistersPage() {
 
   useEffect(() => {
     if (itemsEmptyRef.current) setPageState("loading");
+    setRegistersError(null);
     dispatch(getCashRegisters())
       .unwrap()
       .then(() => setPageState("ready"))
-      .catch(() => {
+      .catch((err) => {
+        setRegistersError(err);
         if (itemsEmptyRef.current) setPageState("error");
       });
     dispatch(getCurrentPlan());
@@ -58,9 +67,34 @@ export default function CashRegistersPage() {
 
   useEffect(() => {
     if (reportRegisterId) {
-      dispatch(getShiftReport({ cashRegisterId: reportRegisterId }));
+      setReportError(null);
+      dispatch(getShiftReport({ cashRegisterId: reportRegisterId }))
+        .unwrap()
+        .catch((err) => setReportError(err));
     }
   }, [dispatch, reportRegisterId]);
+
+  const retryReport = () => {
+    if (!reportRegisterId) return;
+    setReportError(null);
+    dispatch(getShiftReport({ cashRegisterId: reportRegisterId }))
+      .unwrap()
+      .catch((err) => setReportError(err));
+  };
+
+  const retryRegisters = () => {
+    const hasRows = items.length > 0;
+    setRegistersError(null);
+    if (!hasRows) setPageState("loading");
+    dispatch(getCashRegisters())
+      .unwrap()
+      .then(() => setPageState("ready"))
+      .catch((err) => {
+        setRegistersError(err);
+        // Rows already on screen stay visible (stale + warning).
+        if (!hasRows) setPageState("error");
+      });
+  };
 
   const limits = current?.plan?.limits;
   const usage = current?.usage;
@@ -76,7 +110,7 @@ export default function CashRegistersPage() {
       notifySuccess(res.message, "صندوق با موفقیت ایجاد شد");
       setName("");
       setLocation("");
-      dispatch(getCashRegisters());
+      retryRegisters();
       dispatch(getCurrentPlan());
     } catch (err) {
       notifyError(err);
@@ -91,7 +125,7 @@ export default function CashRegistersPage() {
     try {
       const res = await dispatch(deleteCashRegister(deleteId)).unwrap();
       notifySuccess(res.message, "صندوق حذف شد");
-      dispatch(getCashRegisters());
+      retryRegisters();
       dispatch(getCurrentPlan());
     } catch (err) {
       notifyError(err);
@@ -151,6 +185,17 @@ export default function CashRegistersPage() {
               </Link>
             </div>
           )}
+          {reportError ? (
+            <ErrorState
+              compact
+              message={loadErrorMessage(
+                reportError,
+                "دریافت جلسات صندوق انجام نشد"
+              )}
+              onRetry={retryReport}
+            />
+          ) : (
+            <>
           {reportPending && (
             <p className="text-sm text-stone-500 dark:text-stone-400">
               در حال بارگذاری...
@@ -324,6 +369,8 @@ export default function CashRegistersPage() {
               </p>
             )}
           </div>
+            </>
+          )}
         </div>
       </Modal>
 
@@ -370,11 +417,9 @@ export default function CashRegistersPage() {
           {pageState === "error" ? (
             <div className="text-center py-10 space-y-3">
               <p className="text-sm text-red-600 dark:text-red-400">
-                {error
-                  ? getApiMessage(error, "دریافت صندوق‌ها انجام نشد")
-                  : "دریافت صندوق‌ها انجام نشد"}
+                {loadErrorMessage(registersError, "دریافت صندوق‌ها انجام نشد")}
               </p>
-              <Button type="button" size="sm" onClick={() => dispatch(getCashRegisters()).unwrap().then(()=>setPageState("ready")).catch(()=>setPageState("error"))}>
+              <Button type="button" size="sm" onClick={retryRegisters}>
                 تلاش مجدد
               </Button>
             </div>
@@ -386,6 +431,11 @@ export default function CashRegistersPage() {
             </p>
           ) : (
             <>
+              {registersError && (
+                <div className="mb-3">
+                  <StaleNotice onRetry={retryRegisters} />
+                </div>
+              )}
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm text-right">
                   <thead className="text-xs uppercase text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-white/10">
