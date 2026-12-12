@@ -73,7 +73,7 @@
 
 | قاعده | پیاده‌سازی | دلیل |
 | --- | --- | --- |
-| یک refresh مشترک | `Future<void>? _refreshing` | سقف ۱/دقیقه |
+| یک refresh مشترک | `Future<void>? _refreshing` | سقف ۲۰/دقیقه |
 | ۴۰۱ مسیرهای auth هرگز refresh/retry نمی‌شود | `Endpoints.authEndpoints.contains(request.path)` در `shouldRetryAfter401` | ۴۰۱ آن‌ها خودِ پاسخ است (رمز/کد اشتباه)، نه نشست کهنه؛ هم از حلقه جلوگیری می‌کند و هم سهمیهٔ refresh را نمی‌سوزاند |
 | هر درخواست فقط یک تکرار | `RequestOptions.extra['avyd.retried']` | جلوگیری از حلقه |
 | refresh ۴۰۱/۴۰۳ خورد ⇒ نشست بسته می‌شود | `ApiClient.clearCookies()` + `onSessionExpired` | کوکی معیوب پاک می‌شود، `SessionController` به `signedOut` می‌رود و router به `/login` |
@@ -154,7 +154,7 @@
 | POST | `/auth/send-otp` | ارسال کد | ۶/۳دقیقه |
 | POST | `/auth/login-with-otp` | ورود با کد | ۶/۳دقیقه |
 | POST | `/auth/login-with-password` | ورود با رمز | ۵/دقیقه |
-| POST | `/auth/refresh` | تمدید (داخلی) | **۱/دقیقه** |
+| POST | `/auth/refresh` | تمدید (داخلی) | **۲۰/دقیقه** |
 | POST | `/auth/logout` | خروج | — |
 | GET | `/user/me` | پروفایل و بررسی نشست | — |
 | GET | `/orders/feed` | کانال بلادرنگ | ۶۰/دقیقه |

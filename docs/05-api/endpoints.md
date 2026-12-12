@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۱۸ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۰-۲۷**.
+جدول کامل مسیرها، استخراج‌شده از **۲۴ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۲** — **۱۴۴ مسیر**.
 
-> ⚠️ **این جدول عقب است.** کد امروز **۱۳۸ مسیر در ۲۴ کنترلر** دارد و مسیرهای
-> `audit`, `complaint`, `ratings`, `recommendations` در این سند نیستند.
-> `reports` در بازطراحی داشبورد (۲۰۲۶-۱۲) اضافه شد، ولی جدول همچنان کامل نیست.
-> مرجع نهایی خود کنترلرهاست؛ پیش از اتکا، جدول را بازسازی کنید
-> ([`../08-reference/known-gaps.md`](../08-reference/known-gaps.md)).
+> این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
+> `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
+> اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
+> `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
+> (خروجی امروز: ۱۴۴).
 
 > بخش `subscription` در ۲۰۲۶-۱۲-۰۱ با کنترلر همگام شد (تاریخچه/لغو/تمدید و
 > دوره‌های ۱/۶/۱۲ ماهه).
@@ -39,6 +39,7 @@
 | مسیر | متد | گارد | یادداشت |
 | --- | --- | --- | --- |
 | `/` | GET | عمومی | healthcheck استک؛ پاسخ پوشیده، بدون گارد و بدون throttle (`app.controller.ts:8`) |
+| `/health/ready` | GET | عمومی | آمادگی واقعی: Prisma (`SELECT 1`) و Redis (write/read/delete)؛ ۲۰۰ یا ۵۰۳ (`app.controller.ts:19`) |
 
 ## `auth` — `/auth`
 
@@ -79,30 +80,30 @@
 | `/menu/public/:slug` | GET | عمومی | ۶۰/دقیقه |
 | `/menu` | GET | JWT | — |
 | `/menu/:id` | GET | JWT | — |
-| `/menu/create` | POST | JWT | ۳۰/دقیقه |
-| `/menu/update` | POST | JWT | ۳۰/دقیقه |
-| `/menu/:id` | DELETE | JWT | ۳۰/دقیقه |
-| `/menu/translate` | POST | JWT | ۲۰/دقیقه |
-| `/menu/translate-menu` | POST | JWT | ۴/دقیقه |
+| `/menu/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/menu/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/menu/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/menu/translate` | POST | JWT — `user`, `admin` | ۲۰/دقیقه |
+| `/menu/translate-menu` | POST | JWT — `user`, `admin` | ۴/دقیقه |
 
 ## `category` — `/category`
 
 | مسیر | متد | گارد | محدودیت |
 | --- | --- | --- | --- |
-| `/category/create` | POST | JWT | ۳۰/دقیقه |
-| `/category/update` | POST | JWT | ۳۰/دقیقه |
-| `/category/:id` | DELETE | JWT | ۳۰/دقیقه |
+| `/category/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/category/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/category/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
 
 ## `item` — `/item`
 
 | مسیر | متد | گارد | محدودیت |
 | --- | --- | --- | --- |
-| `/item/create` | POST | JWT | ۳۰/دقیقه |
-| `/item/update` | POST | JWT | ۳۰/دقیقه |
-| `/item/:id` | DELETE | JWT | ۳۰/دقیقه |
+| `/item/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/item/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/item/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
 
-> در `menu`/`category`/`item` هیچ `@Roles` وجود ندارد؛ محدوده‌سازی مالکیت در سرویس انجام
-> می‌شود، نه با نقش. یک توکن معتبرِ هر نقشی از گارد رد می‌شود.
+> در `menu`/`category`/`item` مسیرهای نوشتن `@Roles('user', 'admin')` دارند و مسیرهای خواندن
+> بدون `@Roles`؛ محدوده‌سازی مالکیت در سرویس انجام می‌شود، نه با نقش.
 
 ## `order` — `/order` (سفارش تک)
 
@@ -111,9 +112,13 @@
 | `/order/public/:slug` | POST | عمومی | ۶۰/دقیقه |
 | `/order/public/cancel` | POST | عمومی | ۶۰/دقیقه |
 | `/order/public/track/:id` | GET | عمومی | ۶۰/دقیقه |
-| `/order/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/order/create` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
+| `/order/debt` | GET | JWT | — |
+| `/order/debt/:orderId` | GET | JWT | — |
 | `/order/:id` | GET | JWT | — |
+| `/order/:id/token` | GET | JWT | ۳۰/دقیقه |
 | `/order/status` | POST | JWT | ۳۰/دقیقه |
+| `/order/debt/settle` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
 
 ## `orders` — `/orders` (مجموعه)
 
@@ -141,15 +146,21 @@
 | `/inventory/stock-in` | POST | JWT | ۶۰/دقیقه |
 | `/inventory/consume` | POST | JWT | ۶۰/دقیقه |
 | `/inventory/adjust` | POST | JWT | ۶۰/دقیقه |
+| `/inventory/import` | POST | JWT | ۶۰/دقیقه |
+| `/inventory/proposal/create` | POST | JWT | ۶۰/دقیقه |
+| `/inventory/proposal/approve` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
+| `/inventory/proposal/reject` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
+| `/inventory/proposals` | GET | JWT | — |
+| `/inventory/proposal/:id` | GET | JWT | — |
 | `/inventory/transactions` | GET | JWT | — |
 | `/inventory/valuation` | GET | JWT | — |
 | `/inventory/low-stock` | GET | JWT | — |
 | `/inventory/expiring` | GET | JWT | — |
+| `/inventory/export` | GET | JWT | ۶۰/دقیقه |
 
 > `GET/POST /inventory` و `POST/DELETE /inventory/:id` **وجود ندارند**؛ همهٔ مسیرها زیر
 > `item(s)` یا فعل‌های صریح (`stock-in`, `consume`, `adjust`) هستند.
-> **ورود/خروج CSV هم پیاده نشده** — `/inventory/import` و `/inventory/export` وجود ندارند
-> (issue #32).
+> **ورود/خروج CSV پیاده شده است** — `POST /inventory/import` و `GET /inventory/export`.
 
 ## `recipe` — `/recipe`
 
@@ -214,7 +225,8 @@
 
 | مسیر | متد | گارد | محدودیت |
 | --- | --- | --- | --- |
-| `/cash-register` | GET | JWT — `user`, `admin` | — |
+| `/cash-register` | GET | JWT — `user`, `admin`, `employee` | — |
+| `/cash-register/:id/report` | GET | JWT — `user`, `admin` | — |
 | `/cash-register/create` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
 | `/cash-register/update` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
 | `/cash-register/:id` | DELETE | JWT — `user`, `admin` | ۶۰/دقیقه |
@@ -226,9 +238,9 @@
 | `/shift/clock-in` | POST | JWT | ۶۰/دقیقه |
 | `/shift/clock-out` | POST | JWT | ۶۰/دقیقه |
 | `/shift/open` | GET | JWT | — |
-| `/shift` | GET | JWT — `user`, `admin` | — |
-| `/shift/performance` | GET | JWT — `user`, `admin` | — |
-| `/shift/report` | GET | JWT — `user`, `admin` | — |
+| `/shift` | GET | JWT — `user`, `admin`, `employee` | — |
+| `/shift/performance` | GET | JWT — `user`, `admin`, `employee` | — |
+| `/shift/report` | GET | JWT — `user`, `admin`, `employee` | — |
 | `/shift/:id` | GET | JWT — `user`, `admin` | — |
 
 > شیفت create/update جدا ندارد: شیفت با `clock-in` باز و با `clock-out` بسته می‌شود.
@@ -303,6 +315,53 @@
 
 ---
 
+## `audit` — `/audit`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/audit` | GET | JWT — `admin` | — |
+
+> فقط‌خواندنی و ادمین‌محور؛ log حسابرسی را صفحه‌بندی می‌کند و throttle ندارد.
+
+## `complaint` — `/complaint`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/complaint/public/create` | POST | عمومی | ۶۰/دقیقه |
+| `/complaint` | GET | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/complaint/:id` | GET | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/complaint/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+
+## `ratings` — `/ratings`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/ratings/create` | POST | عمومی | ۶۰/دقیقه |
+| `/ratings` | GET | عمومی (JWT اختیاری) | ۶۰/دقیقه |
+| `/ratings/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+
+> `GET /ratings` با `OptionalJwtAuthGuard` است: بدون توکن هم پاسخ می‌دهد.
+
+## `recommendations` — `/recommendations`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/recommendations` | GET | عمومی | ۶۰/دقیقه |
+
+## `messaging` — `/messages`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/messages` | GET | JWT | — |
+| `/messages/:id` | GET | JWT | — |
+| `/messages/create` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
+| `/messages/update` | POST | JWT — `user`, `admin` | ۶۰/دقیقه |
+| `/messages/:id` | DELETE | JWT — `user`, `admin` | ۶۰/دقیقه |
+
+> پیشوند مسیرها `/messages` است (نه `/messaging`).
+
+---
+
 ## شمارش
 
 | گروه | تعداد مسیر |
@@ -310,20 +369,27 @@
 | `auth` | ۱۱ |
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
-| `order` + `orders` | ۱۰ |
-| `inventory` + `recipe` | ۱۸ |
+| `order` + `orders` | ۱۴ |
+| `inventory` + `recipe` | ۲۵ |
 | `media` | ۷ |
 | `assistant` | ۶ |
-| `employee` + `cash-register` + `shift` | ۱۶ |
+| `employee` + `cash-register` + `shift` | ۱۷ |
 | `push` | ۳ |
 | `subscription` | ۸ |
 | `admin` | ۱۷ |
-| healthcheck | ۱ |
-| **جمع** | **۱۱۲** |
+| `audit` | ۱ |
+| `complaint` | ۴ |
+| `ratings` | ۳ |
+| `recommendations` | ۱ |
+| `messaging` | ۵ |
+| `reports` | ۱ |
+| healthcheck (`/` و `/health/ready`) | ۲ |
+| **جمع** | **۱۴۴** |
 
 ## به‌روزرسانی
 
 - endpoint جدید یا تغییر مسیر → این فایل، همراه با ماژول مربوطه.
 - مرجع: `backend/src/**/*.controller.ts` — اگر این جدول با کنترلر ناسازگار شد، **کنترلر درست است**.
+- بازشماری سریع: `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
 
 </div>

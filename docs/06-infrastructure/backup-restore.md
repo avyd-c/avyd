@@ -251,6 +251,5 @@ cat backups/<ts>-dev/uploads.tar.gz | docker compose --env-file docker-compose.d
 - بکاپ/راستور واقعی روی MinIO زنده در این اجرا اجرا نشد (هیچ استک زنده یا سرویس
   مین‌یو در محیط نیست)؛ دستورات مسیر دِو همانهاییاند که باید روی استک dev با profile
   `storage` اثبات شوند.
-- drift موجود (خارج از اسکوپ این ایشو): `deployment.md` به `scripts/smoke-test.sh`
-  اشاره میکند که وجود ندارد — برای بکلاگ ثبت شد.
+- drift قبلی رفع شد: `deployment.md` دیگر به `scripts/smoke-test.sh` (که وجود ندارد) اشاره نمی‌کند.
 </div>

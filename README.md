@@ -73,7 +73,7 @@ NestJS 11 روی **Fastify** (نه Express)، Prisma + PostgreSQL، Redis.
 | --- | --- |
 | فریم‌ورک | NestJS 11 + `@nestjs/platform-fastify` |
 | دیتابیس | PostgreSQL 16 (`postgres:16-alpine`) + Prisma 7 |
-| کش | Redis 7 (`@nestjs-modules/ioredis` + `cache-manager-redis-store`) |
+| کش | Redis 7 (`@keyv/redis` + `createKeyv` در `backend/src/cache/cache-options.ts`) |
 | احراز هویت | JWT (دسترسی + تمدید) + Passport، هر دو توکن در کوکی `httpOnly` |
 | اعتبارسنجی | `class-validator` + `ValidationPipe` با `whitelist` و `forbidNonWhitelisted` |
 | بین‌المللی‌سازی | `nestjs-i18n` با فایل‌های `fa` و `en` (fallback: `fa`) |
@@ -341,7 +341,7 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --
   اضافه در body یا query یعنی `400`.
 * **محدودسازی درخواست:** `ThrottlerSkipGuard` همهٔ مسیرها را رد می‌کند مگر آنکه با
   `@Throttle()` یا `ThrottlerGuard` صریحاً فعال شده باشد؛ سقف پیش‌فرض ۵ درخواست در
-  دقیقه (`POST /auth/refresh`: ۱ در دقیقه).
+  دقیقه (`POST /auth/refresh`: ۲۰ در دقیقه).
 * **احراز هویت:** کوکی `httpOnly` برای هر دو توکن؛ ۴۰۱ در فرانت‌اند به
   `POST /auth/refresh` و تلاش مجدد خودکار منجر می‌شود، در غیر این صورت `logout`.
 
@@ -374,7 +374,7 @@ check نهایی `CI success` است. جزئیات در
 # بک‌اند — lint نباید فایل‌ها را تغییر دارد (اسکریپت npm run lint با --fix اجرا می‌شود)
 cd backend
 npx eslint "{src,apps,libs,test}/**/*.ts"
-npm test                    # Jest — ۱۱۳ فایل *.spec.ts
+npm test                    # Jest — ۱۴۵ فایل *.spec.ts
 npx jest src/order/services/order.service.spec.ts   # یک اسپک
 npm run test:e2e            # پیکربندی جداگانه: test/jest-e2e.json
 npm run build && npm run start:prod

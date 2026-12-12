@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-04**: 24 controllers / 142 routes / 18 feature
-modules plus `common/` on the backend, 46 `page.tsx` files and 20 store slices on the frontend,
-132 backend specs, 45 frontend specs, 16 admin specs, 19 mobile test files.
+Verified against the working tree on **2026-12-12**: 24 controllers / 144 routes / 18 feature
+modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
+145 backend specs, 80 frontend specs, 20 admin specs, 27 mobile test files.
 
 ---
 
@@ -38,10 +38,9 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 `reports` — plus the cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (138 routes).
-[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is a 2026-10-27 snapshot of 109 and lags
-the newer `audit`, `complaint`, `ratings`, `recommendations` and `reports` routes — rebuild it
-from the controllers before relying on the table.
+prefix — Nginx strips `/api`. The authoritative source is the controllers (144 routes).
+[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 24
+of them) — regenerate it there when a route changes before relying on the table.
 
 Deepest references: `src/order/` (most layered and best tested), `src/menu/`, and
 `src/common/response/` (the envelope).
@@ -91,8 +90,8 @@ cd admin && npm install && npm run dev
   `CacheModule.registerAsync` connects at module init, so the backend crash-loops without it.
 - Frontend has no `.env.sample` (env files are gitignored). Set `NEXT_PUBLIC_API_URL`
   (e.g. `http://localhost:5000`) or go through Nginx with `/api`.
-- Admin has no `.env.sample`; `VITE_API_URL` defaults to `/api`, and the Vite dev proxy sends
-  `/api` to `http://localhost:5000`.
+- Admin ships a tracked `.env.sample` (copy it to `.env`); `VITE_API_URL` defaults to `/api`,
+  and the Vite dev proxy sends `/api` to `http://localhost:5000`.
 - Ports: backend `5000` (`main.ts` fallback and `.env.sample`), frontend `3000`, admin `3100`.
   The root `README.md` port table matches these.
 - Mobile needs Flutter `>= 3.35` / Dart `>= 3.10`. The `android/` wrapper **is committed**, so
@@ -129,9 +128,9 @@ cd admin && npm install && npm run dev
 - **Throttling is opt-in and route-level.** The globally registered `ThrottlerSkipGuard` is inert:
   it reads a `'throttle'` metadata key that `@nestjs/throttler` v6 never writes, so it returns
   `true` for every route. `@Throttle({...})` alone enforces nothing — a throttled route needs
-  `@UseGuards(ThrottlerGuard)` as well. Default is 5/min; `POST /auth/refresh` is 1/min.
-  `main.ts` builds `FastifyAdapter` without `trustProxy`, so behind Nginx the bucket key is the
-  proxy IP — limits are per deployment, not per user.
+  `@UseGuards(ThrottlerGuard)` as well. Default is 5/min; `POST /auth/refresh` is 20/min.
+  `main.ts` boots the adapter from `src/fastify-options.ts`, which sets `trustProxy: 1` (one
+  Nginx hop), so behind Nginx the bucket key is the real client IP, not the proxy IP.
 - **CORS** allows `GET, POST, PUT, PATCH, DELETE` with `credentials: true`; the de-facto route
   convention above still applies.
 - **Cookies:** both tokens are `httpOnly`. `secure` follows `COOKIE_SECURE === 'true'`;
@@ -211,7 +210,7 @@ Reference: [`frontend/AGENTS.md`](frontend/AGENTS.md),
   `PersistCookieJar`; Bearer alone cannot renew a session.
 - `AuthInterceptor` mirrors `frontend/src/libs/axios.ts`: one in-flight refresh shared by all
   401s, exactly one retry per request, never retry the refresh itself. `POST /auth/refresh` is
-  throttled to 1/min — don't "simplify" the single-flight.
+  throttled to 20/min — don't "simplify" the single-flight.
 - `lib/core/network/api_client.dart` is the **only** place a `Dio` may be built.
 - `lib/core/**` stays free of widgets and `BuildContext`; `lib/features/**` holds UI.
 - Only user preferences persist (theme). **No server state, no tokens in
@@ -252,8 +251,8 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --
   `docker-compose.dev.env` (`DEV_*` keys only) via `--env-file` (#7). `scripts/preflight.sh` is the
   required-variable gate and rejects `replace-me…` placeholders.
 - Dev stack: bind mounts + named `node_modules` volumes, its own inline credentials, database
-  `avyd_dev`, webpack polling (Turbopack misses container bind-mount events), no uploads
-  volume, and `nginx` has no healthcheck.
+  `avyd_dev`, webpack polling (Turbopack misses container bind-mount events), an
+  `uploads-dev-data` volume, and its own `nginx` healthcheck.
 - Stop one stack before starting the other — both bind port 8080 by default (`NGINX_PORT` / `DEV_NGINX_PORT`). Never
   `docker compose down -v`, `docker system prune`, or `docker volume prune`: those drop
   `postgres-data`, `redis-data`, `uploads-data`.

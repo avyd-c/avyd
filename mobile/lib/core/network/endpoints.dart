@@ -25,7 +25,7 @@ abstract final class Endpoints {
   /// `POST /auth/login-with-otp` — سقف ۶ در ۳ دقیقه.
   static const String loginWithOtp = '/auth/login-with-otp';
 
-  /// `POST /auth/refresh` — **سقف ۱ در دقیقه**. عضو [authEndpoints] است؛
+  /// `POST /auth/refresh` — **سقف ۲۰ در دقیقه**. عضو [authEndpoints] است؛
   /// ۴۰۱ از خودش هرگز retry نمی‌شود (وگرنه حلقه).
   static const String refresh = '/auth/refresh';
 
@@ -36,7 +36,7 @@ abstract final class Endpoints {
   /// اعتبارنامهٔ اشتباه، کد اشتباه، شمارهٔ ناشناس یا شکست خود refresh.
   ///
   /// `AuthInterceptor.shouldRetryAfter401` برای این‌ها refresh/retry نمی‌زند تا
-  /// خطای اصلی به UI برسد و سهمیهٔ ۱/دقیقه‌ای refresh نسوزد.
+  /// خطای اصلی به UI برسد و سهمیهٔ ۲۰/دقیقه‌ای refresh نسوزد.
   ///
   /// شبیه `AUTH_ENDPOINTS` در `frontend/src/libs/axios.ts` است، ولی دقیقاً همان
   /// نیست: `checkPhone` هم اینجاست (issue #39 صریحاً check-phone را نام برده،

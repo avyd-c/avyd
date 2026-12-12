@@ -91,7 +91,7 @@ feature → repository.get(...)
 | تصمیم | دلیل (با مسیر) |
 | --- | --- |
 | ظرف کوکی، نه Bearer | `auth.controller.ts:46-49` توکن را فقط در `Set-Cookie` می‌گذارد و در بدنه نمی‌گذارد |
-| `POST /auth/refresh` استثنا از retry | سقف آن ۱ در دقیقه است؛ ده ۴۰۱ هم‌زمان یعنی ده refresh و هشت ۴۲۹ |
+| `POST /auth/refresh` استثنا از retry | سقف آن ۲۰ در دقیقه است؛ ده ۴۰۱ هم‌زمان یعنی ده refresh و چند ۴۲۹ |
 | یک refresh مشترک برای همهٔ ۴۰۱ها | همان الگوی `refreshPromise` در `libs/axios.ts` |
 | فقط یک تکرار هر درخواست | جلوی حلقهٔ بی‌نهایت؛ `RequestOptions.extra` علامت می‌گذارد |
 | بدنهٔ DTOها دقیقاً هم‌اندازهٔ DTO سرور | `forbidNonWhitelisted` هر فیلد اضافه را ۴۰۰ می‌کند (`apply-http-globals.ts`) |
