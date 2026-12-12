@@ -19,8 +19,30 @@ import 'package:avyd_mobile/features/orders/orders_screen.dart';
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: AppRoutes.splash,
-    redirect: (context, state) =>
-        redirectFor(state.matchedLocation, ref.read(sessionControllerProvider)),
+    redirect: (context, state) {
+      final session = ref.read(sessionControllerProvider);
+      final location = state.matchedLocation;
+
+      // انقضا (یا ۴۰۱) وسط کار: مقصد فعلی را در نشانی ورود نگه دار.
+      if (session.status == SessionStatus.signedOut &&
+          isBusinessLocation(location)) {
+        return loginLocationFor(location);
+      }
+
+      // بعد از ورود دوباره: یک‌بار به همان مقصد برگرد.
+      if (session.status == SessionStatus.signedIn &&
+          location == AppRoutes.login) {
+        final target = returnAfterLogin(
+          session,
+          state.uri.queryParameters['from'],
+        );
+        if (target != null) {
+          return target;
+        }
+      }
+
+      return redirectFor(location, session);
+    },
     routes: <RouteBase>[
       GoRoute(
         path: AppRoutes.splash,

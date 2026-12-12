@@ -15,6 +15,13 @@ import 'package:avyd_mobile/core/network/api_failure.dart';
 /// ورود. حذف این حالت یعنی هر بار باز شدن اپ یک فلشِ صفحهٔ ورود می‌بینید.
 enum SessionStatus { unknown, signedOut, signedIn }
 
+/// آیا انقضای نشست باید پیام «نشست تمام شد؛ دوباره وارد شوید» نشان دهد؟
+///
+/// فقط وقتی نشست واقعاً برقرار بوده (`signedIn`). در `unknown` (بوت اولیه)
+/// هنوز چیزی برای از دست دادن نبوده و در `signedOut` هم پیام تکراری است.
+bool shouldAnnounceSessionExpiry(SessionStatus status) =>
+    status == SessionStatus.signedIn;
+
 class SessionState extends Equatable {
   const SessionState({
     this.status = SessionStatus.unknown,
@@ -151,7 +158,18 @@ class SessionController extends Notifier<SessionState> {
 
   void _onSessionExpired() {
     unawaited(ref.read(apiClientProvider).clearCookies());
-    state = const SessionState(status: SessionStatus.signedOut);
+    // ۴۰۱/۴۰۳ تکراری: نشست را قبلاً همین ۴۰۱ بسته؛ پیام اول را پاک نکن.
+    if (state.status == SessionStatus.signedOut) {
+      return;
+    }
+    // بوت اولیه (`unknown`) هنوز نشستی نداشته که «تمام» شود؛ بی‌صدا به
+    // صفحهٔ ورود می‌رویم. فقط نشستِ برقرار پیام «دوباره وارد شوید» می‌گیرد.
+    state = shouldAnnounceSessionExpiry(state.status)
+        ? const SessionState(
+            status: SessionStatus.signedOut,
+            failure: ApiFailure(kind: FailureKind.unauthorized),
+          )
+        : const SessionState(status: SessionStatus.signedOut);
   }
 
   /// حفظ وضعیت فعلی و تغییر فقط بBusy/failure — برای تماس‌هایی که هنوز

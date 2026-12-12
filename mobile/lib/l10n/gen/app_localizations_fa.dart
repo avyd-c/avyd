@@ -86,7 +86,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get errorTimeout => 'سرور در زمان مناسب پاسخ نداد';
 
   @override
-  String get errorUnauthorized => 'نشست شما تمام شده است';
+  String get errorUnauthorized => 'نشست شما تمام شده است؛ دوباره وارد شوید';
 
   @override
   String get errorThrottled =>

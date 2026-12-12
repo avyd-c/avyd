@@ -72,6 +72,49 @@ void main() {
     });
   });
 
+  group('بازگشت به مقصد قبلی بعد از ورود', () {
+    test('مقصد کسب‌وکار در نشانی ورود نگه داشته می‌شود', () {
+      expect(loginLocationFor(AppRoutes.orders), '/login?from=%2Forders');
+      expect(
+        loginLocationFor('${AppRoutes.orders}/abc'),
+        '/login?from=%2Forders%2Fabc',
+      );
+      expect(loginLocationFor(AppRoutes.login), AppRoutes.login);
+      expect(loginLocationFor(AppRoutes.splash), AppRoutes.login);
+    });
+
+    test('بعد از ورود به همان مقصد برمی‌گردیم', () {
+      expect(
+        returnAfterLogin(signedIn, '${AppRoutes.orders}/abc'),
+        '${AppRoutes.orders}/abc',
+      );
+      expect(
+        returnAfterLogin(signedIn, AppRoutes.assistant),
+        AppRoutes.assistant,
+      );
+      expect(returnAfterLogin(signedIn, null), isNull);
+      expect(returnAfterLogin(signedIn, AppRoutes.login), isNull);
+      expect(returnAfterLogin(signedIn, '/nowhere'), isNull);
+    });
+
+    test('کارمند به دستیار برنمی‌گردد', () {
+      expect(returnAfterLogin(employeeSignedIn, AppRoutes.assistant), isNull);
+      expect(
+        returnAfterLogin(employeeSignedIn, AppRoutes.orders),
+        AppRoutes.orders,
+      );
+    });
+
+    test('فقط مقصدهای پشت ورود قابل بازگشت‌اند', () {
+      expect(isBusinessLocation(AppRoutes.orders), isTrue);
+      expect(isBusinessLocation('${AppRoutes.orders}/x'), isTrue);
+      expect(isBusinessLocation(AppRoutes.assistant), isTrue);
+      expect(isBusinessLocation('${AppRoutes.assistant}/x'), isTrue);
+      expect(isBusinessLocation(AppRoutes.login), isFalse);
+      expect(isBusinessLocation(AppRoutes.splash), isFalse);
+    });
+  });
+
   group('کارمند', () {
     test('دستیار را نمی‌بیند', () {
       expect(canUseAssistant(employeeSignedIn), isFalse);

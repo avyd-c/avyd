@@ -25,7 +25,7 @@
   "errorPasswordTooLong": "رمز عبور حداکثر ۵۰ کاراکتر است",
   "errorOffline": "اتصال اینترنت برقرار نیست",
   "errorTimeout": "سرور در زمان مناسب پاسخ نداد",
-  "errorUnauthorized": "نشست شما تمام شده است",
+  "errorUnauthorized": "نشست شما تمام شده است؛ دوباره وارد شوید",
   "errorThrottled": "درخواست‌های زیادی فرستادید؛ کمی بعد دوباره تلاش کنید",
   "errorInvalidRequest": "اطلاعات واردشده درست نیست",
   "errorServer": "خطای سرور؛ بعداً دوباره تلاش کنید",
