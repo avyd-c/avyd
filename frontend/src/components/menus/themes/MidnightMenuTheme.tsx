@@ -207,13 +207,12 @@ function MidnightMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
         <div className="sticky top-0 z-10 bg-night-900 border-b border-white/10">
           <div
             className="max-w-5xl mx-auto px-4 py-3 flex gap-2 overflow-x-auto"
-            role="tablist"
+            role="group"
             aria-label={s.menu_category_filter_aria}
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={activeCat === null}
+              aria-pressed={activeCat === null}
               onClick={() => setActiveCat(null)}
               className={cn(
                 "shrink-0 px-4 py-1.5 rounded-full text-sm transition motion-reduce:transition-none cursor-pointer",
@@ -228,8 +227,7 @@ function MidnightMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
               <button
                 key={cat.id}
                 type="button"
-                role="tab"
-                aria-selected={activeCat === cat.id}
+                aria-pressed={activeCat === cat.id}
                 onClick={() =>
                   setActiveCat(activeCat === cat.id ? null : cat.id)
                 }

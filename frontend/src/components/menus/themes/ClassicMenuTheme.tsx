@@ -193,15 +193,10 @@ function ClassicMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
           aria-label={s.menu_category_filter_aria}
           className="sticky top-0 z-10 bg-amber-50 border-b border-stone-200"
         >
-          <div
-            className="max-w-3xl mx-auto px-4 py-2 flex gap-2 overflow-x-auto"
-            role="tablist"
-            aria-label={s.menu_category_filter_aria}
-          >
+          <div className="max-w-3xl mx-auto px-4 py-2 flex gap-2 overflow-x-auto">
             <button
               type="button"
-              role="tab"
-              aria-selected={activeCat === null}
+              aria-pressed={activeCat === null}
               onClick={() => setActiveCat(null)}
               className={cn(
                 "shrink-0 px-4 py-1.5 rounded-full text-sm transition motion-reduce:transition-none cursor-pointer",
@@ -216,8 +211,7 @@ function ClassicMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
               <button
                 key={cat.id}
                 type="button"
-                role="tab"
-                aria-selected={activeCat === cat.id}
+                aria-pressed={activeCat === cat.id}
                 onClick={() =>
                   setActiveCat(activeCat === cat.id ? null : cat.id)
                 }
