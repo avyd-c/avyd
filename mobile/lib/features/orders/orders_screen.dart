@@ -171,6 +171,9 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                 onRefresh: controller.refresh,
                 child: CustomScrollView(
                   controller: _list,
+                  // حتی وقتی محتوا از ویوپورت کوتاه‌تر است (حالت خالی/خطا)
+                  // کشیدن برای تازه‌سازی ممکن بماند.
+                  physics: const AlwaysScrollableScrollPhysics(),
                   slivers: <Widget>[
                     SliverToBoxAdapter(
                       child: Padding(
