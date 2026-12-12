@@ -1,8 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
 import { ItemRepository } from '../../menu/services/item.repository';
 import { CreateRatingDto } from '../dto/create-rating.dto';
 import { UpdateRatingDto } from '../dto/update-rating.dto';
-import { RatingsRepository } from './ratings.repository';
+import { RatingPageQuery, RatingsRepository } from './ratings.repository';
 
 /**
  * Rating as the customer sees it after submit. The device fingerprint and
@@ -16,7 +23,7 @@ export interface RatingResponse {
   createdAt: unknown;
 }
 
-/** Public aggregate: visible-only mean, count and review texts. */
+/** Public aggregate: visible-only mean, count and one bounded page of texts. */
 export interface RatingsAggregateResponse {
   itemId: string;
   average: number;
@@ -35,8 +42,8 @@ export interface OwnerRatingEntry {
 
 /**
  * Owner aggregate (#177): the mean/count stay visible-only so they match the
- * public storefront, but every row is listed with its `id` and `visible`
- * flag so a hidden review can be found and re-shown.
+ * public storefront, but the listed rows carry `id` and `visible` so a hidden
+ * review can be found and re-shown. Only `items` is paged.
  */
 export interface OwnerRatingsAggregateResponse {
   itemId: string;
@@ -68,12 +75,42 @@ export interface VisibleRatingEntry {
   createdAt: Date;
 }
 
-/** Mean of the given stars, rounded to 1 decimal; 0 when there are none. */
-function averageOf(ratings: StoredRating[]): number {
-  const count = ratings.length;
-  if (count === 0) return 0;
-  const total = ratings.reduce((sum, rating) => sum + rating.stars, 0);
-  return Math.round((total / count) * 10) / 10;
+/**
+ * Ten rating writes per IP and item per day. The counter lives only in Redis
+ * (`rating:create:<ip>:<itemId>`) and the IP is never persisted.
+ */
+export const RATING_DAILY_CAP = 10;
+
+/** One day in milliseconds: the counter's TTL. */
+export const RATING_DAILY_TTL_MS = 24 * 60 * 60 * 1000;
+
+const writeCountKey = (ip: string, itemId: string) =>
+  `rating:create:${ip}:${itemId}`;
+
+/** The slice of the Redis client an atomic INCR + PEXPIRE needs (ioredis-compatible). */
+interface RedisCounterClient {
+  eval(
+    script: string,
+    numberOfKeys: number,
+    ...args: (string | number)[]
+  ): Promise<unknown>;
+}
+
+/**
+ * One atomic round trip: increment, and set the TTL only on the first write so
+ * the window is a fixed day from the first request, never a sliding one.
+ */
+const WRITE_BUDGET_SCRIPT = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return current
+`;
+
+/** Mean rounded to 1 decimal; 0 when there are no rows. */
+function roundAverage(average: number): number {
+  return Math.round(average * 10) / 10;
 }
 
 @Injectable()
@@ -81,15 +118,25 @@ export class RatingsService {
   constructor(
     private readonly ratingsRepo: RatingsRepository,
     private readonly itemRepo: ItemRepository,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
   // ------------------------------------------------------------ public flow
 
-  async createRating(dto: CreateRatingDto): Promise<RatingResponse> {
+  /**
+   * `ip` comes from `req.ip` (trustProxy resolves it behind Nginx) and only
+   * keys the daily counter. `deviceId` stays client-supplied by design: the
+   * counter bounds the abuse and owner moderation stays the content defense.
+   */
+  async createRating(
+    dto: CreateRatingDto,
+    ip: string,
+  ): Promise<RatingResponse> {
     const item = await this.itemRepo.findItemById(dto.itemId);
     if (!item) {
       throw new NotFoundException('menu.item_not_found');
     }
+    await this.consumeWriteBudget(ip, item.id);
     // One row per (itemId, deviceId): a repeat submit overwrites stars and
     // comment, so creation time stays the first-submit time.
     const rating = await this.ratingsRepo.upsertRating({
@@ -101,16 +148,62 @@ export class RatingsService {
     return this.toResponse(rating, dto.itemId);
   }
 
-  async listRatings(itemId: string): Promise<RatingsAggregateResponse> {
+  /**
+   * One write per request against the IP+item daily budget. Checked after the
+   * item exists so a bad id neither consumes budget nor can be used to lock
+   * out a real item.
+   */
+  private async consumeWriteBudget(ip: string, itemId: string): Promise<void> {
+    const key = writeCountKey(ip, itemId);
+    // The Keyv store keeps its raw client inside `cache.stores` (same access
+    // as `evalAtomic` in auth and the reminder claim). Lua makes the
+    // increment atomic, so a parallel burst cannot all read the same value.
+    const store = this.cache.stores?.[0]?.opts?.store as
+      | { client?: RedisCounterClient }
+      | undefined;
+    const client = store?.client;
+    if (client && typeof client.eval === 'function') {
+      const used = Number(
+        await client.eval(WRITE_BUDGET_SCRIPT, 1, key, RATING_DAILY_TTL_MS),
+      );
+      if (used > RATING_DAILY_CAP) {
+        throw new HttpException(
+          'rating.rate_limited',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      return;
+    }
+    // In-memory store (tests, no raw client): the plain read/write is the
+    // only guard available, and it is bounded by the route throttle.
+    const used = (await this.cache.get<number>(key)) ?? 0;
+    if (used >= RATING_DAILY_CAP) {
+      throw new HttpException(
+        'rating.rate_limited',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    await this.cache.set(key, used + 1, RATING_DAILY_TTL_MS);
+  }
+
+  async listRatings(
+    itemId: string,
+    page?: RatingPageQuery,
+  ): Promise<RatingsAggregateResponse> {
     const item = await this.itemRepo.findItemById(itemId);
     if (!item) {
       throw new NotFoundException('menu.item_not_found');
     }
-    const ratings = await this.ratingsRepo.findVisibleByItem(item.id);
+    // Two reads: the aggregate covers ALL visible rows while the rows
+    // themselves are one bounded page.
+    const [stats, ratings] = await Promise.all([
+      this.ratingsRepo.visibleStatsByItem(item.id),
+      this.ratingsRepo.findVisiblePageByItem(item.id, page),
+    ]);
     return {
       itemId,
-      average: averageOf(ratings),
-      count: ratings.length,
+      average: roundAverage(stats.average),
+      count: stats.count,
       items: ratings.map((rating) => ({
         stars: rating.stars,
         comment: rating.comment ?? '',
@@ -145,12 +238,13 @@ export class RatingsService {
    * Owner view of one item's ratings (#177). Unknown items report as absent
    * with the menu key; a foreign item reports as `null` — never as forbidden
    * — so the controller can fall back to the public aggregate. The mean and
-   * count stay visible-only (they match the storefront); the rows carry `id`
-   * and `visible` so hidden reviews stay reversible.
+   * count stay visible-only (they match the storefront); the paged rows carry
+   * `id` and `visible` so hidden reviews stay reversible.
    */
   async listOwnerRatings(
     ownerId: string,
     itemId: string,
+    page?: RatingPageQuery,
   ): Promise<OwnerRatingsAggregateResponse | null> {
     const item = await this.itemRepo.findItemById(itemId);
     if (!item) {
@@ -160,12 +254,14 @@ export class RatingsService {
     if (!owned) {
       return null;
     }
-    const ratings = await this.ratingsRepo.findAllByItem(item.id);
-    const visible = ratings.filter((rating) => rating.visible);
+    const [stats, ratings] = await Promise.all([
+      this.ratingsRepo.visibleStatsByItem(item.id),
+      this.ratingsRepo.findAllPageByItem(item.id, page),
+    ]);
     return {
       itemId,
-      average: averageOf(visible),
-      count: visible.length,
+      average: roundAverage(stats.average),
+      count: stats.count,
       items: ratings.map((rating) => ({
         id: rating.id,
         stars: rating.stars,

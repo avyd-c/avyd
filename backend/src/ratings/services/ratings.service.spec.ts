@@ -1,27 +1,41 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { RatingsService } from './ratings.service';
+import {
+  RATING_DAILY_CAP,
+  RATING_DAILY_TTL_MS,
+  RatingsService,
+} from './ratings.service';
 
 const ownerId = randomUUID();
 const otherOwnerId = randomUUID();
+const ip = '203.0.113.7';
 
 function setup() {
   const ratingsRepository = {
     upsertRating: jest.fn(),
-    findVisibleByItem: jest.fn(),
     findVisibleByItems: jest.fn(),
-    findAllByItem: jest.fn(),
+    findVisiblePageByItem: jest.fn(),
+    findAllPageByItem: jest.fn(),
+    visibleStatsByItem: jest.fn(),
     setVisibility: jest.fn(),
   };
   const itemRepository = {
     findItemById: jest.fn(),
     findOwnedItemById: jest.fn(),
   };
+  const cache = { get: jest.fn(), set: jest.fn() };
+  cache.get.mockResolvedValue(undefined);
+  cache.set.mockResolvedValue(undefined);
   const service = new RatingsService(
     ratingsRepository as never,
     itemRepository as never,
+    cache as never,
   );
-  return { service, ratingsRepository, itemRepository };
+  return { service, ratingsRepository, itemRepository, cache };
 }
 
 function menuItem(id: string = randomUUID()) {
@@ -68,9 +82,18 @@ describe('RatingsService', () => {
       const row = ratingRow({ itemId: dto.itemId, stars: dto.stars });
       ctx.ratingsRepository.upsertRating.mockResolvedValue(row);
 
-      const result = await ctx.service.createRating(dto as never);
+      const result = await ctx.service.createRating(dto as never, ip);
 
       expect(ctx.itemRepository.findItemById).toHaveBeenCalledWith(dto.itemId);
+      // The first write opens the day's counter at one, keyed by IP and item.
+      expect(ctx.cache.get).toHaveBeenCalledWith(
+        `rating:create:${ip}:${item.id}`,
+      );
+      expect(ctx.cache.set).toHaveBeenCalledWith(
+        `rating:create:${ip}:${item.id}`,
+        1,
+        RATING_DAILY_TTL_MS,
+      );
       expect(ctx.ratingsRepository.upsertRating).toHaveBeenCalledWith({
         itemId: item.id,
         deviceId: dto.deviceId,
@@ -93,15 +116,23 @@ describe('RatingsService', () => {
       const ctx = setup();
       const itemId = randomUUID();
       ctx.itemRepository.findItemById.mockResolvedValue(menuItem(itemId));
+      ctx.cache.get.mockResolvedValue(3);
       const row = ratingRow({ itemId, stars: 2, comment: 'نظرم عوض شد' });
       ctx.ratingsRepository.upsertRating.mockResolvedValue(row);
 
       const result = await ctx.service.createRating(
         createDto({ itemId, stars: 2, comment: 'نظرم عوض شد' }) as never,
+        ip,
       );
 
       // Exactly one write through the upsert path — never a second insert.
       expect(ctx.ratingsRepository.upsertRating).toHaveBeenCalledTimes(1);
+      // An existing counter is advanced, not reset.
+      expect(ctx.cache.set).toHaveBeenCalledWith(
+        `rating:create:${ip}:${itemId}`,
+        4,
+        RATING_DAILY_TTL_MS,
+      );
       expect(result).toMatchObject({ stars: 2, comment: 'نظرم عوض شد' });
     });
 
@@ -115,7 +146,7 @@ describe('RatingsService', () => {
         ratingRow({ itemId: item.id, comment: '' }),
       );
 
-      const result = await ctx.service.createRating(dto as never);
+      const result = await ctx.service.createRating(dto as never, ip);
 
       expect(ctx.ratingsRepository.upsertRating).toHaveBeenCalledWith(
         expect.objectContaining({ comment: '' }),
@@ -123,49 +154,109 @@ describe('RatingsService', () => {
       expect(result.comment).toBe('');
     });
 
-    it('rejects an unknown item with the menu key without writing', async () => {
+    it('rejects the write once the daily cap for this IP and item is reached', async () => {
+      const ctx = setup();
+      const item = menuItem();
+      ctx.itemRepository.findItemById.mockResolvedValue(item);
+      ctx.cache.get.mockResolvedValue(RATING_DAILY_CAP);
+
+      const failure = ctx.service.createRating(
+        createDto({ itemId: item.id }) as never,
+        ip,
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(HttpException);
+      await expect(failure).rejects.toThrow('rating.rate_limited');
+      // Over the cap: no counter write and no rating write.
+      expect(ctx.cache.set).not.toHaveBeenCalled();
+      expect(ctx.ratingsRepository.upsertRating).not.toHaveBeenCalled();
+    });
+
+    it('keys the budget per IP and item, so another item or IP keeps its own counter', async () => {
+      const ctx = setup();
+      const itemA = menuItem();
+      const itemB = menuItem();
+      ctx.itemRepository.findItemById.mockImplementation((id: string) =>
+        Promise.resolve(id === itemA.id ? itemA : itemB),
+      );
+      ctx.ratingsRepository.upsertRating.mockResolvedValue(ratingRow());
+
+      await ctx.service.createRating(
+        createDto({ itemId: itemA.id }) as never,
+        ip,
+      );
+      await ctx.service.createRating(
+        createDto({ itemId: itemB.id }) as never,
+        '198.51.100.9',
+      );
+
+      expect(ctx.cache.get).toHaveBeenNthCalledWith(
+        1,
+        `rating:create:${ip}:${itemA.id}`,
+      );
+      expect(ctx.cache.get).toHaveBeenNthCalledWith(
+        2,
+        `rating:create:198.51.100.9:${itemB.id}`,
+      );
+      expect(ctx.ratingsRepository.upsertRating).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects an unknown item with the menu key without reading or writing the counter', async () => {
       const ctx = setup();
       ctx.itemRepository.findItemById.mockResolvedValue(null);
 
-      const failure = ctx.service.createRating(createDto() as never);
+      const failure = ctx.service.createRating(createDto() as never, ip);
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('menu.item_not_found');
+      expect(ctx.cache.get).not.toHaveBeenCalled();
+      expect(ctx.cache.set).not.toHaveBeenCalled();
       expect(ctx.ratingsRepository.upsertRating).not.toHaveBeenCalled();
     });
   });
 
   describe('listRatings', () => {
-    it('aggregates visible ratings with a 1-decimal average and count', async () => {
+    it('aggregates every visible rating while paginating only the items', async () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
-      ctx.ratingsRepository.findVisibleByItem.mockResolvedValue([
-        ratingRow({ stars: 5, comment: 'عالی' }),
-        ratingRow({ stars: 4, comment: 'خوب' }),
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 3.8,
+        count: 42,
+      });
+      ctx.ratingsRepository.findVisiblePageByItem.mockResolvedValue([
+        ratingRow({ stars: 5 }),
+        ratingRow({ stars: 4 }),
       ]);
+      const page = { pageNumber: 2, pageSize: 10 };
 
-      const result = await ctx.service.listRatings(item.id);
+      const result = await ctx.service.listRatings(item.id, page);
 
       expect(ctx.itemRepository.findItemById).toHaveBeenCalledWith(item.id);
-      expect(ctx.ratingsRepository.findVisibleByItem).toHaveBeenCalledWith(
+      expect(ctx.ratingsRepository.visibleStatsByItem).toHaveBeenCalledWith(
         item.id,
       );
-      expect(result.itemId).toBe(item.id);
-      expect(result.average).toBe(4.5);
-      expect(result.count).toBe(2);
+      expect(ctx.ratingsRepository.findVisiblePageByItem).toHaveBeenCalledWith(
+        item.id,
+        page,
+      );
+      // The mean/count describe ALL visible rows, not the two-row page.
+      expect(result.average).toBe(3.8);
+      expect(result.count).toBe(42);
       expect(result.items).toHaveLength(2);
     });
 
-    it('rounds the average to one decimal', async () => {
+    it('rounds the aggregate average to one decimal', async () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
       // 14 / 3 = 4.666… -> 4.7.
-      ctx.ratingsRepository.findVisibleByItem.mockResolvedValue([
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 14 / 3,
+        count: 3,
+      });
+      ctx.ratingsRepository.findVisiblePageByItem.mockResolvedValue([
         ratingRow({ stars: 5 }),
-        ratingRow({ stars: 5 }),
-        ratingRow({ stars: 4 }),
       ]);
 
       const result = await ctx.service.listRatings(item.id);
@@ -178,7 +269,11 @@ describe('RatingsService', () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
-      ctx.ratingsRepository.findVisibleByItem.mockResolvedValue([]);
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 0,
+        count: 0,
+      });
+      ctx.ratingsRepository.findVisiblePageByItem.mockResolvedValue([]);
 
       const result = await ctx.service.listRatings(item.id);
 
@@ -194,7 +289,13 @@ describe('RatingsService', () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
-      ctx.ratingsRepository.findVisibleByItem.mockResolvedValue([ratingRow()]);
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 5,
+        count: 1,
+      });
+      ctx.ratingsRepository.findVisiblePageByItem.mockResolvedValue([
+        ratingRow(),
+      ]);
 
       const result = await ctx.service.listRatings(item.id);
 
@@ -214,18 +315,25 @@ describe('RatingsService', () => {
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('menu.item_not_found');
-      expect(ctx.ratingsRepository.findVisibleByItem).not.toHaveBeenCalled();
+      expect(ctx.ratingsRepository.visibleStatsByItem).not.toHaveBeenCalled();
+      expect(
+        ctx.ratingsRepository.findVisiblePageByItem,
+      ).not.toHaveBeenCalled();
     });
   });
 
   describe('listOwnerRatings', () => {
-    it('lists every row with id and visible flag while averaging visible only', async () => {
+    it('lists every row of one page with id and visible flag while averaging all visible rows', async () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
       ctx.itemRepository.findOwnedItemById.mockResolvedValue(item);
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 4.5,
+        count: 2,
+      });
       const hidden = ratingRow({ stars: 1, comment: 'بد بود', visible: false });
-      ctx.ratingsRepository.findAllByItem.mockResolvedValue([
+      ctx.ratingsRepository.findAllPageByItem.mockResolvedValue([
         ratingRow({ stars: 5, comment: 'عالی' }),
         ratingRow({ stars: 4, comment: 'خوب' }),
         hidden,
@@ -237,11 +345,16 @@ describe('RatingsService', () => {
         ownerId,
         item.id,
       );
+      expect(ctx.ratingsRepository.findAllPageByItem).toHaveBeenCalledWith(
+        item.id,
+        undefined,
+      );
       expect(result?.itemId).toBe(item.id);
-      // Mean/count cover the two visible rows only, like the storefront.
+      // Mean/count cover every visible row, like the storefront.
       expect(result?.average).toBe(4.5);
       expect(result?.count).toBe(2);
-      // All three rows are listed so the hidden one stays reversible.
+      // The page lists rows with id and visible so a hidden one stays
+      // reversible.
       expect(result?.items).toHaveLength(3);
       expect(result?.items[2]).toMatchObject({ visible: false });
       for (const entry of result?.items ?? []) {
@@ -250,12 +363,36 @@ describe('RatingsService', () => {
       }
     });
 
+    it('forwards the page query to the owner list read', async () => {
+      const ctx = setup();
+      const item = menuItem();
+      ctx.itemRepository.findItemById.mockResolvedValue(item);
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue(item);
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 0,
+        count: 0,
+      });
+      ctx.ratingsRepository.findAllPageByItem.mockResolvedValue([]);
+      const page = { pageNumber: 2, pageSize: 5 };
+
+      await ctx.service.listOwnerRatings(ownerId, item.id, page);
+
+      expect(ctx.ratingsRepository.findAllPageByItem).toHaveBeenCalledWith(
+        item.id,
+        page,
+      );
+    });
+
     it('returns zero average and empty items when nothing is rated', async () => {
       const ctx = setup();
       const item = menuItem();
       ctx.itemRepository.findItemById.mockResolvedValue(item);
       ctx.itemRepository.findOwnedItemById.mockResolvedValue(item);
-      ctx.ratingsRepository.findAllByItem.mockResolvedValue([]);
+      ctx.ratingsRepository.visibleStatsByItem.mockResolvedValue({
+        average: 0,
+        count: 0,
+      });
+      ctx.ratingsRepository.findAllPageByItem.mockResolvedValue([]);
 
       const result = await ctx.service.listOwnerRatings(ownerId, item.id);
 
@@ -276,7 +413,7 @@ describe('RatingsService', () => {
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('menu.item_not_found');
       expect(ctx.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
-      expect(ctx.ratingsRepository.findAllByItem).not.toHaveBeenCalled();
+      expect(ctx.ratingsRepository.findAllPageByItem).not.toHaveBeenCalled();
     });
 
     it('reports a foreign item as null without reading its ratings', async () => {
@@ -288,7 +425,8 @@ describe('RatingsService', () => {
       const result = await ctx.service.listOwnerRatings(otherOwnerId, item.id);
 
       expect(result).toBeNull();
-      expect(ctx.ratingsRepository.findAllByItem).not.toHaveBeenCalled();
+      expect(ctx.ratingsRepository.findAllPageByItem).not.toHaveBeenCalled();
+      expect(ctx.ratingsRepository.visibleStatsByItem).not.toHaveBeenCalled();
     });
   });
 

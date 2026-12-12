@@ -1,5 +1,9 @@
 import { randomUUID } from 'crypto';
-import { RatingsRepository } from './ratings.repository';
+import {
+  RATINGS_DEFAULT_PAGE_SIZE,
+  RATINGS_MAX_PAGE_SIZE,
+  RatingsRepository,
+} from './ratings.repository';
 
 const ownerId = randomUUID();
 
@@ -9,11 +13,13 @@ function setup() {
     findMany: jest.fn(),
     findUnique: jest.fn(),
     updateMany: jest.fn(),
+    aggregate: jest.fn(),
   };
   const prisma = { rating };
   rating.findMany.mockResolvedValue([]);
   rating.findUnique.mockResolvedValue(null);
   rating.updateMany.mockResolvedValue({ count: 1 });
+  rating.aggregate.mockResolvedValue({ _avg: { stars: null }, _count: 0 });
 
   const repository = new RatingsRepository(prisma as never);
   return { repository, prisma, rating };
@@ -84,26 +90,169 @@ describe('RatingsRepository', () => {
     });
   });
 
-  describe('findVisibleByItem', () => {
-    it('reads visible ratings oldest first', async () => {
+  describe('visibleStatsByItem', () => {
+    it('aggregates every visible row of the item, not just one page', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+      ctx.rating.aggregate.mockResolvedValue({
+        _avg: { stars: 4.25 },
+        _count: 42,
+      });
+
+      const result = await ctx.repository.visibleStatsByItem(itemId);
+
+      // The aggregate query has no skip/take: count and mean cover ALL rows.
+      expect(ctx.rating.aggregate).toHaveBeenCalledWith({
+        where: { itemId, visible: true },
+        _avg: { stars: true },
+        _count: true,
+      });
+      expect(result).toEqual({ average: 4.25, count: 42 });
+    });
+
+    it('reports a zero average when nothing is visible', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.visibleStatsByItem(randomUUID());
+
+      expect(result).toEqual({ average: 0, count: 0 });
+    });
+
+    it('returns zeros for a malformed id without querying', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.visibleStatsByItem('not-a-uuid');
+
+      expect(result).toEqual({ average: 0, count: 0 });
+      expect(ctx.rating.aggregate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findVisiblePageByItem', () => {
+    it('reads one page of visible ratings oldest first', async () => {
       const ctx = setup();
       const itemId = randomUUID();
       const rows = [storedRating({ itemId })];
       ctx.rating.findMany.mockResolvedValue(rows);
 
-      const result = await ctx.repository.findVisibleByItem(itemId);
+      const result = await ctx.repository.findVisiblePageByItem(itemId, {
+        pageNumber: 3,
+        pageSize: 50,
+      });
 
       expect(ctx.rating.findMany).toHaveBeenCalledWith({
         where: { itemId, visible: true },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: 100,
+        take: 50,
       });
       expect(result).toBe(rows);
+    });
+
+    it('defaults to the first page of twenty when no paging is given', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+
+      await ctx.repository.findVisiblePageByItem(itemId);
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith({
+        where: { itemId, visible: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: 0,
+        take: RATINGS_DEFAULT_PAGE_SIZE,
+      });
+    });
+
+    it('caps the take at the hard maximum even when a caller asks for more', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+
+      await ctx.repository.findVisiblePageByItem(itemId, {
+        pageNumber: 2,
+        pageSize: 5000,
+      });
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith({
+        where: { itemId, visible: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: RATINGS_MAX_PAGE_SIZE,
+        take: RATINGS_MAX_PAGE_SIZE,
+      });
+    });
+
+    it('falls back to the first page for a non-numeric page', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+
+      await ctx.repository.findVisiblePageByItem(itemId, {
+        pageNumber: Number.NaN,
+        pageSize: Number.NaN,
+      });
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: RATINGS_DEFAULT_PAGE_SIZE }),
+      );
     });
 
     it('returns an empty list for a malformed id without querying', async () => {
       const ctx = setup();
 
-      const result = await ctx.repository.findVisibleByItem('not-a-uuid');
+      const result = await ctx.repository.findVisiblePageByItem('not-a-uuid');
+
+      expect(result).toEqual([]);
+      expect(ctx.rating.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findAllPageByItem', () => {
+    it('reads one page of every rating including hidden ones, oldest first', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+      const rows = [storedRating({ itemId, visible: false })];
+      ctx.rating.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findAllPageByItem(itemId, {
+        pageNumber: 2,
+        pageSize: 10,
+      });
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith({
+        where: { itemId },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: 10,
+        take: 10,
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('defaults to the first page of twenty when no paging is given', async () => {
+      const ctx = setup();
+      const itemId = randomUUID();
+
+      await ctx.repository.findAllPageByItem(itemId);
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith({
+        where: { itemId },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: 0,
+        take: RATINGS_DEFAULT_PAGE_SIZE,
+      });
+    });
+
+    it('caps the take at the hard maximum even when a caller asks for more', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findAllPageByItem(randomUUID(), { pageSize: 5000 });
+
+      expect(ctx.rating.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: RATINGS_MAX_PAGE_SIZE }),
+      );
+    });
+
+    it('returns an empty list for a malformed id without querying', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findAllPageByItem('not-a-uuid');
 
       expect(result).toEqual([]);
       expect(ctx.rating.findMany).not.toHaveBeenCalled();
@@ -154,29 +303,6 @@ describe('RatingsRepository', () => {
       const ctx = setup();
 
       const result = await ctx.repository.findVisibleByItems(['not-a-uuid']);
-
-      expect(result).toEqual([]);
-      expect(ctx.rating.findMany).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('findAllByItem', () => {
-    it('reads every rating including hidden ones, oldest first', async () => {
-      const ctx = setup();
-      const itemId = randomUUID();
-
-      await ctx.repository.findAllByItem(itemId);
-
-      expect(ctx.rating.findMany).toHaveBeenCalledWith({
-        where: { itemId },
-        orderBy: { createdAt: 'asc' },
-      });
-    });
-
-    it('returns an empty list for a malformed id without querying', async () => {
-      const ctx = setup();
-
-      const result = await ctx.repository.findAllByItem('not-a-uuid');
 
       expect(result).toEqual([]);
       expect(ctx.rating.findMany).not.toHaveBeenCalled();

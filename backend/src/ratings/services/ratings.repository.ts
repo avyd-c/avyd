@@ -11,6 +11,45 @@ export interface UpsertRatingInput {
   comment: string;
 }
 
+/** Paging input for the rating lists; `PaginationQueryDto` owns the wire names. */
+export interface RatingPageQuery {
+  pageNumber?: number;
+  pageSize?: number;
+}
+
+/** Visible-only aggregate over every row of one item, never just one page. */
+export interface RatingStats {
+  /** Mean stars, 0 when nothing is visible. */
+  average: number;
+  count: number;
+}
+
+/**
+ * Hard ceiling on any rating list read. The DTO already caps `limit` at 100,
+ * so this is the last line of defence for a caller that bypasses it.
+ */
+export const RATINGS_MAX_PAGE_SIZE = 100;
+
+/** Page size when a caller omits paging; mirrors `PaginationQueryDto`. */
+export const RATINGS_DEFAULT_PAGE_SIZE = 20;
+
+/** A positive integer or the fallback; NaN/Infinity/0 must never reach Prisma. */
+function positiveInt(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1
+    ? Math.trunc(value)
+    : fallback;
+}
+
+/** Skip/take for one page, with the hard take cap applied. */
+function toPage(query?: RatingPageQuery): { skip: number; take: number } {
+  const pageNumber = positiveInt(query?.pageNumber, 1);
+  const take = Math.min(
+    RATINGS_MAX_PAGE_SIZE,
+    positiveInt(query?.pageSize, RATINGS_DEFAULT_PAGE_SIZE),
+  );
+  return { skip: (pageNumber - 1) * take, take };
+}
+
 /**
  * Pure Prisma access for rating rows — throws no HTTP exceptions.
  *
@@ -49,13 +88,56 @@ export class RatingsRepository {
     });
   }
 
-  /** The public aggregate reads visible rows only, oldest first. */
-  async findVisibleByItem(itemId: string): Promise<Rating[]> {
+  /**
+   * Visible-only mean and count over EVERY row of the item.
+   *
+   * Deliberately separate from the paged read: the aggregate must describe the
+   * whole visible set even when `items` on the wire is one page.
+   */
+  async visibleStatsByItem(itemId: string): Promise<RatingStats> {
+    const id = toUuidOrNull(itemId);
+    if (!id) return { average: 0, count: 0 };
+    const stats = await this.prisma.rating.aggregate({
+      where: { itemId: id, visible: true },
+      _avg: { stars: true },
+      _count: true,
+    });
+    return { average: stats._avg.stars ?? 0, count: stats._count };
+  }
+
+  /** The public aggregate reads one bounded page of visible rows, oldest first. */
+  async findVisiblePageByItem(
+    itemId: string,
+    query?: RatingPageQuery,
+  ): Promise<Rating[]> {
     const id = toUuidOrNull(itemId);
     if (!id) return [];
+    const { skip, take } = toPage(query);
     return this.prisma.rating.findMany({
       where: { itemId: id, visible: true },
-      orderBy: { createdAt: 'asc' },
+      // `id` breaks createdAt ties so rows never duplicate or vanish between pages.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      skip,
+      take,
+    });
+  }
+
+  /**
+   * One bounded page of every rating of an item, hidden ones included, oldest
+   * first. Only ever read after an ownership check (#177).
+   */
+  async findAllPageByItem(
+    itemId: string,
+    query?: RatingPageQuery,
+  ): Promise<Rating[]> {
+    const id = toUuidOrNull(itemId);
+    if (!id) return [];
+    const { skip, take } = toPage(query);
+    return this.prisma.rating.findMany({
+      where: { itemId: id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      skip,
+      take,
     });
   }
 
@@ -77,20 +159,6 @@ export class RatingsRepository {
     if (ids.length === 0) return [];
     return this.prisma.rating.findMany({
       where: { itemId: { in: ids }, visible: true },
-      orderBy: { createdAt: 'asc' },
-    });
-  }
-
-  /**
-   * Every rating of an item, hidden ones included, oldest first. Only ever
-   * read after an ownership check — the public path uses
-   * `findVisibleByItem` instead (#177).
-   */
-  async findAllByItem(itemId: string): Promise<Rating[]> {
-    const id = toUuidOrNull(itemId);
-    if (!id) return [];
-    return this.prisma.rating.findMany({
-      where: { itemId: id },
       orderBy: { createdAt: 'asc' },
     });
   }

@@ -17,6 +17,7 @@ export abstract class PaginationQueryDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(1_000_000)
   @Type(() => Number)
   page?: number;
 
