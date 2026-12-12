@@ -273,6 +273,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ordersLoading => 'Loading orders...';
 
   @override
+  String get ordersLoadMore => 'Load more orders';
+
+  @override
+  String get ordersLoadingMore => 'Loading more orders...';
+
+  @override
+  String get ordersEndOfList => 'All orders loaded';
+
+  @override
   String get ordersSearchHint => 'Search by number, name or table...';
 
   @override

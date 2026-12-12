@@ -163,7 +163,15 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
               _ErrorBanner(
                 message: localizeFailure(l10n, state.failure!),
                 hint: state.planLimited ? l10n.errorPlanUpgrade : null,
-                onRetry: () => unawaited(controller.refresh()),
+                onRetry: () {
+                  // شکست بارگذاری فیلتر (page == 0) با refresh فید دوباره
+                  // نمی‌شود؛ همان درخواست فهرست را دوباره بفرست.
+                  if (state.page == 0) {
+                    unawaited(controller.loadInitial(includeSummary: false));
+                  } else {
+                    unawaited(controller.refresh());
+                  }
+                },
                 onClose: controller.clearFailure,
               ),
             Expanded(
@@ -244,7 +252,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                           AppSpacing.lg,
                           AppSpacing.sm,
                           AppSpacing.lg,
-                          88,
+                          AppSpacing.sm,
                         ),
                         sliver: SliverList.separated(
                           itemCount: state.orders.length,
@@ -258,6 +266,22 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                                   context.push('/orders/${item.id}'),
                             );
                           },
+                        ),
+                      ),
+                    if (state.orders.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                          AppSpacing.lg,
+                          88,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: _LoadMoreFooter(
+                            state: state,
+                            onLoadMore: () =>
+                                unawaited(controller.loadMore()),
+                          ),
                         ),
                       ),
                   ],
@@ -466,6 +490,81 @@ class _FiltersState extends ConsumerState<_Filters> {
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+}
+
+/// پایین فهرست: بارگذاری صفحهٔ بعد، خطا با تلاش دوباره، یا پایان فهرست.
+class _LoadMoreFooter extends StatelessWidget {
+  const _LoadMoreFooter({required this.state, required this.onLoadMore});
+
+  final OrdersState state;
+  final VoidCallback onLoadMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final muted = AppColors.textMutedFor(theme.brightness);
+    final failure = state.loadMoreFailure;
+    if (state.loadingMore) {
+      return Semantics(
+        liveRegion: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                child: Text(
+                  l10n.ordersLoadingMore,
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (failure != null) {
+      return Semantics(
+        liveRegion: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              localizeFailure(l10n, failure),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: AppColors.dangerFor(theme.brightness),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              onPressed: onLoadMore,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: Text(l10n.actionRetry),
+            ),
+          ],
+        ),
+      );
+    }
+    if (state.hasMore || state.page == 0) {
+      return OutlinedButton(
+        onPressed: onLoadMore,
+        child: Text(l10n.ordersLoadMore),
+      );
+    }
+    return Text(
+      l10n.ordersEndOfList,
+      textAlign: TextAlign.center,
+      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+    );
   }
 }
 
