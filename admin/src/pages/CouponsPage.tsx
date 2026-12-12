@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Plus,
@@ -34,20 +34,17 @@ export default function CouponsPage() {
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const deletingRef = useRef(false);
 
   useEffect(() => {
     void fetchCoupons(page, PAGE_SIZE);
   }, [fetchCoupons, page]);
 
   const handleDeleteConfirm = async () => {
-    if (!deletingId || deletingRef.current) return;
-    deletingRef.current = true;
+    if (!deletingId) return;
     setSubmitting(true);
     const msg = await deleteCoupon(deletingId);
     setDeletingId(null);
     setSubmitting(false);
-    deletingRef.current = false;
     if (msg) {
       toast.success(msg);
       await fetchCoupons(page, PAGE_SIZE);

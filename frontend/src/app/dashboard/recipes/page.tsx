@@ -172,6 +172,8 @@ export default function RecipesPage() {
         description={`مواد اولیه ${saleQty} عدد «${selectedItem?.name}» به ترتیب ورود از انبار کم می‌شود. ادامه می‌دهید؟`}
         confirmText="بله، ثبت کن"
         cancelText="لغو"
+        pending={pending}
+        tone="default"
         onConfirm={doSale}
         onCancel={() => setConfirmSale(false)}
       />
@@ -181,6 +183,7 @@ export default function RecipesPage() {
         description="رسپی غیرفعال می‌شود اما نسخه‌های قبلی و تاریخچه حفظ می‌ماند."
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={pending}
         onConfirm={doDelete}
         onCancel={() => setConfirmDelete(false)}
       />

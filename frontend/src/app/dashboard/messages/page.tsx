@@ -152,6 +152,7 @@ export default function MessagesPage() {
         description="این پیام حذف شود؟ این عمل قابل بازگشت نیست."
         confirmText="بله، حذف کن"
         cancelText="انصراف"
+        pending={pending}
         onConfirm={confirmDelete}
         onCancel={() => setDeleteId(null)}
       />

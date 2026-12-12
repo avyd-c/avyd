@@ -252,6 +252,8 @@ export default function StockProposalsPage() {
         description="این پیشنهاد رد شود؟ هیچ سندی در دفتر انبار نوشته نمی‌شود."
         confirmText="بله، رد کن"
         cancelText="انصراف"
+        pending={deciding !== null}
+        tone="default"
         onConfirm={doReject}
         onCancel={() => setRejectId(null)}
       />

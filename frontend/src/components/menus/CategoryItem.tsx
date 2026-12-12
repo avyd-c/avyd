@@ -73,6 +73,7 @@ const CategoryItem: React.FC<CategoryItemProps> = ({ category, draft }) => {
         description="با حذف این دسته‌بندی، همه آیتم‌های داخل آن هم حذف می‌شوند. این کار قابل بازگشت نیست."
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={disabled}
         onConfirm={confirmDeleteCategory}
         onCancel={() => setConfirmDelete(false)}
       />

@@ -195,6 +195,8 @@ export default function ComplaintsPage() {
         description="این شکایت رد شود؟ پس از رد، شکایت بسته می‌شود و دیگر نمی‌توان وضعیت آن را تغییر داد."
         confirmText="بله، رد کن"
         cancelText="انصراف"
+        pending={changingStatus !== null}
+        tone="default"
         onConfirm={() => changeStatus("rejected")}
         onCancel={() => setConfirmReject(false)}
       />

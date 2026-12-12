@@ -296,6 +296,7 @@ function OrdersContent({
         description={s.orders_remove_note}
         confirmText={s.orders_remove}
         cancelText={s.common_cancel}
+        pending={false}
         onConfirm={confirmRemove}
         onCancel={() => setConfirmingId(null)}
       />

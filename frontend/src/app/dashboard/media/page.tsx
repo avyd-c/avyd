@@ -191,10 +191,6 @@ export default function MediaLibraryPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // The confirm dialog stays mounted until the request settles, so a fast
-  // second click would post the same batch twice. A ref rejects it before the
-  // async state updates.
-  const bulkDeletingRef = useRef(false);
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -365,8 +361,6 @@ export default function MediaLibraryPage() {
       setBulkConfirmOpen(false);
       return;
     }
-    if (bulkDeletingRef.current) return;
-    bulkDeletingRef.current = true;
 
     const wholePage =
       items.length > 0 &&
@@ -396,7 +390,6 @@ export default function MediaLibraryPage() {
       })
       .catch((err) => notifyError(err))
       .finally(() => {
-        bulkDeletingRef.current = false;
         setBulkConfirmOpen(false);
       });
   };
@@ -409,6 +402,7 @@ export default function MediaLibraryPage() {
         description="این فایل برای همیشه حذف می‌شود. اگر فایل در منو، آیتم، دسته‌بندی یا لوگو استفاده شده باشد، به دلیل وابستگی (خطای ۴۰۹) حذف انجام نمی‌شود. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={pending}
         onConfirm={confirmDelete}
         onCancel={() => setDeleteId(null)}
       />
@@ -421,6 +415,7 @@ export default function MediaLibraryPage() {
         )} فایل انتخاب شده است. اگر یکی از این فایل‌ها در منو، آیتم، دسته‌بندی یا لوگو استفاده شده باشد، به دلیل وابستگی (خطای ۴۰۹) هیچ‌کدام حذف نمی‌شوند. این عملیات غیرقابل بازگشت است. ادامه می‌دهید؟`}
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={pending}
         onConfirm={confirmBulkDelete}
         onCancel={() => setBulkConfirmOpen(false)}
       />

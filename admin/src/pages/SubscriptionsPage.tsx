@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { CreditCard, Trash2, AlertTriangle, RefreshCw } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -21,7 +21,6 @@ export default function SubscriptionsPage() {
   const [page, setPage] = useState(1);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const deletingRef = useRef(false);
 
   const load = (targetPage: number) => {
     void fetchSubscriptions(targetPage, PAGE_SIZE);
@@ -32,13 +31,11 @@ export default function SubscriptionsPage() {
   }, [page]);
 
   const handleDeleteConfirm = async () => {
-    if (!deletingId || deletingRef.current) return;
-    deletingRef.current = true;
+    if (!deletingId) return;
     setSubmitting(true);
     const msg = await deleteSubscription(deletingId);
     setDeletingId(null);
     setSubmitting(false);
-    deletingRef.current = false;
     if (msg) {
       toast.success(msg);
       await fetchSubscriptions(page, PAGE_SIZE);
