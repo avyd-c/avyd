@@ -52,7 +52,18 @@ type menuStepInput = z.input<typeof menuStepSchema>;
  */
 const FORM_ERROR = "فرم کامل نیست. فیلدهای مشخص‌شده را بررسی کنید.";
 
-export function CreateMenuForm({ nextStep }: { nextStep: () => void }) {
+export function CreateMenuForm({
+  nextStep,
+  onDirtyChange,
+}: {
+  nextStep: () => void;
+  /**
+   * Reports whether the step-1 form holds unsaved input, so the wizard page
+   * can warn before leaving (issue #104). Optional: the form is also usable
+   * without a leave guard.
+   */
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const menu = useAppSelector((state) => state.menu.menu);
   const pending = useAppSelector((state) => state.menu.pending);
   const dispatch = useAppDispatch();
@@ -99,6 +110,15 @@ export function CreateMenuForm({ nextStep }: { nextStep: () => void }) {
   useEffect(() => {
     if (form.formState.isValid) setFormError(null);
   }, [form.formState.isValid]);
+
+  // Tell the wizard page whether leaving now would discard typed input.
+  const isDirty = form.formState.isDirty;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+  // The form unmounts between steps: the page-level flag must not stay true
+  // after there is no form left to be dirty.
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   // Smart default: the default language has to be one of the enabled languages,
   // or the payload silently swaps it for the first one at submit time and the
