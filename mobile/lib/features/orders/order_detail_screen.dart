@@ -216,7 +216,7 @@ class _DetailBody extends ConsumerWidget {
                     child: Text(
                       '${l10n.ordersCancelReason}: ${detail.cancelReason}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppColors.danger,
+                        color: AppColors.dangerFor(theme.brightness),
                       ),
                     ),
                   ),
@@ -252,14 +252,18 @@ class _DetailBody extends ConsumerWidget {
                               Text(
                                 formatToman(item.effectiveUnitPrice),
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: AppColors.textMuted,
+                                  color: AppColors.textMutedFor(
+                                    theme.brightness,
+                                  ),
                                 ),
                               ),
                               for (final opt in item.selectedOptions)
                                 Text(
                                   '${opt.groupName}: ${opt.optionName} (+${formatToman(opt.priceDelta)})',
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    color: AppColors.textMuted,
+                                    color: AppColors.textMutedFor(
+                                      theme.brightness,
+                                    ),
                                   ),
                                 ),
                             ],
@@ -313,7 +317,7 @@ class _DetailBody extends ConsumerWidget {
                           Text(
                             formatIsoDateTime(entry.at),
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: AppColors.textMuted,
+                              color: AppColors.textMutedFor(theme.brightness),
                             ),
                           ),
                         ],
@@ -343,8 +347,10 @@ class _DetailBody extends ConsumerWidget {
                 icon: const Icon(Icons.cancel_outlined, size: 18),
                 label: Text(statusActionLabel(l10n, to)),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.danger,
-                  side: const BorderSide(color: AppColors.danger),
+                  foregroundColor: AppColors.dangerFor(theme.brightness),
+                  side: BorderSide(
+                    color: AppColors.dangerFor(theme.brightness),
+                  ),
                 ),
               )
             else
@@ -409,7 +415,7 @@ class _DetailBody extends ConsumerWidget {
                                   );
                                 },
                           style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.danger,
+                            backgroundColor: AppColors.dangerStrong,
                           ),
                           child: Text(l10n.ordersConfirmCancel),
                         ),
@@ -452,7 +458,7 @@ class _Row extends StatelessWidget {
             child: Text(
               label,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
               ),
             ),
           ),

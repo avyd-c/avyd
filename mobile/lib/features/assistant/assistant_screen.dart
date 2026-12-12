@@ -201,7 +201,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   _Banner(
                     message: state.notice!,
                     icon: Icons.check_circle_outline,
-                    color: AppColors.success,
+                    color: AppColors.successFor(theme.brightness),
                     closeLabel: l10n.actionDismissNotice,
                     onClose: _controller.clearNotice,
                   ),
@@ -256,9 +256,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Icon(
+              Icon(
                 Icons.auto_awesome_outlined,
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
                 size: 32,
               ),
               const SizedBox(height: AppSpacing.md),
@@ -271,7 +271,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               Text(
                 l10n.assistantIntro,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textMuted,
+                  color: AppColors.textMutedFor(theme.brightness),
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -534,7 +534,7 @@ class _ConversationPicker extends StatelessWidget {
               child: Text(
                 l10n.assistantEmptyConversations,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textMuted,
+                  color: AppColors.textMutedFor(theme.brightness),
                 ),
               ),
             )
@@ -658,7 +658,7 @@ class _MessageBubble extends StatelessWidget {
                   child: Text(
                     authorLabel,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppColors.textMuted,
+                      color: AppColors.textMutedFor(theme.brightness),
                     ),
                   ),
                 ),
@@ -747,7 +747,7 @@ class _ReportCard extends StatelessWidget {
             Text(
               report.period,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
               ),
             ),
           if (report.metrics.isNotEmpty) ...<Widget>[
@@ -780,7 +780,7 @@ class _ReportCard extends StatelessWidget {
             Text(
               report.footer!,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
               ),
             ),
           ],
@@ -799,10 +799,11 @@ class _MetricTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     // `tone` ناشناخته (`null`) بی‌رنگ خنثی می‌ماند — رنگ جای حدس.
+    final muted = AppColors.textMutedFor(theme.brightness);
     final tone = switch (metric.tone) {
-      AssistantReportTone.up => AppColors.success,
-      AssistantReportTone.down => AppColors.danger,
-      AssistantReportTone.flat || null => AppColors.textMuted,
+      AssistantReportTone.up => AppColors.successFor(theme.brightness),
+      AssistantReportTone.down => AppColors.dangerFor(theme.brightness),
+      AssistantReportTone.flat || null => muted,
     };
 
     return Container(
@@ -1001,7 +1002,7 @@ class _ActionCard extends StatelessWidget {
             Text(
               l10n.assistantChanges,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
               ),
             ),
             for (final change in action.changes)
@@ -1015,7 +1016,7 @@ class _ActionCard extends StatelessWidget {
                         TextSpan(
                           text: '${change.from} ← ',
                           style: TextStyle(
-                            color: AppColors.textMuted,
+                            color: AppColors.textMutedFor(theme.brightness),
                             decoration: TextDecoration.lineThrough,
                           ),
                         ),
@@ -1055,7 +1056,7 @@ class _ActionCard extends StatelessWidget {
                     child: Text(
                       l10n.assistantActionFailed,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: AppColors.danger,
+                        color: AppColors.dangerFor(theme.brightness),
                       ),
                     ),
                   ),
@@ -1066,7 +1067,7 @@ class _ActionCard extends StatelessWidget {
             Text(
               l10n.assistantConfirmHint,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: AppColors.textMuted,
+                color: AppColors.textMutedFor(theme.brightness),
               ),
             ),
             if (needsPhrase) ...<Widget>[
@@ -1095,7 +1096,9 @@ class _ActionCard extends StatelessWidget {
                         formatIsoDateTime(action.expiresAt!),
                       ),
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: expired ? AppColors.danger : AppColors.textMuted,
+                  color: expired
+                      ? AppColors.dangerFor(theme.brightness)
+                      : AppColors.textMutedFor(theme.brightness),
                 ),
               ),
             ],
@@ -1143,7 +1146,9 @@ class _DecisionChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final color = applied ? AppColors.success : AppColors.textMuted;
+    final color = applied
+        ? AppColors.successFor(theme.brightness)
+        : AppColors.textMutedFor(theme.brightness);
 
     return Row(
       children: <Widget>[
@@ -1206,7 +1211,7 @@ class _RecipeBlock extends StatelessWidget {
           subtitle: Text(
             l10n.assistantRecipeBuild,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: AppColors.textMuted,
+              color: AppColors.textMutedFor(theme.brightness),
             ),
           ),
         ),
@@ -1290,7 +1295,7 @@ class _IngredientRow extends StatelessWidget {
                       '${quantityText(ingredient.currentStock)} $unit',
                     ),
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppColors.textMuted,
+                      color: AppColors.textMutedFor(theme.brightness),
                     ),
                   )
                 else
@@ -1307,7 +1312,7 @@ class _IngredientRow extends StatelessWidget {
                         child: Text(
                           l10n.assistantRecipeMissing,
                           style: theme.textTheme.labelSmall?.copyWith(
-                            color: AppColors.danger,
+                            color: AppColors.dangerFor(theme.brightness),
                           ),
                         ),
                       ),
@@ -1316,7 +1321,7 @@ class _IngredientRow extends StatelessWidget {
                           child: Text(
                             l10n.assistantRecipeAddToInventory,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: AppColors.textMuted,
+                              color: AppColors.textMutedFor(theme.brightness),
                             ),
                           ),
                         ),

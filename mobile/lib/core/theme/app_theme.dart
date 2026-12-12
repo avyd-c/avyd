@@ -65,6 +65,15 @@ abstract final class AppColors {
   static const Color danger = Color(0xFFEF4444);
   static const Color success = Color(0xFF22C55E);
 
+  /// سبز تیره برای متن موفق روی سطح روشن (AA روی سفید/کرم/تینت ۱۲٪).
+  static const Color successStrong = Color(0xFF166534);
+
+  /// قرمز تیره برای متن خطر روی سطح روشن و پرکنندهٔ دکمهٔ تخریبی.
+  static const Color dangerStrong = Color(0xFFB91C1C);
+
+  /// قرمز روشن برای متن خطر در تم تیره.
+  static const Color dangerSoft = Color(0xFFF87171);
+
   /// جوهر اصلی متن روشن — اسپرسوی بسیار تیره.
   static const Color textStrong = Color(0xFF241A13);
 
@@ -84,6 +93,22 @@ abstract final class AppColors {
 
   /// جوهر روی Espresso — همیشه سفید برای کنتراست خوانا.
   static const Color onBrand = Color(0xFFFFFFFF);
+
+  /// متن میوتد متناسب با تم: سنگ گرم روی روشن، سنگ روشن‌تر روی تیره.
+  static Color textMutedFor(Brightness brightness) =>
+      brightness == Brightness.dark ? textMutedDark : textMuted;
+
+  /// متن برند روی سطح (جمع سفارش): اسپرسوی تیره روی روشن، کرم روی تیره.
+  static Color brandTextFor(Brightness brightness) =>
+      brightness == Brightness.dark ? brandSoft : brandStrong;
+
+  /// متن موفق: سبز تیره روی روشن، سبز روشن روی تیره.
+  static Color successFor(Brightness brightness) =>
+      brightness == Brightness.dark ? success : successStrong;
+
+  /// متن خطر: قرمز روشن روی تیره، قرمز تیره روی روشن.
+  static Color dangerFor(Brightness brightness) =>
+      brightness == Brightness.dark ? dangerSoft : dangerStrong;
 }
 
 /// رنگ نشان وضعیت سفارش — کپیِ `frontend/src/features/order/constants.ts`.

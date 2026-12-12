@@ -228,7 +228,11 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                                     ? l10n.ordersLoading
                                     : l10n.ordersEmpty,
                                 style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: AppColors.textMuted),
+                                    ?.copyWith(
+                                      color: AppColors.textMutedFor(
+                                        Theme.of(context).brightness,
+                                      ),
+                                    ),
                               ),
                             ],
                           ),

@@ -73,7 +73,7 @@ class OrderSummaryCards extends StatelessWidget {
                       end: Alignment.bottomLeft,
                       colors: <Color>[
                         AppColors.brand,
-                        AppColors.brandSoft,
+                        AppColors.brandStrong,
                       ],
                     )
                   : null,
@@ -102,8 +102,8 @@ class OrderSummaryCards extends StatelessWidget {
                   card.label,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: highlighted
-                        ? AppColors.onBrand.withValues(alpha: 0.8)
-                        : AppColors.textMuted,
+                        ? AppColors.onBrand
+                        : AppColors.textMutedFor(theme.brightness),
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
