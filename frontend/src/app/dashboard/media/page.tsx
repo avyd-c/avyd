@@ -538,32 +538,17 @@ export default function MediaLibraryPage() {
           </div>
         </Card>
 
-        {storageBlocked && (
-          <PlanUpgradePrompt
-            title={
-              storage === "not-in-plan"
-                ? "فضای ذخیره‌سازی در پلن فعلی شما فعال نیست"
-                : "فضای ذخیره‌سازی شما پر شده است"
-            }
-            description={
-              storage === "not-in-plan"
-                ? "برای آپلود فایل، پلن اشتراک خود را ارتقا دهید."
-                : "برای آپلود فایل جدید، فایل‌های بلااستفاده را حذف کنید یا پلن اشتراک خود را ارتقا دهید."
-            }
-          />
-        )}
-
         {/* Grid */}
         <Card padded={false} className="p-3 sm:p-6">
           <div className="flex flex-col gap-4 mb-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
-              <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
                 <ImagePlus
                   size={20}
                   className="text-ember-600 dark:text-ember-200"
                 />
                 کتابخانه رسانه
-              </h2>
+              </h1>
               <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap w-full sm:w-auto">
                 <div className="relative w-full sm:w-64">
                   <input
@@ -633,6 +618,21 @@ export default function MediaLibraryPage() {
               </p>
             </div>
           </div>
+
+          {storageBlocked && (
+            <PlanUpgradePrompt
+              title={
+                storage === "not-in-plan"
+                  ? "فضای ذخیره‌سازی در پلن فعلی شما فعال نیست"
+                  : "فضای ذخیره‌سازی شما پر شده است"
+              }
+              description={
+                storage === "not-in-plan"
+                  ? "برای آپلود فایل، پلن اشتراک خود را ارتقا دهید."
+                  : "برای آپلود فایل جدید، فایل‌های بلااستفاده را حذف کنید یا پلن اشتراک خود را ارتقا دهید."
+              }
+            />
+          )}
 
           {pageState === "error" ? (
             <div className="text-center py-10 space-y-3">

@@ -193,12 +193,18 @@ export default function RatingsManagePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, detailReady, itemsKey]);
 
+  // The employee notice and the owner view never render together; one heading
+  // literal keeps the route at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+      امتیازها
+    </h1>
+  );
+
   if (role === "employee") {
     return (
       <Card>
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          امتیازها
-        </h1>
+        {pageTitle}
         <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
           این صفحه فقط برای مالک است.
         </p>
@@ -256,9 +262,7 @@ export default function RatingsManagePage() {
   return (
     <div className="space-y-6">
       <Card>
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          امتیازها
-        </h1>
+        {pageTitle}
         <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
           نظرهای مشتریان به‌تفکیک آیتم — مخفی‌کردن یک نظر آن را از منوی عمومی
           حذف می‌کند و دوباره می‌توان آن را نمایش داد.

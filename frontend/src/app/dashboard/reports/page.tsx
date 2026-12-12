@@ -390,9 +390,9 @@ export default function ReportsPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CalendarDays className="h-5 w-5 text-ember-600 dark:text-ember-200" />
-            <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+            <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100">
               بازه گزارش
-            </h2>
+            </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

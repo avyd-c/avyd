@@ -114,9 +114,19 @@ export default function RecipesPage() {
       .finally(() => setConfirmDelete(false));
   };
 
+  // The plan gate and the ready view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2 mb-2">
+      <ChefHat size={20} className="text-ember-600 dark:text-ember-200" />
+      رسپی‌ها و بهای تمام‌شده
+    </h1>
+  );
+
   if (!recipesAllowed) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
         <PlanUpgradePrompt
           title="رسپی‌ها در پلن فعلی شما فعال نیست"
           description="برای استفاده از رسپی‌ها، پلن اشتراک خود را ارتقا دهید."
@@ -147,10 +157,7 @@ export default function RecipesPage() {
       />
       <div className="space-y-6">
         <Card>
-          <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2 mb-2">
-            <ChefHat size={20} className="text-ember-600 dark:text-ember-200" />
-            رسپی‌ها و بهای تمام‌شده
-          </h2>
+          {pageTitle}
           <p className="text-sm text-stone-500 dark:text-stone-400 mb-4">
             رسپی هر آیتم را همان‌جا که آیتم را می‌سازید یا ویرایش می‌کنید تعریف
             کنید. این صفحه برای دیدن بهای تمام‌شده، تاریخچه نسخه‌ها و ثبت مصرف
@@ -177,14 +184,14 @@ export default function RecipesPage() {
             {/* Cost + actions */}
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3 flex-wrap">
-                <h3 className="font-bold text-stone-900 dark:text-stone-100 min-w-0 flex-1">
+                <h2 className="font-bold text-stone-900 dark:text-stone-100 min-w-0 flex-1">
                   {selectedItem?.name}
                   <span className="block text-xs font-normal text-stone-500 dark:text-stone-400 mt-1">
                     {selectedItem && `قیمت فروش: ${formatPrice(selectedItem.price)}`}
                     {recipe &&
                       ` • نسخه ${formatNumber(recipe.recipe.currentVersion)}`}
                   </span>
-                </h3>
+                </h2>
                 <div className="flex gap-2 flex-wrap shrink-0">
                   {menuId && (
                     <Button
@@ -311,10 +318,10 @@ export default function RecipesPage() {
 
         {itemId && recipe && (
           <Card className="max-w-2xl">
-            <h3 className="font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2 mb-4">
+            <h2 className="font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2 mb-4">
               <History size={20} className="text-ember-600 dark:text-ember-200" />
               تاریخچه نسخه‌ها
-            </h3>
+            </h2>
             {pending && recipeVersions.length === 0 ? (
               <p className="text-sm text-stone-500 dark:text-stone-400 py-4 text-center">
                 در حال دریافت...

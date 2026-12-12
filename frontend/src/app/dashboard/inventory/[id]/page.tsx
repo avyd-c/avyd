@@ -191,9 +191,18 @@ export default function InventoryDetailPage() {
           ? "ویرایش آیتم انبار"
           : "اصلاح موجودی";
 
+  // The plan gate and the detail view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-xl font-bold text-stone-900 dark:text-stone-100">
+      {current?.item.name ?? "انبارداری"}
+    </h1>
+  );
+
   if (!inventoryAllowed) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
         <PlanUpgradePrompt
           title="انبارداری در پلن فعلی شما فعال نیست"
           description="برای استفاده از امکانات انبار، پلن اشتراک خود را ارتقا دهید."
@@ -259,9 +268,7 @@ export default function InventoryDetailPage() {
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-xl font-bold text-stone-900 dark:text-stone-100">
-                      {current.item.name}
-                    </h2>
+                    {pageTitle}
                     <Badge tone={stockLabelTone}>{stockLabel}</Badge>
                   </div>
                   <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">

@@ -20,9 +20,9 @@ export default function AssistantRail({
   return (
     <aside className="hidden lg:block lg:w-80 shrink-0 min-h-0 overflow-y-auto space-y-4 pb-2">
       <Card className="p-4 lg:p-5">
-        <h3 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
+        <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
           پیام‌های آماده
-        </h3>
+        </h2>
 
         <div className="mt-4">
           <AssistantQuickPrompts onPick={onPick} />

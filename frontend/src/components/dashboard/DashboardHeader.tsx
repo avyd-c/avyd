@@ -80,9 +80,12 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
           </span>
 
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg md:text-2xl lg:text-3xl font-bold text-stone-900 dark:text-white truncate">
+            {/* The page owns the route's single H1; this bar is desktop-only
+                chrome, so a heading here would double the page title at md+
+                and vanish below it. Same visual style, no heading semantics. */}
+            <p className="text-base sm:text-lg md:text-2xl lg:text-3xl font-bold text-stone-900 dark:text-white truncate">
               {current?.label || "داشبورد من"}
-            </h1>
+            </p>
             <p className="hidden md:block text-sm text-stone-500 dark:text-stone-400 line-clamp-2">
               {current?.description || "خوش اومدی! همه چیز اینجاست."}
             </p>
