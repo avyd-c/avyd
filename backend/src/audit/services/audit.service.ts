@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import {
   AuditEntry,
   AuditListFilter,
@@ -20,9 +21,15 @@ export class AuditService {
    * Append one row and hand its id back: the assistant needs the id of the
    * first audit row it wrote to put on the wire. Manual/admin callers ignore
    * the return value and keep working unchanged.
+   *
+   * `tx` keeps the row in the caller's transaction, so a write and its audit
+   * trail commit or roll back together.
    */
-  async record(entry: AuditEntry): Promise<{ id: string }> {
-    const created = await this.auditRepository.create(entry);
+  async record(
+    entry: AuditEntry,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ id: string }> {
+    const created = await this.auditRepository.create(entry, tx);
     return { id: created.id };
   }
 

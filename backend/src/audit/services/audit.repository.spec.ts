@@ -120,6 +120,28 @@ describe('AuditRepository', () => {
       };
       expect(args.data).not.toHaveProperty('details');
     });
+
+    it('appends on the caller transaction when one is given', async () => {
+      const ctx = setup();
+      const txAuditLog = {
+        create: jest.fn().mockResolvedValue({ id: randomUUID() }),
+      };
+      const tx = { auditLog: txAuditLog } as never;
+
+      await ctx.repository.create(
+        {
+          actorId,
+          action: 'order.debt_settled',
+          targetType: 'order',
+          targetId,
+        },
+        tx,
+      );
+
+      // The audit row joins the write it records, never the base client.
+      expect(txAuditLog.create).toHaveBeenCalledTimes(1);
+      expect(ctx.auditLog.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('list', () => {

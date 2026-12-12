@@ -42,6 +42,7 @@ import type {
   OrderRow,
 } from './order.repository';
 import { CustomerService } from '../../customer/services/customer.service';
+import { AuditService } from '../../audit/services/audit.service';
 import { isUniqueViolation } from '../../common/prisma/prisma-errors';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -362,6 +363,9 @@ export class OrderService {
     // #194: resolves/creates the CRM customer for an order inside the order
     // transaction. `CustomerModule` is imported by `OrderModule`.
     private readonly customerService: CustomerService,
+    // #201: the settlement audit trail shares the settlement transaction.
+    // `AuditModule` is imported by `OrderModule`.
+    private readonly auditService: AuditService,
     // Appended last. Clears the assistant context snapshot on creates and
     // status changes; CacheModule is global. Optional keeps older manual
     // constructions working; the helper no-ops without it.
@@ -429,11 +433,20 @@ export class OrderService {
   /**
    * Register ids an employee may read and operate. `[]` means unassigned, and
    * an empty scope must read as "no orders", never as "all orders".
+   *
+   * `tx` runs the assignment read inside the caller's transaction when one is
+   * given, so a settlement can re-check the scope against the same snapshot it
+   * writes in.
    */
-  private async employeeRegisterIds(employeeId: string): Promise<string[]> {
+  private async employeeRegisterIds(
+    employeeId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string[]> {
     const id = toUuidOrNull(employeeId);
     if (!id) return [];
-    const links = await this.prisma.employeeCashRegister.findMany({
+    const db: Pick<Prisma.TransactionClient, 'employeeCashRegister'> =
+      tx ?? this.prisma;
+    const links = await db.employeeCashRegister.findMany({
       where: { employeeId: id },
       select: { cashRegisterId: true },
     });
@@ -642,13 +655,17 @@ export class OrderService {
    *
    * Ownership is reported as absence, never `Forbidden`: a missing row reads
    * as `debt_not_found`, a row owned by another business as
-   * `order_not_found`. `paid` only grows — settling the last rial zeroes the
-   * balance but keeps the row as the payment history.
+   * `order_not_found`. An employee caller is pinned to their assigned
+   * registers (#201) with the same 404 rule as every other order read, and a
+   * successful payment appends one audit row in the same transaction. `paid`
+   * only grows — settling the last rial zeroes the balance but keeps the row
+   * as the payment history.
    */
   async settleDebt(
     ownerId: string,
     orderId: string,
     amount: number,
+    employeeId?: string,
   ): Promise<CustomerDebtView> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
 
@@ -660,8 +677,17 @@ export class OrderService {
       throw new NotFoundException('order.order_not_found');
     }
     // A cancelled order's debt is void (#198): refuse before any amount or
-    // balance check, so nothing can ever be recorded against it.
+    // balance check, so nothing can ever be recorded against it. The order is
+    // also what carries the register the employee scope below checks.
     const order = await this.orderRepo.findById(orderId);
+    if (employeeId) {
+      // Register scope (#201): an order outside the employee's assigned
+      // registers is absent for them (404, never 403) and nothing is written.
+      this.assertEmployeeRegisterAccess(
+        order ?? {},
+        await this.employeeRegisterIds(employeeId),
+      );
+    }
     if (order && str(order.status) === 'cancelled') {
       throw new BadRequestException('order.debt_voided');
     }
@@ -676,13 +702,49 @@ export class OrderService {
     }
     // The increment is guarded in the same statement: a concurrent settlement
     // can never push `paid` past `total`, even if both callers passed the
-    // read above. A lost race is re-read only to pick the same key the
-    // pre-checks would have produced.
-    const updated = await this.orderRepo.incrementDebtPaid(
-      orderId,
-      ownerId,
-      amount,
-    );
+    // read above. The audit row shares this transaction (#201), so a ledger
+    // move is never committed without its trail, nor audited without moving.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (employeeId) {
+        // Re-check inside the transaction: an unassignment that committed
+        // between the read above and this write must not let the payment
+        // through (404, never 403, and nothing written).
+        this.assertEmployeeRegisterAccess(
+          (await this.orderRepo.findById(orderId, tx)) ?? {},
+          await this.employeeRegisterIds(employeeId, tx),
+        );
+      }
+      const row = await this.orderRepo.incrementDebtPaid(
+        orderId,
+        ownerId,
+        amount,
+        tx,
+      );
+      if (!row) return null;
+      const paidAfter = num(row.paid);
+      const totalAfter = num(row.total);
+      await this.auditService.record(
+        {
+          // The AuditLog actor FK points at a User; an employee is an
+          // Employee row, so the tenant owner is the actor and the employee
+          // who took the payment is recorded in the details.
+          actorId: ownerId,
+          action: 'order.debt_settled',
+          targetType: 'order',
+          targetId: orderId,
+          details: {
+            orderId,
+            amount,
+            total: totalAfter,
+            paid: paidAfter,
+            balance: totalAfter - paidAfter,
+            ...(employeeId ? { employeeId } : {}),
+          },
+        },
+        tx,
+      );
+      return row;
+    });
     if (!updated) {
       const fresh = await this.orderRepo.findDebtByOrderId(orderId);
       if (!fresh || idStr(fresh.userId) !== ownerId) {
@@ -716,6 +778,10 @@ export class OrderService {
    * cannot drift. Search matches the ledger key `customerPhone` and — after
    * the order join — `customerName`, so a phone query finds the row even
    * when the owner only remembers the number.
+   *
+   * An employee caller sees only the debts of orders on their assigned
+   * registers (#201); `employeeId` is appended after the legacy positional
+   * `page`/`limit` so no existing caller changes meaning.
    */
   async listDebts(
     ownerId: string,
@@ -725,6 +791,7 @@ export class OrderService {
       | { search?: string; page?: number; limit?: number },
     page?: number,
     limit?: number,
+    employeeId?: string,
   ) {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     let search: string | undefined;
@@ -745,10 +812,16 @@ export class OrderService {
     if (page !== undefined) pageNum = page;
     if (limit !== undefined) pageSize = limit;
 
+    // Employee scope (#201): `[]` is a real scope that matches nothing, so
+    // an unassigned employee reads an empty ledger, never the whole tenant.
+    const cashRegisterIds = employeeId
+      ? await this.employeeRegisterIds(employeeId)
+      : undefined;
     const { debts, total, totals } = await this.orderRepo.listDebts(ownerId, {
       search,
       page: pageNum,
       limit: pageSize,
+      cashRegisterIds,
     });
     const items = debts.map((debt) => {
       const totalVal = num(debt.total);
@@ -768,13 +841,20 @@ export class OrderService {
     return { items, total, totals };
   }
 
-  async getDebtDetail(ownerId: string, orderId: string) {
+  async getDebtDetail(ownerId: string, orderId: string, employeeId?: string) {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     const debt = await this.orderRepo.findDebtByOrderId(orderId);
     if (!debt || idStr(debt.userId) !== ownerId) {
       throw new NotFoundException('order.debt_not_found');
     }
     const order = await this.requireOwnedOrder(ownerId, orderId);
+    // Register scope (#201): same 404 rule as every other order read.
+    if (employeeId) {
+      this.assertEmployeeRegisterAccess(
+        order,
+        await this.employeeRegisterIds(employeeId),
+      );
+    }
     // A cancelled order's row is removed from the ledger view (#198): same
     // answer as a row that does not exist.
     if (str(order.status) === 'cancelled') {

@@ -29,6 +29,7 @@ function setup() {
       resolveOrCreateByPhone: jest.fn(),
       linkDebtsByPhone: jest.fn(),
     } as never,
+    { record: jest.fn() } as never,
   );
   return { service, orderRepository };
 }

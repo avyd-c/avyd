@@ -185,6 +185,7 @@ function setupOrderInvalidation() {
     shiftService as never,
     prisma as never,
     customerService as never,
+    { record: jest.fn() } as never,
     cache as never,
   );
   return {

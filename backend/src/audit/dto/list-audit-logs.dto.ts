@@ -33,6 +33,10 @@ export const AUDIT_ACTIONS = [
   'audit.discount_deleted',
   'audit.subscription_updated',
   'audit.subscription_deleted',
+  // #201: an order debt settlement, recorded in the settlement transaction.
+  // Reuses the message key the settle route already answers with, so the code
+  // stays resolvable in both locales.
+  'order.debt_settled',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
