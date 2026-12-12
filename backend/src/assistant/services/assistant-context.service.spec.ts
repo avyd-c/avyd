@@ -147,7 +147,10 @@ function setupOrderInvalidation() {
     getRecipeCost: jest.fn().mockResolvedValue({ lines: [] }),
     consumeSale: jest.fn(),
   };
-  const inventoryService = { returnAllocations: jest.fn() };
+  const inventoryService = {
+    returnAllocations: jest.fn(),
+    flushLowStockInbox: jest.fn(),
+  };
   const userService = { findById: jest.fn() };
   const messaging = { send: jest.fn() };
   const pushService = {

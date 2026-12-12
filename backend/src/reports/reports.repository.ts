@@ -146,7 +146,8 @@ export class ReportsRepository {
     if (ids.length === 0) return [];
 
     return this.prisma.inventoryItem.findMany({
-      where: { id: { in: ids }, userId: ownerId },
+      // A soft-deleted item must not be named in the expiring list either.
+      where: { id: { in: ids }, userId: ownerId, isDeleted: false },
       select: { id: true, name: true },
     });
   }

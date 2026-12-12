@@ -259,7 +259,8 @@ describe('ReportsRepository', () => {
       const result = await ctx.repository.findInventoryItemNames(ownerId, ids);
 
       expect(ctx.inventoryItem.findMany).toHaveBeenCalledWith({
-        where: { id: { in: ids }, userId: ownerId },
+        // A soft-deleted item must not be named in the expiring list (#24).
+        where: { id: { in: ids }, userId: ownerId, isDeleted: false },
         select: { id: true, name: true },
       });
       expect(result).toBe(rows);
@@ -272,7 +273,7 @@ describe('ReportsRepository', () => {
       await ctx.repository.findInventoryItemNames(ownerId, [id, id]);
 
       expect(ctx.inventoryItem.findMany).toHaveBeenCalledWith({
-        where: { id: { in: [id] }, userId: ownerId },
+        where: { id: { in: [id] }, userId: ownerId, isDeleted: false },
         select: { id: true, name: true },
       });
     });
