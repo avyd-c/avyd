@@ -205,9 +205,19 @@ export default function StockProposalsPage() {
     "w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100";
   const labelClass = "text-sm font-medium text-stone-700 dark:text-stone-300";
 
+  // The plan gate and the ready view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+      <Package size={20} className="text-ember-600 dark:text-ember-200" />
+      پیشنهادهای انبار
+    </h1>
+  );
+
   if (!planReady || (planGated && inventoryGate !== "allowed")) {
     return (
       <div className="space-y-6">
+        {pageTitle}
         {!planReady ? (
           <Card>
             <p className="text-sm text-stone-500 dark:text-stone-400">
@@ -249,10 +259,7 @@ export default function StockProposalsPage() {
       <div className="space-y-6">
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-              <Package size={20} className="text-ember-600 dark:text-ember-200" />
-              پیشنهادهای انبار
-            </h2>
+            {pageTitle}
             <div className="flex items-center gap-2 flex-wrap">
               {isEmployee && (
                 <Button

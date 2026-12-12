@@ -115,19 +115,11 @@ export default function MenuList() {
         onCancel={() => setSelectedMenuId(null)}
       />
       <Card>
-        {menuLimitReached && (
-          <div className="mb-6">
-            <PlanUpgradePrompt
-              title="سقف منوهای پلن فعلی پر شده است"
-              description="برای ایجاد منوی جدید، پلن اشتراک خود را ارتقا دهید."
-            />
-          </div>
-        )}
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+          <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100">
             مدیریت منوها
-          </h2>
+          </h1>
 
           {menuLimitReached ? (
             <span
@@ -147,6 +139,15 @@ export default function MenuList() {
             </Link>
           )}
         </div>
+
+        {menuLimitReached && (
+          <div className="mb-6">
+            <PlanUpgradePrompt
+              title="سقف منوهای پلن فعلی پر شده است"
+              description="برای ایجاد منوی جدید، پلن اشتراک خود را ارتقا دهید."
+            />
+          </div>
+        )}
 
         {/* Controls */}
         <div className="flex flex-wrap gap-2 mb-4">
@@ -179,9 +180,9 @@ export default function MenuList() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                    <h2 className="font-semibold text-stone-900 dark:text-stone-100 truncate">
                       {menu.name}
-                    </h3>
+                    </h2>
                     {menu.slug && (
                       <span
                         dir="ltr"

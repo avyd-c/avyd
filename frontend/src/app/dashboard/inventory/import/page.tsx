@@ -175,9 +175,19 @@ export default function InventoryImportPage() {
     }
   };
 
+  // The plan gate and the import view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+      <FileText size={20} className="text-ember-600 dark:text-ember-200" />
+      درون‌ریزی و برون‌بری انبار
+    </h1>
+  );
+
   if (!planReady || inventoryGate !== "allowed") {
     return (
       <div className="space-y-6">
+        {pageTitle}
         {!planReady ? (
           <Card>
             <p className="text-sm text-stone-500 dark:text-stone-400">
@@ -209,10 +219,7 @@ export default function InventoryImportPage() {
       <Card>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div className="min-w-0">
-            <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-              <FileText size={20} className="text-ember-600 dark:text-ember-200" />
-              درون‌ریزی و برون‌بری انبار
-            </h2>
+            {pageTitle}
             <p className="text-sm text-stone-500 dark:text-stone-400 mt-2">
               فایل را با سربرگ
               <span dir="ltr" className="mx-1 inline-block">
@@ -317,9 +324,9 @@ export default function InventoryImportPage() {
 
       {summary && (
         <Card>
-          <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 mb-4">
+          <h2 className="text-base font-bold text-stone-900 dark:text-stone-100 mb-4">
             نتیجه درون‌ریزی
-          </h3>
+          </h2>
           <p className="text-sm text-stone-600 dark:text-stone-300 mb-4">
             مجموع: {formatNumber(summary.total)} | ایجادشده:{" "}
             {formatNumber(summary.created)} | به‌روزرسانی‌شده:{" "}

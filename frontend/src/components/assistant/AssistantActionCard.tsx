@@ -199,9 +199,9 @@ export default function AssistantActionCard({
         <span className="w-8 h-8 rounded-xl bg-ember-500 dark:bg-ember-600 text-white grid place-items-center shrink-0">
           <Wand2 className="w-4 h-4" />
         </span>
-        <h3 className="min-w-0 text-sm font-semibold text-stone-900 dark:text-stone-100 break-words">
+        <h2 className="min-w-0 text-sm font-semibold text-stone-900 dark:text-stone-100 break-words">
           {action.title}
-        </h3>
+        </h2>
       </div>
 
       <p className="text-xs text-stone-600 dark:text-stone-300 mt-1.5 break-words">
@@ -236,9 +236,9 @@ export default function AssistantActionCard({
           <div className="flex items-start gap-2">
             <ChefHat size={16} className="text-ember-600 dark:text-ember-200 shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <h4 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+              <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
                 پیشنهاد رسپی
-              </h4>
+              </h3>
               <p className="text-xs text-stone-600 dark:text-stone-300 mt-0.5 break-words">
                 {recipe.reason}
               </p>

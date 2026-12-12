@@ -50,9 +50,18 @@ export default function CreateMenuPage() {
     visible: { opacity: 1, x: 0, scale: 1 },
   };
 
+  // The plan gate and the wizard are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+      ساخت منو
+    </h1>
+  );
+
   if (menuLimitReached) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-4">
+        {pageTitle}
         <PlanUpgradePrompt
           title="سقف منوهای پلن فعلی پر شده است"
           description="برای ایجاد منوی جدید، پلن اشتراک خود را ارتقا دهید."
@@ -63,6 +72,7 @@ export default function CreateMenuPage() {
 
   return (
     <div className="p-3 sm:p-4 md:p-8 max-w-5xl mx-auto space-y-4">
+      {pageTitle}
       {/* Stepper — a thin progress line on a phone, the full trail above it. */}
       <Card className="p-3 sm:p-4">
         <div className="sm:hidden space-y-2">

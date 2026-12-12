@@ -45,9 +45,9 @@ function EmptyState() {
       <span className="w-12 h-12 rounded-2xl bg-ember-500 dark:bg-ember-600 text-white grid place-items-center shadow-sm">
         <Sparkles className="w-5 h-5" />
       </span>
-      <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 mt-3">
+      <h2 className="text-base font-bold text-stone-900 dark:text-stone-100 mt-3">
         از دستیار چه می‌خواهی؟
-      </h3>
+      </h2>
       <p className="text-sm text-stone-500 dark:text-stone-400 mt-2 max-w-sm">
         گزارش بگیر یا بگو چه چیزی باید تغییر کند.
       </p>
@@ -102,9 +102,18 @@ export default function AssistantPage() {
 
   const isEmpty = messages.length === 0;
 
+  // The gated branch and the chat header are the same route; one heading
+  // literal keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="min-w-0 text-sm @md:text-base font-semibold text-stone-900 dark:text-stone-100 truncate">
+      دستیار هوشمند آوید
+    </h1>
+  );
+
   if (!aiAllowed) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
         <PlanUpgradePrompt
           title="دستیار هوشمند در پلن فعلی شما فعال نیست"
           description="برای استفاده از دستیار هوشمند، پلن اشتراک خود را ارتقا دهید."
@@ -127,9 +136,7 @@ export default function AssistantPage() {
             <span className="shrink-0 w-9 h-9 rounded-xl bg-ember-500 dark:bg-ember-600 text-white grid place-items-center">
               <Sparkles className="w-5 h-5" />
             </span>
-            <h2 className="min-w-0 text-sm @md:text-base font-semibold text-stone-900 dark:text-stone-100 truncate">
-              دستیار هوشمند آوید
-            </h2>
+            {pageTitle}
 
             <button
               type="button"

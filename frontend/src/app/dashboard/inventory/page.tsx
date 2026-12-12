@@ -140,9 +140,19 @@ export default function InventoryListPage() {
     reloadInventory();
   };
 
+  // The plan gate and the ready view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+      <Package size={20} className="text-ember-600 dark:text-ember-200" />
+      انبارداری
+    </h1>
+  );
+
   if (!inventoryAllowed) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
         <PlanUpgradePrompt
           title="انبارداری در پلن فعلی شما فعال نیست"
           description="برای استفاده از امکانات انبار، پلن اشتراک خود را ارتقا دهید."
@@ -228,10 +238,7 @@ export default function InventoryListPage() {
         {/* Table */}
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-              <Package size={20} className="text-ember-600 dark:text-ember-200" />
-              انبارداری
-            </h2>
+            {pageTitle}
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href="/dashboard/inventory/import"

@@ -352,9 +352,9 @@ export default function DashboardPage() {
               خوش آمدی
             </span>
 
-            <h2 className="mt-4 text-2xl font-bold text-stone-900 dark:text-stone-100 md:text-3xl">
+            <h1 className="mt-4 text-2xl font-bold text-stone-900 dark:text-stone-100 md:text-3xl">
               {name ? `سلام ${name}` : "سلام، خوش اومدی!"}
-            </h2>
+            </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-stone-500 dark:text-stone-400">
               نبض امروز کسب‌وکارت: فروش، سفارش‌ها و هشدارهای مهم در یک نگاه.
             </p>
@@ -429,9 +429,9 @@ export default function DashboardPage() {
             <>
               {/* ---- four KPIs ---- */}
               <section>
-                <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+                <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                   نبض امروز
-                </h3>
+                </h2>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   <KpiCard
                     icon={<Wallet className="h-5 w-5" />}
@@ -482,9 +482,9 @@ export default function DashboardPage() {
               {/* ---- trend ---- */}
               <section>
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-xl font-bold text-stone-900 dark:text-stone-100">
+                  <h2 className="text-xl font-bold text-stone-900 dark:text-stone-100">
                     روند فروش
-                  </h3>
+                  </h2>
                   <div className="flex flex-wrap items-center gap-2">
                     {TREND_WINDOWS.map((option) => (
                       <button
@@ -538,17 +538,17 @@ export default function DashboardPage() {
 
               {/* ---- insights ---- */}
               <section>
-                <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+                <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                   تحلیل فروش
-                </h3>
+                </h2>
                 <InsightTabs tabs={insightTabs} />
               </section>
 
               {/* ---- actionable alerts ---- */}
               <section>
-                <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+                <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                   هشدارها
-                </h3>
+                </h2>
                 {report === null ? (
                   <SectionNote>در حال بررسی هشدارها...</SectionNote>
                 ) : (
@@ -560,9 +560,9 @@ export default function DashboardPage() {
 
               {/* ---- top items ---- */}
               <section>
-                <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+                <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                   پرفروش‌ترین آیتم‌ها
-                </h3>
+                </h2>
                 <Card>
                   {topItemsState === "ready" ? (
                     <ul className="divide-y divide-stone-100 dark:divide-white/5">
@@ -599,9 +599,9 @@ export default function DashboardPage() {
             </>
           ) : inventoryAllowed ? (
             <section>
-              <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+              <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                 هشدارها
-              </h3>
+              </h2>
               {report === null ? (
                 <SectionNote>در حال بررسی هشدارها...</SectionNote>
               ) : (
@@ -633,9 +633,9 @@ export default function DashboardPage() {
       {canSeeLink({ role: ["user", "admin"] }, role) && <AssistantSpotlight />}
 
       <section>
-        <h3 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
+        <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
           دسترسی سریع
-        </h3>
+        </h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:gap-6 xl:grid-cols-3">
           <QuickLink
             title="ساخت منو"

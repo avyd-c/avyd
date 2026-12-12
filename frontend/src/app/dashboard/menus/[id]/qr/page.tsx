@@ -126,10 +126,10 @@ export default function MenuQrPage() {
   return (
     <div className="space-y-6 print:space-y-2">
       <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+        <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
           <QrCode size={20} className="text-ember-600 dark:text-ember-200" />
           کارت QR میزها
-        </h2>
+        </h1>
         <div className="flex items-center gap-2 flex-wrap">
           <label
             htmlFor="qr-table-count"

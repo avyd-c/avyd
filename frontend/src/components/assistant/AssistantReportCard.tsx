@@ -44,9 +44,9 @@ export default function AssistantReportCard({
   return (
     <Card className="mt-2 p-2.5 @md:p-3 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 break-words">
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100 break-words">
           {report.title}
-        </h3>
+        </h2>
         <span className="text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
           {report.period}
         </span>

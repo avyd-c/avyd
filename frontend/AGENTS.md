@@ -135,7 +135,7 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   - Hero H1: `text-4xl md:text-5xl font-extrabold text-stone-900 dark:text-white leading-tight`
     + accent `span.text-ember-700 dark:text-ember-500`.
   - Section H2: `text-3xl font-bold text-stone-900 dark:text-white mb-10 text-center`.
-  - Dashboard H1 (`DashboardHeader.tsx`):
+  - Dashboard shell title (`DashboardHeader.tsx`, a `<p>`, not a heading):
     `text-base sm:text-lg md:text-2xl lg:text-3xl font-bold text-stone-900 dark:text-white` + sub
     `hidden md:block text-stone-500 dark:text-stone-400 mt-1`.
   - Card title: `text-lg font-semibold` or `text-xl font-bold`.
@@ -643,7 +643,7 @@ Wire types live in `features/assistant/wire.ts`; domain types in
   from `lg` the rail is `lg:w-80` (`hidden lg:block`, no `max-h` cap). Bubbles use `justify-start` / `justify-end` and
   rely on RTL rather than hard-coded left/right; they need `min-w-0` plus
   `break-words` or a long word widens the column. The report and action cards use
-  `<h3>` because they sit under the page `<h2>`.
+  `<h2>` because the page's single `<h1>` is the chat header.
 - Accent: the assistant surface is **espresso-tinted stone** (dashboard neutral,
   §0.2), with espresso reserved for the send/confirm CTA and caramel for report
   highlights. The dashboard home hero is a flat `Card` and deliberately does

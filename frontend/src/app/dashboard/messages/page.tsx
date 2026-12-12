@@ -213,10 +213,10 @@ export default function MessagesPage() {
       <div className="space-y-6">
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+            <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
               <Bell size={20} className="text-ember-600 dark:text-ember-200" />
               پیام‌ها
-            </h2>
+            </h1>
             <button
               type="button"
               onClick={load}

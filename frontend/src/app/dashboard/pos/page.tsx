@@ -335,6 +335,14 @@ export default function StaffPosPage() {
     (openShiftPending && !openShift && !openShiftError);
   const showOpenShiftError = !!openShiftError && !openShift;
 
+  // Every branch below is the same route in a different state; one heading
+  // literal keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+      ثبت سفارش
+    </h1>
+  );
+
   /*
     Plan gate before the shift gates: with `orders` off there is nothing to
     sell, and an employee's shift state is irrelevant until the plan allows it.
@@ -344,9 +352,7 @@ export default function StaffPosPage() {
   if (!planReady || (planGated && ordersGate !== "allowed")) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          ثبت سفارش
-        </h1>
+        {pageTitle}
         {!planReady ? (
           <Card className="space-y-3">
             <p className="text-sm text-stone-500 dark:text-stone-400">
@@ -376,9 +382,7 @@ export default function StaffPosPage() {
   if (isEmployee && showOpenShiftLoading) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          ثبت سفارش
-        </h1>
+        {pageTitle}
         <Card className="space-y-3">
           <p className="text-sm text-stone-500 dark:text-stone-400">
             در حال دریافت شیفت...
@@ -390,9 +394,7 @@ export default function StaffPosPage() {
   if (isEmployee && showOpenShiftError) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          ثبت سفارش
-        </h1>
+        {pageTitle}
         <Card className="space-y-3">
           <p className="text-sm text-red-600 dark:text-red-400 mb-3">
             دریافت شیفت با خطا مواجه شد.
@@ -407,9 +409,7 @@ export default function StaffPosPage() {
   if (isEmployee && !openShift) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          ثبت سفارش
-        </h1>
+        {pageTitle}
         <Card className="space-y-3">
           <p className="text-sm text-stone-600 dark:text-stone-300">
             شیفت بازی نداری — فروش فقط روی صندوقِ بازِ خودت انجام می‌شود. اول
@@ -428,9 +428,7 @@ export default function StaffPosPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-        ثبت سفارش
-      </h1>
+      {pageTitle}
 
       <Card className="flex flex-wrap items-center gap-3 text-sm">
         {isEmployee ? (

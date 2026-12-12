@@ -95,9 +95,18 @@ export default function EmployeesPage() {
       });
   };
 
+  // The plan gate and the ready view are the same route; one heading literal
+  // keeps it at exactly one H1 whichever branch renders.
+  const pageTitle = (
+    <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
+      کارمندان
+    </h1>
+  );
+
   if (!allowed) {
     return (
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
         <PlanUpgradePrompt
           title="کارمندان در پلن فعلی شما فعال نیست"
           description="برای افزودن و مدیریت کارمندان، پلن اشتراک خود را ارتقا دهید."
@@ -157,9 +166,7 @@ export default function EmployeesPage() {
       <div className="space-y-6">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-              کارمندان
-            </h1>
+            {pageTitle}
             <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
               {formatNumber(usage?.employees ?? 0)} کارمند فعال از{" "}
               {formatNumber(limits?.employees ?? "∞")}

@@ -248,12 +248,6 @@ export default function OrdersPage() {
       />
 
       <div className="space-y-6">
-        {!ordersAllowed && (
-          <PlanUpgradePrompt
-            title="سفارش‌دهی در پلن فعلی شما فعال نیست"
-            description="مشتریان نمی‌توانند سفارش ثبت کنند؛ برای فعال‌سازی امکان سفارش‌دهی پلن خود را ارتقا دهید."
-          />
-        )}
         <Card>
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             {summaryCards.map((card) => (
@@ -270,9 +264,9 @@ export default function OrdersPage() {
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div className="min-w-0">
-              <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+              <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100">
                 مدیریت سفارشات
-              </h2>
+              </h1>
               <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
                 امروز: {formatNumber(summary?.today ?? 0)} سفارش
               </p>
@@ -315,6 +309,13 @@ export default function OrdersPage() {
               </Button>
             </div>
           </div>
+
+          {!ordersAllowed && (
+            <PlanUpgradePrompt
+              title="سفارش‌دهی در پلن فعلی شما فعال نیست"
+              description="مشتریان نمی‌توانند سفارش ثبت کنند؛ برای فعال‌سازی امکان سفارش‌دهی پلن خود را ارتقا دهید."
+            />
+          )}
 
           <div className="flex flex-wrap gap-2 mb-4">
             <select
