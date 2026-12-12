@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Printer, XCircle } from "lucide-react";
+import { AlertTriangle, Printer, RefreshCw, WifiOff, XCircle } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { DEFAULT_MENU_THEME } from "@/features/menu/themes";
@@ -34,6 +34,10 @@ import {
 } from "@/features/i18n/public-strings-context";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import { getOrderTheme } from "@/features/order/order-store";
+import {
+  trackLoadState,
+  type TrackErrorKind,
+} from "@/features/order/track-state";
 import { cancelPublicOrder, trackPublicOrder } from "@/store/order/action";
 import { clearTracked } from "@/store/order/orderSlice";
 import { useAppDispatch, useAppSelector, useAppStore } from "@/store/hooks";
@@ -63,6 +67,12 @@ export default function OrderTrackPage() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading"
   );
+  // Why the last full load failed. The three kinds are three different cards,
+  // not one "not found" for everything.
+  const [failure, setFailure] = useState<TrackErrorKind>("not-found");
+  // A failed poll after the order was already on screen: the order stays and
+  // only its data is marked stale.
+  const [pollError, setPollError] = useState<TrackErrorKind | null>(null);
   // The order itself carries no theme, so it is read from this browser's
   // history — `null` for an order placed elsewhere, hence the fallback.
   const [theme, setTheme] = useState(DEFAULT_MENU_THEME);
@@ -81,9 +91,13 @@ export default function OrderTrackPage() {
   const load = useCallback(
     async (options?: { quiet?: boolean }) => {
       if (!orderId || !token) {
+        setFailure("not-found");
         setStatus("error");
         return;
       }
+      // A retry from an error card goes back to the loader; a background poll
+      // never hides the order it is refreshing.
+      if (!options?.quiet) setStatus("loading");
       try {
         // Public route: `trackPublicOrder` rejects locally, so a bad link never
         // logs the visitor out.
@@ -91,17 +105,32 @@ export default function OrderTrackPage() {
         // Read after the order is known — `getOrderTheme` touches `window`.
         setTheme(getOrderTheme(orderId) ?? DEFAULT_MENU_THEME);
         setUpdatedAt(new Date().toISOString());
+        setPollError(null);
         setStatus("ready");
       } catch (err) {
+        const kind = trackLoadState({ ok: false, error: err });
         // A poll that fails mid-session must not throw the visitor off a page
-        // they are still reading — only the first load can end in "not found",
-        // and a quiet failure is the poller's to back off from.
-        if (options?.quiet) throw err;
+        // they are still reading: the order stays, only the stale mark moves,
+        // and the poller's backoff owns the retry.
+        if (options?.quiet) {
+          setPollError(kind);
+          throw err;
+        }
+        setFailure(kind);
         setStatus("error");
       }
     },
     [dispatch, orderId, token]
   );
+
+  const retry = useCallback(() => {
+    void load();
+  }, [load]);
+
+  // Retrying a stale poll stays quiet: a second failure must keep the order.
+  const retryPoll = useCallback(() => {
+    void load({ quiet: true }).catch(() => {});
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -129,6 +158,10 @@ export default function OrderTrackPage() {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let failures = 0;
+    // One tracking request at a time: a wake (online / tab visible) must not
+    // open a second poll while the first is still awaiting, or two responses
+    // could land out of order and the older one would win.
+    let inFlight = false;
 
     const cancelTimer = () => {
       if (timer !== null) {
@@ -144,7 +177,9 @@ export default function OrderTrackPage() {
     };
 
     const tick = async () => {
-      if (stopped) return;
+      // The in-flight tick owns the next schedule; a second one would only
+      // race it.
+      if (stopped || inFlight) return;
 
       if (!isPollable()) {
         schedule(POLL_RECHECK_MS);
@@ -155,6 +190,7 @@ export default function OrderTrackPage() {
       // have reached a final state since this effect last ran.
       if (isTerminalStatus(store.getState().order.tracked?.status)) return;
 
+      inFlight = true;
       try {
         await load({ quiet: true });
         failures = 0;
@@ -162,6 +198,8 @@ export default function OrderTrackPage() {
         failures += 1;
         schedule(backoffDelay(TRACK_POLL_MS, failures));
         return;
+      } finally {
+        inFlight = false;
       }
 
       // The poll that saw the order reach a final state is the last one.
@@ -172,6 +210,11 @@ export default function OrderTrackPage() {
 
     const wake = () => {
       if (stopped) return;
+      // Losing the network is itself a reason to mark the order stale: the
+      // poller pauses, so no failed request would ever say it.
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setPollError("connection");
+      }
       if (!isPollable()) {
         cancelTimer();
         return;
@@ -202,6 +245,10 @@ export default function OrderTrackPage() {
           token={token}
           theme={theme}
           updatedAt={updatedAt}
+          failure={failure}
+          pollError={pollError}
+          onRetry={retry}
+          onRetryPoll={retryPoll}
         />
       </PublicStringsProvider>
     </OrderThemeShell>
@@ -213,11 +260,19 @@ function TrackContent({
   token,
   theme,
   updatedAt,
+  failure,
+  pollError,
+  onRetry,
+  onRetryPoll,
 }: {
   status: "loading" | "ready" | "error";
   token: string;
   theme: MenuThemeId;
   updatedAt: string | null;
+  failure: TrackErrorKind;
+  pollError: TrackErrorKind | null;
+  onRetry: () => void;
+  onRetryPoll: () => void;
 }) {
   const dispatch = useAppDispatch();
   const order = useAppSelector((s) => s.order.tracked);
@@ -284,6 +339,30 @@ function TrackContent({
   }
 
   if (status === "error" || !order) {
+    /*
+      Three failures, three cards. A wrong link is final (go home), a dead
+      network and a server that is briefly down are both retryable and only
+      differ in what they tell the visitor to check.
+    */
+    const Icon =
+      failure === "not-found"
+        ? XCircle
+        : failure === "connection"
+          ? WifiOff
+          : AlertTriangle;
+    const title =
+      failure === "not-found"
+        ? s.track_not_found_title
+        : failure === "connection"
+          ? s.track_error_connection_title
+          : s.track_error_temporary_title;
+    const body =
+      failure === "not-found"
+        ? s.track_not_found_body
+        : failure === "connection"
+          ? s.track_error_connection_body
+          : s.track_error_temporary_body;
+
     return (
       <div
         dir={dir}
@@ -295,18 +374,27 @@ function TrackContent({
           <span
             className={`w-14 h-14 rounded-full ${tokens.errorSurface} ${tokens.error} flex items-center justify-center mx-auto`}
           >
-            <XCircle size={24} />
+            <Icon size={24} />
           </span>
-          <h1 className={`text-xl font-bold ${tokens.heading}`}>
-            {s.track_not_found_title}
-          </h1>
-          <p className={`text-sm ${tokens.muted}`}>{s.track_not_found_body}</p>
-          <Link
-            href="/"
-            className={`inline-flex items-center justify-center px-5 py-2 rounded-xl ${tokens.accentSolid} text-sm transition`}
-          >
-            {s.common_back_home}
-          </Link>
+          <h1 className={`text-xl font-bold ${tokens.heading}`}>{title}</h1>
+          <p className={`text-sm ${tokens.muted}`}>{body}</p>
+          {failure === "not-found" ? (
+            <Link
+              href="/"
+              className={`inline-flex items-center justify-center px-5 py-2 rounded-xl ${tokens.accentSolid} text-sm transition`}
+            >
+              {s.common_back_home}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={onRetry}
+              className={`inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl ${tokens.accentSolid} text-sm transition cursor-pointer`}
+            >
+              <RefreshCw size={16} />
+              {s.common_retry}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -337,6 +425,40 @@ function TrackContent({
           {s.orders_my}
         </Link>
       </header>
+
+      {/*
+        A failed poll keeps the order on screen: it only marks the data stale
+        and offers the retry the poller's backoff would otherwise do silently.
+      */}
+      {pollError && (
+        <div
+          role="status"
+          className={`${tokens.surface} rounded-2xl border ${tokens.surfaceBorder} shadow-sm px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-sm`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            {pollError === "connection" ? (
+              <WifiOff size={16} className={`shrink-0 ${tokens.error}`} />
+            ) : (
+              <AlertTriangle size={16} className={`shrink-0 ${tokens.error}`} />
+            )}
+            <span className={tokens.muted}>
+              {updatedAt
+                ? formatString(s.track_last_updated_line, {
+                    relative: formatRelativeFor(lang, updatedAt),
+                  })
+                : s.track_loading}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={onRetryPoll}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border ${tokens.fieldBorder} ${tokens.text} text-xs hover:opacity-80 transition cursor-pointer`}
+          >
+            <RefreshCw size={14} />
+            {s.common_retry}
+          </button>
+        </div>
+      )}
 
       <OrderTimeline
         status={order.status}
