@@ -402,6 +402,7 @@ export class AdminService {
           usedCount: 0,
           expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
           applicablePlans: dto.applicablePlans ?? [],
+          applicableToOrders: dto.applicableToOrders ?? false,
           isActive: dto.isActive ?? true,
         },
       });
@@ -448,6 +449,9 @@ export class AdminService {
     }
     if (dto.applicablePlans !== undefined) {
       data.applicablePlans = dto.applicablePlans;
+    }
+    if (dto.applicableToOrders !== undefined) {
+      data.applicableToOrders = dto.applicableToOrders;
     }
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
 
@@ -543,6 +547,7 @@ export class AdminService {
       usedCount: d.usedCount ?? 0,
       expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
       applicablePlans: (d.applicablePlans ?? []) as PlanKey[],
+      applicableToOrders: d.applicableToOrders === true,
       isActive: d.isActive === true,
     };
   }

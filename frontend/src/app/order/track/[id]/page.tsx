@@ -494,14 +494,31 @@ function TrackContent({
           ))}
         </ul>
         <div
-          className={`flex items-center justify-between gap-3 flex-wrap pt-3 border-t ${tokens.surfaceBorder}`}
+          className={`pt-3 border-t ${tokens.surfaceBorder} space-y-1`}
         >
-          <span className={`text-sm font-medium ${tokens.text}`}>
-            {s.checkout_total}
-          </span>
-          <span className={`text-xl font-bold ${tokens.accent}`}>
-            {formatPriceFor(lang, order.total)}
-          </span>
+          {order.discount > 0 && (
+            <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+              <span className={tokens.muted}>{s.checkout_discount}</span>
+              <span className={`font-semibold ${tokens.success}`}>
+                {formatPriceFor(lang, order.discount)}
+              </span>
+            </div>
+          )}
+          {order.discountCode && (
+            <p className={`text-xs ${tokens.muted}`}>
+              {formatString(s.track_discount_code_line, {
+                code: order.discountCode,
+              })}
+            </p>
+          )}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className={`text-sm font-medium ${tokens.text}`}>
+              {s.checkout_total}
+            </span>
+            <span className={`text-xl font-bold ${tokens.accent}`}>
+              {formatPriceFor(lang, order.total)}
+            </span>
+          </div>
         </div>
       </section>
 
@@ -658,13 +675,30 @@ function TrackContent({
             </li>
           ))}
         </ul>
-        <div className="flex items-center justify-between gap-3 flex-wrap pt-3 border-t print:border-black">
-          <span className="text-sm font-medium print:text-black">
-            {s.checkout_total}
-          </span>
-          <span className="text-xl font-bold print:text-black">
-            {formatPriceFor(lang, order.total)}
-          </span>
+        <div className="pt-3 border-t print:border-black space-y-1">
+          {order.discount > 0 && (
+            <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+              <span className="print:text-black">{s.checkout_discount}</span>
+              <span className="font-semibold print:text-black">
+                {formatPriceFor(lang, order.discount)}
+              </span>
+            </div>
+          )}
+          {order.discountCode && (
+            <p className="text-xs print:text-black">
+              {formatString(s.track_discount_code_line, {
+                code: order.discountCode,
+              })}
+            </p>
+          )}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-sm font-medium print:text-black">
+              {s.checkout_total}
+            </span>
+            <span className="text-xl font-bold print:text-black">
+              {formatPriceFor(lang, order.total)}
+            </span>
+          </div>
         </div>
         <p className={`text-xs ${tokens.faint} print:text-black`}>
           {formatString(s.track_created_at_line, {

@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-12**: 25 controllers / 147 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-148 backend specs, 83 frontend specs, 24 admin specs, 28 mobile test files.
+153 backend specs, 93 frontend specs, 25 admin specs, 28 mobile test files.
 
 ---
 
@@ -174,7 +174,7 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
 - **Server state lives in `createAsyncThunk` + `createSlice`**, never React Query.
   `@tanstack/react-query` is still an unused dependency and there is no `QueryClientProvider`.
   Add every new reducer to `src/store/index.ts`; the persist whitelist is `["ui", "auth"]`.
-- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 83 files). There
+- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 93 files). There
   is no DOM/component test setup. Don't add one unless asked; the gate is
   `npm run lint && npm run test && npm run build`.
 - UI is Persian RTL: `<html lang="fa" dir="rtl">`, Vazirmatn, toast `rtl`. Keep new UI RTL-aware,
@@ -197,7 +197,7 @@ Reference: [`frontend/AGENTS.md`](frontend/AGENTS.md),
   `frontend/AGENTS.md`. `src/pages/UsersPage.tsx` is the reference page.
 - The SPA is served under `/admin/` (`base`, router basename, and `nginx-admin.conf` all agree).
   Do not change one without the others.
-- Tests are `vitest`, pure helpers/stores only (24 files). Gate:
+- Tests are `vitest`, pure helpers/stores only (25 files). Gate:
   `npm run lint && npm run test && npm run build`.
 - Do not touch `../frontend/` or `../backend/` from an admin-only task.
 

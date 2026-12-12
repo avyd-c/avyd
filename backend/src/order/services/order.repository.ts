@@ -90,6 +90,10 @@ export interface OrderCreateInput {
   cashRegisterId?: string;
   /** #194: the resolved CRM customer, attached in the same write. */
   customerId?: string;
+  /** #197: the frozen promo code text echoed on the wire. */
+  discountCode?: string;
+  /** #197: the code row the use was reserved on, released by a cancellation. */
+  discountCodeId?: string;
 }
 
 /** One internally-recorded batch deduction, safe to append to an order. */
@@ -261,6 +265,8 @@ export class OrderRepository {
       ...(input.employeeId ? { employeeId: input.employeeId } : {}),
       ...(input.cashRegisterId ? { cashRegisterId: input.cashRegisterId } : {}),
       ...(input.customerId ? { customerId: input.customerId } : {}),
+      ...(input.discountCode ? { discountCode: input.discountCode } : {}),
+      ...(input.discountCodeId ? { discountCodeId: input.discountCodeId } : {}),
       items: {
         create: input.items.map((line, sortOrder) => ({
           menuItemId: line.menuItemId || null,

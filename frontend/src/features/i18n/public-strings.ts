@@ -115,6 +115,11 @@ export interface PublicStrings {
   checkout_phone: string;
   checkout_notes: string;
   checkout_notes_placeholder: string;
+  /** Optional promo-code field (#197). */
+  checkout_discount_code: string;
+  checkout_discount_code_placeholder: string;
+  /** Discount amount row; the value always comes from the server. */
+  checkout_discount: string;
   /** Hint under the form while the cart is still empty. */
   checkout_empty_hint: string;
   /** Submit button; `{type}` is the resolved order-type label. */
@@ -161,6 +166,8 @@ export interface PublicStrings {
   track_timeline_step_at: string;
   track_cancelled_notice: string;
   track_items_title: string;
+  /** Applied promo code on the tracking page; `{code}` is the server's text. */
+  track_discount_code_line: string;
   track_order_type_line: string;
   /** Appended to the order-type line when a table was given. */
   track_table_suffix: string;
@@ -262,6 +269,7 @@ export interface PublicStrings {
   checkout_name_too_long: string;
   checkout_phone_invalid: string;
   checkout_notes_too_long: string;
+  checkout_discount_code_too_long: string;
   checkout_table_required: string;
   track_cancel_reason_too_long: string;
 
@@ -346,6 +354,9 @@ export const PUBLIC_STRINGS: Record<
     checkout_phone: "شماره تماس",
     checkout_notes: "یادداشت",
     checkout_notes_placeholder: "مثلاً بدون پیاز",
+    checkout_discount_code: "کد تخفیف",
+    checkout_discount_code_placeholder: "مثلاً AVID10",
+    checkout_discount: "تخفیف",
     checkout_empty_hint:
       "برای ثبت سفارش ابتدا از منو دست‌کم یک آیتم به سبد اضافه کنید.",
     checkout_submit: "ثبت سفارش ({type})",
@@ -386,6 +397,7 @@ export const PUBLIC_STRINGS: Record<
     track_timeline_step_at: "زمان انجام: {date}",
     track_cancelled_notice: "این سفارش لغو شده است.",
     track_items_title: "اقلام سفارش",
+    track_discount_code_line: "کد تخفیف: {code}",
     track_order_type_line: "نوع سفارش: {type}",
     track_table_suffix: " — میز {table}",
     track_customer_line: "ثبت‌کننده: {name}",
@@ -468,6 +480,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_name_too_long: "نام طولانی است",
     checkout_phone_invalid: "شماره موبایل معتبر نیست (مثل 09123456789)",
     checkout_notes_too_long: "یادداشت طولانی است",
+    checkout_discount_code_too_long: "کد تخفیف طولانی است",
     checkout_table_required: "برای سفارش حضوری، شماره میز الزامی است",
     track_cancel_reason_too_long: "دلیل طولانی است",
 
@@ -540,6 +553,9 @@ export const PUBLIC_STRINGS: Record<
     checkout_phone: "Phone number",
     checkout_notes: "Note",
     checkout_notes_placeholder: "e.g. without onions",
+    checkout_discount_code: "Discount code",
+    checkout_discount_code_placeholder: "e.g. AVID10",
+    checkout_discount: "Discount",
     checkout_empty_hint:
       "Add at least one item from the menu to your cart before placing the order.",
     checkout_submit: "Place order ({type})",
@@ -581,6 +597,7 @@ export const PUBLIC_STRINGS: Record<
     track_timeline_step_at: "Completed at: {date}",
     track_cancelled_notice: "This order has been cancelled.",
     track_items_title: "Order items",
+    track_discount_code_line: "Discount code: {code}",
     track_order_type_line: "Order type: {type}",
     track_table_suffix: " — table {table}",
     track_customer_line: "Placed by: {name}",
@@ -664,6 +681,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_name_too_long: "The name is too long",
     checkout_phone_invalid: "The mobile number is not valid (e.g. 09123456789)",
     checkout_notes_too_long: "The note is too long",
+    checkout_discount_code_too_long: "The discount code is too long",
     checkout_table_required: "A table number is required for a dine-in order",
     track_cancel_reason_too_long: "The reason is too long",
 
@@ -736,6 +754,9 @@ export const PUBLIC_STRINGS: Record<
     checkout_phone: "رقم الهاتف",
     checkout_notes: "ملاحظة",
     checkout_notes_placeholder: "مثلاً بدون بصل",
+    checkout_discount_code: "رمز الخصم",
+    checkout_discount_code_placeholder: "مثلاً AVID10",
+    checkout_discount: "الخصم",
     checkout_empty_hint: "أضف عنصراً واحداً على الأقل من القائمة إلى السلة قبل تقديم الطلب.",
     checkout_submit: "تأكيد الطلب ({type})",
     checkout_success_title: "تم تسجيل طلبك",
@@ -774,6 +795,7 @@ export const PUBLIC_STRINGS: Record<
     track_timeline_step_at: "وقت الإنجاز: {date}",
     track_cancelled_notice: "تم إلغاء هذا الطلب.",
     track_items_title: "عناصر الطلب",
+    track_discount_code_line: "رمز الخصم: {code}",
     track_order_type_line: "نوع الطلب: {type}",
     track_table_suffix: " — الطاولة {table}",
     track_customer_line: "تم تقديم الطلب بواسطة: {name}",
@@ -853,6 +875,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_name_too_long: "الاسم طويل جدًا",
     checkout_phone_invalid: "رقم الجوال غير صالح (مثل 09123456789)",
     checkout_notes_too_long: "الملاحظة طويلة جدًا",
+    checkout_discount_code_too_long: "رمز الخصم طويل جدًا",
     checkout_table_required: "رقم الطاولة مطلوب لطلبات داخل المطعم",
     track_cancel_reason_too_long: "السبب طويل جدًا",
 
@@ -925,6 +948,9 @@ export const PUBLIC_STRINGS: Record<
     checkout_phone: "Telefon numarası",
     checkout_notes: "Not",
     checkout_notes_placeholder: "örn. soğansız",
+    checkout_discount_code: "İndirim kodu",
+    checkout_discount_code_placeholder: "örn. AVID10",
+    checkout_discount: "İndirim",
     checkout_empty_hint:
       "Siparişi vermeden önce menüden en az bir ürünü sepete ekleyin.",
     checkout_submit: "Siparişi onayla ({type})",
@@ -965,6 +991,7 @@ export const PUBLIC_STRINGS: Record<
     track_timeline_step_at: "Tamamlanma: {date}",
     track_cancelled_notice: "Bu sipariş iptal edildi.",
     track_items_title: "Sipariş öğeleri",
+    track_discount_code_line: "İndirim kodu: {code}",
     track_order_type_line: "Sipariş türü: {type}",
     track_table_suffix: " — masa {table}",
     track_customer_line: "Siparişi veren: {name}",
@@ -1046,6 +1073,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_name_too_long: "Ad çok uzun",
     checkout_phone_invalid: "Cep numarası geçerli değil (örn. 09123456789)",
     checkout_notes_too_long: "Not çok uzun",
+    checkout_discount_code_too_long: "İndirim kodu çok uzun",
     checkout_table_required: "Restoranda siparişler için masa numarası gereklidir",
     track_cancel_reason_too_long: "Neden çok uzun",
 

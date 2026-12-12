@@ -19,6 +19,8 @@ export interface DiscountResponse {
   usedCount: number;
   expiresAt: string | null;
   applicablePlans: PlanKey[];
+  /** #197: true when the code applies to orders instead of subscriptions. */
+  applicableToOrders: boolean;
   isActive: boolean;
 }
 

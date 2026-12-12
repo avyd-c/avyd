@@ -42,6 +42,11 @@ export interface CreatePublicOrderBody {
   notes?: string;
   lang?: string;
   source?: string;
+  /**
+   * Optional promo code (#197). Omitted when empty; the server validates it
+   * and answers the discount/total on the created order.
+   */
+  discountCode?: string;
 }
 
 export interface CreateManualOrderBody {
@@ -70,6 +75,8 @@ export interface CreateManualOrderBody {
    */
   cashRegisterId?: string;
   paymentMethod?: "cash" | "card" | "credit";
+  /** Optional promo code (#197); omitted when empty. */
+  discountCode?: string;
 }
 
 export const MANUAL_ORDER_PAYMENT_METHODS = ["cash", "card", "credit"] as const;
@@ -92,6 +99,8 @@ export interface BuildManualOrderInput {
   source?: string;
   cashRegisterId?: string;
   paymentMethod?: string;
+  /** Optional promo code (#197); blank is omitted from the body. */
+  discountCode?: string;
 }
 
 export interface BuildManualOrderResult {
@@ -118,7 +127,7 @@ function trimOrUndefined(value: unknown): string | undefined {
  * - employee calls require `paymentMethod` and never carry `cashRegisterId`;
  * - `credit` requires a customer phone for every role (owner source included);
  * - blank optionals (`table`, `customerPhone`, `notes`, `cashRegisterId`,
- *   `paymentMethod`) are omitted, never sent as `""` (whitelist 400).
+ *   `paymentMethod`, `discountCode`) are omitted, never sent as `""` (whitelist 400).
  */
 export function buildManualOrderBody(
   input: BuildManualOrderInput
@@ -170,6 +179,7 @@ export function buildManualOrderBody(
   const slug = trimOrUndefined(input.slug);
   const lang = trimOrUndefined(input.lang);
   const source = trimOrUndefined(input.source);
+  const discountCode = trimOrUndefined(input.discountCode);
   // Employee calls never carry a register: the server resolves it from the
   // caller's own open shift. An owner call carries it only when picked.
   const cashRegisterId = input.isEmployee
@@ -194,6 +204,7 @@ export function buildManualOrderBody(
     ...(notes ? { notes } : {}),
     ...(lang ? { lang } : {}),
     ...(source ? { source } : {}),
+    ...(discountCode ? { discountCode } : {}),
     ...(cashRegisterId ? { cashRegisterId } : {}),
     ...(paymentMethod
       ? { paymentMethod: paymentMethod as ManualOrderPaymentMethod }
@@ -212,6 +223,7 @@ export interface ManualOrderModalDraft {
   customerPhone?: string;
   notes?: string;
   paymentMethod?: string;
+  discountCode?: string;
 }
 
 /**

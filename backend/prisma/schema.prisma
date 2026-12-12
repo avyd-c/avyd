@@ -580,6 +580,15 @@ model Order {
   subtotal      Int                 @default(0)
   discount      Int                 @default(0)
   total         Int                 @default(0)
+
+  // #197: the promo frozen on the order. `discountCode` is the text snapshot
+  // echoed on the wire (kept even if the code row is deleted later);
+  // `discountCodeId` is the reservation link a cancellation gives back, and it
+  // turns null when the code row itself is deleted (SetNull).
+  discountCode    String?
+  discountCodeId  String?       @db.Uuid
+  discountCodeRef DiscountCode? @relation(fields: [discountCodeId], references: [id], onDelete: SetNull)
+
   status        OrderStatus         @default(pending)
   notes         String              @default("")
   etaMinutes    Int?
@@ -1054,7 +1063,13 @@ model DiscountCode {
   usedCount       Int          @default(0)
   expiresAt       DateTime?    @db.Timestamptz(3)
   applicablePlans String[]     @default([])
+  // #197: order-level promo scope. Existing subscription codes stay false, so
+  // an order refuses them while a subscription still accepts them; a code is
+  // either a subscription code or an order code in this wave.
+  applicableToOrders Boolean   @default(false)
   isActive        Boolean      @default(true)
+
+  orders Order[]
 
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

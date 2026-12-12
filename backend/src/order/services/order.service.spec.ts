@@ -59,6 +59,25 @@ function orderRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A stored discount code row (#197). */
+function discountRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    code: 'WELCOME10',
+    type: 'percent',
+    value: 10,
+    maxUses: null,
+    usedCount: 0,
+    expiresAt: null,
+    applicablePlans: [],
+    applicableToOrders: true,
+    isActive: true,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
 /** A plain Prisma debt row. `balance = total - paid`. */
 function debtRow(overrides: Record<string, unknown> = {}) {
   const total = (overrides.total as number) ?? 360000;
@@ -208,6 +227,12 @@ function setup(cache?: unknown) {
     shift: { findFirst: jest.fn().mockResolvedValue(null) },
     employeeCashRegister: {
       findMany: jest.fn().mockResolvedValue([]),
+    },
+    // #197: promo reads outside the order transaction and the guarded
+    // reserve/release counter inside it. The default reservation wins.
+    discountCode: {
+      findUnique: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
   // Prisma's interactive transaction hands its callback the transaction
@@ -631,6 +656,378 @@ describe('OrderService', () => {
       // The loser of the race must not have persisted a second order under
       // the colliding number: only the retry's row exists.
       expect(ctx.orderRepository.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('applies a percent promo to the subtotal and echoes the code', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const promo = discountRow({ type: 'percent', value: 10 });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(promo);
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      expect(ctx.prisma.discountCode.findUnique).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10' },
+      });
+      // 2x150000 + 1x60000 = 360000; 10% = 36000 off.
+      expect(result.subtotal).toBe(360000);
+      expect(result.discount).toBe(36000);
+      expect(result.total).toBe(324000);
+      expect(result.discountCode).toBe('WELCOME10');
+      const written = (
+        ctx.orderRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      expect(written).toMatchObject({
+        subtotal: 360000,
+        discount: 36000,
+        total: 324000,
+        discountCode: 'WELCOME10',
+        discountCodeId: promo.id,
+      });
+      // One guarded increment: the reservation commits with the order.
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10', isActive: true, applicableToOrders: true },
+        data: { usedCount: { increment: 1 } },
+      });
+    });
+
+    it('clamps an amount promo to the subtotal so the total never goes negative', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 500000 }),
+      );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      expect(result.discount).toBe(360000);
+      expect(result.total).toBe(0);
+    });
+
+    it('clamps a negative promo value to a zero discount', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: -50000 }),
+      );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      expect(result.discount).toBe(0);
+      expect(result.total).toBe(360000);
+    });
+
+    it('reads no promo when the body carries no code', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      expect(result).not.toHaveProperty('discountCode');
+      expect(ctx.prisma.discountCode.findUnique).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a present but blank promo code instead of ignoring it', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(null);
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: '' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_invalid');
+      expect(ctx.prisma.discountCode.findUnique).toHaveBeenCalledWith({
+        where: { code: '' },
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown promo before writing anything', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(null);
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'NOPE' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_invalid');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects an inactive promo', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ isActive: false }),
+      );
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_invalid');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects an expired promo', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ expiresAt: new Date(Date.now() - 1000) }),
+      );
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_expired');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a used-up promo', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ maxUses: 1, usedCount: 1 }),
+      );
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_used_up');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a subscription-only promo on the order path', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ applicableToOrders: false }),
+      );
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_not_applicable');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('ignores the subscription plan scope when the code applies to orders', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      // `applicablePlans` is subscription-only: on the order path the scope
+      // flag decides, so a code restricted to the 'pro' plan still applies.
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ applicablePlans: ['pro'] }),
+      );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      expect(result.discount).toBe(36000);
+      expect(result.total).toBe(324000);
+      expect(result.discountCode).toBe('WELCOME10');
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports the first promo failure in contract order', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      // Everything wrong at once: only the first check may answer.
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({
+          isActive: false,
+          expiresAt: new Date(Date.now() - 1000),
+          maxUses: 1,
+          usedCount: 1,
+          applicableToOrders: false,
+        }),
+      );
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({ discountCode: 'WELCOME10' }),
+        ),
+      ).rejects.toThrow('order.discount_invalid');
+
+      // Inactive cleared: expiry wins over used-up and scope.
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({
+          expiresAt: new Date(Date.now() - 1000),
+          maxUses: 1,
+          usedCount: 1,
+          applicableToOrders: false,
+        }),
+      );
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({ discountCode: 'WELCOME10' }),
+        ),
+      ).rejects.toThrow('order.discount_expired');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects the losing submit when the last use is taken between read and reserve', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ maxUses: 1, usedCount: 0 }),
+      );
+      // Another submit claimed the last use after this one's read.
+      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 0 });
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.discount_used_up');
+      // The ceiling is part of the same guarded statement, never a read-then-write.
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: {
+          code: 'WELCOME10',
+          isActive: true,
+          applicableToOrders: true,
+          usedCount: { lt: 1 },
+        },
+        data: { usedCount: { increment: 1 } },
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('does not reserve a promo use when the stock gate rejects the order', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ feasible: false }],
+      });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
+
+      const failure = ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      await expect(failure).rejects.toThrow('order.insufficient_stock');
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('reserves exactly one use across an orderNumber retry', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
+      ctx.orderRepository.nextOrderNumber
+        .mockResolvedValueOnce('A-1001')
+        .mockResolvedValueOnce('A-1002');
+      const collision = Object.assign(new Error('unique'), {
+        code: 'P2002',
+      });
+      ctx.orderRepository.create
+        .mockRejectedValueOnce(collision)
+        .mockImplementation((doc: Record<string, unknown>) =>
+          Promise.resolve(orderRow({ ...doc, id: randomUUID() })),
+        );
+
+      // The transaction mock behaves like PostgreSQL: a throw rolls the
+      // counter increment back, so the retry cannot double-count the code.
+      let usedCount = 0;
+      ctx.prisma.$transaction.mockImplementation(
+        async (fn: (tx: unknown) => unknown) => {
+          const before = usedCount;
+          try {
+            return await fn(ctx.prisma);
+          } catch (err) {
+            usedCount = before;
+            throw err;
+          }
+        },
+      );
+      ctx.prisma.discountCode.updateMany.mockImplementation(
+        (args: { data: { usedCount: { increment?: number } } }) => {
+          if (args.data.usedCount.increment) usedCount += 1;
+          return Promise.resolve({ count: 1 });
+        },
+      );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ discountCode: 'WELCOME10' }),
+      );
+
+      expect(result.orderNumber).toBe('A-1002');
+      expect(usedCount).toBe(1);
+      // Once per attempt, but the loser's increment was rolled back.
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(2);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('resolveOrderDiscount (#197)', () => {
+    it('rounds a fractional percent to the nearest toman', async () => {
+      const ctx = setup();
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'percent', value: 12.5 }),
+      );
+
+      const applied = await ctx.service.resolveOrderDiscount(
+        ownerId,
+        'WELCOME10',
+        999,
+      );
+
+      // round(999 * 12.5 / 100) = round(124.875) = 125.
+      expect(applied.amount).toBe(125);
+      expect(applied.code).toBe('WELCOME10');
     });
   });
 
@@ -1299,6 +1696,41 @@ describe('OrderService', () => {
       expect(refs).toEqual(['sale-1', 'sale-2']);
     });
 
+    it('releases the reserved promo use when the owner cancels', async () => {
+      const ctx = setup();
+      const discountCodeId = randomUUID();
+      const base = orderRow({ status: 'pending', discountCodeId });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: { id: discountCodeId, usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+
+      // Cancelled is terminal: a second owner cancel never reaches the CAS,
+      // so the use is released exactly once.
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ status: 'cancelled', discountCodeId }),
+      );
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'cancelled'),
+      ).rejects.toThrow('order.invalid_status_transition');
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the reserved promo use when the order completes', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'served', discountCodeId: randomUUID() });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'completed');
+
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
     it('rejects invalid jumps (pending -> ready)', async () => {
       const ctx = setup();
       const base = orderRow({ status: 'pending' });
@@ -1425,6 +1857,50 @@ describe('OrderService', () => {
         expect.objectContaining({ status: 'cancelled', from: 'pending' }),
         expect.anything(),
       );
+    });
+
+    it('releases the reserved promo use exactly once when the customer cancels', async () => {
+      const ctx = setup();
+      const discountCodeId = randomUUID();
+      const base = orderRow({
+        status: 'pending',
+        cancelToken: 'secret',
+        discountCodeId,
+        discountCode: 'WELCOME10',
+      });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await ctx.service.cancelPublicOrder(base.id, 'secret');
+
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: { id: discountCodeId, usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+
+      // `cancelled` is terminal: a second cancel is refused before the status
+      // write can match, so the use is never given back twice.
+      ctx.orderRepository.findById.mockResolvedValue(
+        orderRow({
+          status: 'cancelled',
+          cancelToken: 'secret',
+          discountCodeId,
+        }),
+      );
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'secret'),
+      ).rejects.toThrow('order.cancel_not_allowed');
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases nothing when the cancelled order carried no promo', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await ctx.service.cancelPublicOrder(base.id, 'secret');
+
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects cancellation with a wrong token', async () => {
@@ -1778,6 +2254,20 @@ describe('OrderService', () => {
       ]);
       // The internal stock-tracking field never reaches the wire.
       expect(Object.keys(detail)).not.toContain('stockDebit');
+    });
+
+    it('echoes the frozen promo code only when one was applied', async () => {
+      const ctx = setup();
+      const base = orderRow({ discountCode: 'WELCOME10' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+      expect(detail.discountCode).toBe('WELCOME10');
+
+      // A legacy order has no snapshot: the field stays off the wire.
+      ctx.orderRepository.findOwnedById.mockResolvedValue(orderRow());
+      const legacy = await ctx.service.getOrderDetail(ownerId, randomUUID());
+      expect(legacy).not.toHaveProperty('discountCode');
     });
 
     it('exposes cancelToken only in the creation response', async () => {
@@ -2853,6 +3343,30 @@ describe('OrderService', () => {
         paymentMethod: 'cash',
         cashRegisterId: registerId,
         source: 'owner',
+      });
+    });
+
+    it('applies the same promo rules to an owner-manual order', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 40000 }),
+      );
+
+      const result = await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, discountCode: 'WELCOME10' }),
+      );
+
+      expect(result.subtotal).toBe(360000);
+      expect(result.discount).toBe(40000);
+      expect(result.total).toBe(320000);
+      expect(result.discountCode).toBe('WELCOME10');
+      // The same guarded reservation as the public flow: one code, one use.
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10', isActive: true, applicableToOrders: true },
+        data: { usedCount: { increment: 1 } },
       });
     });
 

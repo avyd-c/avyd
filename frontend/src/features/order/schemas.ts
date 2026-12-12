@@ -35,6 +35,7 @@ export function createCheckoutSchema(s: PublicStrings) {
         .string()
         .refine((v) => !v || phoneRegex.test(v), s.checkout_phone_invalid),
       notes: z.string().max(500, s.checkout_notes_too_long),
+      discountCode: z.string().max(40, s.checkout_discount_code_too_long),
     })
     .refine((v) => v.type !== "dine_in" || v.table?.trim(), {
       message: s.checkout_table_required,
