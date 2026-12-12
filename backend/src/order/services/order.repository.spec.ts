@@ -257,6 +257,22 @@ describe('OrderRepository', () => {
       expect(data).not.toHaveProperty('employeeId');
       expect(data).not.toHaveProperty('cashRegisterId');
       expect(data).not.toHaveProperty('paymentMethod');
+      expect(data).not.toHaveProperty('customerId');
+    });
+
+    it('attaches a resolved customerId to the order write', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+      const customerId = randomUUID();
+
+      await ctx.repository.create(createInput({ customerId }));
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      expect(data.customerId).toBe(customerId);
     });
   });
 
@@ -375,6 +391,37 @@ describe('OrderRepository', () => {
           orderId,
           customerPhone: '09123456789',
           total: 360000,
+        },
+      });
+    });
+
+    it('carries the CRM customerId onto the ledger row when one was resolved', async () => {
+      const ctx = setup();
+      ctx.customerDebt.create.mockResolvedValue({
+        id: randomUUID(),
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 0,
+      });
+      const customerId = randomUUID();
+
+      await ctx.repository.createDebt({
+        userId: ownerId,
+        orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        customerId,
+      });
+
+      expect(ctx.customerDebt.create).toHaveBeenCalledWith({
+        data: {
+          userId: ownerId,
+          orderId,
+          customerPhone: '09123456789',
+          total: 360000,
+          customerId,
         },
       });
     });

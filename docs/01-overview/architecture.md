@@ -156,6 +156,7 @@ GET /menu/public/cafe-1?lang=en
 | `user/` | `/user` | پروفایل، بررسی تلفن، تأیید ایمیل/شماره | ✅ کامل |
 | `menu/` | `/menu` `/category` `/item` | منو، دسته، آیتم، ترجمه، slug، رسپه | ✅ کامل |
 | `order/` | `/order` `/orders` | سفارش عمومی و مدیریتی، ماشین وضعیت، فید زنده | ✅ کامل |
+| `customer/` | `/customer` | مشتری per-tenant (یکتا با تلفن)، حذف نرم، اتصال به سفارش/بدهی | ✅ کامل |
 | `inventory/` | `/inventory` `/recipe` | کالا، batch، FIFO، رسپه، تراکنش | ✅ کامل |
 | `push/` | `/push` | ثبت اشتراک Web Push مرورگر و اعلان سفارش جدید | ✅ مرورگر · ⛔ دستگاه |
 | `media/` | `/media` | کتابخانهٔ رسانه per-user (JSON + فایل) | ✅ کامل |

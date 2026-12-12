@@ -41,6 +41,7 @@ import type {
   OrderFeedRow,
   OrderRow,
 } from './order.repository';
+import { CustomerService } from '../../customer/services/customer.service';
 import { isUniqueViolation } from '../../common/prisma/prisma-errors';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -136,6 +137,8 @@ export interface OrderResponse {
   paymentMethod?: string;
   employeeId?: string;
   cashRegisterId?: string;
+  /** #194: the CRM customer the order was linked to, when there is one. */
+  customerId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   [key: string]: unknown;
@@ -356,6 +359,9 @@ export class OrderService {
     private readonly planLimits: PlanLimitsService,
     private readonly shiftService: ShiftService,
     private readonly prisma: PrismaService,
+    // #194: resolves/creates the CRM customer for an order inside the order
+    // transaction. `CustomerModule` is imported by `OrderModule`.
+    private readonly customerService: CustomerService,
     // Appended last. Clears the assistant context snapshot on creates and
     // status changes; CacheModule is global. Optional keeps older manual
     // constructions working; the helper no-ops without it.
@@ -621,11 +627,12 @@ export class OrderService {
     customerPhone: string,
     total: number,
     tx?: Prisma.TransactionClient,
+    customerId?: string,
   ): Promise<CustomerDebtRow> {
     const existing = await this.orderRepo.findDebtByOrderId(orderId, tx);
     if (existing) return existing;
     return this.orderRepo.createDebt(
-      { userId: ownerId, orderId, customerPhone, total },
+      { userId: ownerId, orderId, customerPhone, total, customerId },
       tx,
     );
   }
@@ -825,6 +832,44 @@ export class OrderService {
     return menu;
   }
 
+  /**
+   * #194: the CRM customer an order is attached to.
+   *
+   * An explicit `customerId` must belong to the same tenant; a foreign or
+   * unknown one answers 404 with `customer.customer_not_found`, never 403.
+   * Otherwise a phone resolves or creates the row inside that tenant, so two
+   * businesses can hold the same phone without ever sharing a customer.
+   * No id and no phone means no link, exactly like before this feature.
+   *
+   * Returns the customer's own phone as well: the credit ledger must be
+   * written under the resolved customer, not under a separately typed phone
+   * that may disagree with the id.
+   */
+  private async resolveOrderCustomer(
+    ownerId: string,
+    dto: CreateManualOrderDto,
+    tx: Prisma.TransactionClient,
+  ): Promise<{ id: string; phone: string } | undefined> {
+    if (dto.customerId) {
+      const customer = await this.customerService.requireOwned(
+        ownerId,
+        dto.customerId,
+        tx,
+      );
+      return { id: customer.id, phone: customer.phone };
+    }
+    const phone = dto.customerPhone?.trim();
+    if (!phone) return undefined;
+    const id = await this.customerService.resolveOrCreateByPhone(
+      ownerId,
+      phone,
+      dto.customerName?.trim() ?? '',
+      tx,
+    );
+    // The upsert key is exactly this phone, so it is the row's phone.
+    return { id, phone };
+  }
+
   private async createOrderFromMenu(
     ownerId: string,
     menu: Awaited<ReturnType<typeof this.menuRepo.findMenuById>>,
@@ -1008,6 +1053,10 @@ export class OrderService {
       const orderNumber = await this.orderRepo.nextOrderNumber(ownerId);
       try {
         const created = await this.prisma.$transaction(async (tx) => {
+          // #194: the CRM link is resolved before the order write, in the
+          // same transaction, so an order and its customer link commit or
+          // roll back together.
+          const customer = await this.resolveOrderCustomer(ownerId, dto, tx);
           const order = await this.orderRepo.create(
             {
               userId: ownerId,
@@ -1036,16 +1085,33 @@ export class OrderService {
                     paymentMethod: extra.paymentMethod as OrderPaymentMethod,
                   }
                 : {}),
+              ...(customer ? { customerId: customer.id } : {}),
             },
             tx,
           );
+          // #194: pre-existing ledger rows of this phone belong to the same
+          // customer now. Only on the phone-resolution path: an explicit
+          // customerId with a separately typed phone must never relink
+          // another customer's debts. Tenant + phone are both in the filter.
+          if (customer && !dto.customerId) {
+            await this.customerService.linkDebtsByPhone(
+              ownerId,
+              customer.phone,
+              customer.id,
+              tx,
+            );
+          }
           if (extra?.paymentMethod === 'credit') {
             await this.createDebtForCreditOrder(
               ownerId,
               order.id,
-              dto.customerPhone?.trim() ?? '',
+              // The ledger row must belong to the resolved customer: with an
+              // explicit id A and a differently typed phone B it records A's
+              // phone, so phone and customerId can never disagree.
+              customer?.phone ?? dto.customerPhone?.trim() ?? '',
               total,
               tx,
+              customer?.id,
             );
           }
           return order;
@@ -1820,6 +1886,8 @@ export class OrderService {
     if (order.cashRegisterId) {
       response.cashRegisterId = idStr(order.cashRegisterId);
     }
+    // #194: echoed only when the order was linked to a CRM customer.
+    if (order.customerId) response.customerId = idStr(order.customerId);
     // Prep estimate (#122): echoed when the restaurant set one, absent
     // otherwise — including on legacy orders written before this field.
     if (order.etaMinutes !== null && order.etaMinutes !== undefined) {

@@ -151,8 +151,8 @@ src/<feature>/
   login; hashing is an explicit service write (`bcrypt.hash`), never a model hook.
 - **Snapshots and ledgers are immutable.** `nameSnapshot`, `unitPriceSnapshot`, `balanceAfter`,
   `RecipeVersion` rows: corrections are new rows, never updates. Keep the TSDoc that says so.
-- Soft delete exists only for `InventoryItem.isDeleted`; every read filters it. Menu entities
-  hard-delete and cascade.
+- Soft delete exists for `InventoryItem.isDeleted` and `Customer.deletedAt`; every read filters
+  it. Menu entities hard-delete and cascade.
 - A migration is added only by the lead (`prisma migrate dev --name …` on a laptop; the container
   runs `prisma migrate deploy`). A hand-written migration is SQL only and idempotency is not
   assumed — the runner applies it once.

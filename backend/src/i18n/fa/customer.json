@@ -1,0 +1,7 @@
+{
+  "customer_not_found": "مشتری پیدا نشد.",
+  "customer_created": "مشتری با موفقیت ثبت شد.",
+  "customer_updated": "اطلاعات مشتری به‌روزرسانی شد.",
+  "customer_deleted": "مشتری حذف شد.",
+  "customer_exists": "مشتری دیگری با این شماره تلفن در این کسب‌وکار ثبت شده است."
+}
