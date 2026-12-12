@@ -26,7 +26,7 @@ void main() {
       expect(orderCanPoll(foreground: false, online: true), isFalse);
     });
 
-    test('آفلاین دیگر توقف نیست، فقط پیش‌زمینه مهم است', () {
+    test('آفلاین توقف نیست؛ پولر با backoff ادامه می‌دهد و خودکار وصل می‌شود', () {
       expect(orderCanPoll(foreground: true, online: false), isTrue);
     });
 

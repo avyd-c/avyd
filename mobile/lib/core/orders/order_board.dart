@@ -16,6 +16,10 @@ abstract final class OrderBoard {
 ///
 /// * `foreground`: اپ در پیش‌زمینه است (`AppLifecycleState.resumed`).
 /// * `online`: آخرین وضعیت اتصال (از خطای `offline` یا شنوندهٔ اتصال).
+///
+/// عمداً فقط `foreground` دروازه است: آفلاین یعنی پولر با backoff ادامه بدهد
+/// (`FeedPoller`) تا خودکار وصل شود؛ بنر آفلاین هم همین را می‌گوید و تازه‌کردن
+/// دستی فقط یک راه فوری‌تر است.
 bool orderCanPoll({required bool foreground, bool online = true}) =>
     foreground;
 

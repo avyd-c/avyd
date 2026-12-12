@@ -147,7 +147,7 @@
   "ordersCancelReasonHint": "Cancel reason (optional, max 500 chars)",
   "ordersConfirmCancel": "Yes, cancel it",
   "ordersNewArrived": "New order placed: {number}",
-  "ordersOffline": "Offline; polling paused. Refresh when back online.",
+  "ordersOffline": "Offline; retrying automatically. Tap try again for an immediate retry.",
   "ordersFromTable": "Table {table}",
   "navOrders": "Orders",
   "navAssistant": "Assistant",
