@@ -13,6 +13,8 @@ import {
   type ChartState,
 } from "@/features/reports/chart-series";
 import type { ReportsHourPoint } from "@/features/reports/types";
+import ChartSummaryTable from "./ChartSummaryTable";
+import { chartAriaLabel, hourlySummary } from "./chart-summary";
 import "./register";
 
 export interface HourlyBarChartProps {
@@ -146,11 +148,15 @@ export default function HourlyBarChart({
       </h3>
       <div
         role="img"
-        aria-label={`نمودار ${title}`}
+        aria-label={chartAriaLabel(title)}
         className="h-[220px] md:h-[260px]"
       >
         {state === "ready" ? (
-          <Bar data={chartData} options={options} />
+          <Bar
+            data={chartData}
+            options={options}
+            role="presentation"
+          />
         ) : (
           <div className="grid h-full place-items-center px-4">
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
@@ -159,6 +165,10 @@ export default function HourlyBarChart({
           </div>
         )}
       </div>
+
+      {state === "ready" && (
+        <ChartSummaryTable summary={hourlySummary(title, data, formatValue)} />
+      )}
     </Card>
   );
 }

@@ -13,6 +13,8 @@ import {
   chartTheme,
 } from "@/features/reports/chart-theme";
 import type { ChartState } from "@/features/reports/chart-series";
+import ChartSummaryTable from "./ChartSummaryTable";
+import { chartAriaLabel, sliceSummary } from "./chart-summary";
 import "./register";
 
 export interface DoughnutChartProps {
@@ -133,12 +135,16 @@ export default function DoughnutChart({
 
       <div
         role="img"
-        aria-label={`نمودار ${title}`}
+        aria-label={chartAriaLabel(title)}
         className="relative h-[220px] md:h-[260px]"
       >
         {state === "ready" ? (
           <>
-            <Doughnut data={data} options={options} />
+            <Doughnut
+              data={data}
+              options={options}
+              role="presentation"
+            />
             {centerValue && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                 <p className="text-xl font-bold text-stone-900 dark:text-stone-100">
@@ -160,6 +166,12 @@ export default function DoughnutChart({
           </div>
         )}
       </div>
+
+      {state === "ready" && (
+        <ChartSummaryTable
+          summary={sliceSummary(title, labels, values, formatValue)}
+        />
+      )}
 
       {state === "ready" && (
         <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
