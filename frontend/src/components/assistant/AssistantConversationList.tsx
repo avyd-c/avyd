@@ -12,6 +12,7 @@ import {
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { cn } from "@/libs/utils";
+import { formatNumber } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import { formatRelativeFor } from "@/features/order/constants";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -122,7 +123,7 @@ export default function AssistantConversationList() {
           <span className="truncate">گفتگوها</span>
           {conversations.length > 0 && (
             <Badge tone="neutral" className="shrink-0">
-              <span dir="ltr">{conversations.length}</span>
+              {formatNumber(conversations.length)}
             </Badge>
           )}
           {open ? (
@@ -187,7 +188,7 @@ export default function AssistantConversationList() {
                           <span>{formatRelativeFor("fa", conversation.updatedAt)}</span>
                           <span aria-hidden="true">·</span>
                           <span>
-                            <span dir="ltr">{conversation.messageCount}</span> پیام
+                            {formatNumber(conversation.messageCount)} پیام
                           </span>
                         </span>
                       </span>

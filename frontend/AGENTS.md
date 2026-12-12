@@ -16,7 +16,10 @@ assistant in §9 — the specs below match that rewrite.
 
 1. **Persian-first RTL.** `<html lang="fa" dir="rtl">` (`src/app/layout.tsx:30-33`).
    Every new page/component is RTL-aware by default. `dir="ltr"` is only for OTP /
-   numeric codes.
+   numeric codes. Digits follow the same split: every display number (counts,
+   badges, page numbers, quantities) goes through `formatNumber` in
+   `src/libs/price.ts` and renders in Persian digits, while codes, ids, phone
+   numbers and chart axes stay Latin (wrapped in `dir="ltr"` where bidi needs it).
 2. **Espresso brand, cream dashboard.** Primary CTA / active nav =
    Espresso (`#6f4a32`, `ember-*` / `espresso-*`). The page is warm Beige
    (`#f6efe4`, `sand-50`), cards are Cream (`#fbf7f1`, `cream-50`), and
