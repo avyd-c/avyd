@@ -14,6 +14,8 @@ import { Card } from "@/components/Card";
 import { CHART_LOCALE, formatNumber } from "@/libs/price";
 import { CHART_PALETTE, chartTheme } from "@/features/reports/chart-theme";
 import type { ChartState } from "@/features/reports/chart-series";
+import ChartSummaryTable from "./ChartSummaryTable";
+import { chartAriaLabel, trendSummary } from "./chart-summary";
 import "./register";
 
 export interface TrendChartProps {
@@ -222,7 +224,7 @@ export default function TrendChart({
 
       <div
         role="img"
-        aria-label={`نمودار ${title}`}
+        aria-label={chartAriaLabel(title)}
         className="h-[220px] md:h-[300px]"
       >
         {state === "ready" ? (
@@ -230,6 +232,7 @@ export default function TrendChart({
             type="bar"
             data={data}
             options={options}
+            role="presentation"
           />
         ) : (
           <div className="grid h-full place-items-center px-4">
@@ -239,6 +242,12 @@ export default function TrendChart({
           </div>
         )}
       </div>
+
+      {state === "ready" && (
+        <ChartSummaryTable
+          summary={trendSummary(title, labels, revenue, orders, formatValue)}
+        />
+      )}
     </Card>
   );
 }

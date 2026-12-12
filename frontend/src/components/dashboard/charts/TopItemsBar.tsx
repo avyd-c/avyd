@@ -13,6 +13,8 @@ import {
   type ChartState,
 } from "@/features/reports/chart-series";
 import type { ReportsItemAggregate } from "@/features/reports/types";
+import ChartSummaryTable from "./ChartSummaryTable";
+import { chartAriaLabel, topItemsSummary } from "./chart-summary";
 import "./register";
 
 export interface TopItemsBarProps {
@@ -145,11 +147,15 @@ export default function TopItemsBar({
       </h3>
       <div
         role="img"
-        aria-label={`نمودار ${title}`}
+        aria-label={chartAriaLabel(title)}
         style={{ height: Math.max(220, top.length * 40) }}
       >
         {state === "ready" ? (
-          <Bar data={data} options={options} />
+          <Bar
+            data={data}
+            options={options}
+            role="presentation"
+          />
         ) : (
           <div className="grid h-full place-items-center px-4">
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
@@ -158,6 +164,10 @@ export default function TopItemsBar({
           </div>
         )}
       </div>
+
+      {state === "ready" && (
+        <ChartSummaryTable summary={topItemsSummary(title, top, formatValue)} />
+      )}
     </Card>
   );
 }
