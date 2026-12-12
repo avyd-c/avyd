@@ -1,10 +1,15 @@
 // app/settings/appearance/page.tsx
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { Palette, Sun, Moon, Monitor } from "lucide-react";
 import { Badge } from "@/components/Badge";
+import {
+  isThemeChoiceSelected,
+  themeChoiceLabel,
+  type ThemeChoice,
+} from "./theme-choice";
 
 type AccentSwatch = {
   label: string;
@@ -21,18 +26,24 @@ const ACCENT_SWATCHES: AccentSwatch[] = [
 ];
 const DEFAULT_ACCENT = ACCENT_SWATCHES[0];
 
-export default function AppearancePage() {
-  // Theme applies instantly through next-themes (which persists it) — there
-  // is no separate save step. Accent is a live preview only for now; its
-  // persistence has no application mechanism yet.
-  const { setTheme: applyTheme } = useTheme();
-  const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
-  const [accent, setAccent] = useState<AccentSwatch>(DEFAULT_ACCENT);
+const THEME_OPTIONS: { value: ThemeChoice; icon: typeof Sun }[] = [
+  { value: "light", icon: Sun },
+  { value: "dark", icon: Moon },
+  { value: "system", icon: Monitor },
+];
 
-  const pickTheme = (value: "light" | "dark" | "system") => {
-    setTheme(value);
-    applyTheme(value);
-  };
+export default function AppearancePage() {
+  // next-themes is the single source of truth: it persists the choice and
+  // resolves `system` against the OS, so there is no local state to drift.
+  // The provider reads localStorage on the first *client* render but renders
+  // `undefined` on the server, so the theme is only trusted after mount —
+  // otherwise the selected option would differ between server and client.
+  const [mounted, setMounted] = useState(false);
+  const { theme, resolvedTheme, setTheme: applyTheme } = useTheme();
+  useEffect(() => setMounted(true), []);
+
+  const currentTheme = mounted ? theme : undefined;
+  const currentResolvedTheme = mounted ? resolvedTheme : undefined;
 
   return (
     <div className="space-y-6">
@@ -52,36 +63,25 @@ export default function AppearancePage() {
           <Sun className="w-5 h-5 text-ember-600 dark:text-ember-200" /> حالت نمایش
         </h2>
         <div className="flex gap-3 flex-wrap">
-          <button
-            onClick={() => pickTheme("light")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl border cursor-pointer transition motion-reduce:transition-none text-stone-700 dark:text-stone-200 ${
-              theme === "light"
-                ? "border-ember-500 bg-ember-50 dark:bg-ember-500/10"
-                : "border-stone-300 dark:border-white/10"
-            }`}
-          >
-            <Sun className="w-4 h-4" /> روشن
-          </button>
-          <button
-            onClick={() => pickTheme("dark")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl border cursor-pointer transition motion-reduce:transition-none text-stone-700 dark:text-stone-200 ${
-              theme === "dark"
-                ? "border-ember-500 bg-ember-50 dark:bg-ember-500/10"
-                : "border-stone-300 dark:border-white/10"
-            }`}
-          >
-            <Moon className="w-4 h-4" /> تاریک
-          </button>
-          <button
-            onClick={() => pickTheme("system")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl border cursor-pointer transition motion-reduce:transition-none text-stone-700 dark:text-stone-200 ${
-              theme === "system"
-                ? "border-ember-500 bg-ember-50 dark:bg-ember-500/10"
-                : "border-stone-300 dark:border-white/10"
-            }`}
-          >
-            <Monitor className="w-4 h-4" /> خودکار
-          </button>
+          {THEME_OPTIONS.map(({ value, icon: Icon }) => {
+            const selected = isThemeChoiceSelected(value, currentTheme);
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => applyTheme(value)}
+                aria-pressed={selected}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl border cursor-pointer transition motion-reduce:transition-none text-stone-700 dark:text-stone-200 ${
+                  selected
+                    ? "border-ember-500 bg-ember-50 dark:bg-ember-500/10"
+                    : "border-stone-300 dark:border-white/10"
+                }`}
+              >
+                <Icon className="w-4 h-4" />{" "}
+                {themeChoiceLabel(value, currentResolvedTheme)}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -95,30 +95,33 @@ export default function AppearancePage() {
           {ACCENT_SWATCHES.map((swatch) => (
             <button
               key={swatch.value}
-              onClick={() => setAccent(swatch)}
-              aria-label={`انتخاب رنگ ${swatch.label}`}
-              title={swatch.label}
-              className={`w-10 h-10 rounded-full border-2 cursor-pointer transition motion-reduce:transition-none ${
-                accent.value === swatch.value
-                  ? "border-stone-800 dark:border-white"
-                  : "border-transparent"
-              }`}
+              type="button"
+              disabled
+              aria-label={`انتخاب رنگ ${swatch.label} — به‌زودی`}
+              title={`${swatch.label} — به‌زودی`}
+              className="w-10 h-10 rounded-full border-2 border-transparent transition motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ backgroundColor: swatch.value }}
             />
           ))}
         </div>
+        <p className="text-xs text-stone-500 dark:text-stone-400">
+          انتخاب رنگ اصلی به‌زودی فعال می‌شود.
+        </p>
       </div>
 
-      {/* پیش‌نمایش زنده */}
+      {/* پیش‌نمایش */}
       <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-4 md:p-6">
         <h3 className="text-sm text-stone-500 dark:text-stone-400 mb-3">
           پیش‌نمایش
         </h3>
         <div
           className="p-4 rounded-xl"
-          style={{ backgroundColor: accent.value, color: accent.foreground }}
+          style={{
+            backgroundColor: DEFAULT_ACCENT.value,
+            color: DEFAULT_ACCENT.foreground,
+          }}
         >
-          این متن نمونه‌ای از رنگ اصلی انتخاب‌شده است.
+          این متن نمونه‌ای از رنگ اصلی برنامه است.
         </div>
         <p className="mt-3 text-xs text-stone-500 dark:text-stone-400">
           تم انتخاب‌شده به‌صورت خودکار اعمال و ذخیره می‌شود؛ ذخیره‌سازی رنگ
