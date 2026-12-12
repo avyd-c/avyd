@@ -578,6 +578,24 @@ abstract class AppLocalizations {
   /// **'در حال دریافت سفارش‌ها...'**
   String get ordersLoading;
 
+  /// No description provided for @ordersLoadMore.
+  ///
+  /// In fa, this message translates to:
+  /// **'بارگذاری سفارش‌های بیشتر'**
+  String get ordersLoadMore;
+
+  /// No description provided for @ordersLoadingMore.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال بارگذاری سفارش‌های بیشتر...'**
+  String get ordersLoadingMore;
+
+  /// No description provided for @ordersEndOfList.
+  ///
+  /// In fa, this message translates to:
+  /// **'همهٔ سفارش‌ها نمایش داده شد'**
+  String get ordersEndOfList;
+
   /// No description provided for @ordersSearchHint.
   ///
   /// In fa, this message translates to:

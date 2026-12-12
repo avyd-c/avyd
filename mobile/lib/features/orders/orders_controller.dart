@@ -7,6 +7,7 @@ import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/notifications/notification_center.dart';
 import 'package:avyd_mobile/core/orders/order_board.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
+import 'package:avyd_mobile/core/orders/order_pagination.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/feed_poller.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
@@ -35,9 +36,12 @@ class OrdersState extends Equatable {
   const OrdersState({
     this.orders = const <OrderFeedItem>[],
     this.total = 0,
+    this.page = 0,
     this.summary = OrderSummary.empty,
     this.watermark,
     this.hasMore = false,
+    this.loadingMore = false,
+    this.loadMoreFailure,
     this.statusFilter = '',
     this.typeFilter = '',
     this.search = '',
@@ -58,9 +62,22 @@ class OrdersState extends Equatable {
 
   final List<OrderFeedItem> orders;
   final int total;
+
+  /// آخرین صفحهٔ موفق فهرست؛ `0` یعنی فهرست صفحه‌ای هنوز بار نشده.
+  final int page;
+
   final OrderSummary summary;
   final String? watermark;
+
+  /// صفحهٔ بعدی فهرست هست؟ از `total` سرور می‌آید، نه از `hasMore` فید.
   final bool hasMore;
+
+  /// درخواست صفحهٔ بعد در جریان است.
+  final bool loadingMore;
+
+  /// شکست آخرین صفحهٔ بعد؛ ردیف‌های قبلی دست‌نخورده می‌مانند.
+  final ApiFailure? loadMoreFailure;
+
   final String statusFilter;
   final String typeFilter;
   final String search;
@@ -90,9 +107,12 @@ class OrdersState extends Equatable {
   List<Object?> get props => <Object?>[
     orders,
     total,
+    page,
     summary,
     watermark,
     hasMore,
+    loadingMore,
+    loadMoreFailure,
     statusFilter,
     typeFilter,
     search,
@@ -128,6 +148,8 @@ class OrdersController extends Notifier<OrdersState> {
   FeedWalk _walk = const FeedWalk();
   bool _started = false;
   int _sessionEpoch = 0;
+  /// نسل درخواست فهرست؛ پاسخ دیررس صفحهٔ قبل بعد از تغییر فیلتر اعمال نمی‌شود.
+  int _listEpoch = 0;
   /// دور تازه‌سازی در جریان؛ درخواست دوم به جای شروع دوباره به آن می‌پیوندد.
   Future<bool>? _refreshInFlight;
 
@@ -175,7 +197,14 @@ class OrdersController extends Notifier<OrdersState> {
   /// است خوانده می‌شود که صریحاً خواسته شود؛ فید آن را می‌آورد.
   Future<bool> loadInitial({bool includeSummary = true}) async {
     final epoch = _sessionEpoch;
-    state = _with(loading: state.orders.isEmpty);
+    final request = ++_listEpoch;
+    state = _with(
+      loading: state.orders.isEmpty,
+      page: 0,
+      hasMore: false,
+      loadingMore: false,
+      clearLoadMoreFailure: true,
+    );
     try {
       final repository = ref.read(ordersRepositoryProvider);
       final list = await repository.list(
@@ -185,7 +214,7 @@ class OrdersController extends Notifier<OrdersState> {
         page: 1,
         limit: OrderBoard.listPageSize,
       );
-      if (epoch != _sessionEpoch) {
+      if (epoch != _sessionEpoch || request != _listEpoch) {
         return false;
       }
       var summary = state.summary;
@@ -195,23 +224,12 @@ class OrdersController extends Notifier<OrdersState> {
         } on ApiFailure {
           // خلاصه اگر نیامد، فهرست را خراب نمی‌کند — فید خلاصه را می‌آورد.
         }
-        if (epoch != _sessionEpoch) {
+        if (epoch != _sessionEpoch || request != _listEpoch) {
           return false;
         }
       }
       final rows = <OrderFeedItem>[
-        for (final detail in list.items)
-          OrderFeedItem(
-            id: detail.id,
-            orderNumber: detail.orderNumber,
-            type: detail.type,
-            customerName: detail.customerName,
-            status: detail.status,
-            total: detail.total,
-            createdAt: detail.createdAt,
-            updatedAt: detail.updatedAt,
-            table: detail.table,
-          ),
+        for (final detail in list.items) _feedItemFromDetail(detail),
       ];
       // گرم‌کردن تشخیص تازه با همین سطرها — وگرنه ورود به صفحه ۲۰ اعلان می‌دهد.
       _detector.reset();
@@ -219,6 +237,13 @@ class OrdersController extends Notifier<OrdersState> {
       state = _with(
         orders: rows,
         total: list.total,
+        page: 1,
+        hasMore: OrderPagination.hasMore(
+          page: 1,
+          total: list.total,
+          limit: OrderBoard.listPageSize,
+          received: rows.length,
+        ),
         summary: summary,
         loading: false,
         refreshing: false,
@@ -227,7 +252,7 @@ class OrdersController extends Notifier<OrdersState> {
       );
       return true;
     } on ApiFailure catch (failure) {
-      if (epoch != _sessionEpoch) {
+      if (epoch != _sessionEpoch || request != _listEpoch) {
         return false;
       }
       final offline = failure.kind == FailureKind.offline;
@@ -276,12 +301,88 @@ class OrdersController extends Notifier<OrdersState> {
     String? type,
     String? search,
   }) async {
+    // فیلتر تازه یعنی صفحهٔ اول: ردیف‌های فیلتر قبلی نباید با نتایج جدید قاطی شوند.
     state = _with(
       statusFilter: status ?? state.statusFilter,
       typeFilter: type ?? state.typeFilter,
       search: search ?? state.search,
+      orders: const <OrderFeedItem>[],
+      total: 0,
+      page: 0,
+      hasMore: false,
+      loadingMore: false,
+      clearLoadMoreFailure: true,
     );
     return loadInitial(includeSummary: false);
+  }
+
+  /// صفحهٔ بعدی فهرست.
+  ///
+  /// فقط `page`/`limit` (و همان فیلترهای فهرست) می‌رود؛ `limit` ثابت
+  /// [OrderBoard.listPageSize] است. شکست، ردیف‌های قبلی را نگه می‌دارد و
+  /// [OrdersState.loadMoreFailure] را برای دکمهٔ تلاش دوباره می‌نشاند.
+  Future<bool> loadMore() async {
+    if (state.loading || state.loadingMore) {
+      return false;
+    }
+    // صفحهٔ ۰ یعنی فهرست صفحه‌ای هنوز بار نشده؛ یک بار صفحهٔ اول را می‌گیریم.
+    if (state.page > 0 && !state.hasMore) {
+      return false;
+    }
+    final epoch = _sessionEpoch;
+    final request = ++_listEpoch;
+    final page = OrderPagination.nextPage(state.page);
+    state = _with(
+      loadingMore: true,
+      clearLoadMoreFailure: true,
+      failure: state.failure,
+    );
+    try {
+      final list = await ref.read(ordersRepositoryProvider).list(
+        status: state.statusFilter,
+        type: state.typeFilter,
+        search: state.search,
+        page: page,
+        limit: OrderBoard.listPageSize,
+      );
+      if (epoch != _sessionEpoch || request != _listEpoch) {
+        return false;
+      }
+      final rows = <OrderFeedItem>[
+        for (final detail in list.items) _feedItemFromDetail(detail),
+      ];
+      state = _with(
+        orders: OrderPagination.appendPage(
+          current: state.orders,
+          incoming: rows,
+        ),
+        total: list.total,
+        page: page,
+        hasMore: OrderPagination.hasMore(
+          page: page,
+          total: list.total,
+          limit: OrderBoard.listPageSize,
+          received: rows.length,
+        ),
+        loadingMore: false,
+        clearLoadMoreFailure: true,
+        online: true,
+        lastUpdatedAt: DateTime.now(),
+        failure: state.failure,
+      );
+      return true;
+    } on ApiFailure catch (failure) {
+      if (epoch != _sessionEpoch || request != _listEpoch) {
+        return false;
+      }
+      state = _with(
+        loadingMore: false,
+        loadMoreFailure: failure,
+        online: failure.kind == FailureKind.offline ? false : state.online,
+        failure: state.failure,
+      );
+      return false;
+    }
   }
 
   /// جزئیات یک سفارش.
@@ -318,20 +419,7 @@ class OrdersController extends Notifier<OrdersState> {
       );
       final patched = <OrderFeedItem>[
         for (final row in state.orders)
-          if (row.id == updated.id)
-            OrderFeedItem(
-              id: updated.id,
-              orderNumber: updated.orderNumber,
-              type: updated.type,
-              customerName: updated.customerName,
-              status: updated.status,
-              total: updated.total,
-              createdAt: updated.createdAt,
-              updatedAt: updated.updatedAt,
-              table: updated.table,
-            )
-          else
-            row,
+          if (row.id == updated.id) _feedItemFromDetail(updated) else row,
       ];
       var summary = state.summary;
       try {
@@ -345,12 +433,17 @@ class OrdersController extends Notifier<OrdersState> {
         type: state.typeFilter,
         search: state.search,
       );
+      // ردیف از فیلتر فعال بیرون رفت ⇒ شمارهٔ صفحه‌ها جابه‌جا شده؛ از سر بخوان.
+      final dropped = _rowLeftFilter(state.orders, filtered);
       state = _with(
         orders: filtered,
         detail: state.detail?.id == updated.id ? updated : state.detail,
         summary: summary,
         statusChanging: '',
         lastUpdatedAt: DateTime.now(),
+        page: dropped ? 0 : null,
+        hasMore: dropped ? false : null,
+        clearLoadMoreFailure: dropped,
       );
       return true;
     } on ApiFailure catch (failure) {
@@ -405,7 +498,6 @@ class OrdersController extends Notifier<OrdersState> {
     try {
       var walk = _walk;
       final coldStart = walk.since == null;
-      OrderFeedPage? finalPage;
       OrderSummary? finalSummary;
       final allUpdated = <OrderFeedItem>[];
       final allFresh = <OrderFeedItem>[];
@@ -432,7 +524,6 @@ class OrdersController extends Notifier<OrdersState> {
         if (firstPage) {
           allFresh.addAll(fresh);
         }
-        finalPage = p;
         finalSummary = result.summary ?? finalSummary;
         // صفحهٔ بعد همان since و کِرسر همین پاسخ را می‌فرستد، نه درخواست
         // تکراری صفحهٔ اول.
@@ -453,11 +544,15 @@ class OrdersController extends Notifier<OrdersState> {
         type: state.typeFilter,
         search: state.search,
       );
+      // ردیف از فیلتر فعال بیرون رفت ⇒ شمارهٔ صفحه‌ها جابه‌جا شده؛ از سر بخوان.
+      final dropped = _rowLeftFilter(state.orders, filtered);
       state = _with(
         orders: filtered,
         summary: finalSummary ?? state.summary,
         watermark: walk.since,
-        hasMore: finalPage.hasMore,
+        page: dropped ? 0 : null,
+        hasMore: dropped ? false : null,
+        clearLoadMoreFailure: dropped,
         online: true,
         failure: null,
         loading: false,
@@ -493,9 +588,13 @@ class OrdersController extends Notifier<OrdersState> {
   OrdersState _with({
     List<OrderFeedItem>? orders,
     int? total,
+    int? page,
     OrderSummary? summary,
     String? watermark,
     bool? hasMore,
+    bool? loadingMore,
+    ApiFailure? loadMoreFailure,
+    bool clearLoadMoreFailure = false,
     String? statusFilter,
     String? typeFilter,
     String? search,
@@ -517,9 +616,14 @@ class OrdersController extends Notifier<OrdersState> {
     return OrdersState(
       orders: orders ?? state.orders,
       total: total ?? state.total,
+      page: page ?? state.page,
       summary: summary ?? state.summary,
       watermark: watermark ?? state.watermark,
       hasMore: hasMore ?? state.hasMore,
+      loadingMore: loadingMore ?? state.loadingMore,
+      loadMoreFailure: clearLoadMoreFailure
+          ? null
+          : (loadMoreFailure ?? state.loadMoreFailure),
       statusFilter: statusFilter ?? state.statusFilter,
       typeFilter: typeFilter ?? state.typeFilter,
       search: search ?? state.search,
@@ -538,4 +642,31 @@ class OrdersController extends Notifier<OrdersState> {
       statusFailure: statusFailure,
     );
   }
+}
+
+/// نگاشت پاسخ کامل سفارش به ردیف سبک فهرست/تابلو.
+OrderFeedItem _feedItemFromDetail(OrderDetail detail) => OrderFeedItem(
+  id: detail.id,
+  orderNumber: detail.orderNumber,
+  type: detail.type,
+  customerName: detail.customerName,
+  status: detail.status,
+  total: detail.total,
+  createdAt: detail.createdAt,
+  updatedAt: detail.updatedAt,
+  table: detail.table,
+);
+
+/// آیا ردیفی که در فهرست بود با فیلتر فعلی حذف شد؟
+///
+/// صفحه‌بندی offset به مجموعهٔ پایدار تکیه دارد؛ با حذف یک ردیف، صفحهٔ بعد
+/// از یک ردیف جلوتر شروع می‌شود و یک سفارش جا می‌ماند. پس صفحه به ۰ برمی‌گردد
+/// تا درخواست بعدی از صفحهٔ ۱ بخواند (و `OrderPagination.appendPage`
+/// تکراری‌ها را یکسان کند).
+bool _rowLeftFilter(List<OrderFeedItem> before, List<OrderFeedItem> after) {
+  if (before.isEmpty) {
+    return false;
+  }
+  final kept = <String>{for (final row in after) row.id};
+  return before.any((row) => !kept.contains(row.id));
 }

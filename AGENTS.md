@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-12**: 25 controllers / 147 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-148 backend specs, 83 frontend specs, 24 admin specs, 27 mobile test files.
+148 backend specs, 83 frontend specs, 24 admin specs, 28 mobile test files.
 
 ---
 
@@ -388,7 +388,7 @@ cd frontend && npm run lint && npm run test && npm run build
 # admin
 cd admin && npm run lint && npm run test && npm run build
 
-# mobile (Flutter at /opt/flutter on this server; 17 test files / 151 cases last verified green)
+# mobile (Flutter at /opt/flutter on this server; 28 test files / 309 cases last verified green)
 cd mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 

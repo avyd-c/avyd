@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
+import 'package:avyd_mobile/core/orders/order_board.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
@@ -45,6 +46,31 @@ typedef _FeedCall = ({
   String? cursorId,
 });
 
+typedef _ListCall = ({
+  String status,
+  String type,
+  String search,
+  int page,
+  int limit,
+});
+
+OrderDetail _detail(String id, {String status = 'pending'}) =>
+    OrderDetail.fromJson(<String, dynamic>{
+      'id': id,
+      'orderNumber': 'A-$id',
+      'type': 'dine_in',
+      'table': '3',
+      'customerName': 'علی',
+      'status': status,
+      'total': 100000,
+      'createdAt': '2026-10-26T08:00:00.000Z',
+      'updatedAt': '2026-10-26T08:00:00.000Z',
+    });
+
+List<OrderDetail> _details(Iterable<String> ids) => <OrderDetail>[
+  for (final id in ids) _detail(id),
+];
+
 /// خطای HTTP واقعی — همان مسیر `ApiFailure.from` که کلاینت می‌سازد.
 ApiFailure _httpFailure(int statusCode, {String? message}) => ApiFailure.from(
   statusCode: statusCode,
@@ -64,21 +90,34 @@ ApiFailure _offlineFailure() => ApiFailure.from(
 );
 
 class _FakeOrdersRepository extends OrdersRepository {
-  _FakeOrdersRepository(this.pages, {this.failure})
-    : super(
-        ApiClient.forTest(Dio(BaseOptions(baseUrl: 'http://test.local'))),
-      );
+  _FakeOrdersRepository(
+    this.pages, {
+    this.failure,
+    this.listPages = const <int, ({List<OrderDetail> items, int total})>{},
+  }) : super(
+         ApiClient.forTest(Dio(BaseOptions(baseUrl: 'http://test.local'))),
+       );
 
   /// پاسخ‌های پشت‌سرهم؛ بعد از آخرین پاسخ، همان پاسخ آخر تکرار می‌شود.
   final List<OrderFeedPage> pages;
   final List<_FeedCall> calls = <_FeedCall>[];
 
+  /// پاسخ فهرست به‌ازای شمارهٔ صفحه؛ صفحهٔ بی‌پاسخ خالی و `total: 0` است.
+  final Map<int, ({List<OrderDetail> items, int total})> listPages;
+  final List<_ListCall> listCalls = <_ListCall>[];
+
   /// اگر مقدار داشته باشد، `feed` به‌جای صفحه همین خطا را می‌اندازد.
   ApiFailure? failure;
+
+  /// اگر مقدار داشته باشد، `list` همان خطا را می‌اندازد.
+  ApiFailure? listFailure;
 
   /// اگر مقدار داشته باشد، `feed` تا آزاد شدنش معلق می‌ماند — برای تست
   /// هم‌زمانی.
   Completer<void>? gate;
+
+  /// همان دروازه برای `list` تا پاسخ دیررس بعد از تغییر فیلتر تست شود.
+  Completer<void>? listGate;
 
   int _index = 0;
 
@@ -89,7 +128,20 @@ class _FakeOrdersRepository extends OrdersRepository {
     String search = '',
     int page = 1,
     int limit = 20,
-  }) async => (items: const <OrderDetail>[], total: 0);
+  }) async {
+    listCalls.add(
+      (status: status, type: type, search: search, page: page, limit: limit),
+    );
+    final gate = listGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    final failure = listFailure;
+    if (failure != null) {
+      throw failure;
+    }
+    return listPages[page] ?? (items: const <OrderDetail>[], total: 0);
+  }
 
   @override
   Future<OrderSummary> summary() async => OrderSummary.empty;
@@ -418,5 +470,234 @@ void main() {
 
     expect(repo.calls, hasLength(1));
     expect(container.read(ordersControllerProvider).refreshing, isFalse);
+  });
+
+  test('loadMore صفحهٔ بعد را با page/limit می‌خواهد و روی total می‌ایستد', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 25,
+        ),
+        // مرز صفحه‌ها سفارش ۲۰ را دوباره می‌آورد؛ نباید دو سطر شود.
+        2: (items: _details(<String>['20', '21', '22', '23', '24', '25']), total: 25),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    expect(await controller.loadInitial(includeSummary: false), isTrue);
+    var state = container.read(ordersControllerProvider);
+    expect(state.orders, hasLength(20));
+    expect(state.page, 1);
+    expect(state.hasMore, isTrue);
+
+    expect(await controller.loadMore(), isTrue);
+    state = container.read(ordersControllerProvider);
+    expect(repo.listCalls.map((call) => call.page), <int>[1, 2]);
+    expect(repo.listCalls.last.limit, OrderBoard.listPageSize);
+    expect(state.orders, hasLength(25));
+    expect(state.page, 2);
+    expect(state.hasMore, isFalse);
+
+    // total پوشش داده شده است؛ درخواست سوم نمی‌رود.
+    expect(await controller.loadMore(), isFalse);
+    expect(repo.listCalls, hasLength(2));
+  });
+
+  test('صفحهٔ ناموفق ردیف‌ها را نگه می‌دارد و با تلاش دوباره ادامه می‌دهد', () async {
+    final firstPage = <String>[for (var i = 1; i <= 20; i++) '$i'];
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (items: _details(firstPage), total: 21),
+        2: (items: _details(<String>['21']), total: 21),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.loadInitial(includeSummary: false);
+
+    repo.listFailure = _httpFailure(500);
+    expect(await controller.loadMore(), isFalse);
+    var state = container.read(ordersControllerProvider);
+    expect(state.orders, hasLength(20));
+    expect(state.loadMoreFailure?.kind, FailureKind.server);
+    expect(state.loadingMore, isFalse);
+
+    repo.listFailure = null;
+    expect(await controller.loadMore(), isTrue);
+    state = container.read(ordersControllerProvider);
+    expect(state.loadMoreFailure, isNull);
+    expect(state.orders, hasLength(21));
+    expect(state.orders.last.id, '21');
+    expect(state.hasMore, isFalse);
+  });
+
+  test('تغییر فیلتر صفحه را به ۱ برمی‌گرداند و ردیف‌های کهنه را پاک می‌کند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 25,
+        ),
+        2: (items: _details(<String>['21', '22', '23', '24', '25']), total: 25),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.loadInitial(includeSummary: false);
+    await controller.loadMore();
+    expect(container.read(ordersControllerProvider).orders, hasLength(25));
+
+    repo.listPages[1] = (items: _details(<String>['1', '2']), total: 25);
+    await controller.setFilters(status: 'ready');
+
+    final state = container.read(ordersControllerProvider);
+    expect(repo.listCalls.last.page, 1);
+    expect(repo.listCalls.last.status, 'ready');
+    expect(state.page, 1);
+    expect(state.orders.map((row) => row.id), <String>['1', '2']);
+    expect(state.hasMore, isTrue);
+  });
+
+  test('۴۵ ردیف با limit ۲۰: سه درخواست و توقف قبل از صفحهٔ ۴', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 45,
+        ),
+        2: (
+          items: _details(<String>[for (var i = 21; i <= 40; i++) '$i']),
+          total: 45,
+        ),
+        3: (items: _details(<String>['41', '42', '43', '44', '45']), total: 45),
+        4: (items: _details(<String>['46']), total: 45),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    expect(await controller.loadInitial(includeSummary: false), isTrue);
+    expect(await controller.loadMore(), isTrue);
+    expect(await controller.loadMore(), isTrue);
+    // صفحهٔ ۳ آخرین ردیف‌ها را داد؛ صفحهٔ ۴ نباید خوانده شود.
+    expect(await controller.loadMore(), isFalse);
+
+    expect(repo.listCalls.map((call) => call.page), <int>[1, 2, 3]);
+    final state = container.read(ordersControllerProvider);
+    expect(state.orders, hasLength(45));
+    expect(state.page, 3);
+    expect(state.hasMore, isFalse);
+  });
+
+  test('خروج ردیف از فیلتر، صفحه‌بندی را از سر می‌خواند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[
+        _page('t1'),
+        _page('t2', updated: <OrderFeedItem>[_row('1', status: 'ready')]),
+      ],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 25,
+        ),
+        2: (items: _details(<String>['21', '22', '23', '24', '25']), total: 25),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+    await controller.setFilters(status: 'pending');
+    await controller.loadMore();
+    expect(container.read(ordersControllerProvider).page, 2);
+
+    // فید وضعیت سفارش ۱ را عوض می‌کند و از فیلتر pending بیرون می‌رود.
+    await controller.refresh();
+
+    final state = container.read(ordersControllerProvider);
+    expect(state.page, 0);
+    expect(state.hasMore, isFalse);
+    expect(state.orders.map((row) => row.id), isNot(contains('1')));
+  });
+
+  test('loadMore بدون فهرست اولیه، صفحهٔ ۱ را می‌آورد و با ردیف‌های فید ادغام می‌کند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[
+        _page('t1', updated: <OrderFeedItem>[_row('1')]),
+      ],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (items: _details(<String>['1', '2']), total: 2),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.refresh();
+
+    expect(await controller.loadMore(), isTrue);
+
+    final state = container.read(ordersControllerProvider);
+    expect(repo.listCalls.single.page, 1);
+    expect(state.page, 1);
+    expect(state.orders.map((row) => row.id), <String>['1', '2']);
+    expect(state.hasMore, isFalse);
+  });
+
+  test('پول فید، ادامهٔ فهرست را پاک نمی‌کند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[_page('t1')],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 21,
+        ),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.loadInitial(includeSummary: false);
+    expect(container.read(ordersControllerProvider).hasMore, isTrue);
+
+    await controller.refresh();
+
+    final state = container.read(ordersControllerProvider);
+    expect(state.page, 1);
+    expect(state.hasMore, isTrue);
+  });
+
+  test('پاسخ دیررس صفحهٔ قبل بعد از تغییر فیلتر اعمال نمی‌شود', () async {
+    final gate = Completer<void>();
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: _details(<String>[for (var i = 1; i <= 20; i++) '$i']),
+          total: 21,
+        ),
+        2: (items: _details(<String>['21']), total: 21),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+    await controller.loadInitial(includeSummary: false);
+
+    repo.listGate = gate;
+    final pending = controller.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    repo.listGate = null;
+
+    await controller.setFilters(status: 'ready');
+
+    gate.complete();
+    expect(await pending, isFalse);
+    final state = container.read(ordersControllerProvider);
+    // صفحهٔ ۲ ('21') بعد از فیلتر تازه اعمال نمی‌شود.
+    expect(state.orders, hasLength(20));
+    expect(state.orders.map((row) => row.id), isNot(contains('21')));
+    expect(state.page, 1);
   });
 }

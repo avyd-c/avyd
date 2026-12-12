@@ -271,6 +271,15 @@ class AppLocalizationsFa extends AppLocalizations {
   String get ordersLoading => 'در حال دریافت سفارش‌ها...';
 
   @override
+  String get ordersLoadMore => 'بارگذاری سفارش‌های بیشتر';
+
+  @override
+  String get ordersLoadingMore => 'در حال بارگذاری سفارش‌های بیشتر...';
+
+  @override
+  String get ordersEndOfList => 'همهٔ سفارش‌ها نمایش داده شد';
+
+  @override
   String get ordersSearchHint => 'جستجو با شماره، نام یا میز...';
 
   @override
