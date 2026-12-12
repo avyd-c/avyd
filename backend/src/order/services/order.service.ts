@@ -1226,7 +1226,9 @@ export class OrderService {
     etaMinutes?: number,
   ): Promise<OrderResponse> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    let txRef: Prisma.TransactionClient | undefined;
     const updated = await this.prisma.$transaction(async (tx) => {
+      txRef = tx;
       const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
       if (!order) {
         throw new NotFoundException('order.order_not_found');
@@ -1299,6 +1301,10 @@ export class OrderService {
       }
       return changed;
     });
+    // The stock debit is committed only now: release the low-stock inbox
+    // notices queued during it. A rolled-back move never reaches this line, so
+    // no false «low stock» message survives it (#24).
+    if (txRef) this.inventoryService.flushLowStockInbox(txRef);
     await this.invalidateOrderCaches(ownerId);
     // Order status lives in the order feed, never in the messages inbox: the
     // inbox carries mandatory system notices only (see MessageService).

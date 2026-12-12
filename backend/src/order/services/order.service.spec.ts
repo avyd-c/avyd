@@ -168,6 +168,7 @@ function setup(cache?: unknown) {
   };
   const inventoryService = {
     returnAllocations: jest.fn(),
+    flushLowStockInbox: jest.fn(),
   };
   const userService = {
     findById: jest.fn(),
@@ -647,6 +648,36 @@ describe('OrderService', () => {
         expect.anything(),
       );
       expect(res.status).toBe('confirmed');
+    });
+
+    it('releases low-stock notices only after the commit', async () => {
+      const ctx = setup();
+      const base = orderRow();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(ctx.inventoryService.flushLowStockInbox).toHaveBeenCalledTimes(1);
+      expect(ctx.inventoryService.flushLowStockInbox).toHaveBeenCalledWith(
+        expect.anything(),
+      );
+    });
+
+    it('drops low-stock notices when the transaction rolls back', async () => {
+      const ctx = setup();
+      const base = orderRow();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.applyStatusChange.mockRejectedValue(
+        new Error('write failed'),
+      );
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ).rejects.toThrow('write failed');
+
+      // The transaction never committed: a queued «low stock» message would be
+      // a lie, so nothing may be flushed (#24).
+      expect(ctx.inventoryService.flushLowStockInbox).not.toHaveBeenCalled();
     });
 
     it('confirms lines without a recipe (no inventory control)', async () => {

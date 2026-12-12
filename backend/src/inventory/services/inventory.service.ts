@@ -201,9 +201,28 @@ interface LowStockItem {
   minStock: number;
 }
 
+/** One crossing held until the outer transaction that produced it commits. */
+interface LowStockNotice {
+  userId: string;
+  item: LowStockItem;
+  before: number;
+  after: number;
+}
+
 @Injectable()
 export class InventoryService {
   private readonly logger = new Logger(InventoryService.name);
+
+  /**
+   * Crossings raised inside an outer transaction, held until it commits (#24).
+   * Keyed by the transaction client itself: it is unique per transaction, so
+   * concurrent requests never share a queue, and a rolled-back transaction's
+   * queue is unreachable and garbage-collected with its client.
+   */
+  private readonly pendingLowStock = new WeakMap<
+    Prisma.TransactionClient,
+    LowStockNotice[]
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -703,6 +722,45 @@ export class InventoryService {
   }
 
   /**
+   * Holds a crossing until the outer transaction that produced it commits.
+   *
+   * Nothing is written from here: a rollback simply never flushes the queue,
+   * so no false «low stock» message survives it (#24).
+   */
+  private queueLowStockInbox(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    item: LowStockItem,
+    before: number,
+    after: number,
+  ): void {
+    if (!this.messageService) return;
+    if (!(before > item.minStock && after <= item.minStock)) return;
+    const notices = this.pendingLowStock.get(tx) ?? [];
+    notices.push({ userId, item, before, after });
+    this.pendingLowStock.set(tx, notices);
+  }
+
+  /**
+   * Sends the low-stock notices queued inside a transaction that has now
+   * committed. Call it only after the commit succeeds: on a rollback the
+   * queue must be dropped, never flushed.
+   */
+  flushLowStockInbox(tx: Prisma.TransactionClient): void {
+    const notices = this.pendingLowStock.get(tx);
+    if (!notices) return;
+    this.pendingLowStock.delete(tx);
+    for (const notice of notices) {
+      this.notifyLowStockInbox(
+        notice.userId,
+        notice.item,
+        notice.before,
+        notice.after,
+      );
+    }
+  }
+
+  /**
    * Core FIFO consumption. Every batch touched gets its own transaction row
    * (shared `groupId`); costs come from the batches actually consumed.
    *
@@ -826,7 +884,19 @@ export class InventoryService {
     const result = outerTx
       ? await run(outerTx)
       : await this.prisma.$transaction(run);
-    this.notifyLowStockInbox(userId, item, before, result.balanceAfter);
+    // Inside an outer transaction the write is not durable yet: hold the
+    // notice and let the transaction's owner release it after the commit.
+    if (outerTx) {
+      this.queueLowStockInbox(
+        outerTx,
+        userId,
+        item,
+        before,
+        result.balanceAfter,
+      );
+    } else {
+      this.notifyLowStockInbox(userId, item, before, result.balanceAfter);
+    }
     return result;
   }
 
@@ -1187,7 +1257,9 @@ export class InventoryService {
     // `status: pending` is the atomic gate: a second approval finds no row and
     // cannot execute the movement twice. A movement failure rolls the claim
     // back, so the proposal stays pending.
+    let txRef: Prisma.TransactionClient | undefined;
     const updated = await this.prisma.$transaction(async (tx) => {
+      txRef = tx;
       const claimed = await tx.stockProposal.updateMany({
         where: { id: proposal.id, userId: ownerId, status: 'pending' },
         data: { status: 'approved', decidedBy, decidedAt: new Date() },
@@ -1249,6 +1321,9 @@ export class InventoryService {
         data: { resultingGroupId },
       });
     });
+    // Only a committed movement may notify: a rolled-back approval queued
+    // notices that are dropped with its transaction client (#24).
+    if (txRef) this.flushLowStockInbox(txRef);
     return mapProposal(updated);
   }
 
@@ -1469,6 +1544,9 @@ export class InventoryService {
         userId,
         remainingQty: { gt: 0 },
         expiryDate: { not: null, lte: horizon },
+        // A soft-deleted item keeps its batches: without this join filter its
+        // stock would still surface in expiry alerts and reports (#24).
+        item: { isDeleted: false },
       },
       orderBy: { expiryDate: 'asc' },
     });

@@ -548,6 +548,17 @@ describe('InventoryService', () => {
       } as never;
     }
 
+    function consumeBaseInput(itemId: string) {
+      return {
+        itemId,
+        qtyBase: 15000,
+        originalQty: 15,
+        originalUnit: 'kg',
+        type: 'STOCK_OUT',
+        createdBy: userId,
+      } as never;
+    }
+
     it('files one inbox message naming the item when a decrease crosses below minStock', async () => {
       const { service, messageService } = lowStockSetup();
 
@@ -625,6 +636,46 @@ describe('InventoryService', () => {
       expect(result.balanceAfter).toBe(15000);
       expect(tx.inventoryTransaction.createMany).toHaveBeenCalled();
       expect(messageService.createMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds the low-stock message while a transaction is open', async () => {
+      const { service, item, tx, messageService } = lowStockSetup();
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+
+      // The stock write happened, but the transaction has not committed: a
+      // later rollback must leave no «low stock» message behind (#24).
+      expect(tx.inventoryTransaction.createMany).toHaveBeenCalled();
+      expect(messageService.createMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends the held message after the transaction commits', async () => {
+      const { service, item, tx, messageService } = lowStockSetup();
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+      service.flushLowStockInbox(tx as never);
+
+      expect(messageService.createMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('never sends a held message after a rollback', async () => {
+      const { service, item, tx, messageService } = lowStockSetup();
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+      // A rollback drops the transaction client; only a different, committed
+      // client is flushed and it has no queued notice of its own.
+      service.flushLowStockInbox({} as never);
+
+      expect(messageService.createMessage).not.toHaveBeenCalled();
+    });
+
+    it('queues nothing when a decrease stays above minStock', async () => {
+      const { service, item, tx, messageService } = lowStockSetup(10000);
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+      service.flushLowStockInbox(tx as never);
+
+      expect(messageService.createMessage).not.toHaveBeenCalled();
     });
   });
 
@@ -1238,6 +1289,7 @@ describe('InventoryService', () => {
           userId: string;
           remainingQty: { gt: number };
           expiryDate: { not: null; lte: Date };
+          item: { isDeleted: boolean };
         };
         orderBy: Record<string, string>;
       };
@@ -1245,6 +1297,8 @@ describe('InventoryService', () => {
       expect(query.where.remainingQty).toEqual({ gt: 0 });
       expect(query.where.expiryDate.not).toBeNull();
       expect(query.where.expiryDate.lte).toBeInstanceOf(Date);
+      // A soft-deleted item's batches must not surface in expiry alerts.
+      expect(query.where.item).toEqual({ isDeleted: false });
       expect(query.orderBy).toEqual({ expiryDate: 'asc' });
     });
 
