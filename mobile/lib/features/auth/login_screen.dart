@@ -113,7 +113,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               end: Alignment.bottomCenter,
                               colors: <Color>[
                                 AppColors.brand,
-                                AppColors.brandSoft,
+                                AppColors.brandStrong,
                               ],
                             ),
                             borderRadius: BorderRadius.circular(

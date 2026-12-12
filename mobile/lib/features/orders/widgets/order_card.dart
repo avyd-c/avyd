@@ -44,7 +44,7 @@ class OrderCard extends StatelessWidget {
                         end: Alignment.bottomLeft,
                         colors: <Color>[
                           AppColors.brand,
-                          AppColors.brandSoft,
+                          AppColors.brandStrong,
                         ],
                       ),
                       borderRadius: BorderRadius.circular(AppRadius.md),
@@ -90,9 +90,7 @@ class OrderCard extends StatelessWidget {
                   Text(
                     orderTypeLabelOf(l10n, item.type),
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMuted,
+                      color: AppColors.textMutedFor(theme.brightness),
                     ),
                   ),
                 ],
@@ -104,9 +102,7 @@ class OrderCard extends StatelessWidget {
                     Text(
                       l10n.ordersFromTable(item.table!),
                       style: theme.textTheme.labelMedium?.copyWith(
-                        color: Theme.of(context).brightness == Brightness.dark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMuted,
+                        color: AppColors.textMutedFor(theme.brightness),
                       ),
                     ),
                   if (item.table != null && item.table!.isNotEmpty)
@@ -118,16 +114,14 @@ class OrderCard extends StatelessWidget {
                         item.createdAtDate ?? DateTime.now(),
                       ),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context).brightness == Brightness.dark
-                          ? AppColors.textMutedDark
-                          : AppColors.textMuted,
+                        color: AppColors.textMutedFor(theme.brightness),
                       ),
                     ),
                   ),
                   Text(
                     formatToman(item.total),
                     style: theme.textTheme.titleSmall?.copyWith(
-                      color: AppColors.brandStrong,
+                      color: AppColors.brandTextFor(theme.brightness),
                     ),
                   ),
                 ],
