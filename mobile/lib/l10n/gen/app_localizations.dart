@@ -251,7 +251,7 @@ abstract class AppLocalizations {
   /// No description provided for @errorUnauthorized.
   ///
   /// In fa, this message translates to:
-  /// **'نشست شما تمام شده است'**
+  /// **'نشست شما تمام شده است؛ دوباره وارد شوید'**
   String get errorUnauthorized;
 
   /// No description provided for @errorThrottled.

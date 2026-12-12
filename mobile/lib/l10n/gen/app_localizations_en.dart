@@ -87,7 +87,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorTimeout => 'The server did not answer in time';
 
   @override
-  String get errorUnauthorized => 'Your session has expired';
+  String get errorUnauthorized =>
+      'Your session has expired; please sign in again';
 
   @override
   String get errorThrottled => 'Too many requests; try again shortly';

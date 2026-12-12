@@ -25,7 +25,7 @@
   "errorPasswordTooLong": "Password must be at most 50 characters",
   "errorOffline": "No internet connection",
   "errorTimeout": "The server did not answer in time",
-  "errorUnauthorized": "Your session has expired",
+  "errorUnauthorized": "Your session has expired; please sign in again",
   "errorThrottled": "Too many requests; try again shortly",
   "errorInvalidRequest": "The submitted data is not valid",
   "errorServer": "Server error; try again later",

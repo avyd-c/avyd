@@ -36,6 +36,39 @@ bool canUseAssistant(SessionState session) {
   return role == 'user' || role == 'admin';
 }
 
+/// آیا این مسیر یکی از مقصدهای کسب‌وکار (پشت ورود) است؟
+///
+/// `shell` عمداً نیست: خودش بلافاصله به `orders` هدایت می‌شود.
+bool isBusinessLocation(String location) =>
+    location == AppRoutes.orders ||
+    location.startsWith('${AppRoutes.orders}/') ||
+    location == AppRoutes.assistant ||
+    location.startsWith('${AppRoutes.assistant}/');
+
+/// نشانی ورود، با نگه‌داشتن مقصد فعلی برای بازگشت بعد از ورود.
+///
+/// مقصد در query می‌ماند (نه در state) تا با هر redirect دوباره ارزیابی شود
+/// و بعد از ورود یک‌بار مصرف شود.
+String loginLocationFor(String location) => isBusinessLocation(location)
+    ? Uri(
+        path: AppRoutes.login,
+        queryParameters: <String, String>{'from': location},
+      ).toString()
+    : AppRoutes.login;
+
+/// مقصد بازگشت بعد از ورود — فقط اگر نشست اجازهٔ دیدنش را داشته باشد.
+String? returnAfterLogin(SessionState session, String? from) {
+  if (from == null || !isBusinessLocation(from)) {
+    return null;
+  }
+  final isAssistant = from == AppRoutes.assistant ||
+      from.startsWith('${AppRoutes.assistant}/');
+  if (isAssistant && !canUseAssistant(session)) {
+    return null;
+  }
+  return from;
+}
+
 /// تصمیم مسیر — **تابع خالص**، بدون go_router و بدون ویجت، تا مستقیم تست شود.
 ///
 /// | وضعیت | مقصد |

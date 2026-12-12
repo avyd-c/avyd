@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:avyd_mobile/core/auth/auth_repository.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/api_failure.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter(this.handler);
@@ -96,6 +98,103 @@ void main() {
         container.read(sessionControllerProvider).status,
         SessionStatus.signedOut,
       );
+    });
+  });
+
+  group('SessionController.onSessionExpired', () {
+    Future<({ProviderContainer container, ApiClient client, CookieJar jar})>
+        start() async {
+      final jar = CookieJar();
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path == Endpoints.loginWithPassword) {
+            return _json(
+              _envelope(<String, dynamic>{
+                'user': <String, dynamic>{
+                  '_id': 'u1',
+                  'name': 'مالک',
+                  'phonenumber': '09120000000',
+                },
+              }),
+              200,
+            );
+          }
+          return _json(_envelope(null), 200);
+        });
+      final client = ApiClient.forTest(dio, cookieJar: jar);
+      final container = ProviderContainer.test(
+        overrides: [
+          apiClientProvider.overrideWithValue(client),
+          authRepositoryProvider.overrideWithValue(AuthRepository(client)),
+        ],
+      );
+      addTearDown(container.dispose);
+      return (container: container, client: client, jar: jar);
+    }
+
+    test('فقط نشست برقرار انقضا را اعلام می‌کند', () {
+      expect(shouldAnnounceSessionExpiry(SessionStatus.signedIn), isTrue);
+      expect(shouldAnnounceSessionExpiry(SessionStatus.unknown), isFalse);
+      expect(shouldAnnounceSessionExpiry(SessionStatus.signedOut), isFalse);
+    });
+
+    test('انقضای نشست وسط کار: پیام unauthorized و پاک‌شدن کوکی‌ها', () async {
+      final h = await start();
+      await h.jar.saveFromResponse(
+        Uri.parse('http://test.local'),
+        <Cookie>[Cookie('refreshToken', 'secret')],
+      );
+      final controller = h.container.read(
+        sessionControllerProvider.notifier,
+      );
+      expect(
+        await controller.loginWithPassword('09120000000', 'secret'),
+        isTrue,
+      );
+
+      h.client.onSessionExpired!.call();
+      await pumpEventQueue();
+
+      final state = h.container.read(sessionControllerProvider);
+      expect(state.status, SessionStatus.signedOut);
+      expect(state.failure?.kind, FailureKind.unauthorized);
+      expect(
+        await h.jar.loadForRequest(Uri.parse('http://test.local')),
+        isEmpty,
+      );
+    });
+
+    test('انقضای تکراری پیام اول را پاک نمی‌کند', () async {
+      final h = await start();
+      final controller = h.container.read(
+        sessionControllerProvider.notifier,
+      );
+      await controller.loginWithPassword('09120000000', 'secret');
+
+      h.client.onSessionExpired!.call();
+      await pumpEventQueue();
+      final first = h.container.read(sessionControllerProvider).failure;
+      expect(first, isNotNull);
+
+      h.client.onSessionExpired!.call();
+      await pumpEventQueue();
+
+      expect(h.container.read(sessionControllerProvider).failure, first);
+    });
+
+    test('بوت اولیه (unknown) بی‌صدا به ورود می‌رود، بدون پیام', () async {
+      final h = await start();
+      expect(
+        h.container.read(sessionControllerProvider).status,
+        SessionStatus.unknown,
+      );
+
+      h.client.onSessionExpired!.call();
+      await pumpEventQueue();
+
+      final state = h.container.read(sessionControllerProvider);
+      expect(state.status, SessionStatus.signedOut);
+      expect(state.failure, isNull);
     });
   });
 }
