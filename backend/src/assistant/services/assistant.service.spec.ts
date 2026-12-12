@@ -16,6 +16,7 @@ import {
   buildSalesReport,
   canonicalArgsHash,
   canonicalRecipeHash,
+  INVENTORY_SEARCH_ROW_LIMIT,
   recipeTriples,
   salesReportInputFromOverview,
 } from './assistant-tools';
@@ -2633,6 +2634,54 @@ describe('AssistantService', () => {
       expect(t.inventoryService.listItems).toHaveBeenCalledTimes(2);
     });
 
+    it('stores a capped summary for a huge pantry instead of one row per item', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      // 5000 rows; the first 500 are at or under their reorder point.
+      const pantry = Array.from({ length: 5000 }, (_, index) => ({
+        _id: randomUUID(),
+        name: `ماده ${index}`,
+        currentStock: index < 500 ? 1 : 100,
+        minStock: 5,
+        baseUnit: 'g',
+      }));
+      t.inventoryService.listItems.mockImplementation(
+        (_userId: string, query: { pageNumber: number; pageSize: number }) => {
+          const start = (query.pageNumber - 1) * query.pageSize;
+          return Promise.resolve({
+            items: pantry.slice(start, start + query.pageSize),
+            total: pantry.length,
+          });
+        },
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'انبار',
+      } as never);
+
+      // The metrics describe the whole pantry...
+      expect(result.report?.metrics.map((metric) => metric.value)).toEqual([
+        '5,000',
+        '500',
+      ]);
+      // ...but the card keeps a bounded number of rows and says so.
+      expect(result.report?.rows).toHaveLength(INVENTORY_SEARCH_ROW_LIMIT);
+      expect(result.report?.truncated).toBe(true);
+      expect(result.report?.totalRows).toBe(5000);
+      // The footer prints raw counts (no thousands separator) and the slice.
+      expect(result.report?.footer).toContain('5000 قلم');
+      expect(result.report?.footer).toContain('500 مورد');
+      expect(result.report?.footer).toContain('فقط 50 ردیف از 5000');
+      // Every page was counted, ten pages of five hundred.
+      expect(t.inventoryService.listItems).toHaveBeenCalledTimes(10);
+      // What is stored on the turn is the capped card, not the pantry.
+      const stored = (
+        t.conversationService.appendTurn.mock.calls[1] as unknown[]
+      )[2] as { report: unknown };
+      expect(JSON.stringify(stored.report).length).toBeLessThan(200_000);
+    });
+
     it('never writes anything while searching the pantry', async () => {
       const t = setup();
       restoreAll = t.restore;
@@ -2681,6 +2730,91 @@ describe('AssistantService', () => {
 
       // Nothing matched is an answer, not an empty pantry: the pantry exists.
       expect(result.report?.metrics[0].value).toBe('0');
+    });
+  });
+
+  describe('large catalog bounds (#22)', () => {
+    /** A category bigger than a confirmation card can ever show. */
+    function bigCategory(count: number) {
+      return Array.from({ length: count }, (_, index) => ({
+        id: randomUUID(),
+        name: `آیتم ${index}`,
+        price: 100000,
+        translations: [],
+      }));
+    }
+
+    function withBigCategory(
+      t: ReturnType<typeof setup>,
+      items: ReturnType<typeof bigCategory>,
+    ) {
+      t.menuRepository.findMenuById.mockResolvedValue({
+        id: menuId,
+        userId: ownerId,
+        name: 'منوی کافه',
+        categories: [{ id: categoryId, name: 'نوشیدنی‌ها', items }],
+      } as never);
+      t.itemRepository.findOwnedItemById.mockImplementation(
+        (_userId: string, id: string) => {
+          const row = items.find((item) => item.id === id);
+          return Promise.resolve(
+            row ? menuItem(row.id, row.name, row.price) : null,
+          );
+        },
+      );
+    }
+
+    it('resolves only a card of targets before pricing a huge category', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const items = bigCategory(200);
+      withBigCategory(t, items);
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            categoryId,
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'همه را گران کن',
+      } as never);
+
+      // 200 targets, but only the 20 the card can show are ever hydrated.
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(20);
+      expect(result.action?.changes).toHaveLength(20);
+      expect(
+        t.itemRepository.findOwnedItemById.mock.calls.map(
+          (call) => (call as unknown[])[1],
+        ),
+      ).toEqual(items.slice(0, 20).map((item) => item.id));
+      // A draft writes nothing.
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+    });
+
+    it('hydrates and writes only a card of a huge category on execute', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      const items = bigCategory(200);
+      withBigCategory(t, items);
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { categoryId, percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(20);
+      expect(t.menuService.repriceItems).toHaveBeenCalledWith(
+        ownerId,
+        items.slice(0, 20).map((item) => ({
+          itemId: item.id,
+          price: 110000,
+        })),
+      );
     });
   });
 

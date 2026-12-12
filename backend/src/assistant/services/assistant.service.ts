@@ -80,6 +80,7 @@ import {
   canonicalArgsHash,
   canonicalRecipeHash,
   customerInsightInputFromReport,
+  INVENTORY_SEARCH_ROW_LIMIT,
   isExecutableAssistantTool,
   parseToolCall,
   readUpstreamReply,
@@ -254,7 +255,12 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_SALES_DAYS = 7;
 const DEFAULT_CUSTOMER_DAYS = 30;
 
-/** Rows a card renders. The confirmation still applies every target. */
+/**
+ * Targets one confirmation resolves, previews and applies.
+ *
+ * Resolution stops here (#22): a huge category or a broad query costs a card's
+ * worth of populated item reads, never one read per matching item.
+ */
 const MAX_ACTION_CHANGES = 20;
 
 /**
@@ -1247,6 +1253,11 @@ export class AssistantService {
    * rows the owner never created is a dead end, so the read says so instead —
    * `assistant.no_items_yet`. A filtered read that simply matched nothing is a
    * different answer and gets a real (empty) card.
+   *
+   * The card is what gets stored on the turn and re-read with the thread, so it
+   * keeps a bounded number of rows (#22): the read still walks every page to
+   * count the pantry exactly, but only the first
+   * {@link INVENTORY_SEARCH_ROW_LIMIT} rows are kept and printed.
    */
   private async buildInventorySearch(
     userId: string,
@@ -1254,15 +1265,19 @@ export class AssistantService {
   ): Promise<AssistantReport> {
     const search = asText(args.search).trim();
     const lowStock = args.lowStock === true;
-    const { rows, total, truncated } = await this.readWholePantry(userId, {
-      search,
-      lowStock,
-    });
+    const { rows, seen, total, lowCount, truncated } =
+      await this.readWholePantry(
+        userId,
+        { search, lowStock },
+        INVENTORY_SEARCH_ROW_LIMIT,
+      );
     if (rows.length === 0 && !search && !lowStock) {
       throw new NotFoundException('assistant.no_items_yet');
     }
     return buildInventorySearchReport({
       ...(truncated ? { truncated, totalRows: total } : {}),
+      itemCount: seen,
+      lowCount,
       items: rows.map((row) => ({
         label: asText(row.name),
         qty: asNumber(row.currentStock),
@@ -1276,17 +1291,33 @@ export class AssistantService {
   }
 
   /**
-   * Every matching pantry row, across all pages (W0-06).
+   * Every matching pantry row, across all pages (W0-06), counted exactly.
    *
    * A single `listItems` page used to cap the card at 100 rows while footer
    * claimed the whole pantry. Walking to `total` keeps the card's count and bars
    * honest; a short read is flagged so the builder can print what was missed.
+   *
+   * `keepRows` bounds what is retained in memory (and therefore what a stored
+   * card can contain): every row is still counted for `total` and `lowCount`,
+   * but only the first `keepRows` are collected. The default keeps everything,
+   * which is what exact-name resolution needs.
    */
   private async readWholePantry(
     userId: string,
     filters: { search?: string; lowStock?: boolean },
-  ): Promise<{ rows: StockRow[]; total: number; truncated: boolean }> {
+    keepRows = Number.POSITIVE_INFINITY,
+  ): Promise<{
+    rows: StockRow[];
+    /** Rows the read actually walked; equals `total` on a complete read. */
+    seen: number;
+    total: number;
+    lowCount: number;
+    truncated: boolean;
+  }> {
     const rows: StockRow[] = [];
+    let lowCount = 0;
+    let seen = 0;
+    let total = 0;
     let page = 1;
     while (true) {
       const result = await this.inventoryService.listItems(userId, {
@@ -1297,11 +1328,14 @@ export class AssistantService {
         pageSize: PANTRY_SCAN_LIMIT,
       });
       const batch = (result?.items ?? []) as StockRow[];
-      rows.push(...batch);
-      const total =
-        typeof result?.total === 'number' ? result.total : rows.length;
-      if (batch.length === 0 || rows.length >= total) {
-        return { rows, total, truncated: rows.length < total };
+      seen += batch.length;
+      total = typeof result?.total === 'number' ? result.total : seen;
+      for (const row of batch) {
+        if (asNumber(row.currentStock) <= asNumber(row.minStock)) lowCount++;
+        if (rows.length < keepRows) rows.push(row);
+      }
+      if (batch.length === 0 || seen >= total) {
+        return { rows, seen, total, lowCount, truncated: rows.length < total };
       }
       page++;
     }
@@ -1550,10 +1584,11 @@ export class AssistantService {
   /**
    * Apply one confirmed `price_update`.
    *
-   * Every target is resolved, ownership-checked and priced before the first
+   * Every resolved target is ownership-checked and priced before the first
    * write, which is the only failure a bad request can cause: one foreign id in
    * the middle of the list must not leave the earlier targets repriced and this
-   * one untouched.
+   * one untouched. Resolution itself stops at MAX_ACTION_CHANGES (#22), so a
+   * 200-item category costs twenty item reads, not two hundred.
    *
    * Writes are capped at MAX_ACTION_CHANGES — the same bound the confirmation
    * card previews — so consent and blast radius are identical: confirming a
@@ -1976,6 +2011,11 @@ export class AssistantService {
    * Every menu item a `price_update` names, each one proven to belong to the
    * owner. `itemIds` and `categoryId` are additive and de-duplicated, so naming
    * the same item twice still prices it once.
+   *
+   * Resolution stops at MAX_ACTION_CHANGES (#22): the card previews and the
+   * write applies exactly that many, so hydrating the rest was one populated
+   * item read per id only to slice them away. Insertion order (explicit ids,
+   * then category, then query) is what the old slice kept.
    */
   private async targetItems(
     userId: string,
@@ -2041,7 +2081,7 @@ export class AssistantService {
     }
 
     const owned: PopulatedItem[] = [];
-    for (const id of ids) {
+    for (const id of [...ids].slice(0, MAX_ACTION_CHANGES)) {
       const item = await this.itemRepository.findOwnedItemById(userId, id);
       // A foreign item is reported as absent, never as forbidden: telling a
       // model or an owner that an id exists elsewhere is a leak, and telling

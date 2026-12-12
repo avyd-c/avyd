@@ -14,6 +14,7 @@ import {
   buildCustomerInsight,
   buildInventoryCreateAction,
   buildInventorySearchReport,
+  INVENTORY_SEARCH_ROW_LIMIT,
   buildMenuCreateAction,
   buildMenuItemAction,
   buildPriceAction,
@@ -1105,6 +1106,38 @@ describe('AssistantTools', () => {
       expect(report.footer).toContain('2');
       expect(report.footer).toContain('1');
       expect(undefinedKeys(report)).toEqual([]);
+    });
+
+    it('caps the printed rows while the counts still describe the whole read', () => {
+      const items = Array.from({ length: 200 }, (_, index) => ({
+        label: `ماده ${index}`,
+        qty: index + 1,
+        baseUnit: 'g',
+        low: index < 30,
+      }));
+
+      const report = buildInventorySearchReport({
+        items,
+        itemCount: 5000,
+        lowCount: 321,
+        truncated: true,
+        totalRows: 5000,
+      });
+
+      // The stored card is bounded, but the numbers on it are the whole read.
+      expect(report.rows).toHaveLength(INVENTORY_SEARCH_ROW_LIMIT);
+      expect(report.metrics.map((metric) => metric.value)).toEqual([
+        '5,000',
+        '321',
+      ]);
+      expect(report.truncated).toBe(true);
+      // The footer prints raw counts (no thousands separator) ...
+      expect(report.footer).toContain('5000 قلم');
+      expect(report.footer).toContain('321 مورد');
+      // ...and says which slice of them the capped card stored.
+      expect(report.footer).toContain(
+        `${INVENTORY_SEARCH_ROW_LIMIT} ردیف از 5000`,
+      );
     });
 
     it('says how many rows were missed when the pantry read was truncated', () => {
