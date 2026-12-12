@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { askAssistant } from "@/store/assistant/action";
 import { isFeatureAllowed } from "@/store/subscription/format";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { conversationCleared, messageRemoved } from "@/store/assistant/assistantSlice";
 import AssistantComposer from "@/components/assistant/AssistantComposer";
 import AssistantConversationList from "@/components/assistant/AssistantConversationList";
@@ -70,6 +71,7 @@ export default function AssistantPage() {
     (state) => state.assistant
   );
   const [draft, setDraft] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const aiAllowed =
@@ -140,7 +142,7 @@ export default function AssistantPage() {
 
             <button
               type="button"
-              onClick={() => dispatch(conversationCleared())}
+              onClick={() => setConfirmClear(true)}
               disabled={isEmpty}
               aria-label="پاک کردن گفتگو"
               title="پاک کردن گفتگو"
@@ -197,6 +199,19 @@ export default function AssistantPage() {
           </footer>
         </section>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmClear}
+        title="پاک کردن گفتگو"
+        description="گفتگو از صفحه پاک می‌شود. گفتگوهای ذخیره‌شده در فهرست گفتگوها باقی می‌مانند و دوباره قابل باز کردن هستند."
+        confirmText="پاک کن"
+        cancelText="انصراف"
+        onConfirm={() => {
+          dispatch(conversationCleared());
+          setConfirmClear(false);
+        }}
+        onCancel={() => setConfirmClear(false)}
+      />
     </div>
   );
 }

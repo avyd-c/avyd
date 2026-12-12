@@ -63,6 +63,7 @@ import {
   collectMenuIds,
   draftFromMenu,
   firstIssueMessage,
+  isDraftDirty,
   isHeaderDirty,
   itemChanged,
   itemTranslations,
@@ -86,6 +87,8 @@ import {
   DEFAULT_MENU_LANGUAGE,
 } from "@/features/menu/languages";
 import { orderingBadge } from "@/features/menu/ordering";
+import { useUnsavedGuard } from "@/features/dashboard/use-unsaved-guard";
+import { leaveDialogCopy } from "@/features/dashboard/unsaved-guard";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
 import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
@@ -398,19 +401,45 @@ export default function EditMenuPage() {
   }, [watchedLanguages, watchedDefault, form]);
 
   /**
-   * The header form's values, subscribed to without re-rendering this page.
+   * The header form's values, subscribed to without re-rendering this page on
+   * every keystroke.
    *
-   * The save bar has to know on every keystroke whether anything is unsaved,
-   * and only the bar repaints for it — the category list does not depend on a
-   * keystroke. `watch(callback)` is that subscription; calling `watch` in
-   * render instead would repaint the whole page, which is what the `useWatch`
-   * calls above exist to avoid.
+   * The save bar and the leave guard both have to know whether anything is
+   * unsaved, but the category list does not depend on a keystroke. So the
+   * values are kept in a ref and only a *change of the dirty boolean* is a
+   * state update: `setDirty` with the same value bails out of the re-render.
    */
   const subscribeHeader = useCallback(
     (onChange: (values: unknown) => void) =>
       form.watch((values) => onChange(values)).unsubscribe,
     [form]
   );
+
+  const headerValuesRef = useRef<unknown>(null);
+  const [dirty, setDirty] = useState(false);
+
+  const syncDirty = useCallback(() => {
+    const next =
+      draft && baseline
+        ? isDraftDirty(draft, baseline) ||
+          isHeaderDirty(headerValuesRef.current, draft)
+        : false;
+    setDirty((current) => (current === next ? current : next));
+  }, [draft, baseline]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeHeader((values) => {
+      headerValuesRef.current = values;
+      syncDirty();
+    });
+    syncDirty();
+    return unsubscribe;
+  }, [subscribeHeader, syncDirty]);
+
+  // Every way out of the editor asks first: internal links, browser
+  // back/forward, tab close, and the save bar's own «لغو تغییرات».
+  const guard = useUnsavedGuard({ dirty, onDiscard: rebaseline });
+  const leaveCopy = leaveDialogCopy(guard.intent);
 
   /**
    * Check the whole draft before anything is sent.
@@ -494,23 +523,23 @@ export default function EditMenuPage() {
    * attempted, the error is reported once, and the draft is left exactly as
    * the owner left it.
    */
-  const saveAll = useCallback(async () => {
-    if (savingRef.current) return;
+  const saveAll = useCallback(async (): Promise<boolean> => {
+    if (savingRef.current) return false;
     const current = draft;
-    if (!menu?.id || !current || !baseline) return;
+    if (!menu?.id || !current || !baseline) return false;
 
     const headerParse = editMenuHeaderSchema.safeParse(form.getValues());
     if (!headerParse.success) {
       setFormError(FORM_ERROR);
       notifyError(firstIssueMessage(headerParse.error), FORM_ERROR);
-      return;
+      return false;
     }
     const header = headerParse.data;
     const invalid = validateDraft();
     if (invalid) {
       setFormError(FORM_ERROR);
       notifyError(invalid, FORM_ERROR);
-      return;
+      return false;
     }
 
     const survivors = current.categories.filter(
@@ -741,6 +770,7 @@ export default function EditMenuPage() {
       // start the next edit from there.
       notifySuccess(lastMessage, "منو ذخیره شد");
       rebaseline();
+      return true;
     } catch (err) {
       // (h) Stop where it stopped. The refetch refreshes the store for display
       // but the draft and the form are left alone, so nothing the owner typed
@@ -748,11 +778,17 @@ export default function EditMenuPage() {
       // overwrite it.
       notifyError(err);
       if (menu?.id) dispatch(getMenu(menu.id));
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   }, [baseline, dispatch, draft, form, menu?.id, rebaseline, validateDraft]);
+
+  /** The save bar's «ذخیره و خروج»: leave only after the write succeeded. */
+  const saveAndExit = useCallback(async () => {
+    if (await saveAll()) router.push("/dashboard/menus");
+  }, [saveAll, router]);
 
   const handleDelete = () => {
     if (!menu?.id) return;
@@ -840,6 +876,15 @@ export default function EditMenuPage() {
         pending={pending}
         onConfirm={handleDelete}
         onCancel={() => setConfirmDelete(false)}
+      />
+      <ConfirmDialog
+        isOpen={guard.intent !== null}
+        title={leaveCopy.title}
+        description={leaveCopy.description}
+        confirmText={leaveCopy.confirmText}
+        cancelText={leaveCopy.cancelText}
+        onConfirm={guard.discard}
+        onCancel={guard.stay}
       />
       <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
         {detailState === "stale" && (
@@ -1003,8 +1048,9 @@ export default function EditMenuPage() {
             empty would flash "no categories yet" at a menu that has them. */}
         {draft && (
           <CategoryList
-            nextStep={() => router.push("/dashboard/menus")}
-            prevStep={() => router.push("/dashboard/menus")}
+            nextStep={() => guard.requestLeave("/dashboard/menus")}
+            prevStep={() => guard.requestLeave("/dashboard/menus")}
+            onExit={guard.requestLeave}
             hideContinue
             draft={draftController}
             draftCategories={draft.categories}
@@ -1012,19 +1058,18 @@ export default function EditMenuPage() {
         )}
 
         <DraftSaveBar
-          subscribe={subscribeHeader}
-          draft={draft}
-          baseline={baseline}
+          dirty={dirty}
           saving={saving}
           onSave={saveAll}
-          onDiscard={rebaseline}
+          onSaveAndExit={saveAndExit}
+          onRequestDiscard={guard.requestDiscard}
         />
 
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => router.push("/dashboard/menus")}
+          onClick={() => guard.requestLeave("/dashboard/menus")}
           className="gap-2"
         >
           بازگشت به لیست منوها

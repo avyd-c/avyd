@@ -1,31 +1,21 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Save } from "lucide-react";
+import { LogOut, Save } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
-import {
-  MenuDraft,
-  isDraftDirty,
-  isHeaderDirty,
-} from "@/features/menu/editor-draft";
 
 interface DraftSaveBarProps {
   /**
-   * Subscribe to the header form's values. The page hands over its own
-   * subscription rather than the form itself so this component needs no
-   * react-hook-form types, and so a keystroke in the name box repaints only
-   * the note and the button — never the category list, which does not depend
-   * on a keystroke.
-   *
-   * Returns the unsubscribe.
+   * Unsaved edits exist. The page owns the decision (it also feeds the
+   * leave guard), so the bar never recomputes it from a second subscription.
    */
-  subscribe: (onChange: (values: unknown) => void) => () => void;
-  draft: MenuDraft | null;
-  baseline: MenuDraft | null;
+  dirty: boolean;
   saving: boolean;
   onSave: () => void;
-  onDiscard: () => void;
+  /** Save the draft, then leave the editor. */
+  onSaveAndExit: () => void;
+  /** Ask before discarding: the bar never throws edits away on one click. */
+  onRequestDiscard: () => void;
 }
 
 /**
@@ -33,28 +23,16 @@ interface DraftSaveBarProps {
  *
  * The whole menu — header, categories, items — leaves in the single action
  * this button starts, so it is the only one on the page: there is nothing for
- * a second button to do that this one does not already do.
+ * a second save button to do that this one does not already do. «ذخیره و خروج»
+ * is the exception because it is a different intent: write, then leave.
  */
 export default function DraftSaveBar({
-  subscribe,
-  draft,
-  baseline,
+  dirty,
   saving,
   onSave,
-  onDiscard,
+  onSaveAndExit,
+  onRequestDiscard,
 }: DraftSaveBarProps) {
-  const [header, setHeader] = useState<unknown>(null);
-
-  useEffect(() => {
-    const unsubscribe = subscribe((values) => setHeader(values));
-    return unsubscribe;
-  }, [subscribe]);
-
-  const dirty =
-    draft && baseline
-      ? isDraftDirty(draft, baseline) || isHeaderDirty(header, draft)
-      : false;
-
   return (
     <Card className="sticky top-3 z-20 flex flex-wrap items-center gap-3 p-4">
       {dirty && !saving && (
@@ -64,10 +42,21 @@ export default function DraftSaveBar({
             type="button"
             variant="outline"
             size="sm"
-            onClick={onDiscard}
+            onClick={onRequestDiscard}
             disabled={saving}
           >
             لغو تغییرات
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onSaveAndExit}
+            disabled={saving}
+            className="gap-2"
+          >
+            <LogOut size={16} />
+            ذخیره و خروج
           </Button>
         </>
       )}
