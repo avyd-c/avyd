@@ -94,12 +94,23 @@ export class OrderController {
   }
 
   // Ledger read (#153): list + detail. Declared before `/:id` so `debt`
-  // is not captured as an order id.
+  // is not captured as an order id. An employee token reads only the debts of
+  // its assigned registers (#201); the service pins that scope from the token
+  // identity, never from the query.
   @Get('/debt')
   @UseGuards(JwtAuthGuard, RolesGuard)
   async listDebts(@Query() query: ListDebtDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
-    const data = await this.orderService.listDebts(ownerId, query);
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    // `page`/`limit` are the legacy positional slots; the employee scope is
+    // appended after them so no existing caller changes meaning.
+    const data = await this.orderService.listDebts(
+      ownerId,
+      query,
+      undefined,
+      undefined,
+      employeeId,
+    );
     return this.results.message(data, 'order.debt_list_fetched');
   }
 
@@ -110,7 +121,12 @@ export class OrderController {
     @User() user: payloadType,
   ) {
     const ownerId = user.ownerId || user.userId;
-    const data = await this.orderService.getDebtDetail(ownerId, orderId);
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    const data = await this.orderService.getDebtDetail(
+      ownerId,
+      orderId,
+      employeeId,
+    );
     return this.results.message(data, 'order.debt_fetched');
   }
 
@@ -178,17 +194,20 @@ export class OrderController {
   // Owner settle of a credit order's ledger row (#152): records one payment
   // against the outstanding balance. `ThrottlerGuard` is what applies the
   // limit — `@Throttle` alone enforces nothing under the global
-  // `ThrottlerSkipGuard`.
+  // `ThrottlerSkipGuard`. An employee token may only settle orders on its
+  // assigned registers (#201), and every settlement is audited.
   @Post('/debt/settle')
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Roles('user', 'admin', 'employee')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   async settleDebt(@Body() dto: SettleDebtDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
     const data = await this.orderService.settleDebt(
       ownerId,
       dto.orderId,
       dto.amount,
+      employeeId,
     );
     return this.results.message(data, 'order.debt_settled');
   }

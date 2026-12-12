@@ -56,7 +56,13 @@ export interface AuditListFilter {
 export class AuditRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(entry: AuditEntry) {
+  /**
+   * Appends one row. When `tx` is given the row joins that transaction, so a
+   * caller can record a write and its audit trail atomically: a rolled-back
+   * write leaves no orphaned audit row, and a failed audit rolls the write
+   * back with it.
+   */
+  async create(entry: AuditEntry, tx?: Prisma.TransactionClient) {
     const data: Prisma.AuditLogUncheckedCreateInput = {
       actorId: entry.actorId,
       action: entry.action,
@@ -71,7 +77,8 @@ export class AuditRepository {
     if (entry.conversationId !== undefined) {
       data.conversationId = entry.conversationId;
     }
-    return this.prisma.auditLog.create({ data });
+    const db: Pick<Prisma.TransactionClient, 'auditLog'> = tx ?? this.prisma;
+    return db.auditLog.create({ data });
   }
 
   async list(

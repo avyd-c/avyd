@@ -37,7 +37,8 @@ describe('AuditService', () => {
       const result = await service.record(entry);
 
       expect(auditRepository.create).toHaveBeenCalledTimes(1);
-      expect(auditRepository.create).toHaveBeenCalledWith(entry);
+      // No transaction was passed, so the second argument is explicitly absent.
+      expect(auditRepository.create).toHaveBeenCalledWith(entry, undefined);
       expect(result).toEqual({ id: targetId });
     });
 
@@ -72,6 +73,24 @@ describe('AuditService', () => {
       expect(surface.update).toBeUndefined();
       expect(surface.delete).toBeUndefined();
       expect(surface.remove).toBeUndefined();
+    });
+
+    it('forwards the caller transaction so the audit row joins that write', async () => {
+      const { service, auditRepository } = setup();
+      const tx = { auditLog: { create: jest.fn() } } as never;
+      const entry = {
+        actorId,
+        action: 'order.debt_settled',
+        targetType: 'order',
+        targetId,
+      } as never;
+      auditRepository.create.mockResolvedValue({ id: targetId });
+
+      const result = await service.record(entry, tx);
+
+      // The exact entry and the caller's transaction, nothing else.
+      expect(auditRepository.create).toHaveBeenCalledWith(entry, tx);
+      expect(result).toEqual({ id: targetId });
     });
   });
 

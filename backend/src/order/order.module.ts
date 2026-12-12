@@ -11,6 +11,7 @@ import { OrderRepository } from './services/order.repository';
 import { OrderController } from './controllers/order.controller';
 import { OrdersController } from './controllers/orders.controller';
 import { CustomerModule } from '../customer/customer.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   // `PrismaModule` is global, so `OrderRepository` injects `PrismaService`
@@ -29,6 +30,8 @@ import { CustomerModule } from '../customer/customer.module';
     // #194: supplies the exported `CustomerService` the order transaction
     // resolves/creates a customer through.
     CustomerModule,
+    // #201: supplies `AuditService` for the settlement audit trail.
+    AuditModule,
   ],
   providers: [OrderService, OrderRepository],
   controllers: [OrderController, OrdersController],

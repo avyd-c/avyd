@@ -476,6 +476,77 @@ describe('OrderRepository', () => {
       });
     });
 
+    it('narrows the ledger, its count and its totals to the employee registers', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+
+      await ctx.repository.listDebts(ownerId, {
+        cashRegisterIds: [registerId],
+      });
+
+      const scopedOrder = {
+        status: { not: 'cancelled' },
+        cashRegisterId: { in: [registerId] },
+      };
+      const findManyArgs = (
+        ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: unknown } };
+      const countArgs = (
+        ctx.customerDebt.count.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: unknown } };
+      const aggregateArgs = (
+        ctx.customerDebt.aggregate.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: unknown } };
+      // The page, the count and the independent totals all share the scope;
+      // otherwise the balance would leak the whole tenant.
+      expect(findManyArgs.where.order).toEqual(scopedOrder);
+      expect(countArgs.where.order).toEqual(scopedOrder);
+      expect(aggregateArgs.where.order).toEqual(scopedOrder);
+    });
+
+    it('keeps the employee scope when the ledger is searched', async () => {
+      const ctx = setup();
+      const registerId = randomUUID();
+
+      await ctx.repository.listDebts(ownerId, {
+        search: '0912',
+        cashRegisterIds: [registerId],
+      });
+
+      // The search OR branches sit next to the order relation filter; the
+      // scope must survive the merge on the page, the count AND the totals.
+      const findManyArgs = (
+        ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: { cashRegisterId: { in: string[] } } } };
+      const countArgs = (
+        ctx.customerDebt.count.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: { cashRegisterId: { in: string[] } } } };
+      const aggregateArgs = (
+        ctx.customerDebt.aggregate.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: { cashRegisterId: { in: string[] } } } };
+      expect(findManyArgs.where.order.cashRegisterId).toEqual({
+        in: [registerId],
+      });
+      expect(countArgs.where.order.cashRegisterId).toEqual({
+        in: [registerId],
+      });
+      expect(aggregateArgs.where.order.cashRegisterId).toEqual({
+        in: [registerId],
+      });
+    });
+
+    it('matches no debt when the employee has no register', async () => {
+      const ctx = setup();
+
+      await ctx.repository.listDebts(ownerId, { cashRegisterIds: [] });
+
+      const findManyArgs = (
+        ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { order: { cashRegisterId: { in: string[] } } } };
+      // An empty scope must stay `in: []` (matches nothing), never be dropped.
+      expect(findManyArgs.where.order.cashRegisterId).toEqual({ in: [] });
+    });
+
     it('increments paid with one guarded, parameterized statement', async () => {
       const ctx = setup();
       const updated = {
@@ -531,6 +602,18 @@ describe('OrderRepository', () => {
       await expect(
         ctx.repository.incrementDebtPaid(orderId, ownerId, 50000),
       ).resolves.toBeNull();
+    });
+
+    it('runs the guarded increment on the caller transaction when one is given', async () => {
+      const ctx = setup();
+      const txQueryRaw = jest.fn().mockResolvedValue([]);
+      const tx = { $queryRaw: txQueryRaw } as never;
+
+      await ctx.repository.incrementDebtPaid(orderId, ownerId, 50000, tx);
+
+      // The settlement joins the transaction so its audit row can commit with it.
+      expect(txQueryRaw).toHaveBeenCalledTimes(1);
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
     });
   });
 

@@ -304,6 +304,7 @@ describe('OrderController', () => {
       ownerId,
       orderId,
       50000,
+      undefined,
     );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('order.debt_settled');
@@ -333,6 +334,7 @@ describe('OrderController', () => {
       ownerId,
       orderId,
       1000,
+      employeeId,
     );
   });
 
@@ -364,11 +366,39 @@ describe('OrderController', () => {
       } as never,
     );
 
-    expect(orderService.listDebts).toHaveBeenCalledWith(ownerId, {
-      search: '0912',
-    });
+    expect(orderService.listDebts).toHaveBeenCalledWith(
+      ownerId,
+      { search: '0912' },
+      undefined,
+      undefined,
+      undefined,
+    );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('order.debt_list_fetched');
+  });
+
+  it('forwards the employee identity to the debt list', async () => {
+    const { controller, orderService } = setup();
+    orderService.listDebts.mockResolvedValue({ items: [], totals: {} });
+    const employeeId = randomUUID();
+
+    await controller.listDebts(
+      {} as never,
+      {
+        userId: employeeId,
+        ownerId,
+        role: 'employee',
+      } as never,
+    );
+
+    // The service pins the read to this employee's registers.
+    expect(orderService.listDebts).toHaveBeenCalledWith(
+      ownerId,
+      {},
+      undefined,
+      undefined,
+      employeeId,
+    );
   });
 
   it('reads one debt with a message key and forwards ownerId first', async () => {
@@ -382,9 +412,34 @@ describe('OrderController', () => {
       } as never,
     );
 
-    expect(orderService.getDebtDetail).toHaveBeenCalledWith(ownerId, orderId);
+    expect(orderService.getDebtDetail).toHaveBeenCalledWith(
+      ownerId,
+      orderId,
+      undefined,
+    );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('order.debt_fetched');
+  });
+
+  it('forwards the employee identity to the debt detail', async () => {
+    const { controller, orderService } = setup();
+    orderService.getDebtDetail.mockResolvedValue({ debt: {}, order: {} });
+    const employeeId = randomUUID();
+
+    await controller.getDebtDetail(
+      orderId as never,
+      {
+        userId: employeeId,
+        ownerId,
+        role: 'employee',
+      } as never,
+    );
+
+    expect(orderService.getDebtDetail).toHaveBeenCalledWith(
+      ownerId,
+      orderId,
+      employeeId,
+    );
   });
 });
 

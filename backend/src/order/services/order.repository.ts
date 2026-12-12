@@ -379,8 +379,10 @@ export class OrderRepository {
    * ledger's `customerPhone` or the joined order's name/number. A cancelled
    * order's row is excluded so the page is spent on live rows (#198).
    *
-   * `totals` is an independent aggregate over *all* live debts of the owner
-   * (no search/page), so the balance reflects reality regardless of filters.
+   * `totals` is an independent aggregate over *all* live debts in scope (no
+   * search/page): the owner's whole ledger, or only the employee's assigned
+   * registers when a scope is given, so the balance reflects reality
+   * regardless of filters.
    */
   async listDebts(
     userId: string,
@@ -390,6 +392,8 @@ export class OrderRepository {
       limit?: number;
       skip?: number;
       take?: number;
+      /** Employee scope: only debts whose order is on these registers. Empty = no rows. */
+      cashRegisterIds?: string[];
     },
   ): Promise<{
     debts: CustomerDebtWithOrderRow[];
@@ -411,7 +415,14 @@ export class OrderRepository {
 
     const baseWhere: Prisma.CustomerDebtWhereInput = {
       userId: uid,
-      order: { status: { not: 'cancelled' } },
+      order: {
+        status: { not: 'cancelled' },
+        // Employee scope (#201). `in: []` matches nothing on purpose: an
+        // unassigned employee must never widen to the whole tenant.
+        ...(opts?.cashRegisterIds
+          ? { cashRegisterId: { in: opts.cashRegisterIds } }
+          : {}),
+      },
     };
     const filteredWhere: Prisma.CustomerDebtWhereInput = search
       ? {
@@ -484,12 +495,16 @@ export class OrderRepository {
     orderId: string,
     userId: string,
     amount: number,
+    tx?: Prisma.TransactionClient,
   ): Promise<CustomerDebtRow | null> {
     const oid = toUuidOrNull(orderId);
     const uid = toUuidOrNull(userId);
     if (!oid || !uid) return null;
     if (!Number.isInteger(amount) || amount <= 0) return null;
-    const rows = await this.prisma.$queryRaw<CustomerDebtRow[]>`
+    // Runs on the caller's transaction when one is given (#201), so the
+    // settlement and its audit row commit or roll back together.
+    const db: Pick<Prisma.TransactionClient, '$queryRaw'> = tx ?? this.prisma;
+    const rows = await db.$queryRaw<CustomerDebtRow[]>`
       UPDATE customer_debts
       SET "paid" = "paid" + ${amount}::int, "updatedAt" = now()
       WHERE "orderId" = ${oid}::uuid

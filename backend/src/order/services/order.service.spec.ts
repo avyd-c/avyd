@@ -84,6 +84,7 @@ function setup(cache?: unknown) {
     findDebtByOrderId: jest.fn(),
     createDebt: jest.fn(),
     incrementDebtPaid: jest.fn(),
+    listDebts: jest.fn(),
     applyStatusChange: jest.fn(),
     findByUser: jest.fn(),
     findAll: jest.fn(),
@@ -196,14 +197,24 @@ function setup(cache?: unknown) {
     resolveOrCreateByPhone: jest.fn().mockResolvedValue(randomUUID()),
     linkDebtsByPhone: jest.fn().mockResolvedValue(0),
   };
+  // #201: the settlement audit trail. A resolved id keeps the transaction
+  // callback shape identical to production.
+  const auditService = {
+    record: jest.fn().mockResolvedValue({ id: randomUUID() }),
+  };
   const prisma = {
-    $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
+    $transaction: jest.fn(),
     cashRegister: { findFirst: jest.fn().mockResolvedValue(null) },
     shift: { findFirst: jest.fn().mockResolvedValue(null) },
     employeeCashRegister: {
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
+  // Prisma's interactive transaction hands its callback the transaction
+  // client: the same delegate mocks serve reads inside and outside it.
+  prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn(prisma),
+  );
   const service = new OrderService(
     orderRepository as never,
     menuRepository as never,
@@ -217,6 +228,7 @@ function setup(cache?: unknown) {
     shiftService as never,
     prisma as never,
     customerService as never,
+    auditService as never,
     cache as never,
   );
   return {
@@ -233,6 +245,7 @@ function setup(cache?: unknown) {
     planLimits,
     shiftService,
     customerService,
+    auditService,
   };
 }
 
@@ -3091,6 +3104,7 @@ describe('OrderService', () => {
         debt.orderId,
         ownerId,
         50000,
+        expect.anything(),
       );
       expect(result).toEqual({
         orderId: debt.orderId,
@@ -3201,6 +3215,97 @@ describe('OrderService', () => {
         ctx.service.settleDebt(ownerId, debt.orderId, 50000),
       ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
       expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledTimes(1);
+    });
+
+    it('audits a successful settlement inside the settlement transaction', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+
+      await ctx.service.settleDebt(ownerId, debt.orderId, 50000);
+
+      // One transaction wraps the ledger move and its audit row.
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        {
+          actorId: ownerId,
+          action: 'order.debt_settled',
+          targetType: 'order',
+          targetId: debt.orderId,
+          details: {
+            orderId: debt.orderId,
+            amount: 50000,
+            total: 360000,
+            paid: 150000,
+            balance: 210000,
+          },
+        },
+        expect.anything(),
+      );
+    });
+
+    it('records no audit entry when the guarded increment matches nothing', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId
+        .mockResolvedValueOnce(debt)
+        .mockResolvedValueOnce(debtRow({ total: 360000, paid: 350000 }));
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 50000),
+      ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('records no audit entry when the amount is rejected', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 260001),
+      ).rejects.toMatchObject({ message: 'order.settle_amount_invalid' });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('rejects the settlement when the audit fails, so nothing commits unrecorded', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+      ctx.auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      // The audit runs inside the settlement transaction: its rejection
+      // propagates instead of returning a settled view over an unaudited move.
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 50000),
+      ).rejects.toThrow('audit store down');
+    });
+
+    it('keeps the owner debt ledger unscoped', async () => {
+      const ctx = setup();
+      ctx.orderRepository.listDebts.mockResolvedValue({
+        debts: [],
+        total: 0,
+        totals: { count: 0, total: 0, paid: 0, balance: 0 },
+      });
+
+      await ctx.service.listDebts(ownerId);
+
+      expect(ctx.prisma.employeeCashRegister.findMany).not.toHaveBeenCalled();
+      const opts = (
+        ctx.orderRepository.listDebts.mock.calls[0] as unknown as unknown[]
+      )[1] as Record<string, unknown>;
+      expect(opts.cashRegisterIds).toBeUndefined();
     });
   });
 
@@ -3740,6 +3845,171 @@ describe('OrderService', () => {
 
       expect(result.cashRegisterId).toBe(ownRegisterId);
       expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('pins the debt ledger to the employee assigned registers', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      ctx.orderRepository.listDebts.mockResolvedValue({
+        debts: [],
+        total: 0,
+        totals: { count: 0, total: 0, paid: 0, balance: 0 },
+      });
+
+      await ctx.service.listDebts(
+        ownerId,
+        undefined,
+        undefined,
+        undefined,
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.listDebts).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ cashRegisterIds: [ownRegisterId] }),
+      );
+    });
+
+    it('reads no debts for an unassigned employee, never the whole tenant', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, []);
+      ctx.orderRepository.listDebts.mockResolvedValue({
+        debts: [],
+        total: 0,
+        totals: { count: 0, total: 0, paid: 0, balance: 0 },
+      });
+
+      await ctx.service.listDebts(
+        ownerId,
+        undefined,
+        undefined,
+        undefined,
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.listDebts).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ cashRegisterIds: [] }),
+      );
+    });
+
+    it('reads a debt detail on another register as not found', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      const debt = debtRow();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({ id: debt.orderId, cashRegisterId: otherRegisterId }),
+      );
+
+      await expect(
+        ctx.service.getDebtDetail(ownerId, debt.orderId, employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+    });
+
+    it('reads a debt detail on the employee own register', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      const debt = debtRow({ total: 100, paid: 40 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findOwnedById.mockResolvedValue(
+        orderRow({
+          id: debt.orderId,
+          cashRegisterId: ownRegisterId,
+          customerName: 'رضا',
+          status: 'confirmed',
+        }),
+      );
+
+      const result = await ctx.service.getDebtDetail(
+        ownerId,
+        debt.orderId,
+        employeeId,
+      );
+
+      expect(result.debt.balance).toBe(60);
+      expect(result.order.customerName).toBe('رضا');
+    });
+
+    it('refuses a settlement on another register and writes nothing', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      const debt = debtRow();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findById.mockResolvedValue(
+        orderRow({ id: debt.orderId, cashRegisterId: otherRegisterId }),
+      );
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 1000, employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('refuses a settlement by an employee with no register', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, []);
+      const debt = debtRow();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findById.mockResolvedValue(
+        orderRow({ id: debt.orderId, cashRegisterId: ownRegisterId }),
+      );
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 1000, employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('re-checks the register inside the settlement transaction', async () => {
+      const ctx = setup();
+      ctx.prisma.employeeCashRegister.findMany
+        .mockResolvedValueOnce([{ cashRegisterId: ownRegisterId }])
+        // Unassigned after the pre-check, before the write commits.
+        .mockResolvedValueOnce([]);
+      const debt = debtRow();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findById.mockResolvedValue(
+        orderRow({ id: debt.orderId, cashRegisterId: ownRegisterId }),
+      );
+
+      await expect(
+        ctx.service.settleDebt(ownerId, debt.orderId, 1000, employeeId),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('settles a debt on the employee own register and audits the employee', async () => {
+      const ctx = setup();
+      scopeEmployee(ctx, [ownRegisterId]);
+      const debt = debtRow({ total: 360000, paid: 0 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findById.mockResolvedValue(
+        orderRow({ id: debt.orderId, cashRegisterId: ownRegisterId }),
+      );
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 1000,
+      });
+
+      const result = await ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        1000,
+        employeeId,
+      );
+
+      expect(result.balance).toBe(359000);
+      // Typed extraction of the audit call: a nested `expect.objectContaining`
+      // is `any` and would trip no-unsafe-assignment on the `details` property.
+      const auditArgs = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as { action: string; details: Record<string, unknown> };
+      expect(auditArgs.action).toBe('order.debt_settled');
+      expect(auditArgs.details.employeeId).toBe(employeeId);
     });
   });
 
