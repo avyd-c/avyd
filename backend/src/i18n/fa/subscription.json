@@ -28,9 +28,9 @@
   "discount_validation_failed": "بررسی کد تخفیف ناموفق بود.",
   "discount_validated": "کد تخفیف اعمال شد.",
   "duration_invalid": "مدت اشتراک انتخاب‌شده معتبر نیست.",
+  "downgrade_not_allowed": "امکان تغییر به پلن پایین‌تر وجود ندارد.",
   "subscription_updated": "اشتراک با موفقیت به‌روزرسانی شد.",
-  "subscription_cancelled": "اشتراک شما با موفقیت لغو شد.",
-  "subscription_renewed": "درخواست تمدید اشتراک با موفقیت ایجاد شد.",
-  "no_active_subscription": "اشتراک فعالی یافت نشد.",
-  "history_fetched": "تاریخچه اشتراک‌ها با موفقیت دریافت شد."
+  "history_fetched": "تاریخچه اشتراک‌ها با موفقیت دریافت شد.",
+  "reminder_title": "اشتراک شما امروز به پایان می‌رسد",
+  "reminder_body": "دسترسی شما تا ۳ روز پس از پایان اشتراک باز می‌ماند. برای تمدید به بخش اشتراک مراجعه کنید."
 }

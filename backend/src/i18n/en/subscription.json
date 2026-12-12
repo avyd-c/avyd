@@ -28,9 +28,9 @@
   "discount_validation_failed": "Discount code validation failed.",
   "discount_validated": "Discount code applied.",
   "duration_invalid": "The selected subscription duration is invalid.",
+  "downgrade_not_allowed": "Downgrading to a lower plan is not possible.",
   "subscription_updated": "Subscription updated successfully.",
-  "subscription_cancelled": "Subscription cancelled successfully.",
-  "subscription_renewed": "Subscription renewal request created successfully.",
-  "no_active_subscription": "No active subscription found.",
-  "history_fetched": "Subscription history fetched successfully."
+  "history_fetched": "Subscription history fetched successfully.",
+  "reminder_title": "Your subscription ends today",
+  "reminder_body": "You keep access for 3 days after your subscription ends. Visit the subscription section to renew."
 }

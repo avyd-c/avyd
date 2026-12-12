@@ -9,9 +9,14 @@
 import { PlanKey } from './plan-response';
 
 export interface PaymentResponse {
+  /**
+   * Gateway authority. Empty when nothing was charged (`amount === 0`): the
+   * plan was activated directly and there is no payment page to open.
+   */
   authority: string;
-  /** Toman. */
+  /** Toman. `0` means the credit covered the price and no gateway was called. */
   amount: number;
+  /** Gateway redirect URL; empty when `amount` is `0`. */
   paymentUrl: string;
 }
 

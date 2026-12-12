@@ -3,16 +3,19 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { ArrowUpRight, CreditCard } from "lucide-react";
+import { ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { getCurrentPlan } from "@/store/subscription/action";
+import { getCurrentPlan, getPlans } from "@/store/subscription/action";
 import type {
   PlanLimitsResponse,
+  PlanResponse,
   PlanSnapshotResponse,
+  PlanSubscriptionResponse,
   PlanUsageResponse,
 } from "@/store/subscription/subscriptionSlice";
 import {
   NOT_IN_PLAN_LABEL,
+  PLAN_DURATIONS,
   UNLIMITED_LABEL,
   describeLimit,
   durationLabel,
@@ -20,7 +23,12 @@ import {
   planFeatureRows,
   toFaDigits,
   usageRatio,
+  type PlanDuration,
 } from "@/store/subscription/format";
+import {
+  planRelation,
+  subscriptionPhase,
+} from "@/features/subscription/upgrade-estimate";
 
 /**
  * The three counters the server reports a live usage number for. Every other
@@ -63,7 +71,110 @@ function aiQuotaText(
   return `${toFaDigits(used)} از ${toFaDigits(limit)}`;
 }
 
-function CurrentPlan({ snapshot }: { snapshot: PlanSnapshotResponse }) {
+/**
+ * The term to preselect for a renewal: the current term's length when the
+ * catalogue still sells it, otherwise the one-month default (a retired 3-month
+ * term must not pre-fill a duration the purchase DTO rejects).
+ */
+function termDuration(
+  subscription: PlanSubscriptionResponse | null | undefined
+): PlanDuration {
+  const months = subscription?.durationInMonths;
+  return PLAN_DURATIONS.find((duration) => duration === months) ?? 1;
+}
+
+/** The pricing deep-link that pre-selects a plan and a term. */
+function pricingHref(planKey: string, duration: PlanDuration): string {
+  return `/pricing?plan=${encodeURIComponent(planKey)}&duration=${duration}`;
+}
+
+/**
+ * The expiry/grace notice. There is no auto-renewal, so this is the only place
+ * the owner is warned: due-soon (server `isExpiringSoon`), the 3-day grace
+ * window after the end date, and the expired state after it. The grace window
+ * keeps access but no upgrade credit, so the copy says «دسترسی» and never
+ * promises value.
+ */
+function ExpiryNotice({ snapshot }: { snapshot: PlanSnapshotResponse }) {
+  const { plan, subscription } = snapshot;
+  if (plan.price === 0 || !subscription) return null;
+  const endDate = subscription.endDate;
+  if (!endDate) return null;
+
+  const phase = subscriptionPhase(endDate);
+  const renewHref = pricingHref(plan.key, termDuration(subscription));
+
+  let tone: "warning" | "danger";
+  let title: string;
+  let body: string;
+  let cta: string;
+
+  if (phase === "grace") {
+    tone = "warning";
+    title = "اشتراک شما به پایان رسیده و در مهلت ۳ روزه هستید.";
+    body =
+      "دسترسی شما فعلاً حفظ شده است؛ پس از پایان این مهلت قابلیت‌ها غیرفعال می‌شوند. تمدید خودکار وجود ندارد، پس اشتراک را تمدید کنید.";
+    cta = "تمدید اشتراک";
+  } else if (phase === "expired") {
+    tone = "danger";
+    title = "مهلت ۳ روزه اشتراک شما هم به پایان رسید.";
+    body =
+      "قابلیت‌های پلن فعلی غیرفعال شده‌اند. برای فعال‌سازی دوباره، اشتراک را تمدید کنید.";
+    cta = "فعال‌سازی مجدد";
+  } else if (phase === "active" && subscription.isExpiringSoon) {
+    tone = "warning";
+    title = `اشتراک شما ${toFaDigits(
+      Math.max(0, subscription.daysRemaining ?? 0)
+    )} روز دیگر به پایان می‌رسد.`;
+    body =
+      "برای جلوگیری از قطع دسترسی، پلن خود را تمدید کنید. تمدید خودکار وجود ندارد.";
+    cta = "تمدید اشتراک";
+  } else {
+    return null;
+  }
+
+  const shell =
+    tone === "danger"
+      ? "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
+      : "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800";
+  const titleTone =
+    tone === "danger"
+      ? "text-red-800 dark:text-red-200"
+      : "text-amber-800 dark:text-amber-200";
+  const bodyTone =
+    tone === "danger"
+      ? "text-red-700 dark:text-red-300"
+      : "text-amber-700 dark:text-amber-300";
+  const ctaTone =
+    tone === "danger"
+      ? "bg-red-600 hover:bg-red-700 text-white"
+      : "bg-amber-500 hover:bg-amber-600 text-white";
+
+  return (
+    <div
+      className={`${shell} border rounded-2xl shadow-sm p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-3`}
+    >
+      <div className="min-w-0">
+        <p className={`text-sm font-semibold ${titleTone}`}>{title}</p>
+        <p className={`text-xs mt-1 ${bodyTone}`}>{body}</p>
+      </div>
+      <Link
+        href={renewHref}
+        className={`${ctaTone} px-4 py-2 rounded-xl text-sm font-medium transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer shrink-0`}
+      >
+        {cta}
+      </Link>
+    </div>
+  );
+}
+
+function CurrentPlan({
+  snapshot,
+  plans,
+}: {
+  snapshot: PlanSnapshotResponse;
+  plans: PlanResponse[];
+}) {
   const { plan, usage, subscription } = snapshot;
   const limits = plan.limits;
   const rows = planFeatureRows(limits);
@@ -72,6 +183,16 @@ function CurrentPlan({ snapshot }: { snapshot: PlanSnapshotResponse }) {
   const aiLimit = aiAllowed ? limits.aiRequestsPerMonth : null;
   const aiUsed = usage.aiRequestsThisMonth;
   const aiRatio = aiAllowed ? usageRatio(aiUsed, aiLimit) : null;
+
+  const phase = subscriptionPhase(subscription?.endDate);
+  const renewDuration = termDuration(subscription);
+  const upgradePlans = plans
+    .filter(
+      (candidate) =>
+        candidate.isActive &&
+        planRelation(candidate.sortOrder, plan.sortOrder) === "upgrade"
+    )
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   return (
     <>
@@ -107,15 +228,38 @@ function CurrentPlan({ snapshot }: { snapshot: PlanSnapshotResponse }) {
               <p className="text-stone-500 dark:text-stone-400 text-sm">
                 اعتبار تا{" "}
                 {new Date(subscription.endDate).toLocaleDateString("fa-IR")}
+                {phase === "grace" && " — در مهلت ۳ روزه دسترسی"}
+                {phase === "expired" && " — منقضی شده"}
               </p>
             )}
           </div>
-          <Link
-            href="/pricing"
-            className="px-4 py-2 rounded-xl bg-ember-500 hover:bg-ember-600 text-white text-sm font-medium flex items-center gap-2 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
-          >
-            ارتقا پلن <ArrowUpRight className="w-4 h-4" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {plan.price > 0 && (
+              <Link
+                href={pricingHref(plan.key, renewDuration)}
+                className="px-4 py-2 rounded-xl bg-ember-500 hover:bg-ember-600 text-white text-sm font-medium flex items-center gap-2 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" /> تمدید پلن
+              </Link>
+            )}
+            {upgradePlans.map((candidate) => (
+              <Link
+                key={candidate.id}
+                href={pricingHref(candidate.key, renewDuration)}
+                className="px-4 py-2 rounded-xl bg-white dark:bg-night-800 border border-stone-300 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:border-ember-500 text-sm font-medium flex items-center gap-2 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
+              >
+                ارتقا به {candidate.name} <ArrowUpRight className="w-4 h-4" />
+              </Link>
+            ))}
+            {plan.price === 0 && upgradePlans.length === 0 && (
+              <Link
+                href="/pricing"
+                className="px-4 py-2 rounded-xl bg-ember-500 hover:bg-ember-600 text-white text-sm font-medium flex items-center gap-2 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
+              >
+                مشاهده پلن‌ها <ArrowUpRight className="w-4 h-4" />
+              </Link>
+            )}
+          </div>
         </div>
       </div>
 
@@ -176,13 +320,20 @@ function CurrentPlan({ snapshot }: { snapshot: PlanSnapshotResponse }) {
 
 export default function BillingPage() {
   const dispatch = useAppDispatch();
-  const { current, pending, error } = useAppSelector(
+  const { current, plans, pending, error } = useAppSelector(
     (state) => state.subscription
   );
 
   useEffect(() => {
     dispatch(getCurrentPlan());
   }, [dispatch]);
+
+  // The upgrade buttons need the catalogue's ranking, not just the current
+  // plan; fetch it once when the page is opened directly.
+  const hasPlans = plans.length > 0;
+  useEffect(() => {
+    if (!hasPlans) dispatch(getPlans());
+  }, [dispatch, hasPlans]);
 
   return (
     <div className="space-y-6">
@@ -196,26 +347,9 @@ export default function BillingPage() {
         </p>
       </div>
 
-      {current?.subscription?.isExpiringSoon && (
-        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl shadow-sm p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">
-              اشتراک شما {current.subscription.daysRemaining} روز دیگر به پایان می‌رسد.
-            </p>
-            <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
-              برای جلوگیری از غیرفعال شدن قابلیت‌ها، پلن خود را ارتقا دهید.
-            </p>
-          </div>
-          <Link
-            href="/pricing"
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
-          >
-            ارتقا پلن
-          </Link>
-        </div>
-      )}
+      {current && <ExpiryNotice snapshot={current} />}
       {current ? (
-        <CurrentPlan snapshot={current} />
+        <CurrentPlan snapshot={current} plans={plans} />
       ) : (
         <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 text-center">
           <p

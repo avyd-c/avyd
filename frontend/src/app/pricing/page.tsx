@@ -9,13 +9,24 @@ import MainFooter from "@/components/MainFooter";
 import AuthCtaLink from "@/components/AuthCtaLink";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { getPlans, purchaseSubscription } from "@/store/subscription/action";
+import {
+  getCurrentPlan,
+  getPlans,
+  purchaseSubscription,
+} from "@/store/subscription/action";
 import { purchaseFailure, purchaseStart } from "@/features/subscription/purchase-gate";
 import {
   buyButtonState,
   canStartPurchase,
   type InFlightPlan,
 } from "@/features/subscription/purchase-lock";
+import {
+  estimateUpgrade,
+  hasSubscriptionAccess,
+  planRelation,
+  purchaseOutcome,
+  subscriptionPhase,
+} from "@/features/subscription/upgrade-estimate";
 import type { PlanResponse } from "@/store/subscription/subscriptionSlice";
 import type { PlanDuration } from "@/store/subscription/format";
 import {
@@ -29,7 +40,7 @@ import {
   planFeatureRows,
 } from "@/store/subscription/format";
 import { formatNumber } from "@/libs/price";
-import { notifyError } from "@/libs/toast";
+import { notifyError, notifySuccess } from "@/libs/toast";
 
 const faqs = [
   {
@@ -38,7 +49,7 @@ const faqs = [
   },
   {
     q: "تفاوت ماهانه، ۶ ماهه و سالانه چیست؟",
-    a: "امکانات هر سه یکی است و فقط مدت پرداخت فرق می‌کند: ۶ ماهه ۱۰٪ و سالانه ۲۰٪ نسبت به پرداخت ماهانه ارزان‌تر است. هر زمان بخواهید می‌توانید لغو کنید و هزینه پنهانی وجود ندارد.",
+    a: "امکانات هر سه یکی است و فقط مدت پرداخت فرق می‌کند: ۶ ماهه ۱۰٪ و سالانه ۲۰٪ نسبت به پرداخت ماهانه ارزان‌تر است. تمدید خودکار وجود ندارد؛ هر دوره را خودتان تمدید می‌کنید.",
   },
   {
     q: "کد تخفیف را کجا بزنم؟",
@@ -49,8 +60,8 @@ const faqs = [
     a: "پلن‌های فعلی برای یک کسب‌وکار طراحی شده‌اند. اگر چند شعبه دارید با ما تماس بگیرید تا با هم بهترین راه را پیدا کنیم.",
   },
   {
-    q: "آیا می‌توانم لغو کنم؟",
-    a: "بله، در هر زمان. منوی شما می‌ماند و اطلاعات‌تان پاک نمی‌شود؛ هر وقت برگردید همان‌جاست.",
+    q: "اگر اشتراک را تمدید نکنم چه می‌شود؟",
+    a: "پس از پایان اشتراک، ۳ روز مهلت دسترسی دارید و بعد از آن به پلن رایگان برمی‌گردید. منو و اطلاعات‌تان پاک نمی‌شود؛ هر وقت تمدید کنید همان‌جاست.",
   },
 ];
 
@@ -105,7 +116,7 @@ function FaqItem({ question, answer }: { question: string; answer: string }) {
 export default function PricingPage() {
   const dispatch = useAppDispatch();
   const router = useRouter();
-  const { plans, pending, error } = useAppSelector(
+  const { plans, current, pending, error } = useAppSelector(
     (state) => state.subscription
   );
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
@@ -116,13 +127,16 @@ export default function PricingPage() {
   // re-renders the disabled buttons, so `handleBuy` guards on the ref too.
   const purchaseInFlight = useRef<InFlightPlan>(null);
   const [duration, setDuration] = useState<PlanDuration>(1);
+  // Deep-linked plan (`/pricing?plan=pro`): highlighted so the owner lands on
+  // the plan the billing page sent them for.
+  const [selectedPlanKey, setSelectedPlanKey] = useState<string | null>(null);
 
   const handleBuy = async (plan: PlanResponse) => {
     // At most one purchase may be in flight: ignore a second click instead
     // of starting a parallel checkout.
     if (!canStartPurchase(purchaseInFlight.current)) return;
-    // The current URL (including `?duration=6`) is the return target, so the
-    // same plan term is selected again after login.
+    // The current URL (including `?plan=pro&duration=6`) is the return target,
+    // so the same plan term is selected again after login.
     const returnTo = window.location.pathname + window.location.search;
     const start = purchaseStart(isAuthenticated, returnTo);
     if (start.action === "login") {
@@ -141,9 +155,14 @@ export default function PricingPage() {
           discountCode: discountCode?.trim() || undefined,
         })
       ).unwrap();
-      const url = result?.data?.paymentUrl;
-      if (url) {
-        window.location.href = url;
+      // A fully credited upgrade activates with amount 0 and no gateway URL:
+      // redirecting to the empty link would be a broken page.
+      const outcome = purchaseOutcome(result?.data);
+      if (outcome.action === "redirect") {
+        window.location.href = outcome.url;
+      } else if (outcome.action === "activated") {
+        notifySuccess(result?.message, "پلن شما فعال شد.");
+        dispatch(getCurrentPlan());
       } else {
         notifyError(null, "لینک پرداخت دریافت نشد. دوباره تلاش کنید.");
       }
@@ -170,15 +189,28 @@ export default function PricingPage() {
     dispatch(getPlans());
   }, [dispatch]);
 
-  // The landing page can deep-link into a term (`/pricing?duration=6`). Read it
-  // without `useSearchParams` — that would force a Suspense boundary at build.
+  // The upgrade estimate and the no-downgrade lock need the owner's current
+  // plan. The dashboard guard already loads it; this covers a direct visit to
+  // /pricing after a reload (the subscription slice is not persisted).
   useEffect(() => {
-    const requested = Number(
-      new URLSearchParams(window.location.search).get("duration")
-    );
+    if (isAuthenticated) dispatch(getCurrentPlan());
+  }, [dispatch, isAuthenticated]);
+
+  // The landing/billing pages deep-link into a term and a plan
+  // (`/pricing?plan=pro&duration=6`). Read them without `useSearchParams` —
+  // that would force a Suspense boundary at build.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requested = Number(params.get("duration"));
     const match = PLAN_DURATIONS.find((months) => months === requested);
     if (match) setDuration(match);
+    const planKey = params.get("plan");
+    if (planKey) setSelectedPlanKey(planKey);
   }, []);
+
+  const currentPlan = current?.plan ?? null;
+  const phase = subscriptionPhase(current?.subscription?.endDate);
+  const access = hasSubscriptionAccess(phase);
 
   return (
     <>
@@ -208,7 +240,7 @@ export default function PricingPage() {
               ارتقا دهید
             </h1>
             <p className="text-stone-600 dark:text-stone-300 text-lg mt-4 max-w-2xl mx-auto leading-relaxed">
-              بدون هزینه پنهان، بدون قرارداد سنگین، لغو در هر زمان. پرداخت ۶
+              بدون هزینه پنهان، بدون قرارداد سنگین، بدون تمدید خودکار. پرداخت ۶
               ماهه ۱۰٪ و پرداخت سالانه ۲۰٪ ارزان‌تر از ماهانه است.
             </p>
             <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 mt-6 text-sm text-stone-500 dark:text-stone-400">
@@ -266,6 +298,23 @@ export default function PricingPage() {
               const features = planFeatureRows(plan.limits);
               const cta = ctaFor(plan);
               const buy = buyButtonState(buying, plan.id);
+              // The owner's live plan ranks the catalogue: lower plans are not
+              // sellable (no downgrade), the same plan is a renewal, and a
+              // higher one gets the prorated estimate.
+              const relation =
+                access && currentPlan
+                  ? planRelation(plan.sortOrder, currentPlan.sortOrder)
+                  : "upgrade";
+              const blocked = relation === "downgrade";
+              const estimate =
+                access && relation === "upgrade" && plan.price > 0
+                  ? estimateUpgrade({
+                      basePrice: durationPrice(plan.price, duration),
+                      subscription: current?.subscription,
+                    })
+                  : null;
+              const selected = selectedPlanKey === plan.key;
+              const ctaLabel = relation === "current" ? "تمدید پلن" : cta.label;
               return (
                 <div
                   key={plan.id}
@@ -273,7 +322,10 @@ export default function PricingPage() {
                     popular
                       ? "border-ember-500"
                       : "border-stone-200 dark:border-white/10"
+                  } ${
+                    selected ? "ring-2 ring-ember-500" : ""
                   }`}
+                  aria-current={selected ? "true" : undefined}
                 >
                   {popular && (
                     <span className="absolute -top-3 right-1/2 translate-x-1/2 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium bg-ember-500 text-white border border-ember-500">
@@ -314,6 +366,18 @@ export default function PricingPage() {
                     )}
                   </div>
 
+                  {estimate && (
+                    <div className="mb-6 rounded-xl border border-ember-200 dark:border-ember-500/20 bg-ember-50 dark:bg-ember-500/10 px-3 py-2">
+                      <p className="text-sm font-medium text-ember-700 dark:text-ember-200">
+                        برآورد قابل پرداخت پس از کسر اعتبار:{" "}
+                        {formatToman(estimate.payable)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                        این مبلغ تخمینی است؛ مبلغ نهایی سمت سرور محاسبه می‌شود.
+                      </p>
+                    </div>
+                  )}
+
                   <ul className="space-y-3 mb-6 flex-1">
                     {features.map((f) => (
                       <li
@@ -330,7 +394,22 @@ export default function PricingPage() {
                     ))}
                   </ul>
 
-                  {plan.price === 0 ? (
+                  {blocked && (
+                    <p className="mb-3 rounded-xl bg-stone-100 dark:bg-white/5 px-3 py-2 text-xs text-stone-600 dark:text-stone-300">
+                      پلن فعلی شما بالاتر است؛ امکان تغییر به پلن پایین‌تر وجود
+                      ندارد. برای ادامه، پلن فعلی را تمدید کنید یا ارتقا دهید.
+                    </p>
+                  )}
+
+                  {blocked ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="block w-full text-center py-2.5 rounded-full font-semibold text-sm border border-stone-300 dark:border-white/10 text-stone-400 dark:text-stone-500 opacity-60 cursor-not-allowed"
+                    >
+                      تغییر به پلن پایین‌تر ممکن نیست
+                    </button>
+                  ) : plan.price === 0 ? (
                     <AuthCtaLink
                       label={cta.label}
                       className={`block w-full text-center py-2.5 rounded-full font-semibold text-sm transition-all motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer ${
@@ -350,7 +429,7 @@ export default function PricingPage() {
                           : "border border-ember-500 text-ember-700 dark:text-ember-200 hover:bg-ember-500 hover:text-white disabled:opacity-60"
                       }`}
                     >
-                      {buy.pending ? "لطفا صبر کنید..." : cta.label}
+                      {buy.pending ? "لطفا صبر کنید..." : ctaLabel}
                     </button>
                   )}
                 </div>
@@ -372,7 +451,7 @@ export default function PricingPage() {
 
           <section aria-label="چرا آوید" className="grid grid-cols-1 sm:grid-cols-3 gap-5 max-w-5xl mx-auto mb-16">
             {[
-              { icon: <Shield className="w-5 h-5" />, title: "بدون ریسک", desc: "رایگان شروع کنید؛ هر وقت خواستید لغو کنید." },
+              { icon: <Shield className="w-5 h-5" />, title: "بدون ریسک", desc: "رایگان شروع کنید؛ بدون قرارداد و تمدید خودکار." },
               { icon: <Zap className="w-5 h-5" />, title: "راه‌اندازی امروز", desc: "امروز ثبت‌نام، امشب QR روی میز." },
               { icon: <Headphones className="w-5 h-5" />, title: "همراه شما", desc: "آموزش و پشتیبانی فارسی تا روز شلوغ." },
             ].map((c) => (

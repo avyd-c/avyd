@@ -44,8 +44,6 @@ function setup() {
     listActivePlans: jest.fn(),
     getSnapshot: jest.fn(),
     history: jest.fn(),
-    cancel: jest.fn(),
-    renew: jest.fn(),
   };
   const results = new ResponseFactory();
   const controller = new SubscriptionController(
@@ -162,62 +160,6 @@ describe('SubscriptionController', () => {
       expect(result).toBeInstanceOf(MessageResult);
       expect(result.messageKey).toBe('subscription.history_fetched');
       expect(result.data).toEqual(page);
-    });
-  });
-
-  describe('cancel', () => {
-    it('is owner-scoped and throttled, with both throttle halves', () => {
-      const handler = SubscriptionController.prototype.cancel;
-
-      const guards = Reflect.getMetadata(GUARDS_METADATA, handler) as
-        | unknown[]
-        | undefined;
-      expect(guards).toEqual(expect.arrayContaining([JwtAuthGuard]));
-      expect(guards).toEqual(expect.arrayContaining([ThrottlerGuard]));
-      expect(Reflect.getMetadata(LIMIT_METADATA, handler) as unknown).toBe(20);
-      expect(Reflect.getMetadata(TTL_METADATA, handler) as unknown).toBe(60000);
-    });
-
-    it('cancels from the token identity with the subscription_cancelled key', async () => {
-      const { controller, subscriptionService } = setup();
-      const cancelled = { id: randomUUID(), status: 'cancelled' };
-      subscriptionService.cancel.mockResolvedValue(cancelled);
-
-      const result = await controller.cancel({ userId: ownerId } as never);
-
-      // Identity comes from `@User()` alone: a body-supplied userId would let
-      // a caller cancel another tenant's subscription.
-      expect(subscriptionService.cancel).toHaveBeenCalledWith(ownerId);
-      expect(result).toBeInstanceOf(MessageResult);
-      expect(result.messageKey).toBe('subscription.subscription_cancelled');
-      expect(result.data).toEqual(cancelled);
-    });
-  });
-
-  describe('renew', () => {
-    it('is owner-scoped and throttled, with both throttle halves', () => {
-      const handler = SubscriptionController.prototype.renew;
-
-      const guards = Reflect.getMetadata(GUARDS_METADATA, handler) as
-        | unknown[]
-        | undefined;
-      expect(guards).toEqual(expect.arrayContaining([JwtAuthGuard]));
-      expect(guards).toEqual(expect.arrayContaining([ThrottlerGuard]));
-      expect(Reflect.getMetadata(LIMIT_METADATA, handler) as unknown).toBe(20);
-      expect(Reflect.getMetadata(TTL_METADATA, handler) as unknown).toBe(60000);
-    });
-
-    it('renews from the token identity with the subscription_renewed key', async () => {
-      const { controller, subscriptionService } = setup();
-      const pending = { id: randomUUID(), status: 'pending' };
-      subscriptionService.renew.mockResolvedValue(pending);
-
-      const result = await controller.renew({ userId: ownerId } as never);
-
-      expect(subscriptionService.renew).toHaveBeenCalledWith(ownerId);
-      expect(result).toBeInstanceOf(MessageResult);
-      expect(result.messageKey).toBe('subscription.subscription_renewed');
-      expect(result.data).toEqual(pending);
     });
   });
 });

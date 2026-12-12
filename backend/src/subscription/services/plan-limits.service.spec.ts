@@ -390,6 +390,54 @@ describe('PlanLimitsService', () => {
       });
     });
 
+    it('keeps the paid plan inside the grace window after the end date', async () => {
+      const ctx = setup();
+      // Two days past the end date: still inside the three-day renewal window.
+      const justExpired = new Date(Date.now() - 2 * 86400000);
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        currentPlanId: plusPlanId,
+        subscriptionEndDate: justExpired,
+      });
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([planRow(), freePlanRow()]),
+      );
+
+      const resolved = await ctx.service.resolvePlan(userId);
+
+      // Renewal is manual: the owner keeps the paid limits while they can
+      // still pay, and nothing is persisted as a downgrade yet.
+      expect(resolved.id).toBe(plusPlanId);
+      expect(ctx.prisma.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('downgrades only once the three-day grace period is over', async () => {
+      const ctx = setup();
+      const pastGrace = new Date(Date.now() - 4 * 86400000);
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        currentPlanId: plusPlanId,
+        subscriptionEndDate: pastGrace,
+      });
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([planRow(), freePlanRow()]),
+      );
+
+      const resolved = await ctx.service.resolvePlan(userId);
+
+      expect(resolved.id).toBe(freePlanId);
+      expect(ctx.prisma.user.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: userId,
+          currentPlanId: plusPlanId,
+          subscriptionEndDate: { lt: anyValue(Date) },
+        },
+        data: {
+          currentPlanId: freePlanId,
+          subscriptionStartDate: null,
+          subscriptionEndDate: null,
+        },
+      });
+    });
+
     it('downgrades an expired paid plan to free and persists it', async () => {
       const ctx = setup();
       const expired = new Date('2026-01-01T00:00:00.000Z');

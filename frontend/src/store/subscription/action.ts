@@ -23,7 +23,7 @@ export const getPlans = createAsyncThunk(
 /**
  * `GET /subscription/me` — the caller's own plan plus its live usage
  * (`{ plan, usage }`), behind `JwtAuthGuard`. Purchase, verify, discount-quote
- * and renewal are the posting thunks below; this one stays a read.
+ * and renewal is the same purchase route; this one stays a read.
  */
 export const getCurrentPlan = createAsyncThunk(
   "subscription/getCurrentPlan",

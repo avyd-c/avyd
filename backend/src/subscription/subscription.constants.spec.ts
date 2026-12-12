@@ -1,6 +1,7 @@
 import {
   durationPrice,
   SUBSCRIPTION_DURATION_MONTHS,
+  SUBSCRIPTION_GRACE_DAYS,
 } from './subscription.constants';
 
 /**
@@ -11,6 +12,14 @@ import {
 describe('SUBSCRIPTION_DURATION_MONTHS', () => {
   it('sells exactly the 1, 6 and 12 month terms', () => {
     expect(SUBSCRIPTION_DURATION_MONTHS).toEqual([1, 6, 12]);
+  });
+});
+
+describe('SUBSCRIPTION_GRACE_DAYS', () => {
+  it('keeps paid access for exactly three days after the end date', () => {
+    // Renewal is manual: the owner needs a window to open the app and pay
+    // before the plan falls back to رایگان.
+    expect(SUBSCRIPTION_GRACE_DAYS).toBe(3);
   });
 });
 

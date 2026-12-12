@@ -3,16 +3,17 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۴ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۲** — **۱۴۴ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۲** — **۱۴۲ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۴۴).
+> (خروجی امروز: ۱۴۲).
 
-> بخش `subscription` در ۲۰۲۶-۱۲-۰۱ با کنترلر همگام شد (تاریخچه/لغو/تمدید و
-> دوره‌های ۱/۶/۱۲ ماهه).
+> بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
+> دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
+> شدند: لغو اشتراک وجود ندارد و تمدید از همان مسیر خرید انجام می‌شود.
 
 > این فایل پیش از این بازبینی چند مسیر را اشتباه می‌آورد — بلوک `inventory`/`recipe` مسیرهایی
 > داشت که هرگز وجود نداشته‌اند، و `admin` فقط ۱ مسیر از ۱۷ مسیر را می‌آورد. اکنون از خود
@@ -266,8 +267,6 @@
 | `/subscription/verify` | POST | JWT | ۲۰/دقیقه |
 | `/subscription/discount/validate` | POST | JWT | ۳۰/دقیقه |
 | `/subscription/history` | GET | JWT | ۶۰/دقیقه |
-| `/subscription/cancel` | POST | JWT | ۲۰/دقیقه |
-| `/subscription/renew` | POST | JWT | ۲۰/دقیقه |
 
 ## `admin` — `/admin`
 
@@ -375,7 +374,7 @@
 | `assistant` | ۶ |
 | `employee` + `cash-register` + `shift` | ۱۷ |
 | `push` | ۳ |
-| `subscription` | ۸ |
+| `subscription` | ۶ |
 | `admin` | ۱۷ |
 | `audit` | ۱ |
 | `complaint` | ۴ |
@@ -384,7 +383,7 @@
 | `messaging` | ۵ |
 | `reports` | ۱ |
 | healthcheck (`/` و `/health/ready`) | ۲ |
-| **جمع** | **۱۴۴** |
+| **جمع** | **۱۴۲** |
 
 ## به‌روزرسانی
 

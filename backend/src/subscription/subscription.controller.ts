@@ -78,20 +78,4 @@ export class SubscriptionController {
     const data = await this.subscriptionService.history(userId, query);
     return this.results.message(data, 'subscription.history_fetched');
   }
-
-  @UseGuards(JwtAuthGuard, ThrottlerGuard)
-  @Throttle({ default: { limit: 20, ttl: 60000 } })
-  @Post('/cancel')
-  async cancel(@User() { userId }: payloadType) {
-    const data = await this.subscriptionService.cancel(userId);
-    return this.results.message(data, 'subscription.subscription_cancelled');
-  }
-
-  @UseGuards(JwtAuthGuard, ThrottlerGuard)
-  @Throttle({ default: { limit: 20, ttl: 60000 } })
-  @Post('/renew')
-  async renew(@User() { userId }: payloadType) {
-    const data = await this.subscriptionService.renew(userId);
-    return this.results.message(data, 'subscription.subscription_renewed');
-  }
 }
