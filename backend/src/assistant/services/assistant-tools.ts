@@ -1384,36 +1384,57 @@ export interface InventorySearchInput {
   /** W0-06: the read stopped early; `totalRows` is the whole pantry count. */
   truncated?: boolean;
   totalRows?: number;
+  /**
+   * Whole-read counts, when `items` is already capped.
+   *
+   * Default to the rows themselves, so a caller that hands over every row needs
+   * nothing new; a caller that capped the read passes the real totals here.
+   */
+  itemCount?: number;
+  lowCount?: number;
 }
+
+/**
+ * Rows a stored inventory_search card keeps.
+ *
+ * The card is stored as JSON on the turn and re-read with the whole thread, so
+ * one row per pantry item turns a large catalog into a payload loaded on every
+ * conversation read. Fifty rows keep the stored card in the low kilobytes while
+ * the metrics and the footer still describe the whole pantry.
+ */
+export const INVENTORY_SEARCH_ROW_LIMIT = 50;
 
 export function buildInventorySearchReport(
   input: InventorySearchInput,
 ): AssistantReport {
+  const items = input.items.slice(0, INVENTORY_SEARCH_ROW_LIMIT);
+  const itemCount = input.itemCount ?? input.items.length;
+  const lowCount =
+    input.lowCount ?? input.items.filter((row) => row.low).length;
   // Same bar rule as the stock card: relative to the largest row of this list,
   // which is a comparison of magnitudes rather than of units.
-  const maxQty = input.items.reduce((acc, row) => Math.max(acc, row.qty), 0);
-  const lowCount = input.items.filter((row) => row.low).length;
+  const maxQty = items.reduce((acc, row) => Math.max(acc, row.qty), 0);
   const report: AssistantReport = {
     title: LABEL.inventorySearch,
     period: LABEL.today,
     metrics: [
-      { label: LABEL.stockedItems, value: formatAmount(input.items.length) },
+      { label: LABEL.stockedItems, value: formatAmount(itemCount) },
       { label: LABEL.runningOut, value: formatAmount(lowCount) },
     ],
     generatedAt: (input.now ?? new Date()).toISOString(),
   };
-  if (input.items.length > 0) {
-    report.rows = input.items.map((row) => ({
+  if (items.length > 0) {
+    report.rows = items.map((row) => ({
       label: row.label,
       value: `${row.qty} ${row.baseUnit}`.trim(),
       share: shareOf(row.qty, maxQty),
     }));
   }
-  report.footer = `${input.items.length} قلم در انبار پیدا شد و ${lowCount} مورد آن رو به اتمام است.`;
+  report.footer = `${itemCount} قلم در انبار پیدا شد و ${lowCount} مورد آن رو به اتمام است.`;
   if (input.truncated && input.totalRows !== undefined) {
     report.truncated = true;
     report.totalRows = input.totalRows;
-    report.footer = `${report.footer} فقط ${input.items.length} ردیف از ${input.totalRows} نمایش داده شد.`;
+    report.footer = `${report.footer} فقط ${items.length} ردیف از ${input.totalRows} نمایش داده شد.`;
   }
   return report;
 }
