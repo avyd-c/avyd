@@ -1,5 +1,6 @@
 import { ChevronRight, ChevronLeft } from "lucide-react";
 import { clampPage } from "@/libs/page-state";
+import { pageWindow } from "./pagination-window";
 
 type PaginationProps = {
   currentPage: number; // صفحه فعلی
@@ -16,12 +17,12 @@ export default function Pagination({
   if (totalPages <= 1) return null;
 
   const currentPage = clampPage(rawCurrentPage, totalPages);
-  const pages = Array.from({ length: totalPages }, (_, i) => i + 1);
+  const pages = pageWindow(currentPage, totalPages);
 
   return (
     <nav
       aria-label="صفحه‌بندی"
-      className="flex items-center justify-center gap-2 mt-6"
+      className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 mt-6"
     >
       <button
         type="button"
@@ -33,22 +34,32 @@ export default function Pagination({
         <ChevronRight size={18} />
       </button>
 
-      <div className="flex items-center gap-1">
-        {pages.map((page) => (
-          <button
-            key={page}
-            type="button"
-            onClick={() => onPageChange(page)}
-            aria-current={page === currentPage ? "page" : undefined}
-            className={
-              page === currentPage
-                ? "min-w-9 min-h-9 px-3 py-1 rounded-lg text-sm bg-ember-500 text-white transition motion-reduce:transition-none cursor-pointer shrink-0"
-                : "min-w-9 min-h-9 px-3 py-1 rounded-lg text-sm border border-stone-200 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
-            }
-          >
-            {page}
-          </button>
-        ))}
+      <div className="flex min-w-0 flex-wrap items-center justify-center gap-1">
+        {pages.map((item, index) =>
+          item === "ellipsis" ? (
+            <span
+              key={`ellipsis-${index}`}
+              aria-hidden="true"
+              className="flex w-5 items-center justify-center text-sm text-stone-500 select-none dark:text-stone-400"
+            >
+              …
+            </span>
+          ) : (
+            <button
+              key={item}
+              type="button"
+              onClick={() => onPageChange(item)}
+              aria-current={item === currentPage ? "page" : undefined}
+              className={
+                item === currentPage
+                  ? "min-w-9 min-h-9 px-1.5 sm:px-3 py-1 rounded-lg text-sm bg-ember-500 text-white transition motion-reduce:transition-none cursor-pointer shrink-0"
+                  : "min-w-9 min-h-9 px-1.5 sm:px-3 py-1 rounded-lg text-sm border border-stone-200 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
+              }
+            >
+              {item}
+            </button>
+          )
+        )}
       </div>
 
       <button
