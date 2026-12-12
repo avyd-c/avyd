@@ -130,6 +130,131 @@ describe("buildManualOrderBody", () => {
     expect(res.body).not.toHaveProperty("notes");
     expect(res.body).not.toHaveProperty("cashRegisterId");
   });
+
+  /**
+   * #32 — POS and the manual-order modal used to build lines as
+   * `{ menuItemId, qty }` only, so any item with a required option group was
+   * answered 400 `order.required_option_missing`. The line now carries the
+   * picks in the DTO's own `selections` shape, and the builder enforces the
+   * backend's rules when it knows the item's groups.
+   */
+  it("puts a line's selections on the wire, normalized and optional", () => {
+    const res = buildManualOrderBody({
+      isEmployee: false,
+      items: [
+        {
+          menuItemId: " item-1 ",
+          qty: 2,
+          optionGroups: [
+            {
+              name: "شیر",
+              required: true,
+              options: [
+                { name: "معمولی", priceDelta: 0 },
+                { name: "بادام", priceDelta: 15000 },
+              ],
+            },
+          ],
+          selections: [{ groupName: " شیر ", optionName: " بادام " }],
+        },
+        { menuItemId: "item-2", qty: 1 },
+      ],
+      type: "dine_in",
+      customerName: "علی",
+    });
+    expect(res.error).toBeUndefined();
+    expect(res.body?.items).toEqual([
+      {
+        menuItemId: "item-1",
+        qty: 2,
+        selections: [{ groupName: "شیر", optionName: "بادام" }],
+      },
+      { menuItemId: "item-2", qty: 1 },
+    ]);
+    expect(res.body?.items[1]).not.toHaveProperty("selections");
+  });
+
+  it("rejects a required group that has no pick before any request", () => {
+    const res = buildManualOrderBody({
+      isEmployee: false,
+      items: [
+        {
+          menuItemId: "item-1",
+          qty: 1,
+          optionGroups: [
+            {
+              name: "شیر",
+              required: true,
+              options: [{ name: "معمولی", priceDelta: 0 }],
+            },
+          ],
+        },
+      ],
+      type: "dine_in",
+      customerName: "علی",
+    });
+    expect(res.body).toBeUndefined();
+    expect(res.error).toBe("انتخاب «شیر» الزامی است.");
+  });
+
+  it("keeps optional groups optional and rejects picks on a group-less item", () => {
+    const optional = buildManualOrderBody({
+      isEmployee: false,
+      items: [
+        {
+          menuItemId: "item-1",
+          qty: 1,
+          optionGroups: [
+            {
+              name: "اندازه",
+              required: false,
+              options: [{ name: "بزرگ", priceDelta: 0 }],
+            },
+          ],
+        },
+      ],
+      type: "dine_in",
+      customerName: "علی",
+    });
+    expect(optional.error).toBeUndefined();
+    // Optional group unpicked: the line goes out without a `selections` key.
+    expect(optional.body?.items[0]).toEqual({ menuItemId: "item-1", qty: 1 });
+
+    const unknown = buildManualOrderBody({
+      isEmployee: false,
+      items: [
+        {
+          menuItemId: "item-1",
+          qty: 1,
+          optionGroups: [],
+          selections: [{ groupName: "شیر", optionName: "معمولی" }],
+        },
+      ],
+      type: "dine_in",
+      customerName: "علی",
+    });
+    expect(unknown.body).toBeUndefined();
+    expect(unknown.error).toBe("گزینهٔ انتخاب‌شده معتبر نیست.");
+
+    // Groups unknown: the structural cap still applies before the request.
+    const tooMany = buildManualOrderBody({
+      isEmployee: false,
+      items: [
+        {
+          menuItemId: "item-1",
+          qty: 1,
+          selections: Array.from({ length: 11 }, (_, i) => ({
+            groupName: `گروه ${i}`,
+            optionName: "گزینه",
+          })),
+        },
+      ],
+      type: "dine_in",
+      customerName: "علی",
+    });
+    expect(tooMany.body).toBeUndefined();
+    expect(tooMany.error).toBe("حداکثر ۱۰ گزینه برای هر آیتم مجاز است.");
+  });
 });
 
 /**
@@ -214,5 +339,36 @@ describe("buildModalManualOrderBody (#31)", () => {
     });
     expect(res.body).not.toHaveProperty("paymentMethod");
     expect(res.body).not.toHaveProperty("cashRegisterId");
+  });
+
+  it("carries a line's selections and groups through the modal mapping", () => {
+    const res = buildModalManualOrderBody(
+      {
+        ...draft,
+        items: [
+          {
+            menuItemId: "item-1",
+            qty: 1,
+            optionGroups: [
+              {
+                name: "شیر",
+                required: true,
+                options: [{ name: "بادام", priceDelta: 0 }],
+              },
+            ],
+            selections: [{ groupName: "شیر", optionName: "بادام" }],
+          },
+        ],
+      },
+      false
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.body?.items).toEqual([
+      {
+        menuItemId: "item-1",
+        qty: 1,
+        selections: [{ groupName: "شیر", optionName: "بادام" }],
+      },
+    ]);
   });
 });
