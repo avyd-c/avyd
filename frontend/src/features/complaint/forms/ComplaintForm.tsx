@@ -1,16 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, MessageSquareWarning } from "lucide-react";
 import {
   COMPLAINT_TYPES,
-  createPublicComplaintSchema,
   type CreatePublicComplaintInput,
   type CreatePublicComplaintValues,
 } from "../schemas";
+import { createPublicComplaintSchema } from "../public-schema";
 import { InputField } from "@/components/forms/fields/InputField";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -22,15 +22,19 @@ import { usePublicStrings } from "@/features/i18n/public-strings-context";
 export function ComplaintForm({ slug }: { slug: string }) {
   const dispatch = useAppDispatch();
   const pending = useAppSelector((state) => state.complaint.pending);
-  const { strings: s } = usePublicStrings();
+  const { strings: s, lang } = usePublicStrings();
   const [sent, setSent] = useState(false);
+
+  // Rebuild when the menu language changes so validation errors follow the
+  // labels (#122) instead of staying Persian on an English menu.
+  const schema = useMemo(() => createPublicComplaintSchema(lang), [lang]);
 
   const form = useForm<
     CreatePublicComplaintInput,
     unknown,
     CreatePublicComplaintValues
   >({
-    resolver: zodResolver(createPublicComplaintSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       slug,
       type: "" as unknown as CreatePublicComplaintInput["type"],
