@@ -105,6 +105,7 @@ export default function StaffPosPage() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [registerId, setRegisterId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
+  const [discountCode, setDiscountCode] = useState("");
   const [orderType, setOrderType] = useState<string>("");
   const [table, setTable] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -313,6 +314,8 @@ export default function StaffPosPage() {
       // the caller's own open shift. Owner calls carry the picked one.
       cashRegisterId: isEmployee ? undefined : registerId || undefined,
       paymentMethod: paymentMethod || undefined,
+      // #197: optional promo code; the builder trims it and drops a blank one.
+      discountCode,
     });
     if (!built.body) {
       // Employees without an open shift hit the same wall the server would
@@ -339,6 +342,7 @@ export default function StaffPosPage() {
       setCustomerName("");
       setCustomerPhone("");
       setPaymentMethod("");
+      setDiscountCode("");
       setOrderType("");
       setTable("");
       setFormError(null);
@@ -726,7 +730,7 @@ export default function StaffPosPage() {
           )}
 
           <p className="text-sm text-stone-700 dark:text-stone-200">
-            جمع:{" "}
+            جمع{discountCode.trim() ? " (پیش از تخفیف)" : ""}:{" "}
             <span className="font-bold text-stone-900 dark:text-stone-100">
               {formatPrice(total)}
             </span>
@@ -748,6 +752,31 @@ export default function StaffPosPage() {
             dir="ltr"
             className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
           />
+
+          {/*
+            #197: optional promo code. The discount and total are the server's
+            answer after the order is created; this form never computes them.
+          */}
+          <div>
+            <label
+              htmlFor="pos-discount-code"
+              className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+            >
+              کد تخفیف{" "}
+              <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                (اختیاری)
+              </span>
+            </label>
+            <input
+              id="pos-discount-code"
+              dir="ltr"
+              maxLength={40}
+              value={discountCode}
+              onChange={(e) => setDiscountCode(e.target.value)}
+              placeholder="مثلاً AVID10"
+              className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+            />
+          </div>
 
           <div
             role="radiogroup"

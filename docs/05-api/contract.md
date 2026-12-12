@@ -28,6 +28,19 @@
 - پیش‌فرض ۵ req/min.
 - `POST /auth/refresh` → ۲۰/min.
 
+## کد تخفیف سفارش (`POST /order/public/:slug` و `POST /order/create`)
+
+- فیلد اختیاری درخواست: `discountCode` (رشته، حداکثر ۴۰ کاراکتر؛ trim و upper-case سمت سرور).
+  کلاینت هرگز مبلغ (`discount`/`total`) نمی‌فرستد؛ پیپ استریکت آن را ۴۰۰ می‌کند.
+- سرور کد را از `DiscountCode` حل می‌کند و مبلغ را از پیکربندی ذخیره‌شده حساب می‌کند:
+  `discount = min(max(raw, 0), subtotal)` و `total = subtotal - discount` (می‌تواند صفر شود).
+- پاسخ: همان `order.order_created` با `subtotal`، `discount`، `total` و `discountCode` (فقط وقتی کد اعمال شده باشد).
+- خطاها (۴۰۰، کلید i18n در هر دو لوکال): `order.discount_invalid` (ناشناخته/غیرفعال)،
+  `order.discount_expired`، `order.discount_used_up`، `order.discount_not_applicable`.
+- مصرف کد اتمیک با ساخت سفارش در همان تراکنش است؛ لغو سفارش (عمومی یا `POST /order/status` به
+  `cancelled`) دقیقاً یک‌بار آزاد می‌کند. کدهای اشتراک (`applicablePlans`) در مسیر سفارش نادیده
+  گرفته می‌شوند و کد سفارشی در مسیر خرید اشتراک رد می‌شود.
+
 ## فید سفارش‌ها (`GET /orders/feed`)
 
 پولینگ دلتای تختهٔ زنده. وقتی تغییرهای یک بازه از `limit` بیشتر شوند، کلاینت

@@ -54,6 +54,11 @@ export class UpdateDiscountDto {
   @IsIn(PLAN_KEYS as unknown as string[], { each: true })
   applicablePlans?: string[];
 
+  /** #197: scopes the code to orders instead of subscriptions. */
+  @IsOptional()
+  @IsBoolean()
+  applicableToOrders?: boolean;
+
   @IsOptional()
   @IsBoolean()
   @Transform(

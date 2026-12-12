@@ -70,6 +70,9 @@ export default function CheckoutClient({
     id: string;
     orderNumber: string;
     cancelToken: string;
+    total: number;
+    discount?: number;
+    discountCode?: string;
   } | null>(null);
 
   const cart = useCart(slug);
@@ -100,6 +103,7 @@ export default function CheckoutClient({
       customerName: "",
       customerPhone: "",
       notes: "",
+      discountCode: "",
     },
   });
 
@@ -160,6 +164,8 @@ export default function CheckoutClient({
             customerName: values.customerName.trim(),
             customerPhone: values.customerPhone?.trim() || undefined,
             notes: values.notes?.trim() || undefined,
+            // #197: the promo code is optional and never sent blank.
+            discountCode: values.discountCode?.trim() || undefined,
             lang,
             source: "qr",
           },
@@ -172,6 +178,8 @@ export default function CheckoutClient({
             orderNumber: string;
             cancelToken: string;
             total: number;
+            discount?: number;
+            discountCode?: string;
           };
         }
       )?.data;
@@ -253,6 +261,36 @@ export default function CheckoutClient({
             >
               {result.orderNumber}
             </p>
+            {/*
+              Money comes only from the server's response (#197): the checkout
+              never computes a discount or a total itself.
+            */}
+            <div
+              className={`rounded-xl ${tokens.field} border ${tokens.fieldBorder} p-3 space-y-1 text-sm`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={tokens.muted}>{s.checkout_total}</span>
+                <span className={`font-bold ${tokens.accent}`}>
+                  {formatPriceFor(lang, result.total)}
+                </span>
+              </div>
+              {result.discount != null && result.discount > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className={tokens.muted}>{s.checkout_discount}</span>
+                  <span className={`font-semibold ${tokens.success}`}>
+                    {formatPriceFor(lang, result.discount)}
+                  </span>
+                </div>
+              )}
+              {result.discountCode && (
+                <p className={`text-xs ${tokens.muted}`}>
+                  {s.checkout_discount_code}:{" "}
+                  <span dir="ltr" className="font-medium">
+                    {result.discountCode}
+                  </span>
+                </p>
+              )}
+            </div>
             {/*
               The tracking token is a credential, not something a customer needs
               to read: it is already saved in this browser, so it is folded away
@@ -451,6 +489,20 @@ export default function CheckoutClient({
             inputMode="numeric"
             placeholder="09123456789"
             parseValue={(value) => normalizeDigits(value)}
+          />
+          {/*
+            #197: the promo code is optional. It travels only when non-empty;
+            the server validates it and returns the discount and total.
+          */}
+          <InputField
+            control={control}
+            id="checkout-discount-code"
+            name="discountCode"
+            label={s.checkout_discount_code}
+            requirement="optional"
+            optionalLabel={s.common_optional}
+            dir="ltr"
+            placeholder={s.checkout_discount_code_placeholder}
           />
           <div className="flex flex-col space-y-1">
             <label className={`text-sm font-medium ${tokens.text}`}>

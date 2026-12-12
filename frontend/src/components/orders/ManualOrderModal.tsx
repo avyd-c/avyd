@@ -71,6 +71,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
   const [customerPhone, setCustomerPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
+  const [discountCode, setDiscountCode] = useState("");
 
   useEffect(() => {
     if (open) {
@@ -85,6 +86,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
       setCustomerPhone("");
       setNotes("");
       setPaymentMethod("");
+      setDiscountCode("");
     }
   }, [open, dispatch]);
 
@@ -209,6 +211,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
         customerPhone,
         notes,
         paymentMethod,
+        discountCode,
       },
       isEmployee
     );
@@ -476,9 +479,35 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
           />
         </div>
 
+        {/*
+          #197: optional promo code. The discount and total are the server's
+          answer after the order is created; this form never computes them.
+        */}
+        <div>
+          <label
+            htmlFor="manual-discount-code"
+            className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+          >
+            کد تخفیف{" "}
+            <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+              (اختیاری)
+            </span>
+          </label>
+          <input
+            id="manual-discount-code"
+            dir="ltr"
+            maxLength={40}
+            value={discountCode}
+            onChange={(e) => setDiscountCode(e.target.value)}
+            placeholder="مثلاً AVID10"
+            className={`w-full ${inputClasses}`}
+          />
+        </div>
+
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="text-sm text-stone-600 dark:text-stone-300 min-w-0">
-            مجموع: {formatPrice(total)}
+            مجموع{discountCode.trim() ? " (پیش از تخفیف)" : ""}:{" "}
+            {formatPrice(total)}
           </span>
           <Button
             type="submit"

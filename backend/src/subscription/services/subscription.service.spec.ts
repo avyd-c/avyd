@@ -146,6 +146,7 @@ function discountRow(overrides: Record<string, unknown> = {}) {
     usedCount: 0,
     expiresAt: null,
     applicablePlans: [],
+    applicableToOrders: false,
     isActive: true,
     ...overrides,
   };
@@ -1962,6 +1963,25 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toThrow('subscription.discount_used_up');
     });
+
+    it('rejects an order-only code as a subscription discount', async () => {
+      const ctx = setup();
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(
+        planRow({ key: 'plus', price: 129000, sortOrder: 2 }),
+      );
+      // #197: the code exists and is live, but it is scoped to orders.
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ applicableToOrders: true }),
+      );
+
+      const failure = ctx.service.validateDiscount(userId, {
+        code: 'WELCOME10',
+        planKey: 'plus',
+        durationInMonths: 6,
+      } as never);
+
+      await expect(failure).rejects.toThrow('subscription.discount_invalid');
+    });
   });
 
   describe('admin discount CRUD', () => {
@@ -1991,6 +2011,7 @@ describe('SubscriptionService', () => {
           usedCount: 0,
           expiresAt: new Date('2026-12-31T00:00:00.000Z').toISOString(),
           applicablePlans: [],
+          applicableToOrders: false,
           isActive: true,
         },
       ]);
@@ -2053,6 +2074,7 @@ describe('SubscriptionService', () => {
           usedCount: 0,
           expiresAt: null,
           applicablePlans: [],
+          applicableToOrders: false,
           isActive: true,
         },
       });

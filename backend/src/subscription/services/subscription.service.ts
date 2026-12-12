@@ -807,6 +807,10 @@ export class SubscriptionService {
     if (codeDoc.maxUses !== null && codeDoc.usedCount >= codeDoc.maxUses) {
       return { ok: false, reason: 'discount_used_up', discountAmount: 0 };
     }
+    // #197: a code scoped to orders is not a subscription discount at all.
+    if (codeDoc.applicableToOrders === true) {
+      return { ok: false, reason: 'discount_invalid', discountAmount: 0 };
+    }
     if (
       codeDoc.applicablePlans &&
       codeDoc.applicablePlans.length > 0 &&
@@ -900,6 +904,7 @@ export class SubscriptionService {
           usedCount: 0,
           expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
           applicablePlans: dto.applicablePlans ?? [],
+          applicableToOrders: dto.applicableToOrders ?? false,
           isActive: dto.isActive ?? true,
         },
       });
@@ -936,6 +941,9 @@ export class SubscriptionService {
     }
     if (dto.applicablePlans !== undefined) {
       data.applicablePlans = dto.applicablePlans;
+    }
+    if (dto.applicableToOrders !== undefined) {
+      data.applicableToOrders = dto.applicableToOrders;
     }
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
 
@@ -1001,6 +1009,7 @@ export class SubscriptionService {
       usedCount: d.usedCount ?? 0,
       expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
       applicablePlans: (d.applicablePlans ?? []) as PlanKey[],
+      applicableToOrders: d.applicableToOrders === true,
       isActive: d.isActive === true,
     };
   }

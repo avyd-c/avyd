@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getOrder } from "./action";
+import { createPublicOrder, getOrder } from "./action";
 import reducer, { clearCurrent } from "./orderSlice";
 import type { OrderType } from "./orderSlice";
 import { detailForId } from "./detail-state";
@@ -152,5 +152,51 @@ describe("detailForId", () => {
 
   it("returns the payload only when it matches the open order", () => {
     expect(detailForId(A, "A")).toEqual(A);
+  });
+});
+
+/**
+ * #197 — the discount is the server's answer: the slice only carries
+ * `discountCode` through verbatim (never derives or recomputes it).
+ */
+describe("order discount fields (#197)", () => {
+  it("keeps a server discount code on the order detail", () => {
+    const discounted = {
+      ...A,
+      subtotal: 250000,
+      discount: 25000,
+      total: 225000,
+      discountCode: "AVID10",
+    };
+    let state = reducer(undefined, getOrder.pending("req-d", "A"));
+    state = reducer(
+      state,
+      getOrder.fulfilled({ data: discounted }, "req-d", "A")
+    );
+    expect(state.current).toEqual(discounted);
+    expect(state.current?.discountCode).toBe("AVID10");
+  });
+
+  it("stores the created order's discount fields verbatim", () => {
+    const created = {
+      ...order("C"),
+      subtotal: 30000,
+      discount: 30000,
+      total: 0,
+      discountCode: "FULLOFF",
+      cancelToken: "tok",
+    };
+    const state = reducer(
+      undefined,
+      createPublicOrder.fulfilled(
+        { data: created, message: "سفارش ثبت شد" },
+        "req-c",
+        {
+          slug: "menu",
+          body: { items: [], type: "dine_in", customerName: "علی" },
+        }
+      )
+    );
+    expect(state.lastCreated).toEqual(created);
   });
 });

@@ -126,6 +126,8 @@ export interface OrderResponse {
   items: OrderItemResponse[];
   subtotal: number;
   discount: number;
+  /** #197: echoed only when a promo code was applied to this order. */
+  discountCode?: string;
   total: number;
   status: string;
   statusHistory: OrderHistoryResponse[];
@@ -234,6 +236,17 @@ interface FeasibleLine {
   /** Nullable on an order line whose catalogue item was deleted. */
   menuItemId: string | null;
   qty: number;
+}
+
+/**
+ * #197: one promo code resolved against a priced subtotal, before its use is
+ * reserved. `amount` is already clamped into `[0, subtotal]`.
+ */
+export interface AppliedOrderDiscount {
+  id: string;
+  code: string;
+  maxUses: number | null;
+  amount: number;
 }
 
 /** One recorded batch deduction, ready to be credited back. */
@@ -467,6 +480,45 @@ export class OrderService {
     ) {
       throw new NotFoundException('order.order_not_found');
     }
+  }
+
+  /**
+   * #197: resolves an order-level promo code against the priced subtotal.
+   *
+   * Codes are platform-wide (the schema has no tenant column), so `ownerId` is
+   * accepted for symmetry with the rest of the order flow and is not filtered
+   * on. Checks run in the contract's fixed order so one code always answers the
+   * same reason: invalid/inactive, expired, used up, then scope.
+   * `applicablePlans` is a subscription concept and is ignored here. The amount
+   * is clamped into `[0, subtotal]`, so a promo can never make the total
+   * negative nor add money to an order.
+   */
+  async resolveOrderDiscount(
+    ownerId: string,
+    code: string,
+    subtotal: number,
+  ): Promise<AppliedOrderDiscount> {
+    const doc = await this.prisma.discountCode.findUnique({
+      where: { code },
+    });
+    if (!doc || doc.isActive !== true) {
+      throw new BadRequestException('order.discount_invalid');
+    }
+    if (doc.expiresAt && doc.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('order.discount_expired');
+    }
+    if (doc.maxUses !== null && doc.usedCount >= doc.maxUses) {
+      throw new BadRequestException('order.discount_used_up');
+    }
+    if (doc.applicableToOrders !== true) {
+      throw new BadRequestException('order.discount_not_applicable');
+    }
+    const raw =
+      doc.type === 'percent'
+        ? Math.round((subtotal * doc.value) / 100)
+        : Math.round(doc.value);
+    const amount = Math.min(Math.max(raw, 0), subtotal);
+    return { id: doc.id, code: doc.code, maxUses: doc.maxUses, amount };
   }
 
   async createPublicOrder(
@@ -1107,7 +1159,16 @@ export class OrderService {
     );
 
     const subtotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
-    const discount = 0;
+    // #197: a promo is resolved after line pricing and before the stock gate,
+    // so an invalid code rejects the order before any feasibility read and a
+    // valid one prices the total the stock/credit paths below then use.
+    // Presence, not truthiness: a blank code is present and must be rejected as
+    // invalid, never silently ignored.
+    const applied =
+      typeof dto.discountCode === 'string'
+        ? await this.resolveOrderDiscount(ownerId, dto.discountCode, subtotal)
+        : null;
+    const discount = applied?.amount ?? 0;
     const total = subtotal - discount;
 
     const INT4_MAX = 2147483647;
@@ -1133,6 +1194,13 @@ export class OrderService {
       const orderNumber = await this.orderRepo.nextOrderNumber(ownerId);
       try {
         const created = await this.prisma.$transaction(async (tx) => {
+          // #197: reserve one use of the promo before writing the order. The
+          // guard and the increment are one statement, so two concurrent
+          // submits for the last use cannot both create an order; a zero count
+          // throws, rolling the whole transaction back with nothing written.
+          if (applied) {
+            await this.reserveOrderDiscount(tx, applied);
+          }
           // #194: the CRM link is resolved before the order write, in the
           // same transaction, so an order and its customer link commit or
           // roll back together.
@@ -1166,6 +1234,9 @@ export class OrderService {
                   }
                 : {}),
               ...(customer ? { customerId: customer.id } : {}),
+              ...(applied
+                ? { discountCode: applied.code, discountCodeId: applied.id }
+                : {}),
             },
             tx,
           );
@@ -1256,6 +1327,9 @@ export class OrderService {
       if (!changed) {
         throw new BadRequestException('order.invalid_status_transition');
       }
+      // #197: the reservation is given back only after the cancellation's
+      // status write matched; `cancelled` is terminal, so this runs once.
+      await this.releaseOrderDiscount(tx, order.discountCodeId);
       return changed;
     });
     await this.invalidateOrderCaches(idStr(updated.userId));
@@ -1444,6 +1518,11 @@ export class OrderService {
       );
       if (!changed) {
         throw new BadRequestException('order.invalid_status_transition');
+      }
+      // #197: a cancellation releases the promo use; every other target keeps
+      // it (a completed order keeps the use for good).
+      if (target === 'cancelled') {
+        await this.releaseOrderDiscount(tx, order.discountCodeId);
       }
       return changed;
     });
@@ -1695,6 +1774,54 @@ export class OrderService {
       throw new NotFoundException('order.order_not_found');
     }
     return order;
+  }
+
+  /**
+   * #197: reserves one use of the applied promo inside the order transaction.
+   *
+   * The guard and the increment are the same statement, so the last use can be
+   * claimed exactly once even when two submits passed the resolution read
+   * together. A zero count means the use is gone: the throw rolls the order
+   * transaction back, leaving neither an order nor an increment behind.
+   */
+  private async reserveOrderDiscount(
+    tx: Prisma.TransactionClient,
+    applied: AppliedOrderDiscount,
+  ): Promise<void> {
+    const reserved = await tx.discountCode.updateMany({
+      where: {
+        code: applied.code,
+        isActive: true,
+        applicableToOrders: true,
+        ...(applied.maxUses !== null
+          ? { usedCount: { lt: applied.maxUses } }
+          : {}),
+      },
+      data: { usedCount: { increment: 1 } },
+    });
+    if (reserved.count === 0) {
+      throw new BadRequestException('order.discount_used_up');
+    }
+  }
+
+  /**
+   * #197: gives back the use a cancelled order reserved.
+   *
+   * The caller only reaches this after the status compare-and-set matched, and
+   * `cancelled` is terminal, so one order releases exactly once. `usedCount > 0`
+   * keeps the counter at zero even against an unexpected repeat, a completed
+   * order never calls this, and a deleted code row leaves `discountCodeId` null
+   * (SetNull) so there is nothing to release.
+   */
+  private async releaseOrderDiscount(
+    tx: Prisma.TransactionClient,
+    discountCodeId: string | null | undefined,
+  ): Promise<void> {
+    if (!discountCodeId) return;
+    await tx.discountCode.updateMany({
+      where: { id: discountCodeId, usedCount: { gt: 0 } },
+      data: { usedCount: { decrement: 1 } },
+    });
   }
 
   /**
@@ -1968,6 +2095,9 @@ export class OrderService {
     }
     // #194: echoed only when the order was linked to a CRM customer.
     if (order.customerId) response.customerId = idStr(order.customerId);
+    // #197: echoed only when a promo was applied; a legacy order (null) keeps
+    // the field off the wire entirely.
+    if (order.discountCode) response.discountCode = str(order.discountCode);
     // Prep estimate (#122): echoed when the restaurant set one, absent
     // otherwise — including on legacy orders written before this field.
     if (order.etaMinutes !== null && order.etaMinutes !== undefined) {

@@ -179,6 +179,11 @@ export default function OrderDetailModal({
                 {orderStatusLabel(detail.status)}
               </Badge>
               <Badge tone="neutral">{orderTypeLabel(detail.type)}</Badge>
+              {detail.discountCode && (
+                <Badge tone="success">
+                  <span dir="ltr">{detail.discountCode}</span>
+                </Badge>
+              )}
               {detail.table && (
                 <span className="text-xs text-stone-500 dark:text-stone-400">
                   میز: {detail.table}
@@ -289,6 +294,31 @@ export default function OrderDetailModal({
                   ))}
                 </tbody>
                 <tfoot>
+                  {detail.discount > 0 && (
+                    <>
+                      <tr className="border-t border-stone-100 dark:border-white/5">
+                        <td colSpan={2} className="px-4 py-2 text-start text-stone-600 dark:text-stone-300">
+                          جمع اقلام
+                        </td>
+                        <td className="px-4 py-2 text-center text-stone-600 dark:text-stone-300">
+                          {formatPrice(detail.subtotal)}
+                        </td>
+                      </tr>
+                      <tr className="border-t border-stone-100 dark:border-white/5">
+                        <td colSpan={2} className="px-4 py-2 text-start text-stone-600 dark:text-stone-300">
+                          تخفیف
+                          {detail.discountCode && (
+                            <span dir="ltr" className="ms-2 text-xs text-stone-500 dark:text-stone-400">
+                              ({detail.discountCode})
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2 text-center font-semibold text-green-600 dark:text-green-400">
+                          {formatPrice(detail.discount)}
+                        </td>
+                      </tr>
+                    </>
+                  )}
                   <tr className="border-t border-stone-200 dark:border-white/10">
                     <td colSpan={2} className="px-4 py-3 text-start font-semibold text-stone-900 dark:text-stone-100">
                       مبلغ کل

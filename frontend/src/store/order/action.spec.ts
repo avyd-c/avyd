@@ -132,6 +132,53 @@ describe("buildManualOrderBody", () => {
   });
 
   /**
+   * #197 — the promo code is optional and the server owns the discount math.
+   * The builder only trims it onto the wire; a blank code is omitted so the
+   * strict DTO pipe never sees `""`.
+   */
+  it("puts a trimmed promo code on the wire and omits a blank one", () => {
+    const withCode = buildManualOrderBody({
+      isEmployee: false,
+      items: LINES,
+      type: "dine_in",
+      customerName: "علی",
+      discountCode: "  AVID10  ",
+    });
+    expect(withCode.error).toBeUndefined();
+    expect(withCode.body?.discountCode).toBe("AVID10");
+
+    for (const blank of ["", "   ", undefined]) {
+      const res = buildManualOrderBody({
+        isEmployee: false,
+        items: LINES,
+        type: "dine_in",
+        customerName: "علی",
+        discountCode: blank,
+      });
+      expect(res.error).toBeUndefined();
+      expect(res.body).not.toHaveProperty("discountCode");
+    }
+  });
+
+  // POS (cashier) surface: the promo code travels next to the payment fields.
+  it("forwards a cashier promo code alongside the POS payment fields (#197)", () => {
+    const res = buildManualOrderBody({
+      isEmployee: true,
+      menuId: "menu-1",
+      items: LINES,
+      type: "dine_in",
+      customerName: "علی",
+      paymentMethod: "cash",
+      discountCode: "  AVID10  ",
+    });
+    expect(res.error).toBeUndefined();
+    expect(res.body).toMatchObject({
+      paymentMethod: "cash",
+      discountCode: "AVID10",
+    });
+  });
+
+  /**
    * #32 — POS and the manual-order modal used to build lines as
    * `{ menuItemId, qty }` only, so any item with a required option group was
    * answered 400 `order.required_option_missing`. The line now carries the
@@ -370,5 +417,20 @@ describe("buildModalManualOrderBody (#31)", () => {
         selections: [{ groupName: "شیر", optionName: "بادام" }],
       },
     ]);
+  });
+
+  it("carries the promo code from the modal draft, trimmed (#197)", () => {
+    const res = buildModalManualOrderBody(
+      { ...draft, discountCode: "  AVID10  " },
+      false
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.body?.discountCode).toBe("AVID10");
+
+    const blank = buildModalManualOrderBody(
+      { ...draft, discountCode: "   " },
+      false
+    );
+    expect(blank.body).not.toHaveProperty("discountCode");
   });
 });

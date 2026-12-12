@@ -258,6 +258,26 @@ describe('OrderRepository', () => {
       expect(data).not.toHaveProperty('cashRegisterId');
       expect(data).not.toHaveProperty('paymentMethod');
       expect(data).not.toHaveProperty('customerId');
+      expect(data).not.toHaveProperty('discountCode');
+      expect(data).not.toHaveProperty('discountCodeId');
+    });
+
+    it('writes the promo snapshot and its reservation link', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+      const discountCodeId = randomUUID();
+
+      await ctx.repository.create(
+        createInput({ discountCode: 'WELCOME10', discountCodeId }),
+      );
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      expect(data.discountCode).toBe('WELCOME10');
+      expect(data.discountCodeId).toBe(discountCodeId);
     });
 
     it('attaches a resolved customerId to the order write', async () => {

@@ -96,6 +96,22 @@ export class CreatePublicOrderDto {
   @MaxLength(500)
   notes?: string;
 
+  /**
+   * Optional promo code (#197), shared by the public storefront
+   * (`POST /order/public/:slug`) and the manual order (`POST /order/create`).
+   * The client sends only the code string, never money: the server resolves
+   * the type/value from `DiscountCode` and computes `discount`/`total`.
+   * Normalised to trimmed upper-case here; a code that cannot be applied is
+   * rejected with an `order.discount_*` key, never silently ignored.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40, { message: 'order.discount_invalid' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  discountCode?: string;
+
   @IsOptional()
   @IsString()
   lang?: string;

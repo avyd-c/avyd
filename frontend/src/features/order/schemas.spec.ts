@@ -11,6 +11,7 @@ describe("createCheckoutSchema", () => {
     customerName: "علی",
     customerPhone: "",
     notes: "",
+    discountCode: "",
   };
 
   it("accepts a dine_in order with a table", () => {
@@ -64,6 +65,21 @@ describe("createCheckoutSchema", () => {
     ).toBe(false);
     expect(
       schema.safeParse({ ...base, type: "dine_in", table: "   " }).success,
+    ).toBe(false);
+  });
+
+  // #197: the promo code is optional, capped at the backend's 40 chars.
+  it("accepts an optional discount code and rejects one over 40 chars", () => {
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", discountCode: "AVID10" })
+        .success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        ...base,
+        type: "takeaway",
+        discountCode: "x".repeat(41),
+      }).success,
     ).toBe(false);
   });
 });

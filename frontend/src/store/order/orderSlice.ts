@@ -42,6 +42,8 @@ export type OrderType = {
   items: OrderItemSnapshotType[];
   subtotal: number;
   discount: number;
+  /** Promo code applied by the server (#197); absent when none was used. */
+  discountCode?: string;
   total: number;
   status: string;
   statusHistory: OrderStatusEntryType[];

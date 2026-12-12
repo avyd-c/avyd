@@ -63,3 +63,39 @@ describe('CreateManualOrderDto (#143)', () => {
     expect(errors.some((e) => e.property === 'source')).toBe(true);
   });
 });
+
+describe('discountCode (#197)', () => {
+  it('accepts an optional code on the public wire and normalises it to upper-case', async () => {
+    const dto = plainToInstance(CreatePublicOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+      customerName: 'علی',
+      discountCode: '  welcome10 ',
+    });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+    expect(dto.discountCode).toBe('WELCOME10');
+  });
+
+  it('is inherited by the manual order DTO', async () => {
+    const dto = manualDto({ discountCode: 'promo5' });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+    expect(dto.discountCode).toBe('PROMO5');
+  });
+
+  it('rejects a code longer than 40 characters', async () => {
+    const errors = await validateDto(
+      manualDto({ discountCode: 'A'.repeat(41) }),
+    );
+
+    expect(errors.some((e) => e.property === 'discountCode')).toBe(true);
+  });
+
+  it('rejects client-sent money: discount and total are server-computed', async () => {
+    for (const field of ['discount', 'total']) {
+      const errors = await validateDto(manualDto({ [field]: 1000 }));
+      expect(errors.some((e) => e.property === field)).toBe(true);
+    }
+  });
+});

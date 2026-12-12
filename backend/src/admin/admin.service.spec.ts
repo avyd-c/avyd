@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
 import { plainToInstance } from 'class-transformer';
 import { AdminService } from './admin.service';
 import { ListDiscountsQueryDto } from 'src/subscription/dto/list-discounts.dto';
+import { DiscountResponse } from 'src/subscription/dto/discount-response';
 import { ListSubscriptionsQueryDto } from 'src/subscription/dto/list-subscriptions.dto';
 import { toPlanResponse } from 'src/subscription/services/subscription.service';
 import { startOfLocalDay } from 'src/common/utils/date-range';
@@ -119,6 +120,7 @@ function discountRow(over: Record<string, unknown> = {}) {
     usedCount: 0,
     expiresAt: null,
     applicablePlans: [],
+    applicableToOrders: false,
     isActive: true,
     ...over,
   };
@@ -723,6 +725,7 @@ describe('AdminService', () => {
           usedCount: 0,
           expiresAt: new Date('2026-12-31T00:00:00.000Z').toISOString(),
           applicablePlans: ['plus'],
+          applicableToOrders: false,
           isActive: true,
         },
       ]);
@@ -771,6 +774,7 @@ describe('AdminService', () => {
         usedCount: 0,
         expiresAt: null,
         applicablePlans: [],
+        applicableToOrders: false,
         isActive: true,
       });
     });
@@ -824,6 +828,7 @@ describe('AdminService', () => {
           usedCount: 0,
           expiresAt: null,
           applicablePlans: [],
+          applicableToOrders: false,
           isActive: true,
         },
       });
@@ -865,11 +870,32 @@ describe('AdminService', () => {
           maxUses: 100,
           expiresAt: new Date('2026-12-31T00:00:00.000Z'),
           applicablePlans: ['pro'],
+          applicableToOrders: false,
           usedCount: 0,
           isActive: false,
         },
       });
       expect(result).toMatchObject({ code: 'PRO50', isActive: false });
+    });
+
+    it('stores the order scope so a promo can be refused on the subscription path', async () => {
+      const { service, prisma } = setup();
+      prisma.discountCode.findUnique.mockResolvedValue(null);
+      prisma.discountCode.create.mockResolvedValue(
+        discountRow({ applicableToOrders: true }),
+      );
+
+      const result: DiscountResponse = await service.createDiscount({
+        code: 'ORDER10',
+        type: 'percent',
+        value: 10,
+        applicableToOrders: true,
+      } as never);
+
+      expect(prisma.discountCode.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ applicableToOrders: true }) as unknown,
+      });
+      expect(result.applicableToOrders).toBe(true);
     });
 
     it('refuses a duplicate code and creates nothing', async () => {
@@ -1027,6 +1053,25 @@ describe('AdminService', () => {
         data: { expiresAt: null },
       });
       expect(prisma.discountCode.update).toHaveBeenCalledTimes(2);
+    });
+
+    it('patches the order scope when the admin flips it', async () => {
+      const { service, prisma } = setup();
+      prisma.discountCode.findUnique.mockResolvedValue(discountRow());
+      prisma.discountCode.update.mockResolvedValue(
+        discountRow({ applicableToOrders: true }),
+      );
+
+      const result = await service.updateDiscount({
+        id: discountId,
+        applicableToOrders: true,
+      } as never);
+
+      expect(prisma.discountCode.update).toHaveBeenCalledWith({
+        where: { id: discountId },
+        data: { applicableToOrders: true },
+      });
+      expect(result.applicableToOrders).toBe(true);
     });
 
     it('maps a unique collision on update to the same 409 key', async () => {
