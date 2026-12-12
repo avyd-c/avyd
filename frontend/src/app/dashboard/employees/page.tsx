@@ -389,7 +389,7 @@ function RegisterNames({
   nameOf: (id: string) => string;
 }) {
   if (ids.length === 0) {
-    return <span className="text-xs text-stone-400 dark:text-stone-500">بدون صندوق</span>;
+    return <span className="text-xs text-stone-500 dark:text-stone-400">بدون صندوق</span>;
   }
   return (
     <div className="flex flex-wrap gap-1">

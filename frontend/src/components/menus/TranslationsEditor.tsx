@@ -82,7 +82,7 @@ function CharCounter({
         className,
         length >= max
           ? "text-red-600 dark:text-red-400"
-          : "text-stone-400 dark:text-stone-500"
+          : "text-stone-500 dark:text-stone-400"
       )}
     >
       {length.toLocaleString("fa-IR")} از {max.toLocaleString("fa-IR")}

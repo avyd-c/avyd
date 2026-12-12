@@ -318,7 +318,7 @@ export default function OrderDetailModal({
                       {orderStatusLabel(entry.to)}
                       <span className="ms-auto">{formatFaDateTime(entry.at)}</span>
                       {entry.note && (
-                        <span className="text-stone-400 dark:text-stone-500">— {entry.note}</span>
+                        <span className="text-stone-500 dark:text-stone-400">— {entry.note}</span>
                       )}
                     </li>
                   ))}
