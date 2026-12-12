@@ -9,6 +9,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { logoutAPI } from "@/store/auth/action";
 import { getUnreadCount } from "@/store/messaging/action";
 import { canSeeLink, countBadgeLabel, resolveTitle } from "@/libs/shell";
+import { navEntryVisible } from "@/features/subscription/nav-gate";
 
 interface HeaderLink {
   href: string;
@@ -34,6 +35,9 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const user = useAppSelector((state) => state.user.user);
+  const planLimits = useAppSelector(
+    (state) => state.subscription.current?.plan.limits
+  );
   const unreadMessages = useAppSelector(
     (state) => state.messaging.unreadTotal
   );
@@ -107,7 +111,8 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
             )}
           </Link>
 
-          {canSeeLink({ role: ["user", "admin"] }, user?.role) && (
+          {canSeeLink({ role: ["user", "admin"] }, user?.role) &&
+            navEntryVisible(planLimits, "/dashboard/assistant") && (
             <Link
               href="/dashboard/assistant"
               className="hidden lg:flex shrink-0 inline-flex items-center justify-center rounded-xl font-medium transition-all active:scale-[0.97] motion-reduce:active:scale-100 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-800 dark:text-stone-100 hover:border-ember-500 px-4 py-1.5 text-sm"

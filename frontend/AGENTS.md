@@ -376,7 +376,11 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   «بیشتر» is a `Link` to `/dashboard/more` (`aria-current="page"`, staying lit
   on every non-primary route via `moreTabActive`) with the unread-messages
   bubble from `messaging.unreadTotal`, so notifications stay reachable without
-  the header bell. `/dashboard/more` (`dashboard/more/page.tsx`) is the phone's
+  the header bell. Entries are plan-filtered by
+  `features/subscription/nav-gate.ts` (`navEntryVisible`) — the same
+  hide-when-not-in-plan policy as the sidebar, the home quick links/spotlight
+  and this page; while the plan is unknown nothing is hidden.
+  `/dashboard/more` (`dashboard/more/page.tsx`) is the phone's
   drawer as a page: profile card → settings/profile, prominent messages entry
   with the unread badge, role-filtered nav grouped by section (everything the
   tab bar does not own), theme row with `ThemeToggle`, and a full-width

@@ -59,6 +59,7 @@ import { getOrders } from "@/store/order/action";
 import { getReportsOverview } from "@/store/reports/action";
 import { getCurrentPlan } from "@/store/subscription/action";
 import { hasFeature } from "@/store/subscription/format";
+import { navEntryVisible } from "@/features/subscription/nav-gate";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 
 /** Neutral state for a section with nothing to draw yet (never a fake 0). */
@@ -109,6 +110,7 @@ export default function DashboardPage() {
   } = useAppSelector((state) => state.reports);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const planPending = useAppSelector((state) => state.subscription.pending);
+  const planLimits = currentPlan?.plan.limits;
 
   const [planChecked, setPlanChecked] = useState(currentPlan !== null);
   const [days, setDays] = useState<TrendWindow>(7);
@@ -368,13 +370,15 @@ export default function DashboardPage() {
               <PlusCircle className="h-4 w-4" />
               ساخت منوی جدید
             </Link>
-            <Link
-              href="/dashboard/reports"
-              className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-2.5 text-sm font-semibold text-stone-700 transition hover:border-espresso-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-200 dark:hover:border-caramel-500"
-            >
-              <BarChart3 className="h-4 w-4" />
-              گزارش‌ها
-            </Link>
+            {navEntryVisible(planLimits, "/dashboard/reports") && (
+              <Link
+                href="/dashboard/reports"
+                className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-2.5 text-sm font-semibold text-stone-700 transition hover:border-espresso-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-200 dark:hover:border-caramel-500"
+              >
+                <BarChart3 className="h-4 w-4" />
+                گزارش‌ها
+              </Link>
+            )}
             <button
               type="button"
               onClick={refresh}
@@ -630,7 +634,10 @@ export default function DashboardPage() {
         </>
       )}
 
-      {canSeeLink({ role: ["user", "admin"] }, role) && <AssistantSpotlight />}
+      {canSeeLink({ role: ["user", "admin"] }, role) &&
+        navEntryVisible(planLimits, "/dashboard/assistant") && (
+          <AssistantSpotlight />
+        )}
 
       <section>
         <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
@@ -649,24 +656,30 @@ export default function DashboardPage() {
             href="/dashboard/menus"
             icon={MenuSquare}
           />
-          <QuickLink
-            title="سفارشات"
-            description="پیگیری سفارشات فعال"
-            href="/dashboard/orders"
-            icon={ShoppingCart}
-          />
-          <QuickLink
-            title="انبارداری"
-            description="کنترل موجودی و ورود کالا"
-            href="/dashboard/inventory"
-            icon={Package}
-          />
-          <QuickLink
-            title="گزارش‌ها"
-            description="تحلیل فروش، پرداخت و روند کسب‌وکار"
-            href="/dashboard/reports"
-            icon={BarChart3}
-          />
+          {navEntryVisible(planLimits, "/dashboard/orders") && (
+            <QuickLink
+              title="سفارشات"
+              description="پیگیری سفارشات فعال"
+              href="/dashboard/orders"
+              icon={ShoppingCart}
+            />
+          )}
+          {navEntryVisible(planLimits, "/dashboard/inventory") && (
+            <QuickLink
+              title="انبارداری"
+              description="کنترل موجودی و ورود کالا"
+              href="/dashboard/inventory"
+              icon={Package}
+            />
+          )}
+          {navEntryVisible(planLimits, "/dashboard/reports") && (
+            <QuickLink
+              title="گزارش‌ها"
+              description="تحلیل فروش، پرداخت و روند کسب‌وکار"
+              href="/dashboard/reports"
+              icon={BarChart3}
+            />
+          )}
           <QuickLink
             title="تنظیمات"
             description="مدیریت پروفایل، رمز عبور و بیشتر"
