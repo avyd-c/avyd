@@ -128,6 +128,8 @@ class OrdersController extends Notifier<OrdersState> {
   FeedWalk _walk = const FeedWalk();
   bool _started = false;
   int _sessionEpoch = 0;
+  /// دور تازه‌سازی در جریان؛ درخواست دوم به جای شروع دوباره به آن می‌پیوندد.
+  Future<bool>? _refreshInFlight;
 
   @override
   OrdersState build() {
@@ -243,7 +245,20 @@ class OrdersController extends Notifier<OrdersState> {
   ///
   /// یک درخواست: فید هم خلاصه را دارد هم تازه‌ترین سطرها؛ فهرست جداگانه
   /// فقط یک پاسخ تکراری روی state می‌نوشت (#279).
-  Future<bool> refresh() async {
+  ///
+  /// تک‌پروازی: کشیدن دوباره در حین اجرا همان Future را برمی‌گرداند، نه
+  /// یک دور تازه؛ پس `refreshing` هم زودتر از پایان واقعی خاموش نمی‌شود.
+  Future<bool> refresh() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = _refreshOnce();
+    _refreshInFlight = future;
+    return future.whenComplete(() => _refreshInFlight = null);
+  }
+
+  Future<bool> _refreshOnce() async {
     // بنر خطا هنگام تلاش دوباره ناپدید نشود؛ `_poll` در صورت شکست دوباره
     // همان failure را می‌نویسد.
     state = _with(refreshing: true, failure: state.failure);

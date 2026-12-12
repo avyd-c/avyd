@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,6 +76,10 @@ class _FakeOrdersRepository extends OrdersRepository {
   /// اگر مقدار داشته باشد، `feed` به‌جای صفحه همین خطا را می‌اندازد.
   ApiFailure? failure;
 
+  /// اگر مقدار داشته باشد، `feed` تا آزاد شدنش معلق می‌ماند — برای تست
+  /// هم‌زمانی.
+  Completer<void>? gate;
+
   int _index = 0;
 
   @override
@@ -98,6 +104,10 @@ class _FakeOrdersRepository extends OrdersRepository {
     calls.add(
       (since: since, cursorUpdatedAt: cursorUpdatedAt, cursorId: cursorId),
     );
+    final gate = this.gate;
+    if (gate != null) {
+      await gate.future;
+    }
     final failure = this.failure;
     if (failure != null) {
       throw failure;
@@ -385,5 +395,28 @@ void main() {
     final state = container.read(ordersControllerProvider);
     expect(state.failure, isNull);
     expect(state.orders.map((row) => row.id), <String>['1']);
+  });
+
+  test('کشیدن دوباره در حین تازه‌سازی، درخواست دوم نمی‌زند و refreshing را زود خاموش نمی‌کند', () async {
+    final gate = Completer<void>();
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[_page('t1')]);
+    repo.gate = gate;
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    final first = controller.refresh();
+    final second = controller.refresh();
+    // یک چرخهٔ رویداد تا دور دوم (اگر جدا اجرا می‌شد) بنشیند.
+    await Future<void>.delayed(Duration.zero);
+
+    expect(repo.calls, hasLength(1));
+    expect(container.read(ordersControllerProvider).refreshing, isTrue);
+
+    gate.complete();
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+
+    expect(repo.calls, hasLength(1));
+    expect(container.read(ordersControllerProvider).refreshing, isFalse);
   });
 }
