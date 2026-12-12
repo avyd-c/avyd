@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import { api, unwrap, type ApiEnvelope } from "@/libs/api";
 import { statusMessage } from "@/libs/status-message";
-import type { Coupon, CreateCouponValues } from "@/schemas/coupon";
+import { toUpdatePayload } from "@/libs/coupon-form";
+import type {
+  Coupon,
+  CreateCouponValues,
+  UpdateCouponValues,
+} from "@/schemas/coupon";
 
 interface CouponsState {
   coupons: Coupon[];
@@ -11,7 +16,7 @@ interface CouponsState {
   requestId: number;
   fetchCoupons: (page?: number, limit?: number) => Promise<boolean>;
   createCoupon: (values: CreateCouponValues) => Promise<string | null>;
-  updateCoupon: (id: string, values: Partial<CreateCouponValues> & { isActive?: boolean }) => Promise<string | null>;
+  updateCoupon: (values: UpdateCouponValues) => Promise<string | null>;
   deleteCoupon: (id: string) => Promise<string | null>;
 }
 
@@ -72,15 +77,21 @@ export const useCouponsStore = create<CouponsState>((set, get) => ({
     }
   },
 
-  async updateCoupon(id, values) {
+  /**
+   * POST /admin/discount/update with exactly UpdateDiscountDto. The row is
+   * swapped only after the server confirms, so a failed update never leaves an
+   * optimistic success state on screen. `usedCount` cannot enter the body:
+   * `toUpdatePayload` copies only the DTO fields.
+   */
+  async updateCoupon(values) {
     set({ pending: true, error: null });
     try {
-      const payload: Record<string, unknown> = { id, ...values };
+      const payload = toUpdatePayload(values);
       const res = await api.post<ApiEnvelope<Coupon>>("/admin/discount/update", payload);
       const coupon = unwrap(res.data);
       set((state) => ({
         coupons: state.coupons.map((c) =>
-          c.id === id ? { ...c, ...coupon } : c,
+          c.id === payload.id ? { ...c, ...coupon } : c,
         ),
       }));
       return res.data?.message ?? "به‌روزرسانی شد";

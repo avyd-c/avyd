@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Edit,
   Plus,
   Power,
   RefreshCw,
@@ -14,11 +15,13 @@ import { Badge } from "@/components/Badge";
 import { activeTone, clampPage } from "@/libs/page-state";
 import { CreateCouponForm } from "@/components/CreateCouponForm";
 import { useCouponsStore } from "@/stores/coupons-store";
+import { applicablePlansLabel } from "@/libs/coupon-form";
 import { formatNumber } from "@/libs/format";
 import { toast } from "react-toastify";
+import type { Coupon } from "@/schemas/coupon";
 
 const PAGE_SIZE = 10;
-const COLUMN_COUNT = 7;
+const COLUMN_COUNT = 8;
 
 export default function CouponsPage() {
   const {
@@ -32,6 +35,7 @@ export default function CouponsPage() {
   } = useCouponsStore();
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Coupon | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -50,8 +54,9 @@ export default function CouponsPage() {
       await fetchCoupons(page, PAGE_SIZE);
       const totalPages = useCouponsStore.getState().totalPages;
       const clamped = clampPage(page, totalPages);
+      // The page effect loads the clamped page; fetching it here too would
+      // request the list twice (three times when the page changes).
       if (clamped !== page) setPage(clamped);
-      await fetchCoupons(clamped, PAGE_SIZE);
     } else {
       toast.error(useCouponsStore.getState().error ?? "خطا در حذف کد تخفیف");
     }
@@ -59,7 +64,7 @@ export default function CouponsPage() {
 
   const handleToggleActive = async (id: string, isActive: boolean) => {
     setSubmitting(true);
-    const msg = await updateCoupon(id, { isActive: !isActive });
+    const msg = await updateCoupon({ id, isActive: !isActive });
     setSubmitting(false);
     if (msg) {
       toast.success(msg);
@@ -97,6 +102,23 @@ export default function CouponsPage() {
             void fetchCoupons(page, PAGE_SIZE);
           }}
         />
+      </Modal>
+
+      <Modal
+        isOpen={editing !== null}
+        onClose={() => setEditing(null)}
+        title="ویرایش کد تخفیف"
+        maxWidth="max-w-lg"
+      >
+        {editing && (
+          <CreateCouponForm
+            coupon={editing}
+            onClose={() => {
+              setEditing(null);
+              void fetchCoupons(page, PAGE_SIZE);
+            }}
+          />
+        )}
       </Modal>
 
       <div className="space-y-4">
@@ -151,7 +173,7 @@ export default function CouponsPage() {
           )}
 
           <div className="overflow-x-auto rounded-xl">
-            <table className="w-full min-w-[860px] text-sm text-right">
+            <table className="w-full min-w-[960px] text-sm text-right">
               <thead className="text-xs uppercase text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-white/10">
                 <tr>
                   <th className="px-4 py-3">کد</th>
@@ -159,6 +181,7 @@ export default function CouponsPage() {
                   <th className="px-4 py-3">مقدار</th>
                   <th className="px-4 py-3">استفاده</th>
                   <th className="px-4 py-3">انقضا</th>
+                  <th className="px-4 py-3">پلن‌ها</th>
                   <th className="px-4 py-3">وضعیت</th>
                   <th className="px-4 py-3 text-center">اکشن</th>
                 </tr>
@@ -204,6 +227,9 @@ export default function CouponsPage() {
                             ? new Date(c.expiresAt).toLocaleDateString("fa-IR")
                             : "—"}
                         </td>
+                        <td className="px-4 py-3 text-stone-600 dark:text-stone-300 text-xs whitespace-nowrap">
+                          {applicablePlansLabel(c.applicablePlans)}
+                        </td>
                         <td className="px-4 py-3">
                           <Badge tone={activeTone(c.isActive)}>
                             {c.isActive ? "فعال" : "غیرفعال"}
@@ -211,6 +237,16 @@ export default function CouponsPage() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditing(c)}
+                              disabled={submitting || pending}
+                              className="p-2 rounded-lg hover:bg-ember-500/10 text-ember-600 dark:text-ember-100 transition motion-reduce:transition-none disabled:opacity-40 disabled:cursor-not-allowed"
+                              aria-label="ویرایش"
+                              title="ویرایش"
+                            >
+                              <Edit size={18} />
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
