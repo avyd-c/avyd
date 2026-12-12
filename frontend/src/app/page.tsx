@@ -39,6 +39,7 @@ import {
   durationPriceSuffix,
   formatToman,
 } from "@/store/subscription/format";
+import { starRatingLabel } from "@/features/rating/star-label";
 import { formatNumber } from "@/libs/price";
 
 /* ─── Hero Phone Mockup ─── */
@@ -473,7 +474,7 @@ export default function HomePage() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   transition={{ duration: 0.5, delay: 0.5 }}
-                  className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 mt-8 text-sm text-stone-500 dark:text-stone-400"
+                  className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 mt-8 text-sm text-stone-600 dark:text-stone-400"
                 >
                   <span className="flex items-center gap-1.5">
                     <CheckCircle className="w-4 h-4 text-green-500 dark:text-green-400" />
@@ -757,10 +758,15 @@ export default function HomePage() {
                   key={t.name}
                   className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 flex flex-col"
                 >
-                  <div className="flex gap-1 mb-4" aria-label="امتیاز ۵ از ۵">
+                  <div
+                    className="flex gap-1 mb-4"
+                    role="img"
+                    aria-label={starRatingLabel(t.rating)}
+                  >
                     {Array.from({ length: t.rating }).map((_, j) => (
                       <Star
                         key={j}
+                        aria-hidden="true"
                         className="w-4 h-4 text-yellow-500 dark:text-yellow-400 fill-yellow-500 dark:fill-yellow-400"
                       />
                     ))}
