@@ -261,10 +261,15 @@ describe("countBadgeLabel", () => {
     expect(countBadgeLabel(Number.POSITIVE_INFINITY)).toBeNull();
   });
 
-  it("renders a count up to 99", () => {
-    expect(countBadgeLabel(1)).toBe("1");
-    expect(countBadgeLabel(7)).toBe("7");
-    expect(countBadgeLabel(99)).toBe("99");
+  it("renders a count up to 99 in Persian digits", () => {
+    expect(countBadgeLabel(1)).toBe("۱");
+    expect(countBadgeLabel(7)).toBe("۷");
+    expect(countBadgeLabel(12)).toBe("۱۲");
+    expect(countBadgeLabel(99)).toBe("۹۹");
+  });
+
+  it("never leaks Latin digits into a bubble", () => {
+    expect(countBadgeLabel(42)).not.toMatch(/[0-9]/);
   });
 
   it("caps the bubble above 99", () => {

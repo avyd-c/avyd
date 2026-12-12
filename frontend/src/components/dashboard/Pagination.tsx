@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronRight, ChevronLeft } from "lucide-react";
+import { formatNumber } from "@/libs/price";
 import { pageWindow } from "./pagination-window";
 
 type PaginationProps = {
@@ -57,7 +58,7 @@ export default function Pagination({
                   : "border border-stone-200 dark:border-white/10 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10"
               }`}
             >
-              {item}
+              {formatNumber(item)}
             </button>
           )
         )}

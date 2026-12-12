@@ -29,6 +29,7 @@ import {
 } from "@/features/stock-proposal/schemas";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
+import { formatNumber } from "@/libs/price";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Pagination from "@/components/dashboard/Pagination";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
@@ -478,7 +479,7 @@ export default function StockProposalsPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
-                          <span dir="ltr">{p.qty}</span> {p.unit}
+                          {formatNumber(p.qty)} {p.unit}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <Badge tone={proposalStatusToTone(p.status)}>

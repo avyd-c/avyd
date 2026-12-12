@@ -10,7 +10,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { toggleSidebarSmall } from "@/store/ui/uiSlice";
 import React, { JSX } from "react";
 import { UserType } from "@/store/user/userSlice";
-import { canSeeLink, groupSections, isActiveLink } from "@/libs/shell";
+import { canSeeLink, countBadgeLabel, groupSections, isActiveLink } from "@/libs/shell";
 import { visibleNavLinks } from "@/features/subscription/nav-gate";
 
 interface SidebarLink {
@@ -35,6 +35,7 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
   const unreadMessages = useAppSelector(
     (state) => state.messaging?.unreadTotal ?? 0
   );
+  const unreadBadge = countBadgeLabel(unreadMessages);
   const businessName = useAppSelector(
     (state) => state.user.user?.businessName
   );
@@ -192,9 +193,9 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
                               </span>
 
                               {link.href === "/dashboard/messages" &&
-                                unreadMessages > 0 && (
+                                unreadBadge && (
                                   <span className="relative z-10 shrink-0 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-red-600 text-white text-xs font-semibold">
-                                    {unreadMessages > 99 ? "۹۹+" : unreadMessages}
+                                    {unreadBadge}
                                   </span>
                                 )}
 

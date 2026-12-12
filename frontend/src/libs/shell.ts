@@ -4,6 +4,8 @@
  * `MobileTabBar` and the `/dashboard/more` page. No JSX, no I/O — safe for vitest.
  */
 
+import { formatNumber } from "./price";
+
 export interface ShellNavLink {
   href: string;
   label: string;
@@ -120,6 +122,10 @@ export function moreTabActive(
  * bubble": the summary can be absent while the shell renders, and a zero is
  * not worth a red dot. Above 99 the bubble caps so a long queue never widens
  * it or wraps the tab label.
+ *
+ * A count is a display number, so it is printed in Persian digits through
+ * `formatNumber` like every other read-only number in the UI. Latin digits
+ * stay only for codes, ids, phone numbers and chart axes.
  */
 export function countBadgeLabel(
   count: number | null | undefined
@@ -127,5 +133,5 @@ export function countBadgeLabel(
   if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) {
     return null;
   }
-  return count > 99 ? "۹۹+" : String(count);
+  return count > 99 ? "۹۹+" : formatNumber(count);
 }
