@@ -213,7 +213,7 @@ export function InputField({
                   </span>
                 )}
                 {requirement === "optional" && (
-                  <span className="text-xs font-normal text-stone-400 dark:text-stone-500">
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
                     {" "}
                     {optionalLabel ?? "(اختیاری)"}
                   </span>

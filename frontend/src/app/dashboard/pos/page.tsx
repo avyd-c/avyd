@@ -618,7 +618,7 @@ export default function StaffPosPage() {
                                   الزامی
                                 </span>
                               ) : (
-                                <span className="shrink-0 text-[11px] font-normal text-stone-400 dark:text-stone-500">
+                                <span className="shrink-0 text-[11px] font-normal text-stone-500 dark:text-stone-400">
                                   اختیاری
                                 </span>
                               )}

@@ -99,6 +99,10 @@ live only in this file). No `tailwind.config.*` exists in `frontend/` (only
   sub/body `text-stone-500 dark:text-stone-400` and `text-stone-600 dark:text-stone-300`.
 - Borders: `border-stone-200 dark:border-white/10`, glass variant only for
   overlays (`backdrop-blur-sm` on modal scrims). Sidebar uses `border-l` (RTL side).
+- Contrast: `text-stone-400` is for decorative icons and disabled states only
+  (3.26:1 on white, below WCAG AA for text). Meaningful muted text uses
+  `text-stone-500 dark:text-stone-400` (4.93:1 on `sand-50`, 5.31:1 on
+  `night-800`); `src/libs/contrast.spec.ts` pins these ratios.
 
 ### Status / feedback
 

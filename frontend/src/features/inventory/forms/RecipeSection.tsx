@@ -122,7 +122,7 @@ export function RecipeSection({
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">
             رسپی و مواد اولیه
-            <span className="text-xs font-normal text-stone-400 dark:text-stone-500">
+            <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
               {" "}
               (اختیاری)
             </span>

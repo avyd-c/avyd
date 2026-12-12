@@ -68,7 +68,7 @@ export function GalleryPickerDialog({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="جست‌وجو در نام یا نوع فایل..."
             aria-label="جست‌وجو در گالری"
-            className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500"
+            className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-500 dark:placeholder:text-stone-400"
           />
           <Search
             size={18}

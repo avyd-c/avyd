@@ -425,7 +425,7 @@ export default function CreateMenuPage() {
                       ? "text-ember-700 dark:text-ember-100 font-semibold"
                       : done
                         ? "text-stone-700 dark:text-stone-300"
-                        : "text-stone-400 dark:text-stone-500"
+                        : "text-stone-500 dark:text-stone-400"
                   )}
                 >
                   <span
@@ -435,7 +435,7 @@ export default function CreateMenuPage() {
                         ? "bg-ember-500 text-white border-ember-500 ring-2 ring-ember-500/30"
                         : done
                           ? "bg-ember-500 text-white border-ember-500"
-                          : "border-stone-300 dark:border-white/10 text-stone-400 dark:text-stone-500"
+                          : "border-stone-300 dark:border-white/10 text-stone-500 dark:text-stone-400"
                     )}
                   >
                     {done ? <CheckCircle2 size={14} /> : formatNumber(n)}

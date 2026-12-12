@@ -258,7 +258,7 @@ export function MultiSelectInput({
                   className="flex-1 min-w-4 bg-transparent text-start text-sm text-stone-900 dark:text-stone-100 cursor-pointer focus:outline-none"
                 >
                   {selectedValues.length === 0 && (
-                    <span className="text-sm text-stone-400 dark:text-stone-500">
+                    <span className="text-sm text-stone-500 dark:text-stone-400">
                       {placeholder || "انتخاب کنید"}
                     </span>
                   )}

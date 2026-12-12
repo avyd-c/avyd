@@ -177,7 +177,7 @@ function GardenMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={s.menu_search_placeholder}
               aria-label={s.menu_search_aria}
-              className="w-full pl-4 pr-10 py-2 rounded-xl border border-emerald-200 bg-white text-stone-900 placeholder:text-stone-400 focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm transition motion-reduce:transition-none"
+              className="w-full pl-4 pr-10 py-2 rounded-xl border border-emerald-200 bg-white text-stone-900 placeholder:text-stone-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm transition motion-reduce:transition-none"
             />
           </div>
         </div>
@@ -266,7 +266,7 @@ function GardenMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
                 <h2 className="text-lg font-bold text-stone-900">
                   {cat.name}
                 </h2>
-                <span className="text-xs text-stone-400 ms-auto">
+                <span className="text-xs text-stone-500 ms-auto">
                   {formatString(s.menu_items_count, {
                     count: formatNumberFor(lang, cat.items.length),
                   })}
@@ -289,7 +289,7 @@ function GardenMenuTheme({ menu, cart, quantities }: PublicMenuProps) {
       </main>
 
       <footer className="max-w-4xl mx-auto px-4 pb-10 text-center">
-        <p className="text-xs text-stone-400">
+        <p className="text-xs text-stone-500">
           {formatString(s.menu_footer_garden, { name: menu.name })}
         </p>
       </footer>

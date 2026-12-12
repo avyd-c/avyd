@@ -219,7 +219,7 @@ export default function AssistantActionCard({
             </span>
             <span className="flex items-center gap-2 shrink-0">
               {change.from && (
-                <span className="text-stone-400 dark:text-stone-500 line-through">
+                <span className="text-stone-500 dark:text-stone-400 line-through">
                   {change.from}
                 </span>
               )}
