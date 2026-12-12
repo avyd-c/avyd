@@ -71,17 +71,16 @@ function toStoredOrder(value: unknown): StoredOrder | null {
 }
 
 /**
- * Read the stored history, newest first. Returns `[]` when there is no
- * `window` (SSR), when `localStorage` throws (private mode) or when the payload
- * is not a parseable array.
+ * Coerce a raw `localStorage` payload into the newest-first history. Pure: no
+ * storage access, so it is tested directly. A missing key, malformed JSON or a
+ * non-array payload all read as "no history" — a corrupt payload has nothing
+ * recoverable to show, and a retry would read the same bytes. A storage
+ * *failure* is different and is reported by {@link readOrdersFrom}.
  */
-export function listOrders(): StoredOrder[] {
-  if (typeof window === "undefined") return [];
+export function parseStoredOrders(raw: string | null): StoredOrder[] {
+  if (!raw) return [];
 
   try {
-    const raw = window.localStorage.getItem(ORDERS_KEY);
-    if (!raw) return [];
-
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
 
@@ -92,6 +91,53 @@ export function listOrders(): StoredOrder[] {
   } catch {
     return [];
   }
+}
+
+/** Why the stored history could not be read. */
+export type OrderStoreError = "storage-unavailable";
+
+export interface StoredOrdersResult {
+  orders: StoredOrder[];
+  /** `null` when storage answered, even with an empty history. */
+  error: OrderStoreError | null;
+}
+
+/**
+ * Read the history through an injected storage. A thrown `getItem` (private
+ * mode, blocked storage, quota) is reported as an {@link OrderStoreError}
+ * instead of being swallowed into an empty list, so a caller can tell "no
+ * orders" apart from "could not read".
+ */
+export function readOrdersFrom(
+  storage: Pick<Storage, "getItem">
+): StoredOrdersResult {
+  try {
+    return {
+      orders: parseStoredOrders(storage.getItem(ORDERS_KEY)),
+      error: null,
+    };
+  } catch {
+    return { orders: [], error: "storage-unavailable" };
+  }
+}
+
+/**
+ * Read the stored history, newest first. There is no storage during SSR, so
+ * that reads as an empty history; in the browser a storage failure is returned
+ * to the caller instead of being hidden.
+ */
+export function readOrders(): StoredOrdersResult {
+  if (typeof window === "undefined") return { orders: [], error: null };
+  return readOrdersFrom(window.localStorage);
+}
+
+/**
+ * The history as a plain array for callers that only need the entries and
+ * cannot render an error (`saveOrder`, `removeOrder`, `getOrderTheme`). A
+ * storage failure reads as `[]` here; `/orders` uses {@link readOrders}.
+ */
+export function listOrders(): StoredOrder[] {
+  return readOrders().orders;
 }
 
 /**

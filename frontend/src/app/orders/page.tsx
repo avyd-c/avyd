@@ -12,12 +12,13 @@ import {
 } from "lucide-react";
 import { formatRecordedAtFor } from "@/features/order/constants";
 import {
-  listOrders,
+  readOrders,
   removeOrder,
   type StoredOrder,
 } from "@/features/order/order-store";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import type { MenuThemeId } from "@/features/menu/themes";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import {
   PublicStringsProvider,
   usePublicStrings,
@@ -131,16 +132,14 @@ export default function MyOrdersPage() {
   const [state, setState] = useState<ListState>("loading");
   const [orders, setOrders] = useState<StoredOrder[]>([]);
 
-  // `listOrders()` reads `window.localStorage`, so it must never run during
+  // `readOrders()` reads `window.localStorage`, so it must never run during
   // render: the first client render has to match the server markup, and SSR
-  // would throw. Hence the explicit `loading` state.
+  // would throw. Hence the explicit `loading` state. A storage failure is an
+  // `error` state, not an empty history.
   const refresh = useCallback(() => {
-    try {
-      setOrders(listOrders());
-      setState("ready");
-    } catch {
-      setState("error");
-    }
+    const { orders: stored, error } = readOrders();
+    setOrders(stored);
+    setState(error ? "error" : "ready");
   }, []);
 
   useEffect(() => {
@@ -190,6 +189,13 @@ function OrdersContent({
 }) {
   const { dir, strings: s } = usePublicStrings();
   const tokens = orderThemeTokens(theme);
+  // Deleting from history is destructive, so the trash button only arms the
+  // ConfirmDialog; the actual removal happens on confirm.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const confirmRemove = () => {
+    if (confirmingId) onRemove(confirmingId);
+    setConfirmingId(null);
+  };
   // "Back to home" points back: `ArrowRight` in RTL, `ArrowLeft` in LTR.
   const HomeIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
 
@@ -275,7 +281,7 @@ function OrdersContent({
       <ul className="space-y-4">
         {orders.map((order) => (
           <li key={order.id}>
-            <OrderCard order={order} onRemove={onRemove} />
+            <OrderCard order={order} onRemove={setConfirmingId} />
           </li>
         ))}
       </ul>
@@ -283,6 +289,16 @@ function OrdersContent({
       <p className={`text-center text-xs ${tokens.faint}`}>
         {s.orders_remove_note}
       </p>
+
+      <ConfirmDialog
+        isOpen={confirmingId !== null}
+        title={s.orders_remove}
+        description={s.orders_remove_note}
+        confirmText={s.orders_remove}
+        cancelText={s.common_cancel}
+        onConfirm={confirmRemove}
+        onCancel={() => setConfirmingId(null)}
+      />
     </main>
   );
 }
