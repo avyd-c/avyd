@@ -164,6 +164,7 @@ export default function CashRegistersPage() {
         description="صندوق حذف می‌شود. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={busy}
         onConfirm={confirmDelete}
         onCancel={() => setDeleteId(null)}
       />

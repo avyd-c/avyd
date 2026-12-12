@@ -73,6 +73,7 @@ const Item: React.FC<ItemProps> = ({ item, draft, categoryKey }) => {
         description="آیا مطمئن هستید که می‌خواهید این آیتم را حذف کنید؟ این کار قابل بازگشت نیست."
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={disabled}
         onConfirm={confirmDeleteItem}
         onCancel={() => setConfirmDelete(false)}
       />

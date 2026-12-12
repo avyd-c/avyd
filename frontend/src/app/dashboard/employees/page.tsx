@@ -124,6 +124,7 @@ export default function EmployeesPage() {
         description="نام این کارمند از سابقهٔ شیفت‌ها و سفارش‌ها جدا می‌شود. برای پایان همکاری بهتر است او را ویرایش و غیرفعال کنید. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
         cancelText="انصراف"
+        pending={deleting}
         onConfirm={confirmDelete}
         onCancel={() => setDeleteId(null)}
       />

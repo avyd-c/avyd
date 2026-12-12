@@ -75,7 +75,7 @@ export default function UsersPage() {
   }, [page, debouncedSearch, roleFilter]);
 
   const handleDeleteConfirm = () => {
-    if (!selectedUserId) return;
+    if (!selectedUserId || submitting) return;
     setSubmitting(true);
     setError(null);
     api
@@ -126,6 +126,7 @@ export default function UsersPage() {
         description="آیا مطمئن هستید که می‌خواهید این کاربر را حذف کنید؟ این عملیات قابل بازگشت نیست."
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={submitting}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setSelectedUserId(null)}
       />

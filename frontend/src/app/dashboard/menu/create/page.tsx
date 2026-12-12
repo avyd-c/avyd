@@ -273,6 +273,7 @@ export default function CreateMenuPage() {
           }
           confirmText="بله، حذف کن"
           cancelText="لغو"
+          pending={discarding}
           onConfirm={() => void confirmDiscard()}
           onCancel={() => {
             if (!discarding) setDiscardIds(null);
@@ -373,6 +374,8 @@ export default function CreateMenuPage() {
         }
         confirmText="بله، خارج شوم"
         cancelText="ادامه ساخت"
+        pending={false}
+        tone="default"
         onConfirm={() => {
           const href = pendingHref;
           setPendingHref(null);

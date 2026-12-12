@@ -179,6 +179,7 @@ export default function InventoryListPage() {
         description="آیتم به‌صورت نرم حذف می‌شود و تاریخچه تراکنش‌ها حفظ می‌ماند. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={pending}
         onConfirm={confirmDelete}
         onCancel={() => setDeleteId(null)}
       />

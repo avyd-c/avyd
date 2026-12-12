@@ -125,6 +125,7 @@ export default function MenuList() {
         description="آیا مطمئن هستید که می‌خواهید این منو را حذف کنید؟"
         confirmText="بله، حذف کن"
         cancelText="لغو"
+        pending={pending}
         onConfirm={confirmDelete}
         onCancel={() => setSelectedMenuId(null)}
       />

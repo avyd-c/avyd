@@ -119,20 +119,24 @@ export default function OrderDetailModal({
           (res as { message?: string })?.message,
           "وضعیت سفارش به‌روزرسانی شد"
         );
-        setPendingAction(null);
         onChanged();
       })
       .catch((err) => {
         notifyError(err, "تغییر وضعیت انجام نشد");
+      })
+      .finally(() => {
         setPendingAction(null);
+        // The cancel confirm stays open while the request runs (so its
+        // pending state is visible); every other transition has no dialog.
+        if (to === "cancelled") {
+          setConfirmCancel(false);
+          setCancelReason("");
+        }
       });
   };
 
   const confirmCancellation = () => {
-    const note = cancelReason.trim();
-    setConfirmCancel(false);
-    setCancelReason("");
-    run("cancelled", note);
+    run("cancelled", cancelReason.trim());
   };
 
   const next = detail ? ownerAllowedNext(detail.status) : [];
@@ -397,6 +401,7 @@ export default function OrderDetailModal({
         }
         confirmText="بله، لغو کن"
         cancelText="انصراف"
+        pending={pendingAction === "cancelled"}
         onConfirm={confirmCancellation}
         onCancel={() => {
           setConfirmCancel(false);

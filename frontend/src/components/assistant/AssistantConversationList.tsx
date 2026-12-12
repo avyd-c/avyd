@@ -217,6 +217,7 @@ export default function AssistantConversationList() {
         description="این گفتگو برای همیشه حذف می‌شود و پیام‌هایش دیگر قابل بازیابی نیست."
         confirmText="حذف"
         cancelText="انصراف"
+        pending={conversationsPending}
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />
