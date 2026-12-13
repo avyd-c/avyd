@@ -1,11 +1,22 @@
 import z from "zod";
+import { EMPLOYEE_CAPABILITIES } from "./capabilities";
 
 /**
  * Staff form contracts. Every bound is the server DTO's, so a value that
  * passes here cannot be rejected by
  * `backend/src/employee/dto/create-employee.dto.ts`:
- * username is lowercase-only, registers are UUIDs, password 6–128.
+ * username is lowercase-only, registers are UUIDs, password 6–128, and
+ * permissions are exactly the capability vocabulary.
  */
+/**
+ * The grant as the picker sends it: a list of known codes. No default here —
+ * on create an omitted grant means "none", but on update it means "leave the
+ * stored codes untouched" (the server's `@IsOptional()` semantics), so each
+ * schema decides.
+ */
+const permissionsSchema = z.array(
+  z.enum(EMPLOYEE_CAPABILITIES, "دسترسی نامعتبر است"),
+);
 export const createEmployeeSchema = z.object({
   name: z.string().min(1, "نام الزامی است").max(80, "نام حداکثر ۸۰ حرف باشد"),
   username: z
@@ -25,6 +36,7 @@ export const createEmployeeSchema = z.object({
     .array(z.uuid("شناسهٔ صندوق معتبر نیست"))
     .optional()
     .default([]),
+  permissions: permissionsSchema.optional().default([]),
 });
 
 export type CreateEmployeeValues = z.output<typeof createEmployeeSchema>;
@@ -42,6 +54,8 @@ export const updateEmployeeSchema = z.object({
     .optional()
     .or(z.literal("")),
   cashRegisterIds: z.array(z.uuid("شناسهٔ صندوق معتبر نیست")).optional(),
+  // Omitted stays undefined: the server then keeps the stored grant.
+  permissions: permissionsSchema.optional(),
 });
 
 export type UpdateEmployeeValues = z.output<typeof updateEmployeeSchema>;

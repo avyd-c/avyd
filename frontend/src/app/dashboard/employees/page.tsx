@@ -14,6 +14,8 @@ import { notifySuccess, notifyError } from "@/libs/toast";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { PermissionDeniedState } from "@/components/ErrorState";
+import { isPermissionDenied, permissionDeniedMessage } from "@/features/dashboard/load-state";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
@@ -33,6 +35,7 @@ export default function EmployeesPage() {
   const employees = useSelector(
     (s: RootState) => s.employee.items,
   ) as unknown as EditableEmployee[];
+  const employeeError = useSelector((s: RootState) => s.employee.lastError);
   const registers = useSelector((s: RootState) => s.cashRegister.items) as {
     _id: string;
     name?: string;
@@ -102,6 +105,22 @@ export default function EmployeesPage() {
       کارمندان
     </h1>
   );
+
+  // A 403 from the staff list is not retryable: an employee session without
+  // the capability (or a non-owner) is refused by the guard, so show the
+  // shared permission-denied state with a way out instead of an empty table.
+  if (isPermissionDenied(employeeError)) {
+    return (
+      <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+        {pageTitle}
+        <Card>
+          <PermissionDeniedState
+            message={permissionDeniedMessage(employeeError)}
+          />
+        </Card>
+      </div>
+    );
+  }
 
   if (!allowed) {
     return (

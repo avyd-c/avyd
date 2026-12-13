@@ -40,8 +40,14 @@ export default function RecipesPage() {
   const dispatch = useAppDispatch();
   const menus = useAppSelector((state) => state.menu.menus ?? []);
   const menu = useAppSelector((state) => state.menu.menu);
-  const { recipe, recipeCost, recipeVersions = [], pending, error } =
-    useAppSelector((state) => state.inventory);
+  const {
+    recipe,
+    recipeCost,
+    recipeVersions = [],
+    pending,
+    error,
+    lastError,
+  } = useAppSelector((state) => state.inventory);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const recipesAllowed =
     currentPlan === null ||
@@ -256,6 +262,7 @@ export default function RecipesPage() {
               ) : recipeState === "error" ? (
                 <ErrorState
                   compact
+                  error={lastError}
                   message={loadErrorMessage(error, "دریافت رسپی انجام نشد")}
                   onRetry={reloadRecipe}
                 />
@@ -337,6 +344,7 @@ export default function RecipesPage() {
                               ) : costState === "error" ? (
                                 <ErrorState
                                   compact
+                                  error={lastError}
                                   message={loadErrorMessage(
                                     error,
                                     "دریافت بهای تمام‌شده انجام نشد"
@@ -385,6 +393,7 @@ export default function RecipesPage() {
             ) : versionsState === "error" ? (
               <ErrorState
                 compact
+                error={lastError}
                 message={loadErrorMessage(
                   error,
                   "دریافت تاریخچه نسخه‌ها انجام نشد"

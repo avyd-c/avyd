@@ -78,7 +78,9 @@ export default function CustomerDetailPage() {
   // `error` may still hold the list page's failure, so it is never consulted
   // here; only the outcome of the request this page dispatched decides.
   const [pageState, setPageState] = useState<CustomerDetailState>("loading");
-  const [errorMessage, setErrorMessage] = useState("");
+  // The raw failure, not just its message: the shared ErrorState needs the
+  // status to tell a 403 (permission denied) from a retryable error.
+  const [loadError, setLoadError] = useState<unknown>(undefined);
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -101,7 +103,7 @@ export default function CustomerDetailPage() {
       .catch((err) => {
         if (requestSeq.current !== seq) return;
         setPageState(classifyCustomerDetailResult({ ok: false, error: err }));
-        setErrorMessage(customerDetailErrorMessage(err));
+        setLoadError(err);
       });
   }, [dispatch, id]);
 
@@ -181,7 +183,11 @@ export default function CustomerDetailPage() {
 
         {pageState === "error" && (
           <Card>
-            <ErrorState message={errorMessage} onRetry={load} />
+            <ErrorState
+              error={loadError}
+              message={customerDetailErrorMessage(loadError)}
+              onRetry={load}
+            />
           </Card>
         )}
 

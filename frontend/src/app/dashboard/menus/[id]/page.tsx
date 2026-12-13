@@ -145,6 +145,8 @@ export default function EditMenuPage() {
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const pending = useAppSelector((state) => state.menu.pending);
   const menuError = useAppSelector((state) => state.menu.error);
+  // The envelope behind `menuError`: only it carries the 403 status.
+  const menuLastError = useAppSelector((state) => state.menu.lastError);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -824,6 +826,7 @@ export default function EditMenuPage() {
     return (
       <div className="p-6 text-center space-y-4">
         <ErrorState
+          error={menuLastError}
           message={loadErrorMessage(menuError, "دریافت منو انجام نشد")}
           onRetry={() => dispatch(getMenu(id))}
         />

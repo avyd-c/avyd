@@ -29,6 +29,8 @@ export default function MenuList() {
   const menusTotal = useAppSelector((state) => state.menu.menusTotal ?? 0);
   const pending = useAppSelector((state) => state.menu.pending);
   const error = useAppSelector((state) => state.menu.error);
+  // The envelope behind `error`: only it carries the 403 status.
+  const lastError = useAppSelector((state) => state.menu.lastError);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const dispatch = useAppDispatch();
   const [searchTerm, setSearchTerm] = useState("");
@@ -189,6 +191,7 @@ export default function MenuList() {
           </p>
         ) : loadState === "error" ? (
           <ErrorState
+            error={lastError}
             message={loadErrorMessage(error, "دریافت منوها انجام نشد")}
             onRetry={reloadMenus}
           />

@@ -13,6 +13,8 @@ import { createEmployee } from "@/store/employee/action";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { applyFieldErrors } from "@/libs/api-errors";
 import { RegisterPicker, type RegisterOption } from "./RegisterPicker";
+import { CapabilityPicker } from "./CapabilityPicker";
+import { toggleCapability, type EmployeeCapability } from "../capabilities";
 
 export function EmployeeForm({
   registers,
@@ -30,6 +32,7 @@ export function EmployeeForm({
       password: "",
       position: "",
       cashRegisterIds: [],
+      permissions: [],
     },
     mode: "onChange",
   });
@@ -43,6 +46,14 @@ export function EmployeeForm({
         : [...selected, id],
       { shouldValidate: true },
     );
+  };
+
+  const permissions = form.watch("permissions") ?? [];
+  const permissionsError = form.formState.errors.permissions?.message;
+  const togglePermission = (code: EmployeeCapability) => {
+    form.setValue("permissions", toggleCapability(permissions, code), {
+      shouldValidate: true,
+    });
   };
 
   const onSubmit = async (data: CreateEmployeeValues) => {
@@ -104,6 +115,18 @@ export function EmployeeForm({
             کارمند فقط روی صندوق‌های انتخاب‌شده می‌تواند شیفت باز کند و سفارش
             ثبت کند.
           </p>
+        </div>
+        <div>
+          <p className="text-sm font-medium text-stone-700 dark:text-stone-300 mb-2">
+            دسترسی‌ها
+          </p>
+          <CapabilityPicker
+            selected={permissions}
+            onToggle={togglePermission}
+          />
+          {permissionsError && (
+            <p className="mt-2 text-red-500 text-sm">{permissionsError}</p>
+          )}
         </div>
       </div>
       <div className="flex justify-end gap-2 border-t border-stone-200 dark:border-white/10 p-4">

@@ -189,6 +189,7 @@ export default function CashRegistersPage() {
           {reportError ? (
             <ErrorState
               compact
+              error={reportError}
               message={loadErrorMessage(
                 reportError,
                 "دریافت جلسات صندوق انجام نشد"
@@ -416,14 +417,11 @@ export default function CashRegistersPage() {
 
         <Card>
           {pageState === "error" ? (
-            <div className="text-center py-10 space-y-3">
-              <p className="text-sm text-red-600 dark:text-red-400">
-                {loadErrorMessage(registersError, "دریافت صندوق‌ها انجام نشد")}
-              </p>
-              <Button type="button" size="sm" onClick={retryRegisters}>
-                تلاش مجدد
-              </Button>
-            </div>
+            <ErrorState
+              error={registersError}
+              message={loadErrorMessage(registersError, "دریافت صندوق‌ها انجام نشد")}
+              onRetry={retryRegisters}
+            />
           ) : items.length === 0 ? (
             <p className="text-stone-500 dark:text-stone-400 text-center py-6 text-sm">
               {pageState === "loading"
