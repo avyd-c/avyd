@@ -6,8 +6,10 @@
   "username_exists": "This username is already taken.",
   "username_invalid": "Username may only contain lowercase letters, digits, dot, dash and underscore (3-32 chars).",
   "invalid_cash_register": "One of the selected cash registers is invalid.",
+  "invalid_capability": "One of the selected capabilities is invalid.",
   "inactive": "This employee is inactive.",
   "has_open_shift": "This employee has an open shift; close it first.",
   "list_fetched": "Employee list fetched.",
-  "fetched": "Employee fetched."
+  "fetched": "Employee fetched.",
+  "capability_denied": "You do not have permission to perform this operation."
 }

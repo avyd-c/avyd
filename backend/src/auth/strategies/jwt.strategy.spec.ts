@@ -149,4 +149,27 @@ describe('JwtStrategy', () => {
       strategy.validate(request(), employeePayload(CUTOFF / 1000 + 1)),
     ).resolves.toMatchObject({ userId: EMPLOYEE_ID });
   });
+
+  it('forwards the capability claim of an employee access token', async () => {
+    const { strategy } = setup();
+
+    await expect(
+      strategy.validate(request(), {
+        ...employeePayload(CUTOFF / 1000),
+        capabilities: ['orders:read'],
+      }),
+    ).resolves.toMatchObject({ capabilities: ['orders:read'] });
+  });
+
+  it('forwards no capability claim for a legacy employee token', async () => {
+    const { strategy } = setup();
+
+    const user = await strategy.validate(
+      request(),
+      employeePayload(CUTOFF / 1000),
+    );
+
+    // No claim means no capabilities; routes that require none still pass.
+    expect(user.capabilities).toBeUndefined();
+  });
 });

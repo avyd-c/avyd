@@ -156,6 +156,39 @@ describe('TokenService', () => {
     }).toThrow();
   });
 
+  it('carries the employee capability claim on both tokens', async () => {
+    const tokens = await service.generateTokens({
+      id: USER_ID,
+      ownerId: USER_ID,
+      role: 'employee',
+      capabilities: ['orders:read'],
+    });
+    const access: { capabilities?: string[] } = jwtService.verify(
+      tokens.accessToken,
+      { secret: ACCESS_SECRET },
+    );
+    const refresh: { capabilities?: string[] } = jwtService.verify(
+      tokens.refreshToken,
+      { secret: REFRESH_SECRET },
+    );
+
+    expect(access.capabilities).toEqual(['orders:read']);
+    expect(refresh.capabilities).toEqual(['orders:read']);
+  });
+
+  it('drops a capability claim on an owner token', async () => {
+    const { accessToken } = await service.generateTokens({
+      ...makeUser(),
+      capabilities: ['orders:read'],
+    });
+    const payload: { capabilities?: string[] } = jwtService.verify(
+      accessToken,
+      { secret: ACCESS_SECRET },
+    );
+
+    expect(payload.capabilities).toBeUndefined();
+  });
+
   it('reuses the given session id as the refresh token jti', async () => {
     const { refreshToken } = await service.generateTokens(
       makeUser(),

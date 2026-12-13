@@ -7,7 +7,16 @@ import {
   IsBoolean,
   IsArray,
   IsUUID,
+  IsIn,
+  ArrayMaxSize,
 } from 'class-validator';
+import {
+  EMPLOYEE_CAPABILITIES,
+  type EmployeeCapability,
+} from '../employee-capabilities';
+
+/** No employee can hold more codes than the vocabulary defines. */
+const MAX_PERMISSIONS = EMPLOYEE_CAPABILITIES.length;
 
 export class CreateEmployeeDto {
   @IsString()
@@ -35,6 +44,19 @@ export class CreateEmployeeDto {
   @IsArray()
   @IsUUID('all', { each: true })
   cashRegisterIds?: string[];
+
+  /**
+   * Capabilities this employee may exercise (#257). Omitted means none:
+   * `position` is a label, this is the authorization grant.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PERMISSIONS)
+  @IsIn(EMPLOYEE_CAPABILITIES as unknown as string[], {
+    each: true,
+    message: 'employee.invalid_capability',
+  })
+  permissions?: EmployeeCapability[];
 }
 
 export class UpdateEmployeeDto {
@@ -63,6 +85,16 @@ export class UpdateEmployeeDto {
   @IsArray()
   @IsUUID('all', { each: true })
   cashRegisterIds?: string[];
+
+  /** Replaces the whole grant; omitted leaves the stored codes untouched. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PERMISSIONS)
+  @IsIn(EMPLOYEE_CAPABILITIES as unknown as string[], {
+    each: true,
+    message: 'employee.invalid_capability',
+  })
+  permissions?: EmployeeCapability[];
 }
 
 /** `POST /employee/update` sends the target row in the body. */

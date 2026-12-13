@@ -94,6 +94,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       phonenumber: payload.phonenumber,
       username: payload.username,
       role: payload.role,
+      // Capabilities are forwarded as issued, never re-derived here. The
+      // capability guard intersects them with the route's requirement, so an
+      // old token with no claim simply holds nothing.
+      capabilities: payload.capabilities,
       // Session and device claims are forwarded, never re-derived: a legacy
       // access token simply carries neither and `sid` stays undefined.
       sid: payload.sid,

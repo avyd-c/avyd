@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { ForbiddenException } from '@nestjs/common';
 import { ShiftController } from './shift.controller';
 import { ResponseFactory } from 'src/common/response/response.factory';
 import { MessageResult } from 'src/common/response/result';
@@ -77,6 +78,29 @@ describe('ShiftController', () => {
         registerId,
         undefined,
       );
+    });
+
+    it('still lets the service reject an unassigned register for a capable employee', async () => {
+      const { controller, service } = setup();
+      service.clockIn.mockRejectedValue(
+        new ForbiddenException('shift.register_not_assigned'),
+      );
+
+      const call = controller.clockIn(
+        { cashRegisterId: registerId } as never,
+        {
+          userId: employeeId,
+          ownerId,
+          role: 'employee',
+          capabilities: ['shifts:write'],
+        } as never,
+      );
+
+      // A capability never bypasses register assignment: the service owns it.
+      await expect(call).rejects.toMatchObject({
+        message: 'shift.register_not_assigned',
+      });
+      expect(service.clockIn).toHaveBeenCalledTimes(1);
     });
   });
 

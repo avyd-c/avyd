@@ -10,6 +10,7 @@ import { TokenService, type DeviceInfo } from './token.service';
 import { UserSerializer } from 'src/user/services/user.serializer';
 import { EmployeeService } from 'src/employee/services/employee.service';
 import { EmployeeSerializer } from 'src/employee/serializers/employee.serializer';
+import { normalizeEmployeeCapabilities } from 'src/employee/employee-capabilities';
 import { SessionService } from './session.service';
 import type { User } from 'src/generated/prisma/client';
 
@@ -30,6 +31,26 @@ export class AuthService {
       ownerId: user.id,
       role: user.role,
       phonenumber: user.phonenumber,
+    };
+  }
+
+  /**
+   * An employee subject carries the capability claim read from the row
+   * (#257). It is rebuilt on every login/refresh from the database, so a
+   * token's own claim is never trusted as the source of the next token.
+   */
+  private employeeSubject(employee: {
+    id: string;
+    ownerId: string;
+    username: string;
+    permissions?: string[];
+  }) {
+    return {
+      id: String(employee.id),
+      ownerId: String(employee.ownerId),
+      role: 'employee' as const,
+      username: employee.username,
+      capabilities: normalizeEmployeeCapabilities(employee.permissions),
     };
   }
 
@@ -95,12 +116,7 @@ export class AuthService {
 
     const { accessToken, refreshToken } =
       await this.tokenService.generateTokens(
-        {
-          id: String(emp.id),
-          ownerId: String(emp.ownerId),
-          role: 'employee',
-          username: emp.username,
-        },
+        this.employeeSubject(emp),
         undefined,
         device,
       );
@@ -166,12 +182,7 @@ export class AuthService {
       throw new UnauthorizedException('auth.account_disabled');
     await this.assertOwnerActive(String(employee.ownerId));
     return await this.tokenService.generateTokens(
-      {
-        id: String(employee.id),
-        ownerId: String(employee.ownerId),
-        role: 'employee',
-        username: employee.username,
-      },
+      this.employeeSubject(employee),
       sessionId,
       { deviceId },
     );

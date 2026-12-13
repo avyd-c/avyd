@@ -20,6 +20,7 @@ import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
 } from '../dto/create-employee.dto';
+import { sameCapabilities } from '../employee-capabilities';
 import { EmployeeSerializer } from '../serializers/employee.serializer';
 
 /** The wire returns the register ids, so every read includes the link rows. */
@@ -70,6 +71,8 @@ export class EmployeeService {
         name: dto.name,
         position: dto.position,
         isActive: true,
+        // #257: the capability grant is part of the row; omitted means none.
+        permissions: dto.permissions ?? [],
       };
       if (registerIds.length > 0) {
         data.cashRegisters = {
@@ -127,11 +130,22 @@ export class EmployeeService {
     // the write itself only needs the (unique) id.
     const emp = await this.findById(ownerId, id);
 
+    // #257: `@IsOptional` lets `null` through as well, and a null would reach
+    // Prisma as `{ set: null }` (a 500); only a real array is a grant.
+    const nextPermissions = Array.isArray(dto.permissions)
+      ? dto.permissions
+      : undefined;
+
     const data: Prisma.EmployeeUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.position !== undefined) data.position = dto.position;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
     if (dto.password) data.password = await bcrypt.hash(dto.password, 10);
+    // #257: the DTO sent the whole grant, so replace it atomically with the
+    // row update instead of merging code by code.
+    if (nextPermissions !== undefined) {
+      data.permissions = { set: nextPermissions };
+    }
     if (dto.cashRegisterIds !== undefined) {
       const registerIds = await this.validateRegisters(
         ownerId,
@@ -150,7 +164,13 @@ export class EmployeeService {
       position: emp.position,
       isActive: emp.isActive,
       cashRegisterIds: emp.cashRegisters.map((r) => r.cashRegisterId),
+      permissions: emp.permissions ?? [],
     };
+    // #257: a grant change rides the existing `employee.updated` action; the
+    // flag marks it inside the details instead of minting a second action.
+    const permissionsChanged =
+      nextPermissions !== undefined &&
+      !sameCapabilities(emp.permissions ?? [], nextPermissions);
 
     try {
       // #206: the row and its audit entry are one unit. A failed audit rolls
@@ -176,8 +196,10 @@ export class EmployeeService {
                 position: row.position,
                 isActive: row.isActive,
                 cashRegisterIds: row.cashRegisters.map((r) => r.cashRegisterId),
+                permissions: row.permissions,
               },
               ...(dto.password ? { passwordChanged: true } : {}),
+              ...(permissionsChanged ? { permissionsChanged: true } : {}),
             },
             ...(requestId ? { requestId } : {}),
           },
