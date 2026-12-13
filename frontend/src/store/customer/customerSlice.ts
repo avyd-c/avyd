@@ -25,6 +25,12 @@ export interface CustomerState {
   lastCreated: CustomerType | null;
   pending: boolean;
   error: SerializedError | null;
+  /**
+   * The raw rejection behind `error`. RTK's `SerializedError` keeps only
+   * name/message/stack, so the envelope's `statusCode` (a 403, a plan limit)
+   * survives only here.
+   */
+  lastError: unknown;
 }
 
 const initialState: CustomerState = {
@@ -37,21 +43,28 @@ const initialState: CustomerState = {
   lastCreated: null,
   pending: false,
   error: null,
+  lastError: null,
 };
 
 function setPending(state: CustomerState) {
   state.pending = true;
   state.error = null;
+  state.lastError = null;
 }
 
-function setRejected(state: CustomerState, error: SerializedError) {
+function setRejected(
+  state: CustomerState,
+  action: { error: SerializedError; payload?: unknown }
+) {
   state.pending = false;
-  state.error = error;
+  state.error = action.error;
+  state.lastError = action.payload ?? action.error;
 }
 
 function setDone(state: CustomerState) {
   state.pending = false;
   state.error = null;
+  state.lastError = null;
 }
 
 const dataOf = <T>(payload: unknown): T =>
@@ -80,7 +93,7 @@ const customerSlice = createSlice({
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.rejected, (state, action) =>
-        setRejected(state, action.error),
+        setRejected(state, action),
       );
     }
 
@@ -100,7 +113,7 @@ const customerSlice = createSlice({
 
     builder.addCase(getCustomer.rejected, (state, action) => {
       if (state.currentRequestId !== action.meta.requestId) return;
-      setRejected(state, action.error);
+      setRejected(state, action);
     });
 
     builder.addCase(getCustomers.fulfilled, (state, action) => {

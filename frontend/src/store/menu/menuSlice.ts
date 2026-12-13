@@ -141,6 +141,12 @@ export interface MenuState {
    */
   translatePending: boolean;
   error: SerializedError | null;
+  /**
+   * The raw rejection behind `error`. RTK's `SerializedError` keeps only
+   * name/message/stack, so the envelope's `statusCode` (a 403, a plan limit)
+   * survives only here.
+   */
+  lastError: unknown;
 }
 
 export const initialMenuState: MenuState = {
@@ -151,6 +157,7 @@ export const initialMenuState: MenuState = {
   menusLimit: 20,
   menuCache: {},
   error: null,
+  lastError: null,
   pending: false,
   translatePending: false,
 };
@@ -158,16 +165,22 @@ export const initialMenuState: MenuState = {
 function setPending(state: MenuState) {
   state.pending = true;
   state.error = null;
+  state.lastError = null;
 }
 
-function setRejected(state: MenuState, error: SerializedError) {
+function setRejected(
+  state: MenuState,
+  action: { error: SerializedError; payload?: unknown }
+) {
   state.pending = false;
-  state.error = error;
+  state.error = action.error;
+  state.lastError = action.payload ?? action.error;
 }
 
 function setFullMenu(state: MenuState, payload: unknown) {
   state.pending = false;
   state.error = null;
+  state.lastError = null;
   const data = dataOf(payload);
   if (
     typeof data === "object" &&
@@ -207,7 +220,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(createMenu.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(updateMenu.pending, setPending);
@@ -215,7 +228,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(updateMenu.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(getMenu.pending, setPending);
@@ -223,7 +236,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(getMenu.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(getPublicMenu.pending, setPending);
@@ -231,7 +244,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(getPublicMenu.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(createCategory.pending, setPending);
@@ -239,7 +252,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(createCategory.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(updateCategory.pending, setPending);
@@ -247,7 +260,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(updateCategory.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(deleteCategory.pending, setPending);
@@ -255,7 +268,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(deleteCategory.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(createItem.pending, setPending);
@@ -263,7 +276,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(createItem.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(updateItem.pending, setPending);
@@ -271,7 +284,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(updateItem.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(deleteItem.pending, setPending);
@@ -279,7 +292,7 @@ const menuSlice = createSlice({
       setFullMenu(state, action.payload)
     );
     builder.addCase(deleteItem.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(getMenus.pending, setPending);
@@ -294,7 +307,7 @@ const menuSlice = createSlice({
       state.menusLimit = meta?.limit ?? 20;
     });
     builder.addCase(getMenus.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     builder.addCase(deleteMenu.pending, setPending);
@@ -307,7 +320,7 @@ const menuSlice = createSlice({
       state.menu = null;
     });
     builder.addCase(deleteMenu.rejected, (state, action) =>
-      setRejected(state, action.error)
+      setRejected(state, action)
     );
 
     // The translation writes no menu state and no error: it only answers the

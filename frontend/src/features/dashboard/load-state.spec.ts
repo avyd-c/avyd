@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   LOAD_ERROR_FALLBACK,
+  PERMISSION_DENIED_FALLBACK,
   STALE_NOTICE,
   classifyLoad,
+  isPermissionDenied,
   loadErrorMessage,
+  permissionDeniedMessage,
 } from "./load-state";
 
 const envelope = (overrides: Record<string, unknown> = {}) => ({
@@ -88,5 +91,56 @@ describe("loadErrorMessage", () => {
 
   it("exposes the shared stale copy", () => {
     expect(STALE_NOTICE).toMatch(/اطلاعات قبلی/);
+  });
+});
+
+describe("isPermissionDenied", () => {
+  it("recognises a 403 envelope rejected by a thunk", () => {
+    expect(
+      isPermissionDenied(envelope({ statusCode: 403, message: "دسترسی ندارید." })),
+    ).toBe(true);
+  });
+
+  it("recognises an axios-wrapped 403", () => {
+    expect(
+      isPermissionDenied({
+        response: { status: 403, data: envelope({ statusCode: 403 }) },
+      }),
+    ).toBe(true);
+  });
+
+  it("does not treat a plan-ceiling 403 as a permission problem", () => {
+    expect(
+      isPermissionDenied(
+        envelope({ statusCode: 403, requiredPlan: "pro" }),
+      ),
+    ).toBe(false);
+  });
+
+  it("ignores other statuses and empty errors", () => {
+    expect(isPermissionDenied(envelope({ statusCode: 500 }))).toBe(false);
+    expect(isPermissionDenied(envelope({ statusCode: 401 }))).toBe(false);
+    expect(isPermissionDenied({ message: "Rejected" })).toBe(false);
+    expect(isPermissionDenied(undefined)).toBe(false);
+    expect(isPermissionDenied(null)).toBe(false);
+  });
+});
+
+describe("permissionDeniedMessage", () => {
+  it("keeps the server's Persian message", () => {
+    expect(
+      permissionDeniedMessage(
+        envelope({
+          statusCode: 403,
+          message: "شما مجوز لازم برای انجام این عملیات را ندارید.",
+        }),
+      ),
+    ).toBe("شما مجوز لازم برای انجام این عملیات را ندارید.");
+  });
+
+  it("falls back to Persian when the message is not displayable", () => {
+    expect(
+      permissionDeniedMessage({ name: "Error", message: "Forbidden" }),
+    ).toBe(PERMISSION_DENIED_FALLBACK);
   });
 });

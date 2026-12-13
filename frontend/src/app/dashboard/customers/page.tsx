@@ -34,7 +34,7 @@ const faDate = (iso: string) =>
 
 export default function CustomersPage() {
   const dispatch = useAppDispatch();
-  const { items, total, pending, error } = useAppSelector(
+  const { items, total, pending, error, lastError } = useAppSelector(
     (state) => state.customer,
   );
   const role = useAppSelector((state) => state.user.user?.role);
@@ -274,6 +274,7 @@ export default function CustomersPage() {
                       ) : view.state === "error" ? (
                         <ErrorState
                           compact
+                          error={lastError}
                           message={view.message ?? "دریافت مشتریان انجام نشد"}
                           onRetry={load}
                         />

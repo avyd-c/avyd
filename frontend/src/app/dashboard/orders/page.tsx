@@ -8,6 +8,7 @@ import ManualOrderModal from "@/components/orders/ManualOrderModal";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ErrorState } from "@/components/ErrorState";
 import { orderStatusToTone, paginate } from "@/features/order/board";
 import {
   formatFaDateTime,
@@ -65,7 +66,7 @@ const SUMMARY_KEYS = [
 
 export default function OrdersPage() {
   const dispatch = useAppDispatch();
-  const { orders, ordersTotal, pending, summary, error } = useAppSelector(
+  const { orders, ordersTotal, pending, summary } = useAppSelector(
     (s) => s.order
   );
 
@@ -93,6 +94,9 @@ export default function OrdersPage() {
   const [permission, setPermission] = useState<PushPermission>("default");
   const [pushIntent, setPushIntent] = useState<PushIntent>("enabled");
   const [pageState, setPageState] = useState<PageState>("loading");
+  // The raw rejection, not the slice's SerializedError: only the envelope
+  // carries the 403 status the shared ErrorState needs.
+  const [loadError, setLoadError] = useState<unknown>(undefined);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 400);
@@ -104,6 +108,7 @@ export default function OrdersPage() {
 
   const load = useCallback(() => {
     if (ordersEmptyRef.current) setPageState("loading");
+    setLoadError(undefined);
     dispatch(
       getOrders({
         status: status || undefined,
@@ -115,7 +120,8 @@ export default function OrdersPage() {
     )
       .unwrap()
       .then(() => setPageState("ready"))
-      .catch(() => {
+      .catch((err) => {
+        setLoadError(err);
         if (ordersEmptyRef.current) setPageState("error");
       });
   }, [dispatch, status, type, debouncedSearch, page]);
@@ -393,16 +399,11 @@ export default function OrdersPage() {
           </div>
 
           {pageState === "error" && (
-            <div className="text-center py-10 space-y-3">
-              <p className="text-sm text-red-600 dark:text-red-400">
-                {error
-                  ? getApiMessage(error, "دریافت سفارش‌ها انجام نشد")
-                  : "دریافت سفارش‌ها انجام نشد"}
-              </p>
-              <Button type="button" size="sm" onClick={load}>
-                تلاش مجدد
-              </Button>
-            </div>
+            <ErrorState
+              error={loadError}
+              message={getApiMessage(loadError, "دریافت سفارش‌ها انجام نشد")}
+              onRetry={load}
+            />
           )}
 
           {pageState !== "error" && (

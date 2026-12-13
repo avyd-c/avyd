@@ -55,8 +55,16 @@ type StockFilter = "all" | "low";
 
 export default function InventoryListPage() {
   const dispatch = useAppDispatch();
-  const { items, itemsTotal, valuation, lowStock, expiring, pending, error } =
-    useAppSelector((state) => state.inventory);
+  const {
+    items,
+    itemsTotal,
+    valuation,
+    lowStock,
+    expiring,
+    pending,
+    error,
+    lastError,
+  } = useAppSelector((state) => state.inventory);
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const inventoryAllowed =
     currentPlan === null || isFeatureAllowed(currentPlan.plan.limits, "inventory");
@@ -374,6 +382,7 @@ export default function InventoryListPage() {
                       ) : listState === "error" ? (
                         <ErrorState
                           compact
+                          error={lastError}
                           message={loadErrorMessage(
                             error,
                             "دریافت آیتم‌های انبار انجام نشد"
@@ -432,6 +441,7 @@ export default function InventoryListPage() {
                 <div className="rounded-xl border border-stone-200 dark:border-white/10 p-3">
                   <ErrorState
                     compact
+                    error={lastError}
                     message={loadErrorMessage(
                       error,
                       "دریافت آیتم‌های انبار انجام نشد"

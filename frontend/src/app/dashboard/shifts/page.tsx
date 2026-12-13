@@ -11,7 +11,6 @@ import { formatShiftDuration } from "@/features/shift/summary";
 import { ShiftVariance } from "@/features/shift/Variance";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { Badge } from "@/components/Badge";
-import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState, StaleNotice } from "@/components/ErrorState";
 import {
@@ -189,6 +188,7 @@ export default function ShiftsPage() {
         ) : performanceState === "error" ? (
           <ErrorState
             compact
+            error={performanceError}
             message={loadErrorMessage(
               performanceError,
               "دریافت عملکرد کارمندان انجام نشد"
@@ -297,14 +297,11 @@ export default function ShiftsPage() {
           </p>
         </div>
         {pageState === "error" && (
-          <div className="text-center py-10 space-y-3">
-            <p className="text-sm text-red-600 dark:text-red-400">
-              {loadErrorMessage(shiftsError, "دریافت شیفت‌ها انجام نشد")}
-            </p>
-            <Button type="button" size="sm" onClick={retryShifts}>
-              تلاش مجدد
-            </Button>
-          </div>
+          <ErrorState
+            error={shiftsError}
+            message={loadErrorMessage(shiftsError, "دریافت شیفت‌ها انجام نشد")}
+            onRetry={retryShifts}
+          />
         )}
         {pageState !== "error" && items.length === 0 && pageState === "loading" && (
           <p className="text-sm text-stone-500 dark:text-stone-400 mb-3">

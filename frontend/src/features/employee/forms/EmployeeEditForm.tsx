@@ -14,6 +14,12 @@ import { updateEmployee } from "@/store/employee/action";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { applyFieldErrors } from "@/libs/api-errors";
 import { RegisterPicker, type RegisterOption } from "./RegisterPicker";
+import { CapabilityPicker } from "./CapabilityPicker";
+import {
+  normalizeCapabilities,
+  toggleCapability,
+  type EmployeeCapability,
+} from "../capabilities";
 
 export type EditableEmployee = {
   _id: string;
@@ -22,6 +28,8 @@ export type EditableEmployee = {
   position?: string;
   isActive?: boolean;
   cashRegisters?: string[];
+  /** The capability grant the employee row carries (#257). */
+  permissions?: string[];
 };
 
 export function EmployeeEditForm({
@@ -43,6 +51,7 @@ export function EmployeeEditForm({
       isActive: employee.isActive !== false,
       password: "",
       cashRegisterIds: employee.cashRegisters ?? [],
+      permissions: normalizeCapabilities(employee.permissions),
     },
     mode: "onChange",
   });
@@ -58,6 +67,14 @@ export function EmployeeEditForm({
     );
   };
 
+  const permissions = form.watch("permissions") ?? [];
+  const permissionsError = form.formState.errors.permissions?.message;
+  const togglePermission = (code: EmployeeCapability) => {
+    form.setValue("permissions", toggleCapability(permissions, code), {
+      shouldValidate: true,
+    });
+  };
+
   const onSubmit = async (data: UpdateEmployeeValues) => {
     const body: Record<string, unknown> = {
       id: employee._id,
@@ -66,6 +83,10 @@ export function EmployeeEditForm({
       isActive: data.isActive,
       cashRegisterIds: data.cashRegisterIds ?? [],
     };
+    // The whole grant is sent, never a delta: the form shows the saved value,
+    // so an unchecked box means "revoke". An omitted field is left out so the
+    // server keeps the stored codes.
+    if (data.permissions !== undefined) body.permissions = data.permissions;
     // A blank password means "keep the current one", never "set an empty one".
     if (data.password) body.password = data.password;
 
@@ -119,6 +140,18 @@ export function EmployeeEditForm({
             selected={selected}
             onToggle={toggleRegister}
           />
+        </div>
+        <div>
+          <p className="text-sm font-medium text-stone-700 dark:text-stone-300 mb-2">
+            دسترسی‌ها
+          </p>
+          <CapabilityPicker
+            selected={permissions}
+            onToggle={togglePermission}
+          />
+          {permissionsError && (
+            <p className="mt-2 text-red-500 text-sm">{permissionsError}</p>
+          )}
         </div>
         <div className="rounded-xl border border-stone-200 dark:border-white/10 p-3 space-y-2">
           <CheckBoxField

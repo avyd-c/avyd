@@ -477,6 +477,7 @@ function HistoryLedger({
   plans,
   loadState,
   errorText,
+  error,
   page,
   onPageChange,
   onRetry,
@@ -485,6 +486,8 @@ function HistoryLedger({
   plans: PlanResponse[];
   loadState: LoadState;
   errorText: string;
+  /** The raw failure behind `errorText`, for the 403 branch. */
+  error?: unknown;
   page: number;
   onPageChange: (page: number) => void;
   onRetry: () => void;
@@ -506,7 +509,7 @@ function HistoryLedger({
         : "هنوز پرداختی ثبت نشده است";
 
   const errorBlock = (
-    <ErrorState compact message={errorText} onRetry={onRetry} />
+    <ErrorState compact error={error} message={errorText} onRetry={onRetry} />
   );
 
   return (
@@ -686,7 +689,9 @@ export default function BillingPage() {
   // loading keeps it locally; the slice still stores the rows. `true` on the
   // first paint so the empty state never flashes before the effect fires.
   const [historyPending, setHistoryPending] = useState(true);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  // The raw rejection, not its flattened message: the shared ErrorState needs
+  // the status to tell a 403 from a retryable failure.
+  const [historyError, setHistoryError] = useState<unknown>(null);
   // Sequence of history requests: only the newest one may settle the local
   // pending/error state (a superseded response settling later must not).
   const historyRequestId = useRef(0);
@@ -712,9 +717,7 @@ export default function BillingPage() {
       .unwrap()
       .catch((err) => {
         if (requestId !== historyRequestId.current) return;
-        setHistoryError(
-          loadErrorMessage(err, "دریافت تاریخچه پرداخت‌ها انجام نشد")
-        );
+        setHistoryError(err);
       })
       .finally(() => {
         if (requestId === historyRequestId.current) setHistoryPending(false);
@@ -771,7 +774,11 @@ export default function BillingPage() {
         history={history}
         plans={plans}
         loadState={historyState}
-        errorText={historyError ?? "دریافت تاریخچه پرداخت‌ها انجام نشد"}
+        error={historyError}
+        errorText={loadErrorMessage(
+          historyError,
+          "دریافت تاریخچه پرداخت‌ها انجام نشد"
+        )}
         page={historyPage}
         onPageChange={setHistoryPage}
         onRetry={loadHistory}

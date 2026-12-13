@@ -45,6 +45,26 @@ describe("createEmployeeSchema", () => {
         .success,
     ).toBe(false);
   });
+
+  it("defaults permissions to none and accepts the capability vocabulary", () => {
+    const parsed = createEmployeeSchema.parse(valid);
+    expect(parsed.permissions).toEqual([]);
+    expect(
+      createEmployeeSchema.safeParse({
+        ...valid,
+        permissions: ["orders:read", "shifts:write"],
+      }).success,
+    ).toBe(true);
+  });
+
+  it("rejects a permission the backend vocabulary does not define", () => {
+    expect(
+      createEmployeeSchema.safeParse({
+        ...valid,
+        permissions: ["orders:delete"],
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("updateEmployeeSchema", () => {
@@ -63,5 +83,23 @@ describe("updateEmployeeSchema", () => {
       updateEmployeeSchema.safeParse({ id: registerId, password: "123456" })
         .success,
     ).toBe(true);
+  });
+
+  it("carries the saved grant through and rejects an unknown code", () => {
+    const parsed = updateEmployeeSchema.parse({
+      id: registerId,
+      permissions: ["inventory:read"],
+    });
+    expect(parsed.permissions).toEqual(["inventory:read"]);
+    expect(
+      updateEmployeeSchema.safeParse({
+        id: registerId,
+        permissions: ["inventory:delete"],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("leaves an omitted grant undefined so the server keeps the stored codes", () => {
+    expect(updateEmployeeSchema.parse({ id: registerId }).permissions).toBeUndefined();
   });
 });

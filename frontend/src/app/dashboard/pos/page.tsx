@@ -80,6 +80,8 @@ export default function StaffPosPage() {
   const menu = useAppSelector((state) => state.menu.menu);
   const menuPending = useAppSelector((state) => state.menu.pending);
   const menuError = useAppSelector((state) => state.menu.error);
+  // The envelope behind `menuError`: only it carries the 403 status.
+  const menuLastError = useAppSelector((state) => state.menu.lastError);
   const orderPending = useAppSelector((state) => state.order.pending);
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
@@ -544,6 +546,7 @@ export default function StaffPosPage() {
           ) : catalogState === "error" ? (
             <ErrorState
               compact
+              error={menuLastError}
               message={loadErrorMessage(menuError, "دریافت منو انجام نشد")}
               onRetry={reloadCatalog}
             />

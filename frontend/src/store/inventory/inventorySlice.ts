@@ -163,6 +163,12 @@ export interface InventoryState {
   importResult: ImportResultType | null;
   pending: boolean;
   error: SerializedError | null;
+  /**
+   * The raw rejection behind `error`. RTK's `SerializedError` keeps only
+   * name/message/stack, so the envelope's `statusCode` (a 403, a plan limit)
+   * survives only here.
+   */
+  lastError: unknown;
 }
 
 const initialState: InventoryState = {
@@ -181,21 +187,28 @@ const initialState: InventoryState = {
   importResult: null,
   pending: false,
   error: null,
+  lastError: null,
 };
 
 function setPending(state: InventoryState) {
   state.pending = true;
   state.error = null;
+  state.lastError = null;
 }
 
-function setRejected(state: InventoryState, error: SerializedError) {
+function setRejected(
+  state: InventoryState,
+  action: { error: SerializedError; payload?: unknown }
+) {
   state.pending = false;
-  state.error = error;
+  state.error = action.error;
+  state.lastError = action.payload ?? action.error;
 }
 
 function setDone(state: InventoryState) {
   state.pending = false;
   state.error = null;
+  state.lastError = null;
 }
 
 const dataOf = (payload: unknown) =>
@@ -250,7 +263,7 @@ const inventorySlice = createSlice({
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.rejected, (state, action) =>
-        setRejected(state, action.error)
+        setRejected(state, action)
       );
     }
 
@@ -274,7 +287,7 @@ const inventorySlice = createSlice({
 
     builder.addCase(getInventoryTransactions.rejected, (state, action) => {
       if (state.transactionsRequestId !== action.meta.requestId) return;
-      setRejected(state, action.error);
+      setRejected(state, action);
     });
 
     builder.addCase(getInventoryTransactions.fulfilled, (state, action) => {
