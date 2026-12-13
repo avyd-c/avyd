@@ -762,6 +762,23 @@ describe('UserService', () => {
       });
     });
 
+    it('keeps the deactivation reason out of the user row', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+      ctx.userRepo.updateUser.mockResolvedValue(userDoc({ isActive: false }));
+
+      await ctx.service.adminUpdateUser(userId, {
+        isActive: false,
+        reason: 'abusive orders',
+      } as never);
+
+      // `reason` is audit metadata owned by AdminService: the user write
+      // carries only the columns the row can store.
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
+        isActive: false,
+      });
+    });
+
     it('reports an empty body as a client error without writing', async () => {
       const ctx = setup();
 

@@ -129,6 +129,20 @@ describe('UploadFormInterceptor', () => {
       ).toEqual({ user: { business_license_number: '14012345678' } });
     });
 
+    it('keeps the deactivation reason a string whatever it looks like', async () => {
+      // Free text on the admin edit form: an all-digit reason ("12345") or a
+      // boolean spelling ("true") must reach @IsString intact.
+      expect(await bodyOf([fieldPart('reason', '12345')])).toEqual({
+        reason: '12345',
+      });
+      expect(await bodyOf([fieldPart('reason', 'true')])).toEqual({
+        reason: 'true',
+      });
+      expect(await bodyOf([fieldPart('reason', 'false')])).toEqual({
+        reason: 'false',
+      });
+    });
+
     it('keeps real numeric fields numeric when the identifier fields are present', async () => {
       expect(
         await bodyOf([

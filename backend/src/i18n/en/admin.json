@@ -1,4 +1,6 @@
 {
   "user_cannot_delete_self": "You cannot delete your own account.",
-  "user_deleted": "User deleted."
+  "user_deleted": "User deleted.",
+  "deactivation_reason_required": "A reason is required to deactivate this account.",
+  "deactivation_reason_too_long": "The deactivation reason must be at most 500 characters."
 }
