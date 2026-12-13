@@ -59,7 +59,8 @@
    - `git fetch --prune origin` و اثبات وجود commit **قبل از** دست‌زدن به tree؛
    - اگر tree کثیف باشد، deploy متوقف می‌شود (همان قاعدهٔ `deploy.sh` برای prod)؛
    - `git checkout --detach <sha>` — commit مستقر صریح و بدون ابهام است؛
-   - `DEPLOY_PROFILE=server-production ./scripts/deploy.sh prod` — preflight،
+   - `DEPLOY_PROFILE=server-staging ./scripts/deploy.sh prod` (این سرور staging است؛
+     تنظیمات مخصوص production مثل sandbox زرین‌پال فقط warn می‌دهند) — preflight،
      `up -d --build`، انتظار محدود health و چهار smoke موجود در اسکریپت؛
    - smoke پنجم که `deploy.sh` پوشش نمی‌دهد: `GET /admin/` باید `200` بدهد
      (پورت از Docker گرفته می‌شود، نه از `$NGINX_PORT`)؛

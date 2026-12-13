@@ -211,8 +211,12 @@ jobs:
 
           # 4. The runbook itself: preflight, up -d --build, bounded health wait,
           #    six smoke checks (HTML pages plus every built asset each references).
-          #    DEPLOY_PROFILE records that this is production.
-          if ! DEPLOY_PROFILE=server-production ./scripts/deploy.sh prod; then
+          #    This deployment target is the staging server (the prod-shaped
+          #    compose stack on a staging host, AGENTS §9): DEPLOY_PROFILE is
+          #    server-staging so staging-only settings (e.g. the Zarinpal
+          #    sandbox, #4) warn instead of blocking. A real production host
+          #    must deploy with DEPLOY_PROFILE=server-production.
+          if ! DEPLOY_PROFILE=server-staging ./scripts/deploy.sh prod; then
             rollback || true
             exit 1
           fi
