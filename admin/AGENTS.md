@@ -16,7 +16,7 @@ Only HTTP client is `src/libs/api.ts`.
    Ember brand actions (`bg-ember-500 hover:bg-ember-600 text-white`), stone neutrals,
    status `Badge` tones via `libs/ds.ts`.
    Tokens are shared but scope is not: this panel is platform-admin for operators
-   (`src/App.tsx` — dashboard/users/plans/subscriptions/coupons/analytics/content/settings),
+   (`src/App.tsx` — dashboard/users/plans/subscriptions/coupons/analytics/content/settings/audit),
    distinct from the owner dashboard for sellers (`frontend/src/app/dashboard/*` —
    orders/menu/inventory/...). Do not port owner flows here (e.g. no order creation).
 3. **Dark mode mandatory.** Every color utility gets a `dark:` counterpart.

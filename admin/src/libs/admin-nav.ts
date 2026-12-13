@@ -8,6 +8,7 @@ import {
   FileText,
   Settings,
   LayoutDashboard,
+  ScrollText,
 } from "lucide-react";
 
 export interface AdminNavLink {
@@ -19,7 +20,7 @@ export interface AdminNavLink {
 }
 
 /**
- * The 8 admin links. Icons follow admin/AGENTS.md rule 9 —
+ * The admin links. Icons follow admin/AGENTS.md rule 9 —
  * reuse the icon the frontend admin already uses for each concept.
  */
 export const ADMIN_LINKS: AdminNavLink[] = [
@@ -64,6 +65,13 @@ export const ADMIN_LINKS: AdminNavLink[] = [
     description: "آمار و گزارش‌های سیستم",
     section: "سیستم",
     icon: BarChart3,
+  },
+  {
+    href: "/audit",
+    label: "لاگ حسابرسی",
+    description: "رویدادهای ثبت‌شده سیستم",
+    section: "سیستم",
+    icon: ScrollText,
   },
   {
     href: "/content",

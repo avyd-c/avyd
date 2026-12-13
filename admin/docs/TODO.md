@@ -28,7 +28,7 @@
 
 ## فاز ۱ — بیس مشترک (قبل از همه‌ی بخش‌ها)
 
-- [x] ۱. شل پنل: سایدبار + هدر با ۸ لینک ادمین + موبایل (overlay + بسته‌شدن با تغییر روت) + اتصال `isSidebarFull` از `ui-store`
+- [x] ۱. شل پنل: سایدبار + هدر با ۹ لینک ادمین + موبایل (overlay + بسته‌شدن با تغییر روت) + اتصال `isSidebarFull` از `ui-store`
 - [x] ۲. کامپوننت‌های مشترک از `frontend/src/components/`: `Button`، `Card`، `ConfirmDialog`، `Pagination`، `StatCard`، فیلدهای `forms/fields/*`، `ToastContainer (rtl, top-left, colored)`، تم dark
 - [x] ۳. لاگین ادمین + استور auth + گارد روت نقش `admin` (wire آماده: `POST /auth/login-with-password`، `POST /auth/refresh`، `GET /auth/me`)
 - [x] ۴. هلپرها: `formatPrice`/اعداد فارسی، `objectToFormData` (از `store/admin/action.ts:60`)، ساخت URL عکس (`VITE_API_URL + "/" + path`)
