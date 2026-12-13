@@ -7,6 +7,7 @@ import {
   ChefHat,
   ChevronLeft,
   Clock,
+  Contact,
   CreditCard,
   ImagePlus,
   LogOut,
@@ -88,6 +89,13 @@ const MORE_LINKS: MoreLink[] = [
     icon: <CreditCard />,
     label: "بدهی مشتریان",
     description: "مانده بدهی و تسویه نسیه",
+    section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/customers",
+    icon: <Contact />,
+    label: "مشتریان",
+    description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
   },
   {

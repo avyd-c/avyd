@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import {
+  CUSTOMER_DETAIL_ERROR_FALLBACK,
+  CUSTOMER_TABS,
+  buildCustomerNotesPayload,
+  classifyCustomerDetailResult,
+  customerDetailErrorMessage,
+  customerTabLink,
+  customerTabLabel,
+  toCustomerTab,
+} from "./detail";
+
+describe("toCustomerTab", () => {
+  it("keeps every known tab", () => {
+    for (const tab of CUSTOMER_TABS) {
+      expect(toCustomerTab(tab)).toBe(tab);
+    }
+  });
+
+  it("falls back to the first tab for absent or hand-edited values", () => {
+    expect(toCustomerTab(null)).toBe("orders");
+    expect(toCustomerTab(undefined)).toBe("orders");
+    expect(toCustomerTab("")).toBe("orders");
+    expect(toCustomerTab("hacked")).toBe("orders");
+  });
+
+  it("labels each tab in Persian", () => {
+    expect(CUSTOMER_TABS.map(customerTabLabel)).toEqual([
+      "سفارش‌ها",
+      "بدهی‌ها",
+      "یادداشت",
+      "شکایت‌ها",
+    ]);
+  });
+});
+
+describe("classifyCustomerDetailResult", () => {
+  it("is ready only for a settled success", () => {
+    expect(classifyCustomerDetailResult({ ok: true })).toBe("ready");
+  });
+
+  it("maps a real 404 envelope to not-found", () => {
+    expect(
+      classifyCustomerDetailResult({
+        ok: false,
+        error: { statusCode: 404, message: "مشتری پیدا نشد" },
+      }),
+    ).toBe("not-found");
+  });
+
+  it("maps every other failure to error, never not-found", () => {
+    for (const error of [
+      { statusCode: 500, message: "خطای سرور" },
+      { message: "Rejected" },
+      new Error("Network Error"),
+      null,
+      "boom",
+    ]) {
+      expect(classifyCustomerDetailResult({ ok: false, error })).toBe("error");
+    }
+  });
+});
+
+describe("customerDetailErrorMessage", () => {
+  it("keeps the server's Persian message", () => {
+    expect(
+      customerDetailErrorMessage({ statusCode: 500, message: "خطای سرور" }),
+    ).toBe("خطای سرور");
+  });
+
+  it("never shows a Latin-only default", () => {
+    expect(customerDetailErrorMessage({ message: "Rejected" })).toBe(
+      CUSTOMER_DETAIL_ERROR_FALLBACK,
+    );
+  });
+});
+
+describe("customerTabLink", () => {
+  it("points each related tab at the existing page", () => {
+    expect(customerTabLink("orders").href).toBe("/dashboard/orders");
+    expect(customerTabLink("debts").href).toBe("/dashboard/debts");
+    expect(customerTabLink("complaints").href).toBe("/dashboard/complaints");
+  });
+
+  it("says the target page does not read a URL filter", () => {
+    for (const tab of ["orders", "debts", "complaints"] as const) {
+      const link = customerTabLink(tab);
+      expect(link.title).not.toBe("");
+      expect(link.description).toContain("آدرس");
+    }
+  });
+});
+
+describe("buildCustomerNotesPayload", () => {
+  it("builds the exact update body and trims the note", () => {
+    expect(
+      buildCustomerNotesPayload("c-1", "  مشتری وفادار  ", '{"tags": ["vip"]}'),
+    ).toEqual({
+      ok: true,
+      body: {
+        id: "c-1",
+        notes: "مشتری وفادار",
+        preferences: { tags: ["vip"] },
+      },
+    });
+  });
+
+  it("clears preferences when the box is empty", () => {
+    expect(buildCustomerNotesPayload("c-1", "", "")).toEqual({
+      ok: true,
+      body: { id: "c-1", notes: "", preferences: null },
+    });
+  });
+
+  it("refuses to send unparseable preferences", () => {
+    const payload = buildCustomerNotesPayload("c-1", "note", "{broken");
+    expect(payload.ok).toBe(false);
+    if (!payload.ok) expect(payload.message).toContain("JSON");
+  });
+});

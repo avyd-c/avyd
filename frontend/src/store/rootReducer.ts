@@ -22,6 +22,7 @@ import complaintSlice from "./complaint/complaintSlice";
 import messagingSlice from "./messaging/messagingSlice";
 import stockProposalSlice from "./stockProposal/stockProposalSlice";
 import customerDebtSlice from "./customerDebt/customerDebtSlice";
+import customerSlice from "./customer/customerSlice";
 import ratingSlice from "./rating/ratingSlice";
 import recommendationsSlice from "./recommendations/recommendationsSlice";
 import reportsSlice from "./reports/reportsSlice";
@@ -50,6 +51,7 @@ export const rootReducer = combineReducers({
   messaging: messagingSlice,
   stockProposal: stockProposalSlice,
   customerDebt: customerDebtSlice,
+  customer: customerSlice,
   rating: ratingSlice,
   recommendations: recommendationsSlice,
   reports: reportsSlice,
