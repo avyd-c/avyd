@@ -3,8 +3,12 @@
  * inspected. They are never invoked.
  */
 /* eslint-disable @typescript-eslint/unbound-method */
+import { ForbiddenException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { REQUIRED_CAPABILITIES } from 'src/auth/decorators/capabilities.decorator';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { InventoryController } from './inventory.controller';
@@ -206,5 +210,175 @@ describe('InventoryController read scoping for employees', () => {
 
     expect(ctx.inventoryService.listItems).toHaveBeenCalledWith('owner-2', {});
     expect(ctx.inventoryService.getValuation).toHaveBeenCalledWith('owner-2');
+  });
+});
+
+describe('InventoryController capability enforcement (#258)', () => {
+  type Handler = (...args: never[]) => unknown;
+
+  const reads: Array<[string, Handler]> = [
+    ['listItems', InventoryController.prototype.listItems],
+    ['getItem', InventoryController.prototype.getItem],
+    ['listProposals', InventoryController.prototype.listProposals],
+    ['getProposal', InventoryController.prototype.getProposal],
+    ['getTransactions', InventoryController.prototype.getTransactions],
+    ['getValuation', InventoryController.prototype.getValuation],
+    ['getLowStock', InventoryController.prototype.getLowStock],
+    ['getExpiring', InventoryController.prototype.getExpiring],
+    ['exportInventory', InventoryController.prototype.exportInventory],
+  ];
+  const writes: Array<[string, Handler]> = [
+    ['createProposal', InventoryController.prototype.createProposal],
+  ];
+
+  function setup() {
+    const inventoryService = {
+      listItems: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+      createProposal: jest.fn().mockResolvedValue({}),
+    };
+    const results = {
+      paginated: jest.fn((data: unknown) => data),
+      message: jest.fn((data: unknown, key: string) => ({ data, key })),
+    };
+    const controller = new InventoryController(
+      inventoryService as never,
+      results as never,
+    );
+    return { controller, inventoryService };
+  }
+
+  function guardsOf(handler: Handler) {
+    return (Reflect.getMetadata(GUARDS_METADATA, handler) ?? []) as unknown[];
+  }
+
+  function requiredOf(handler: Handler) {
+    return Reflect.getMetadata(REQUIRED_CAPABILITIES, handler) as
+      | string[]
+      | undefined;
+  }
+
+  function callerContext(handler: Handler, user: Record<string, unknown>) {
+    return {
+      getHandler: () => handler,
+      switchToHttp: () => ({ getRequest: () => ({ user }) }),
+    } as never;
+  }
+
+  it.each(reads)('%s requires inventory:read', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['inventory:read']);
+    expect(guards.indexOf(JwtAuthGuard)).toBeGreaterThanOrEqual(0);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+  });
+
+  it.each(writes)('%s requires inventory:write', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['inventory:write']);
+    expect(guards.indexOf(JwtAuthGuard)).toBeGreaterThanOrEqual(0);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+  });
+
+  it('denies an employee without inventory:read', async () => {
+    const { controller, inventoryService } = setup();
+    const handler: Handler = InventoryController.prototype.listItems;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['inventory:write'],
+    });
+
+    const read = async () => {
+      guard.canActivate(ctx);
+      return controller.listItems(
+        {} as never,
+        { userId: 'employee-1', ownerId: 'owner-1', role: 'employee' } as never,
+      );
+    };
+
+    await expect(read()).rejects.toThrow(ForbiddenException);
+    expect(inventoryService.listItems).not.toHaveBeenCalled();
+  });
+
+  it('denies an employee without inventory:write', async () => {
+    const { controller, inventoryService } = setup();
+    const handler: Handler = InventoryController.prototype.createProposal;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['inventory:read'],
+    });
+
+    const write = async () => {
+      guard.canActivate(ctx);
+      return controller.createProposal(
+        {} as never,
+        { userId: 'employee-1', ownerId: 'owner-1', role: 'employee' } as never,
+      );
+    };
+
+    await expect(write()).rejects.toThrow(ForbiddenException);
+    expect(inventoryService.createProposal).not.toHaveBeenCalled();
+  });
+
+  it('admits an employee holding the read grant', async () => {
+    const { controller, inventoryService } = setup();
+    const handler: Handler = InventoryController.prototype.listItems;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['inventory:read'],
+    });
+    const query = { pageNumber: 1, pageSize: 20 };
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.listItems(
+      query as never,
+      { userId: 'employee-1', ownerId: 'owner-1', role: 'employee' } as never,
+    );
+
+    // The tenant stays the employer, never the employee id.
+    expect(inventoryService.listItems).toHaveBeenCalledWith('owner-1', query);
+  });
+
+  it('admits an employee holding the write grant', async () => {
+    const { controller, inventoryService } = setup();
+    const handler: Handler = InventoryController.prototype.createProposal;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['inventory:write'],
+    });
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.createProposal(
+      {} as never,
+      { userId: 'employee-1', ownerId: 'owner-1', role: 'employee' } as never,
+    );
+
+    expect(inventoryService.createProposal).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the owner and admin unlimited', () => {
+    const guard = new CapabilitiesGuard(new Reflector());
+    const handler: Handler = InventoryController.prototype.listItems;
+
+    expect(guard.canActivate(callerContext(handler, { role: 'user' }))).toBe(
+      true,
+    );
+    expect(guard.canActivate(callerContext(handler, { role: 'admin' }))).toBe(
+      true,
+    );
   });
 });

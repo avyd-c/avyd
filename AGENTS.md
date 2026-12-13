@@ -120,7 +120,10 @@ cd admin && npm install && npm run dev
   `AllExceptionsFilter` translates. Ownership violations are **404**, never 403.
 - **Routes:** `GET /`, `GET /:id`, `POST /create`, `POST /update`, `DELETE /:id`. No `PUT`/`PATCH`
   — none exist in the codebase, even though CORS lists them.
-- **Guards are per route**, never class-level: `@UseGuards(JwtAuthGuard, RolesGuard)`.
+- **Guards are per route**, never class-level: `@UseGuards(JwtAuthGuard, RolesGuard)`. Employee
+  capability checks join the stack as `@UseGuards(..., CapabilitiesGuard)` with
+  `@RequireCapabilities('resource:action')` (see `employee/employee-capabilities.ts`); owner/admin
+  bypass them and register scoping still composes.
   Role decorators sit on admin-scoped routes: `@Roles('admin')` in `admin.controller.ts`,
   `@Roles('user', 'admin')` on the order-status route, and on the employee, cash-register and
   shift routes. Identity comes from `@User() { userId }: payloadType`; controllers forward

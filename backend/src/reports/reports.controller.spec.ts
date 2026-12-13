@@ -1,11 +1,26 @@
+/*
+ * Route handlers are read as values below so their decorator metadata can be
+ * inspected. They are never invoked unbound.
+ */
+/* eslint-disable @typescript-eslint/unbound-method */
+import { ForbiddenException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
 import { randomUUID } from 'crypto';
-import { MessageResult } from 'src/common/response/result';
+import { REQUIRED_CAPABILITIES } from 'src/auth/decorators/capabilities.decorator';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { ResponseFactory } from 'src/common/response/response.factory';
+import { MessageResult } from 'src/common/response/result';
 import { GetReportsOverviewDto } from './dto/get-reports-overview.dto';
 import { ReportsController } from './reports.controller';
 
 const ownerId = randomUUID();
 const employeeId = randomUUID();
+
+/** A handler read as a value: its metadata is inspected, never its body. */
+type Handler = (...args: never[]) => unknown;
 
 function setup() {
   const service = {
@@ -62,6 +77,93 @@ describe('ReportsController', () => {
         ownerId,
         query,
         undefined,
+      );
+    });
+  });
+
+  describe('capability enforcement (#258)', () => {
+    const handler: Handler = ReportsController.prototype.getOverview;
+
+    function guardsOf(target: Handler) {
+      return (Reflect.getMetadata(GUARDS_METADATA, target) ?? []) as unknown[];
+    }
+
+    function requiredOf(target: Handler) {
+      return Reflect.getMetadata(REQUIRED_CAPABILITIES, target) as
+        | string[]
+        | undefined;
+    }
+
+    /** One authenticated caller, as the JWT guard would leave it. */
+    function callerContext(target: Handler, user: Record<string, unknown>) {
+      return {
+        getHandler: () => target,
+        switchToHttp: () => ({ getRequest: () => ({ user }) }),
+      } as never;
+    }
+
+    it('requires reports:read behind JWT and roles', () => {
+      const guards = guardsOf(handler);
+
+      expect(requiredOf(handler)).toEqual(['reports:read']);
+      expect(guards.indexOf(JwtAuthGuard)).toBe(0);
+      expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+        guards.indexOf(JwtAuthGuard),
+      );
+      expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+        guards.indexOf(RolesGuard),
+      );
+    });
+
+    it('denies an employee without reports:read', async () => {
+      const { controller, service } = setup();
+      const guard = new CapabilitiesGuard(new Reflector());
+      const ctx = callerContext(handler, {
+        role: 'employee',
+        capabilities: ['shifts:read'],
+      });
+
+      const read = async () => {
+        guard.canActivate(ctx);
+        return controller.getOverview(overviewQuery(), {
+          userId: employeeId,
+          ownerId,
+          role: 'employee',
+        } as never);
+      };
+
+      await expect(read()).rejects.toThrow(ForbiddenException);
+      // The denial happens before the handler: no overview is computed.
+      expect(service.getOverview).not.toHaveBeenCalled();
+    });
+
+    it('admits an employee holding reports:read', async () => {
+      const { controller, service } = setup();
+      const guard = new CapabilitiesGuard(new Reflector());
+      const ctx = callerContext(handler, {
+        role: 'employee',
+        capabilities: ['reports:read'],
+      });
+      service.getOverview.mockResolvedValue({ revenueToday: 0 });
+
+      expect(guard.canActivate(ctx)).toBe(true);
+      await controller.getOverview(overviewQuery(), {
+        userId: employeeId,
+        ownerId,
+        role: 'employee',
+      } as never);
+
+      expect(service.getOverview).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the owner and admin unlimited', () => {
+      const guard = new CapabilitiesGuard(new Reflector());
+
+      expect(guard.canActivate(callerContext(handler, { role: 'user' }))).toBe(
+        true,
+      );
+      expect(guard.canActivate(callerContext(handler, { role: 'admin' }))).toBe(
+        true,
       );
     });
   });

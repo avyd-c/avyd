@@ -11,7 +11,9 @@ import {
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
+import { CapabilitiesGuard } from '../../auth/guards/capabilities.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
+import { RequireCapabilities } from '../../auth/decorators/capabilities.decorator';
 import { User } from '../../common/decorators/User';
 import { payloadType } from '../../auth/interfaces/jwt-payload.interface';
 import { ResponseFactory } from '../../common/response/response.factory';
@@ -29,12 +31,16 @@ export class CustomerController {
   ) {}
 
   @Get('/')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('customers:read')
   async listCustomers(
     @Query() query: ListCustomersDto,
-    @User() { userId }: payloadType,
+    @User() user: payloadType,
   ) {
-    const { items, total } = await this.customerService.list(userId, query);
+    // The tenant is the owner, never the employee id: an employee token's
+    // `userId` is its own row and would read an empty tenant.
+    const tenantId = user.ownerId || user.userId;
+    const { items, total } = await this.customerService.list(tenantId, query);
     return this.results.paginated(
       items,
       query.pageNumber,
@@ -44,13 +50,15 @@ export class CustomerController {
   }
 
   @Get('/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('customers:read')
   async getCustomerById(
     @Param() params: CustomerIdParamDto,
-    @User() { userId }: payloadType,
+    @User() user: payloadType,
   ) {
+    const tenantId = user.ownerId || user.userId;
     return this.results.data(
-      await this.customerService.getById(userId, params.id),
+      await this.customerService.getById(tenantId, params.id),
     );
   }
 

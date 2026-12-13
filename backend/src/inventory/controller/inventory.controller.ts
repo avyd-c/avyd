@@ -13,6 +13,8 @@ import {
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
+import { RequireCapabilities } from 'src/auth/decorators/capabilities.decorator';
 import { Roles } from 'src/auth/decorators/roles.decorator';
 import { User } from 'src/common/decorators/User';
 import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
@@ -87,7 +89,8 @@ export class InventoryController {
   }
 
   @Get('/items')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async listItems(
     @Query() query: ListItemsQueryDto,
     @User() user: payloadType,
@@ -106,7 +109,8 @@ export class InventoryController {
   }
 
   @Get('/item/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getItem(@Param('id') id: string, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     return this.results.data(
@@ -152,9 +156,11 @@ export class InventoryController {
   }
 
   // Stock proposals (#145): an employee files a movement, the owner decides.
-  // Any authenticated role may file; only the owner roles decide.
+  // Any authenticated role may file; only the owner roles decide. Filing is a
+  // stock write for an employee, so it needs `inventory:write` (#258).
   @Post('/proposal/create')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @RequireCapabilities('inventory:write')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
   async createProposal(
     @Body() dto: CreateProposalDto,
@@ -204,7 +210,8 @@ export class InventoryController {
   }
 
   @Get('/proposals')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async listProposals(
     @Query() query: ListProposalsQueryDto,
     @User() user: payloadType,
@@ -215,7 +222,8 @@ export class InventoryController {
   }
 
   @Get('/proposal/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getProposal(@Param('id') id: string, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     const data = await this.inventoryService.getProposal(ownerId, id);
@@ -223,7 +231,8 @@ export class InventoryController {
   }
 
   @Get('/transactions')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getTransactions(
     @Query() query: ListTransactionsQueryDto,
     @User() user: payloadType,
@@ -242,14 +251,16 @@ export class InventoryController {
   }
 
   @Get('/valuation')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getValuation(@User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     return this.results.data(await this.inventoryService.getValuation(ownerId));
   }
 
   @Get('/low-stock')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getLowStock(@User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     const items = await this.inventoryService.getLowStock(ownerId);
@@ -257,7 +268,8 @@ export class InventoryController {
   }
 
   @Get('/expiring')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('inventory:read')
   async getExpiring(
     @Query() query: ExpiringQueryDto,
     @User() user: payloadType,
@@ -277,7 +289,8 @@ export class InventoryController {
   // flow through `AllExceptionsFilter` as JSON. Rows stream page by page —
   // the whole table is never buffered.
   @Get('/export')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @RequireCapabilities('inventory:read')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
   async exportInventory(@Res() res: FastifyReply, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
