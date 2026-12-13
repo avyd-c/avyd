@@ -52,7 +52,7 @@ const persistConfig: PersistConfig<RootReducerState> = {
   key: "root",
   storage,
   version: 1,
-  whitelist: ["ui", "auth", "menu"],
+  whitelist: ["ui", "auth", "menu", "push"],
   /**
    * The `menu` slice joins the whitelist for one reason only: the offline
    * last-good cache (issue #66). The transform persists `menuCache` and drops

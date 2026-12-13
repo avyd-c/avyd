@@ -82,10 +82,12 @@ A new vertical slice touches, in order:
 - Add `clear*` reducers for state that must not leak when leaving a page.
 - No exported selectors or `createSelector` — components read `state.<domain>` directly:
   `const { orders, pending } = useAppSelector((s) => s.order);`
-- Only `ui`, `auth`, and the `menu` slice's `menuCache` subset are persisted
+- Only `ui`, `auth`, the `menu` slice's `menuCache` subset and the `push` slice's
+  `{ subscriptionId, subscribed }` subset are persisted
   (issue #66 exception: a `menu`-whitelisted transform persists only
-  `{ menuCache }` so once-seen public menus survive a reload; `pending` /
-  `error` never do). Pages fetch in `useEffect` on mount; "live" data goes through
+  `{ menuCache }` so once-seen public menus survive a reload; #220: the push
+  sanitizer keeps only the subscription id and flag so a disable can reach
+  `DELETE /push/subscription/:id` after a reload; `pending` / `error` never persist). Pages fetch in `useEffect` on mount; "live" data goes through
   a poller hook, not a bare `setInterval` — `features/order/live-feed.ts` (pure helpers, spec'd) plus
   `features/order/use-orders-live.ts` for the owner board. The board polls `GET /orders/feed`
   (`/orders/feed`, 30 s) and only re-dispatches the list thunk when `hasChanges` is true; the public

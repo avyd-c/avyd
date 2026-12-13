@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Eye, RefreshCw, Search } from "lucide-react";
+import { Bell, BellOff, Eye, RefreshCw, Search } from "lucide-react";
 import Pagination from "@/components/dashboard/Pagination";
 import OrderDetailModal from "@/components/orders/OrderDetailModal";
 import ManualOrderModal from "@/components/orders/ManualOrderModal";
@@ -27,6 +27,17 @@ import { isFeatureAllowed } from "@/store/subscription/format";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { subscribePush } from "@/store/push/action";
 import { urlBase64ToUint8Array } from "@/features/push/vapid";
+import { toSubscribeBody } from "@/features/push/subscribe-body";
+import {
+  readPushIntent,
+  writePushIntent,
+  type PushIntent,
+} from "@/features/push/intent";
+import {
+  permissionToUiState,
+  readPushPermission,
+  type PushPermission,
+} from "@/features/push/status";
 
 const PAGE_SIZE = 10;
 
@@ -52,16 +63,6 @@ const SUMMARY_KEYS = [
   "cancelled",
 ] as const;
 
-type PushState = "unsupported" | "default" | "granted" | "denied";
-
-/** Whether this browser may show a desktop notification, and may we ask. */
-function readPushState(): PushState {
-  if (typeof window === "undefined" || !("Notification" in window)) {
-    return "unsupported";
-  }
-  return Notification.permission as PushState;
-}
-
 export default function OrdersPage() {
   const dispatch = useAppDispatch();
   const { orders, ordersTotal, pending, summary, error } = useAppSelector(
@@ -69,7 +70,13 @@ export default function OrdersPage() {
   );
 
   type PageState = "loading" | "ready" | "error";
-  const { vapidKey, vapidPending } = useAppSelector((s) => s.push);
+  const {
+    vapidKey,
+    vapidPending,
+    subscribed,
+    subscriptionId,
+    subscribePending,
+  } = useAppSelector((s) => s.push);
   const registers = useAppSelector((s) => s.cashRegister.items);
   const currentPlan = useAppSelector((s) => s.subscription.current);
   const ordersAllowed =
@@ -83,7 +90,8 @@ export default function OrdersPage() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
-  const [pushState, setPushState] = useState<PushState>("default");
+  const [permission, setPermission] = useState<PushPermission>("default");
+  const [pushIntent, setPushIntent] = useState<PushIntent>("enabled");
   const [pageState, setPageState] = useState<PageState>("loading");
 
   useEffect(() => {
@@ -133,8 +141,19 @@ export default function OrdersPage() {
   }, [registers]);
 
   useEffect(() => {
-    setPushState(readPushState());
+    setPermission(readPushPermission());
+    setPushIntent(readPushIntent());
   }, []);
+
+  /**
+   * The badge reflects the real state: permission alone is not enough, the
+   * server must also know this device's subscription id (the DELETE key).
+   */
+  const pushOn =
+    permissionToUiState(permission, subscribed && Boolean(subscriptionId)) ===
+    "on";
+  const pushBlocked = permission === "denied";
+  const pushBusy = vapidPending || subscribePending;
 
   // After a status change the board and its summary must refresh together — the
   // feed alone would leave the counters stale mid-interaction.
@@ -161,9 +180,10 @@ export default function OrdersPage() {
           notifyWarning(`سفارش جدید: ${number} (${orderStatusLabel(order.status)})`);
         }
 
-        // Only ever after an explicit grant — an unasked notification is a
+        // Only ever after an explicit grant, and never against the owner's
+        // persisted "disabled" choice — an unasked notification is a
         // permission prompt nobody consented to.
-        if (pushState === "granted") {
+        if (permission === "granted" && pushIntent !== "disabled") {
           new Notification("آوید — سفارش جدید", {
             body: `${number} · ${order.customerName}`,
             tag: `order-${order.id}`,
@@ -171,7 +191,7 @@ export default function OrdersPage() {
         }
       }
     },
-    [pushState]
+    [permission, pushIntent]
   );
 
   useOrdersLive({ onRefetch: handleChanged, onNewOrders: handleNewOrders });
@@ -187,9 +207,14 @@ export default function OrdersPage() {
   */
   const askPushPermission = useCallback(async () => {
     if (typeof window === "undefined" || !("Notification" in window)) return;
-    const granted = (await Notification.requestPermission()) as PushState;
-    setPushState(granted);
+    const granted = await Notification.requestPermission();
+    setPermission(granted);
     if (granted !== "granted") return;
+
+    // The click is the owner's explicit intent: remember it so the registrar
+    // keeps syncing after a reload instead of staying silent forever.
+    writePushIntent("enabled");
+    setPushIntent("enabled");
 
     try {
       if (!("serviceWorker" in navigator) || !vapidKey) return;
@@ -199,17 +224,10 @@ export default function OrdersPage() {
         applicationServerKey: urlBase64ToUint8Array(vapidKey),
       });
 
-      const keys = subscription.toJSON().keys;
-      if (!keys?.p256dh || !keys?.auth) return;
+      const body = toSubscribeBody(subscription, navigator.userAgent);
+      if (!body) return;
 
-      await dispatch(
-        subscribePush({
-          endpoint: subscription.endpoint,
-          p256dh: keys.p256dh,
-          auth: keys.auth,
-          userAgent: navigator.userAgent,
-        }),
-      ).unwrap();
+      await dispatch(subscribePush(body)).unwrap();
     } catch {
       notifyWarning("فعال‌سازی اعلان‌ها ناموفق بود.");
     }
@@ -272,11 +290,24 @@ export default function OrdersPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {pushState === "default" && (
+              {pushOn ? (
+                <span className="inline-flex items-center gap-2 px-4 py-2 text-xs text-green-700 dark:text-green-300">
+                  <Bell size={16} />
+                  اعلان‌ها فعال است
+                </span>
+              ) : pushBlocked ? (
+                <span
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs text-stone-500 dark:text-stone-400"
+                  title="دسترسی اعلان در تنظیمات مرورگر مسدود شده است"
+                >
+                  <BellOff size={16} />
+                  اعلان‌ها مسدود است
+                </span>
+              ) : permission !== "unsupported" ? (
                 <button
                   type="button"
                   onClick={askPushPermission}
-                  disabled={!vapidKey || vapidPending}
+                  disabled={!vapidKey || pushBusy}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   aria-label="فعال‌سازی اعلان سفارش‌های جدید"
                   title={
@@ -286,15 +317,9 @@ export default function OrdersPage() {
                   }
                 >
                   <Bell size={16} />
-                  {vapidPending ? "در حال بررسی..." : "فعال‌سازی اعلان"}
+                  {pushBusy ? "در حال بررسی..." : "فعال‌سازی اعلان"}
                 </button>
-              )}
-              {pushState === "granted" && (
-                <span className="inline-flex items-center gap-2 px-4 py-2 text-xs text-green-700 dark:text-green-300">
-                  <Bell size={16} />
-                  اعلان‌ها فعال است
-                </span>
-              )}
+              ) : null}
               <button
                 type="button"
                 onClick={load}
