@@ -128,10 +128,16 @@ describe('UserController', () => {
       });
       const dto = profileDto({ id: otherId });
 
-      const result = await controller.updateProfile(dto, authedPayload());
+      const result = await controller.updateProfile(dto, authedPayload(), {
+        id: 'req-1',
+      } as never);
 
       expect(userService.updateUserInfo).toHaveBeenCalledTimes(1);
-      expect(userService.updateUserInfo).toHaveBeenCalledWith(ownerId, dto);
+      expect(userService.updateUserInfo).toHaveBeenCalledWith(
+        ownerId,
+        dto,
+        'req-1',
+      );
       expect(userService.getUser).not.toHaveBeenCalled();
       // `@UploadForm` is an interceptor concern; the handler must not write files.
       expect(uploadService.saveFile).not.toHaveBeenCalled();
@@ -146,6 +152,7 @@ describe('UserController', () => {
       const failure = controller.updateProfile(
         profileDto({ name: 'Sara' }),
         authedPayload(),
+        { id: 'req-1' } as never,
       );
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);

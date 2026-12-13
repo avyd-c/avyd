@@ -79,12 +79,14 @@ function setup() {
   const messageService = {
     createMessage: jest.fn().mockResolvedValue({}),
   };
+  const auditService = { record: jest.fn() };
   const service = new InventoryService(
     prisma as never,
     planLimits as never,
+    auditService as never,
     messageService as never,
   );
-  return { service, prisma, tx, planLimits, messageService };
+  return { service, prisma, tx, planLimits, messageService, auditService };
 }
 
 const userId = randomUUID();
@@ -991,6 +993,113 @@ describe('InventoryService', () => {
           remainingQty: 3000,
         }),
       });
+    });
+
+    it('audits a positive adjustment with the new balance in the same transaction', async () => {
+      const { service, prisma, tx, auditService } = setup();
+      const item = itemRow({ currentStock: 0 });
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 0 }]);
+      tx.stockBatch.create.mockResolvedValue(batchRow({ itemId: item.id }));
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+
+      await service.adjust(
+        userId,
+        { itemId: item.id, delta: 3, unit: 'kg' } as never,
+        undefined,
+        undefined,
+        'req-5',
+      );
+
+      expect(auditService.record).toHaveBeenCalledTimes(1);
+      const entry = (
+        auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        targetType: string;
+        targetId: string;
+        requestId?: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        actorId: userId,
+        ownerId: userId,
+        action: 'inventory.adjust_done',
+        targetType: 'inventory',
+        targetId: item.id,
+        requestId: 'req-5',
+      });
+      expect(entry.details).toMatchObject({
+        itemId: item.id,
+        delta: 3,
+        qtyBase: 3000,
+        balanceAfter: 3000,
+      });
+      // The row joins the stock transaction, never the base client.
+      const auditArgs = auditService.record.mock.calls[0] as unknown[];
+      expect(auditArgs[1]).toBe(tx);
+    });
+
+    it('audits a FIFO decrease with the remaining balance', async () => {
+      const { service, prisma, tx, auditService } = setup();
+      const item = itemRow({ currentStock: 5000 });
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      tx.stockBatch.findMany.mockResolvedValue([
+        batchRow({ remainingQty: 5000, initialQty: 5000, unitCost: 0.2 }),
+      ]);
+      tx.inventoryTransaction.createMany.mockResolvedValue({ count: 1 });
+
+      await service.adjust(userId, {
+        itemId: item.id,
+        delta: -2,
+        unit: 'kg',
+      } as never);
+
+      expect(auditService.record).toHaveBeenCalledTimes(1);
+      const entry = (
+        auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as { details: Record<string, unknown> };
+      expect(entry.details).toMatchObject({ delta: -2, qtyBase: 2000 });
+    });
+
+    it('propagates a failed audit write instead of committing the adjustment', async () => {
+      const { service, prisma, tx, auditService } = setup();
+      const item = itemRow({ currentStock: 0 });
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 0 }]);
+      tx.stockBatch.create.mockResolvedValue(batchRow({ itemId: item.id }));
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+      auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      await expect(
+        service.adjust(userId, {
+          itemId: item.id,
+          delta: 3,
+          unit: 'kg',
+        } as never),
+      ).rejects.toThrow('audit store down');
+    });
+
+    it('writes no audit row when the stock move fails', async () => {
+      const { service, prisma, tx, auditService } = setup();
+      const item = itemRow({ currentStock: 5000 });
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      // No batches, so FIFO cannot cover the decrease.
+      tx.stockBatch.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.adjust(userId, {
+          itemId: item.id,
+          delta: -2,
+          unit: 'kg',
+        } as never),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(auditService.record).not.toHaveBeenCalled();
     });
 
     it('rejects a cross-family unit before adjusting anything', async () => {

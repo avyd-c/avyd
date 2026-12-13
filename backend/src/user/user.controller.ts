@@ -50,8 +50,9 @@ export class UserController {
   async updateProfile(
     @Body() dto: UpdateUserInfoDto,
     @User() { userId }: payloadType,
+    @Req() req: CustomFastifyRequest,
   ) {
-    const data = await this.userService.updateUserInfo(userId, dto);
+    const data = await this.userService.updateUserInfo(userId, dto, req.id);
     return this.results.message(data, 'user.info_updated_successfully');
   }
 

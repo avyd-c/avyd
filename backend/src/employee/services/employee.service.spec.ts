@@ -44,6 +44,7 @@ function employeeRow(overrides: Record<string, unknown> = {}) {
 
 function setup() {
   const prisma = {
+    $transaction: jest.fn(),
     employee: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -55,17 +56,28 @@ function setup() {
     cashRegister: { findMany: jest.fn() },
     shift: { findFirst: jest.fn() },
   };
+  // The interactive form runs the callback with one client; the mock client
+  // doubles as the transaction so the existing delegate assertions still see
+  // the same calls.
+  prisma.$transaction.mockImplementation((arg: unknown) => {
+    if (typeof arg === 'function') {
+      return (arg as (client: unknown) => Promise<unknown>)(prisma);
+    }
+    return Promise.resolve(arg);
+  });
   const planLimits = { assertCanCreate: jest.fn() };
   const tokenService = {
     revokeAllSessions: jest.fn(),
     clearAccountBlacklist: jest.fn(),
   };
+  const auditService = { record: jest.fn() };
   const service = new EmployeeService(
     prisma as never,
     planLimits as never,
     tokenService as never,
+    auditService as never,
   );
-  return { service, prisma, planLimits, tokenService };
+  return { service, prisma, planLimits, tokenService, auditService };
 }
 
 beforeEach(() => {
@@ -374,6 +386,64 @@ describe('EmployeeService', () => {
         'employee.invalid_cash_register',
       );
       expect(ctx.prisma.employee.update).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('audits the edit with before/after in the same transaction', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockResolvedValue(
+        employeeRow({ name: 'حسن', isActive: false }),
+      );
+
+      await ctx.service.update(
+        ownerId,
+        employeeId,
+        { name: 'حسن', isActive: false } as never,
+        'req-7',
+      );
+
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      const auditArgs = ctx.auditService.record.mock.calls[0] as unknown[];
+      const entry = auditArgs[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        targetType: string;
+        targetId: string;
+        details: Record<string, unknown>;
+        requestId?: string;
+      };
+      expect(entry).toMatchObject({
+        actorId: ownerId,
+        ownerId,
+        action: 'employee.updated',
+        targetType: 'employee',
+        targetId: employeeId,
+        requestId: 'req-7',
+      });
+      expect(entry.details.before).toMatchObject({
+        name: 'علی',
+        isActive: true,
+        cashRegisterIds: [registerA],
+      });
+      expect(entry.details.after).toMatchObject({
+        name: 'حسن',
+        isActive: false,
+      });
+      // The row joins the employee transaction, never the base client.
+      expect(auditArgs[1]).toBe(ctx.prisma);
+    });
+
+    it('propagates a failed audit write instead of reporting success', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockResolvedValue(employeeRow());
+      ctx.auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      await expect(
+        ctx.service.update(ownerId, employeeId, { name: 'حسن' } as never),
+      ).rejects.toThrow('audit store down');
     });
   });
 
@@ -410,6 +480,45 @@ describe('EmployeeService', () => {
         where: { id: employeeId },
       });
       expect(res.message).toBe('employee.deleted');
+    });
+
+    it('audits the deletion in the same transaction', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.shift.findFirst.mockResolvedValue(null);
+      ctx.prisma.employee.deleteMany.mockResolvedValue({ count: 1 });
+
+      await ctx.service.remove(ownerId, employeeId, 'req-9');
+
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      const auditArgs = ctx.auditService.record.mock.calls[0] as unknown[];
+      const entry = auditArgs[0] as {
+        action: string;
+        ownerId: string;
+        targetId: string;
+        requestId?: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        action: 'employee.deleted',
+        ownerId,
+        targetId: employeeId,
+        requestId: 'req-9',
+      });
+      expect(entry.details).toMatchObject({ employeeId, username: 'ali' });
+      // The row joins the delete transaction, never the base client.
+      expect(auditArgs[1]).toBe(ctx.prisma);
+    });
+
+    it('writes no audit row when the employee was already gone', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.shift.findFirst.mockResolvedValue(null);
+      ctx.prisma.employee.deleteMany.mockResolvedValue({ count: 0 });
+
+      await ctx.service.remove(ownerId, employeeId);
+
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
   });
 });

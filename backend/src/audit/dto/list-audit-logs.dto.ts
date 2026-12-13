@@ -14,11 +14,13 @@ const ASSISTANT_ACTION_PREFIX = 'assistant';
 
 /**
  * Action codes are opaque codes the admin panel maps to labels, not message
- * keys the server translates. Manual/admin codes live in `audit.*`; confirmed
+ * keys the server translates. Platform codes live in `audit.*`; confirmed
  * assistant writes live in `assistant.<tool>` (W0-04). Neither namespace is
  * translatable, so the assistant codes above are composed from a prefix
  * rather than spelled as dotted literals that the i18n catalogue spec would
- * try to resolve in `fa/` + `en/`.
+ * try to resolve in `fa/` + `en/`. Tenant business actions (#201, #206) do
+ * the opposite: they reuse the message key their route already answers with,
+ * so every one of them stays resolvable in both locales.
  *
  * PostgreSQL enum identifiers cannot contain dots, so `AuditLog.action` is a
  * plain `String` column and this list is the only guard the API has. The
@@ -37,6 +39,16 @@ export const AUDIT_ACTIONS = [
   // Reuses the message key the settle route already answers with, so the code
   // stays resolvable in both locales.
   'order.debt_settled',
+  // #206: tenant business actions. Like the admin codes, every one of these
+  // reuses the message key its route already answers with, so the catalogue
+  // spec resolves it in `fa/` + `en/` without a duplicate label.
+  'order.status_changed',
+  'order.order_cancelled',
+  'inventory.adjust_done',
+  'employee.updated',
+  'employee.deleted',
+  'user.info_updated_successfully',
+  'subscription.subscription_activated',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
@@ -62,9 +74,16 @@ export const AUDIT_TARGETS = [
   'inventory',
   'order',
   'assistant',
+  // #206: tenant-side employee edits.
+  'employee',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 
+/**
+ * Admin view (#97, extended by #206). `ownerId` is the cross-tenant filter:
+ * the platform admin may narrow the log to one business, and the service
+ * leaves it unset for "every tenant".
+ */
 export class ListAuditLogsDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(AUDIT_ACTIONS as unknown as string[])
@@ -73,4 +92,21 @@ export class ListAuditLogsDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID('all')
   actorId?: string;
+
+  @IsOptional()
+  @IsUUID('all')
+  ownerId?: string;
+}
+
+/**
+ * Owner view (#206): the tenant's own rows only.
+ *
+ * There is deliberately no `ownerId`/`actorId` field to send: the tenant is
+ * taken from the verified token, never from the query, so one business can
+ * never ask for another's history.
+ */
+export class ListTenantAuditLogsDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsIn(AUDIT_ACTIONS as unknown as string[])
+  action?: AuditAction;
 }

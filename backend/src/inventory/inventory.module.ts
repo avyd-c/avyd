@@ -8,6 +8,7 @@ import { InventoryController } from './controller/inventory.controller';
 import { RecipeController } from './controller/recipe.controller';
 import { CommonModule } from '../common/Common.module';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
@@ -18,6 +19,8 @@ import { SubscriptionModule } from '../subscription/subscription.module';
     // `PlanLimitsService`, so a free-plan tenant cannot reach the warehouse or
     // post a goods-receiving receipt.
     SubscriptionModule,
+    // #206: stock adjustments append an audit row in the same transaction.
+    AuditModule,
   ],
   providers: [
     InventoryService,

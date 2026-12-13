@@ -8,6 +8,12 @@ import type { AuditAction, AuditTarget } from '../dto/list-audit-logs.dto';
 
 export type AuditEntry = {
   actorId: string;
+  /**
+   * #206 tenant dimension. Nullable on the row because platform-admin events
+   * belong to no business; a tenant write always sets it. A plain column, not
+   * a relation: deleting a tenant must leave its history untouched.
+   */
+  ownerId?: string;
   action: AuditAction;
   targetType: AuditTarget;
   targetId: string;
@@ -24,6 +30,7 @@ export type AuditEntry = {
 export type AuditLogResponse = {
   id: string;
   actorId: string;
+  ownerId: string | null;
   action: AuditAction;
   targetType: AuditTarget;
   targetId: string;
@@ -35,6 +42,7 @@ export type AuditLogResponse = {
 type AuditRow = {
   id: string;
   actorId: string | null;
+  ownerId?: string | null;
   action: string;
   targetType: string;
   targetId: string;
@@ -45,6 +53,8 @@ type AuditRow = {
 export interface AuditListFilter {
   action?: AuditAction;
   actorId?: string;
+  /** #206: admin cross-tenant filter, or the owner's own tenant scope. */
+  ownerId?: string;
 }
 
 /**
@@ -69,6 +79,8 @@ export class AuditRepository {
       targetType: entry.targetType as PrismaAuditTarget,
       targetId: entry.targetId,
     };
+    // Platform-admin events leave it unset (NULL); tenant writes set it.
+    if (entry.ownerId !== undefined) data.ownerId = entry.ownerId;
     if (entry.details !== undefined) {
       data.details = entry.details as Prisma.InputJsonValue;
     }
@@ -89,6 +101,7 @@ export class AuditRepository {
     const where: Prisma.AuditLogWhereInput = {};
     if (filter.action !== undefined) where.action = filter.action;
     if (filter.actorId !== undefined) where.actorId = filter.actorId;
+    if (filter.ownerId !== undefined) where.ownerId = filter.ownerId;
 
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.auditLog.findMany({
@@ -107,6 +120,7 @@ export class AuditRepository {
     return {
       id: String(row.id),
       actorId: row.actorId ?? '',
+      ownerId: row.ownerId ?? null,
       action: row.action as AuditAction,
       targetType: row.targetType as AuditTarget,
       targetId: String(row.targetId),

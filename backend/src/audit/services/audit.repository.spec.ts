@@ -102,6 +102,42 @@ describe('AuditRepository', () => {
       expect(args.data).not.toHaveProperty('conversationId');
     });
 
+    it('writes the tenant column when the caller supplies an owner', async () => {
+      const ctx = setup();
+      const ownerId = randomUUID();
+      ctx.auditLog.create.mockResolvedValue({ id: randomUUID() });
+
+      await ctx.repository.create({
+        actorId,
+        ownerId,
+        action: 'order.status_changed',
+        targetType: 'order',
+        targetId,
+      });
+
+      const args = (
+        ctx.auditLog.create.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown> };
+      expect(args.data.ownerId).toBe(ownerId);
+    });
+
+    it('leaves the tenant column NULL for a platform-admin event', async () => {
+      const ctx = setup();
+      ctx.auditLog.create.mockResolvedValue({ id: randomUUID() });
+
+      await ctx.repository.create({
+        actorId,
+        action: 'audit.user_deleted',
+        targetType: 'user',
+        targetId,
+      });
+
+      const args = (
+        ctx.auditLog.create.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown> };
+      expect(args.data).not.toHaveProperty('ownerId');
+    });
+
     it('omits details when the caller supplied none', async () => {
       const ctx = setup();
       ctx.auditLog.create.mockResolvedValue({ id: randomUUID() });
@@ -198,6 +234,22 @@ describe('AuditRepository', () => {
         take: 20,
       });
     });
+
+    it('narrows to one tenant when the owner filter is set', async () => {
+      const ctx = setup();
+      const ownerId = randomUUID();
+
+      await ctx.repository.list({ ownerId }, 0, 20);
+
+      // The tenant scope is part of the where clause, never a post-read check.
+      expect(ctx.auditLog.findMany).toHaveBeenCalledWith({
+        where: { ownerId },
+        orderBy: { createdAt: 'desc' },
+        skip: 0,
+        take: 20,
+      });
+      expect(ctx.auditLog.count).toHaveBeenCalledWith({ where: { ownerId } });
+    });
   });
 
   describe('toResponse', () => {
@@ -218,6 +270,7 @@ describe('AuditRepository', () => {
       expect(response).toEqual({
         id,
         actorId,
+        ownerId: null,
         action: 'audit.plan_updated',
         targetType: 'plan',
         targetId,

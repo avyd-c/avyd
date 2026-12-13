@@ -247,7 +247,7 @@ interface AssistantClarification {
 
 `AssistantAiEvent` (جدید): `id`, `requestId`, `userId`, `conversationId?`, `step`, `tool?`, `model`, `promptTokens`, `completionTokens`, `latencyMs`, `costUsd`, `pricingKnown`, `internal Boolean @default(false)`, `status`, `errorCode?`, `retrievedChunkIds String[]`, `numericCheckPassed?`, `createdAt`.
 
-`AuditLog`: `source String @default("manual")`، `requestId String?`، `conversationId String?`؛ `AuditTarget` + `menu`, `category`, `item`, `inventory`, `order`, `assistant`.
+`AuditLog`: `source String @default("manual")`، `requestId String?`، `conversationId String?`، `ownerId String?` (بدون FK، ایندکس `[ownerId, createdAt desc]`)؛ `AuditTarget` + `menu`, `category`, `item`, `inventory`, `order`, `assistant`, `employee`.
 
 `KnowledgeDocument` (جدید): `id`, `sourcePath`, `sourceType`, `lang`, `contentHash @unique`, `version`, `commitSha`, `isDeleted`, `updatedAt`.
 

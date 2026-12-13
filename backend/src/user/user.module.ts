@@ -6,6 +6,7 @@ import { UserRepository } from './services/user.repository';
 import { AuthModule } from 'src/auth/auth.module';
 import { CommonModule } from 'src/common/Common.module';
 import { MediaModule } from 'src/media/media.module';
+import { AuditModule } from 'src/audit/audit.module';
 
 @Module({
   imports: [
@@ -16,6 +17,8 @@ import { MediaModule } from 'src/media/media.module';
     // through the injected PrismaService.
     MediaModule,
     forwardRef(() => AuthModule),
+    // #206: a profile edit appends its audit row in the same transaction.
+    AuditModule,
   ],
   providers: [UserService, UserRepository],
   controllers: [UserController],

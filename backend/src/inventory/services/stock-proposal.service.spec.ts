@@ -53,10 +53,12 @@ function setup() {
     stockProposal,
   };
   const planLimits = { assertFeatureAllowed: jest.fn() };
+  const auditService = { record: jest.fn() };
   const messageService = { createMessage: jest.fn().mockResolvedValue({}) };
   const service = new InventoryService(
     prisma as never,
     planLimits as never,
+    auditService as never,
     messageService as never,
   );
   prisma.stockProposal.updateMany.mockResolvedValue({ count: 1 });

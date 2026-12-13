@@ -5,8 +5,10 @@ import {
   Param,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
@@ -170,7 +172,11 @@ export class OrderController {
   @Post('/status')
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Throttle({ default: { ttl: 60000, limit: 30 } })
-  async changeStatus(@Body() dto: ChangeStatusDto, @User() user: payloadType) {
+  async changeStatus(
+    @Body() dto: ChangeStatusDto,
+    @User() user: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
     const ownerId = user.ownerId || user.userId;
     const actorId = user.role === 'employee' ? user.userId : undefined;
     let cashRegisterId: string | undefined;
@@ -187,6 +193,7 @@ export class OrderController {
       actorId,
       cashRegisterId,
       dto.etaMinutes,
+      req.id,
     );
     return this.results.message(data, 'order.status_changed');
   }

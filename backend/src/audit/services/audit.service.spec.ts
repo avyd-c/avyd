@@ -7,7 +7,10 @@
 import { randomUUID } from 'crypto';
 import { plainToInstance } from 'class-transformer';
 import { AuditService } from './audit.service';
-import { ListAuditLogsDto } from '../dto/list-audit-logs.dto';
+import {
+  ListAuditLogsDto,
+  ListTenantAuditLogsDto,
+} from '../dto/list-audit-logs.dto';
 
 const actorId = randomUUID();
 const targetId = randomUUID();
@@ -139,6 +142,68 @@ describe('AuditService', () => {
       // Page 3 of 5 per page skips the first two pages.
       expect(auditRepository.list).toHaveBeenCalledWith({}, 10, 5);
       expect(result).toEqual({ items: [], total: 0 });
+    });
+
+    it('forwards the admin cross-tenant filter when the query carries it', async () => {
+      const { service, auditRepository } = setup();
+      const ownerId = randomUUID();
+      auditRepository.list.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listAuditLogs(
+        plainToInstance(ListAuditLogsDto, { ownerId }),
+      );
+
+      expect(auditRepository.list).toHaveBeenCalledWith({ ownerId }, 0, 20);
+    });
+  });
+
+  describe('listTenantAuditLogs', () => {
+    it('scopes the query to the caller tenant and nothing else', async () => {
+      const { service, auditRepository } = setup();
+      const ownerId = randomUUID();
+      auditRepository.list.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listTenantAuditLogs(
+        ownerId,
+        plainToInstance(ListTenantAuditLogsDto, {}),
+      );
+
+      // The owner id comes from the token, not the query: there is no way for
+      // one business to read another's rows through this method.
+      expect(auditRepository.list).toHaveBeenCalledWith({ ownerId }, 0, 20);
+    });
+
+    it('answers an empty history for a malformed owner claim instead of querying', async () => {
+      const { service, auditRepository } = setup();
+
+      const result = await service.listTenantAuditLogs(
+        'not-a-uuid',
+        plainToInstance(ListTenantAuditLogsDto, {}),
+      );
+
+      expect(result).toEqual({ items: [], total: 0 });
+      expect(auditRepository.list).not.toHaveBeenCalled();
+    });
+
+    it('keeps the action filter inside the tenant scope', async () => {
+      const { service, auditRepository } = setup();
+      const ownerId = randomUUID();
+      auditRepository.list.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listTenantAuditLogs(
+        ownerId,
+        plainToInstance(ListTenantAuditLogsDto, {
+          action: 'inventory.adjust_done',
+          page: '2',
+          limit: '5',
+        }),
+      );
+
+      expect(auditRepository.list).toHaveBeenCalledWith(
+        { ownerId, action: 'inventory.adjust_done' },
+        5,
+        5,
+      );
     });
   });
 });

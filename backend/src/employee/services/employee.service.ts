@@ -15,6 +15,7 @@ import {
 import { toUuidOrNull } from 'src/common/utils/uuid';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../../audit/services/audit.service';
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -40,6 +41,10 @@ export class EmployeeService {
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
     private readonly tokenService: TokenService,
+    // #206: employee edits append their audit row in the same transaction.
+    // Required, like OrderService: a missing AuditModule must fail at
+    // bootstrap instead of committing an edit with no audit row.
+    private readonly auditService: AuditService,
   ) {}
 
   async create(ownerId: string, dto: CreateEmployeeDto) {
@@ -112,7 +117,12 @@ export class EmployeeService {
     return { employee: EmployeeSerializer.serialize(emp) };
   }
 
-  async update(ownerId: string, id: string, dto: UpdateEmployeeDto) {
+  async update(
+    ownerId: string,
+    id: string,
+    dto: UpdateEmployeeDto,
+    requestId?: string,
+  ) {
     // Ownership is enforced by the read; `ownerId` is immutable on the row, so
     // the write itself only needs the (unique) id.
     const emp = await this.findById(ownerId, id);
@@ -135,11 +145,45 @@ export class EmployeeService {
       };
     }
 
+    const before = {
+      name: emp.name,
+      position: emp.position,
+      isActive: emp.isActive,
+      cashRegisterIds: emp.cashRegisters.map((r) => r.cashRegisterId),
+    };
+
     try {
-      const updated = await this.prisma.employee.update({
-        where: { id: emp.id },
-        data,
-        include: WITH_REGISTERS,
+      // #206: the row and its audit entry are one unit. A failed audit rolls
+      // the edit back, so the log can never miss a committed change.
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const row = await tx.employee.update({
+          where: { id: emp.id },
+          data,
+          include: WITH_REGISTERS,
+        });
+        await this.auditService.record(
+          {
+            actorId: ownerId,
+            ownerId,
+            action: 'employee.updated',
+            targetType: 'employee',
+            targetId: emp.id,
+            details: {
+              employeeId: emp.id,
+              before,
+              after: {
+                name: row.name,
+                position: row.position,
+                isActive: row.isActive,
+                cashRegisterIds: row.cashRegisters.map((r) => r.cashRegisterId),
+              },
+              ...(dto.password ? { passwordChanged: true } : {}),
+            },
+            ...(requestId ? { requestId } : {}),
+          },
+          tx,
+        );
+        return row;
       });
       if (dto.isActive === false) {
         await this.tokenService.revokeAllSessions(emp.id);
@@ -155,7 +199,7 @@ export class EmployeeService {
     }
   }
 
-  async remove(ownerId: string, id: string) {
+  async remove(ownerId: string, id: string, requestId?: string) {
     const emp = await this.findById(ownerId, id);
     const openShift = await this.prisma.shift.findFirst({
       where: { employeeId: emp.id, status: 'open' },
@@ -164,7 +208,24 @@ export class EmployeeService {
     if (openShift) throw new BadRequestException('employee.has_open_shift');
 
     // FKs are `SetNull` on shifts/orders, so deleting the row keeps history.
-    await this.prisma.employee.deleteMany({ where: { id: emp.id } });
+    // #206: the delete and its audit row commit together; a row that vanished
+    // between the read and the delete leaves no "deleted" entry behind.
+    await this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.employee.deleteMany({ where: { id: emp.id } });
+      if (deleted.count === 0) return;
+      await this.auditService.record(
+        {
+          actorId: ownerId,
+          ownerId,
+          action: 'employee.deleted',
+          targetType: 'employee',
+          targetId: emp.id,
+          details: { employeeId: emp.id, username: emp.username },
+          ...(requestId ? { requestId } : {}),
+        },
+        tx,
+      );
+    });
     return { message: 'employee.deleted' };
   }
 

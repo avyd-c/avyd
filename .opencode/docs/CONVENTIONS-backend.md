@@ -39,7 +39,8 @@ src/<feature>/
 - Public routes carry no guard, an explanatory comment, and an explicit generous throttle
   (`@Throttle({ default: { limit: 60, ttl: 60000 } })`).
 - `@Roles('admin')` exists in `src/admin/admin.controller.ts` and, since #97,
-  `src/audit/controllers/audit.controller.ts` (the admin-only audit read),
+  `src/audit/controllers/audit.controller.ts` (the admin audit read; `GET /audit/tenant` is
+  owner-scoped for `user`/`admin`),
   always above `@UseGuards`.
 - Throttling is opt-in, and **both decorators are required**: `@Throttle({...})` metadata *and*
   `@UseGuards(..., ThrottlerGuard)` on the route. `@Throttle` alone enforces nothing — the globally

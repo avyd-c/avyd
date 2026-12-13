@@ -39,6 +39,7 @@ function setup() {
   };
   const mediaService = { create: jest.fn() };
   const prisma = {
+    $transaction: jest.fn(),
     media: {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(),
@@ -46,12 +47,22 @@ function setup() {
       deleteMany: jest.fn(),
     },
   };
+  // The interactive form runs the callback with one client; the mock client
+  // doubles as the transaction so the existing assertions still see the write.
+  prisma.$transaction.mockImplementation((arg: unknown) => {
+    if (typeof arg === 'function') {
+      return (arg as (client: unknown) => Promise<unknown>)(prisma);
+    }
+    return Promise.resolve(arg);
+  });
+  const auditService = { record: jest.fn() };
   const service = new UserService(
     userRepo as never,
     fileService as never,
     otpService as never,
     mediaService as never,
     prisma as never,
+    auditService as never,
   );
   return {
     service,
@@ -60,6 +71,7 @@ function setup() {
     otpService,
     mediaService,
     prisma,
+    auditService,
   };
 }
 
@@ -286,10 +298,11 @@ describe('UserService', () => {
 
       await ctx.service.updateUserInfo(userId, dto);
 
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        businessType: 'cafe',
-        businessName: 'کافه رُز',
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { businessType: 'cafe', businessName: 'کافه رُز' },
+        ctx.prisma,
+      );
       const written = writeOf(ctx.userRepo);
       // A blank control means "not provided", so it must not reach the database as a
       // key at all — otherwise the stored value depends on what was blanked.
@@ -308,9 +321,11 @@ describe('UserService', () => {
       // Sending a code to nobody would leave the owner waiting for an email
       // that can never arrive.
       expect(ctx.otpService.sendOtpEmail).not.toHaveBeenCalled();
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        name: 'Sara',
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { name: 'Sara' },
+        ctx.prisma,
+      );
     });
 
     it('withholds a new email until its code is verified', async () => {
@@ -379,10 +394,11 @@ describe('UserService', () => {
 
       // Blanking the picker means "no new logo", never "delete the logo".
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        logo,
-        businessName: 'کافه رُز',
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { logo, businessName: 'کافه رُز' },
+        ctx.prisma,
+      );
     });
 
     it('keeps the replaced file and stores a Media id (#137)', async () => {
@@ -400,9 +416,11 @@ describe('UserService', () => {
       // #137: the old file survives (DELETE /media/:id owns it now) and the
       // profile stores the fresh row id, never the path.
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        logo: freshId,
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { logo: freshId },
+        ctx.prisma,
+      );
     });
 
     it('mints the Media row before the profile write (#137)', async () => {
@@ -426,9 +444,11 @@ describe('UserService', () => {
       expect(ctx.mediaService.create.mock.invocationCallOrder[0]).toBeLessThan(
         ctx.userRepo.updateUser.mock.invocationCallOrder[0],
       );
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        logo: freshId,
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { logo: freshId },
+        ctx.prisma,
+      );
     });
 
     it('records no Media row when the stored logo path is sent back unchanged', async () => {
@@ -439,7 +459,11 @@ describe('UserService', () => {
 
       await ctx.service.updateUserInfo(userId, await throughPipe({ logo }));
 
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, { logo });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { logo },
+        ctx.prisma,
+      );
       expect(ctx.mediaService.create).not.toHaveBeenCalled();
     });
 
@@ -523,6 +547,74 @@ describe('UserService', () => {
       await expect(failure).rejects.toThrow('user.user_not_found');
       expect(ctx.userRepo.updateUser).not.toHaveBeenCalled();
       expect(ctx.otpService.sendOtpEmail).not.toHaveBeenCalled();
+    });
+
+    it('audits the profile edit with before/after in the same transaction', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(
+        userDoc({ businessName: 'قبلی' }),
+      );
+      ctx.userRepo.updateUser.mockResolvedValue(
+        userDoc({ businessName: 'جدید' }),
+      );
+
+      await ctx.service.updateUserInfo(
+        userId,
+        await throughPipe({ businessName: 'جدید' }),
+        'req-3',
+      );
+
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      const auditArgs = ctx.auditService.record.mock.calls[0] as unknown[];
+      const entry = auditArgs[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        targetType: string;
+        targetId: string;
+        details: Record<string, unknown>;
+        requestId?: string;
+      };
+      expect(entry).toMatchObject({
+        actorId: userId,
+        ownerId: userId,
+        action: 'user.info_updated_successfully',
+        targetType: 'user',
+        targetId: userId,
+        requestId: 'req-3',
+      });
+      expect(entry.details.before).toEqual({ businessName: 'قبلی' });
+      expect(entry.details.after).toEqual({ businessName: 'جدید' });
+      // The row joins the profile transaction, never the base client.
+      expect(auditArgs[1]).toBe(ctx.prisma);
+    });
+
+    it('writes no audit row when the profile write fails', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+      ctx.userRepo.updateUser.mockRejectedValue(new Error('connection lost'));
+
+      await expect(
+        ctx.service.updateUserInfo(
+          userId,
+          await throughPipe({ businessName: 'کافه رُز' }),
+        ),
+      ).rejects.toThrow('connection lost');
+
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('surfaces a failed audit write instead of reporting success', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+      ctx.auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      await expect(
+        ctx.service.updateUserInfo(
+          userId,
+          await throughPipe({ businessName: 'کافه رُز' }),
+        ),
+      ).rejects.toThrow('audit store down');
     });
   });
 
@@ -698,9 +790,11 @@ describe('UserService', () => {
       );
 
       expect(ctx.mediaService.create).not.toHaveBeenCalled();
-      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
-        logo: mediaId,
-      });
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { logo: mediaId },
+        ctx.prisma,
+      );
     });
 
     it('answers 404 for a foreign Media id and writes nothing', async () => {
