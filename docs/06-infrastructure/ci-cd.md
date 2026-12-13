@@ -171,7 +171,9 @@ direct-merge است؛ قبل از روشن کردنش، commandها را به PR
   خودکار ممکن است روی branch `rollback/<sha>` باشد. `scripts/update.sh`
   برای hostهایی است که با CD مدیریت نمی‌شوند؛ روی سرور CD، منبع تغییر
   workflow است، نه `git pull` دستی.
-- **TLS وجود ندارد** (`nginx.conf` فقط `listen 80`)؛ deploy این را تغییر نمی‌دهد.
+- **TLS اختیاری است** (`nginx/nginx-tls.conf` + `docker-compose.tls.yml`)؛ پیش‌فرض HTTP است و
+  صدور گواهی/DNS باقی مانده. deploy فقط وقتی overlay را می‌آورد که
+  `NGINX_CONF_FILE=nginx-tls.conf` باشد.
 - **بدون migration جداگانه.** backend container خودش `prisma migrate deploy`
   را در CMD اجرا می‌کند (همان رفتار امروز).
 

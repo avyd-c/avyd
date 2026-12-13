@@ -69,7 +69,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 | ادعا | واقعیت | مرجع |
 | --- | --- | --- |
-| «TLS نیست» | **درست است** — `nginx.conf` فقط `listen 80` | `nginx/nginx.conf` |
+| «TLS نیست» | **پیش‌فرض درست است** — `nginx.conf` فقط `listen 80` دارد؛ اما مسیر TLS در `nginx/nginx-tls.conf` موجود است و فقط صدور گواهی/DNS و فعال‌سازی (`NGINX_CONF_FILE`) باقی مانده (#214) | `nginx/nginx.conf` · `nginx/nginx-tls.conf` |
 
 ### ۱.۶ بازبینی ۲۰۲۶-۱۰-۲۷ — مغایرت‌های تازه (و اصلاح‌شده)
 
@@ -121,7 +121,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 | مورد | وضعیت | issue |
 | --- | --- | --- |
-| **بدون TLS** | `nginx.conf` فقط `listen 80`؛ `COOKIE_SECURE=true` روی این استک **cookie auth را می‌شکند** | — |
+| **TLS پیش‌فرض خاموش** | مسیر TLS آماده است (#214): `nginx/nginx-tls.conf` با 443، HSTS و mount گواهی، به‌همراه overlay پورت در `docker-compose.tls.yml`؛ فقط صدور گواهی/DNS و تنظیم `NGINX_CONF_FILE=nginx-tls.conf` + `COOKIE_SECURE=true` باقی است. تا فعال‌نشدن، `COOKIE_SECURE=true` روی HTTP **cookie auth را می‌شکند** | #214 |
 | **کوکی access/refresh در فایل متن ساده** | ✅ رفع شد (#224): ظرف کوکی اپ روی `flutter_secure_storage` است، فایل قدیمی پس از مهاجرت پاک می‌شود و `shared_preferences` فقط تم را نگه می‌دارد | فاز ۵ |
 | **refresh فقط با کوکی** | `POST /auth/refresh` فقط `req.cookies['refreshToken']` را می‌خواند؛ کلاینت بومی ناچار است کوکی مدیریت کند | [`../09-mobile/auth-and-api.md`](../09-mobile/auth-and-api.md) §۶ |
 | **کارت و تاریخچه در localStorage** | صفحهٔ سفارش‌های عمومی (`frontend/src/app/orders/page.tsx`) سفارش‌ها را از `localStorage` می‌خواند | — |
@@ -171,7 +171,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | `PUT`/`PATCH` | قاعدهٔ مسیر `POST /update` |
 | پیشوند `/api` در بک‌اند | Nginx پیشوند را برمی‌دارد — اضافه کردن = مسیرهای دوبل |
 | merge خودکار PR | انسان |
-| TLS | **نه عمدی** — پیاده‌نشده |
+| **TLS پیش‌فرض** | عمداً خاموش است تا رفتار استک فعلی و smoke روی HTTP حفظ شود؛ فعال‌سازی اختیاری است — [`../06-infrastructure/nginx.md`](../06-infrastructure/nginx.md) §TLS (#214) |
 
 > **deploy از CI دیگر در این فهرست نیست:** `.github/workflows/deploy.yml` بعد از سبز
 > شدن CI روی `main` با SSH دیپلوی می‌کند (و `workflow_dispatch` مسیر دستی است). این

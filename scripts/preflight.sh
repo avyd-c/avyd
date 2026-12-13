@@ -78,6 +78,14 @@ has_value() {
   ! grep -qE "^$1=$PLACEHOLDER" "$ENV_FILE"
 }
 
+env_value() {
+  # Last value of $1 in ENV_FILE, trimmed of surrounding quotes and whitespace.
+  # Empty when unset. `|| true` keeps `set -euo pipefail` happy on a miss.
+  { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- |
+    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//"
+}
+
 echo "preflight: $ENV_FILE"
 
 if [ ! -f "$ENV_FILE" ]; then
@@ -201,6 +209,50 @@ if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' "$ENV_FILE"; then
   fi
 else
   echo "note  STORAGE_DRIVER unset/local -> files under /app/uploads (no S3 needed)."
+fi
+
+# TLS is opt-in (#214). NGINX_CONF_FILE selects the Nginx template and only the
+# two shipped files are valid. The TLS template cannot start without both
+# certificate files, and COOKIE_SECURE=true without TLS makes the browser drop
+# the auth cookies over plain http (every request comes back unauthenticated).
+nginx_conf="$(env_value NGINX_CONF_FILE)"
+nginx_conf="${nginx_conf:-nginx.conf}"
+tls_enabled=0
+case "$nginx_conf" in
+  nginx.conf)
+    echo "note  NGINX_CONF_FILE=nginx.conf -> HTTP only (no TLS)."
+    ;;
+  nginx-tls.conf)
+    tls_enabled=1
+    tls_missing=0
+    for cert in nginx/tls/fullchain.pem nginx/tls/privkey.pem; do
+      if [ -s "$ROOT/$cert" ]; then
+        printf 'ok      %s\n' "$cert"
+      else
+        printf 'MISSING %s\n' "$cert"
+        tls_missing=$((tls_missing + 1))
+      fi
+    done
+    if [ "$tls_missing" -ne 0 ]; then
+      echo
+      echo "FAIL: NGINX_CONF_FILE=nginx-tls.conf but certificate material is missing."
+      echo "      Put fullchain.pem and privkey.pem in nginx/tls/ (never committed),"
+      echo "      or set NGINX_CONF_FILE=nginx.conf to stay HTTP-only."
+      exit 1
+    fi
+    ;;
+  *)
+    echo
+    echo "FAIL: NGINX_CONF_FILE='$nginx_conf' is not nginx.conf or nginx-tls.conf."
+    echo "      Use nginx.conf (HTTP) or nginx-tls.conf (opt-in TLS, #214)."
+    exit 1
+    ;;
+esac
+if [ "$tls_enabled" -eq 0 ] && grep -qE '^COOKIE_SECURE="?true"?[[:space:]]*$' "$ENV_FILE"; then
+  echo
+  echo "WARN  COOKIE_SECURE=true without TLS (NGINX_CONF_FILE is not nginx-tls.conf)."
+  echo "      Browsers drop Secure cookies over http, so every request would come"
+  echo "      back unauthenticated. Enable TLS or set COOKIE_SECURE=false."
 fi
 
 if [ "$bad_build_arg" -ne 0 ]; then

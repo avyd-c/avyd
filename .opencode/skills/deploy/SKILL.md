@@ -24,13 +24,14 @@ worked*, not that the deploy is reproducible.
 
 ## 1. Topology
 
-Two Compose stacks, one shared Nginx config, one published host port.
+Two Compose stacks, one shared Nginx config, one published host port by default
+(the opt-in TLS overlay adds a second).
 
 | | production `docker-compose.yml` | development `docker-compose.dev.yml` |
 | --- | --- | --- |
 | project name | `avyd` | `avyd-dev` |
 | services | `postgres`, `redis`, `backend`, `frontend`, `admin`, `nginx` | same six |
-| published port | `${NGINX_PORT:-8080}:80` on `nginx` only | `${DEV_NGINX_PORT:-8080}:80` → both default to 8080, so **the stacks cannot run together** |
+| published port | `${NGINX_PORT:-8080}:80` on `nginx` only; the opt-in TLS overlay (`docker-compose.tls.yml`) adds `${NGINX_TLS_PORT:-8443}:443` | `${DEV_NGINX_PORT:-8080}:80` → both default to 8080, so **the stacks cannot run together** |
 | restart policy | `unless-stopped` on all six | none |
 | logging | `json-file`, `max-size 10m` × `max-file 3` | none — unbounded |
 | volumes | `postgres-data`, `redis-data`, `uploads-data` | `postgres-dev-data`, `redis-dev-data`, `admin/backend/frontend` node_modules, build-output volumes; **no uploads volume** |
@@ -50,8 +51,11 @@ Facts that hold for both:
   - `location /` → `frontend:3000`.
   - Upstreams resolve per request through `resolver 127.0.0.11` + variable `proxy_pass`, so an
     app restart does not leave a stale-IP 502.
-- **`listen 80` only. There is no TLS in this repo.** Anything assuming `https://` will not work,
-  and `COOKIE_SECURE=true` breaks cookie auth on this stack.
+- **HTTP by default.** `nginx/nginx.conf` is `listen 80` only; `nginx/nginx-tls.conf` is the
+  opt-in TLS template (443 + HSTS), activated with `NGINX_CONF_FILE=nginx-tls.conf`, certs in
+  `nginx/tls/`, and the `docker-compose.tls.yml` overlay (`scripts/deploy.sh` adds it
+  automatically). Certificate provisioning/DNS is the remaining ops step. Without it,
+  `COOKIE_SECURE=true` breaks cookie auth.
 - Backend `GET /` is liveness — unauthenticated, unthrottled, **enveloped**:
   `{success: true, message: "Hello World!", data: null, statusCode: 200}`. It never touches Prisma
   or Redis, so it is **not** the healthcheck. Both compose stacks and the deploy smoke probe

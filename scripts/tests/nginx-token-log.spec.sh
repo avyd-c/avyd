@@ -6,7 +6,10 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-CONF="$ROOT/nginx/nginx.conf"
+# #214: the locations moved to the shared snippet that both the HTTP and TLS
+# server templates include; resolver/map stay in nginx.conf. This harness only
+# inspects locations and log formats, so it reads the snippet.
+CONF="$ROOT/nginx/snippets/proxy-locations.conf"
 CTRL="$ROOT/backend/src/order/controllers/order.controller.ts"
 TRACK_PREFIX='/api/order/public/track/'
 fail=0
@@ -59,6 +62,14 @@ effective_log_for() {
 }
 
 echo '== Issue #6: Nginx public track token must not reach access logs =='
+
+# 0. Parsing the snippet proves nothing unless the served templates include it.
+#    #214 split the config, so assert the include in BOTH server templates.
+for tmpl in "$ROOT/nginx/nginx.conf" "$ROOT/nginx/nginx-tls.conf"; do
+  grep -Fq 'include /etc/nginx/snippets/proxy-locations.conf;' "$tmpl" \
+    && ok "snippet included by $(basename "$tmpl")" \
+    || bad "$(basename "$tmpl") does not include the snippet"
+done
 
 # 1. The rule: the track route must not log the query-bearing $request.
 got="$(effective_log_for "$TRACK_PREFIX""00000000-0000-0000-0000-000000000000?token=SECRET")"
