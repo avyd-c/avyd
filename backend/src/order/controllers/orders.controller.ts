@@ -2,6 +2,8 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
+import { RequireCapabilities } from 'src/auth/decorators/capabilities.decorator';
 import { User } from 'src/common/decorators/User';
 import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
 import { ResponseFactory } from 'src/common/response/response.factory';
@@ -18,7 +20,8 @@ export class OrdersController {
   ) {}
 
   @Get('/')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('orders:read')
   async listOrders(@Query() query: ListOrdersDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     // An employee token reads its own registers only; the service pins the
@@ -38,21 +41,24 @@ export class OrdersController {
   }
 
   @Get('/summary')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('orders:read')
   async getSummary(@User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     return this.results.data(await this.orderService.getSummary(ownerId));
   }
 
   @Get('/trend')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('orders:read')
   async getTrend(@Query() query: TrendOrdersDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     return this.results.data(await this.orderService.getTrend(ownerId, query));
   }
 
   @Get('/feed')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @RequireCapabilities('orders:read')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
   async getFeed(@Query() query: FeedOrdersDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;

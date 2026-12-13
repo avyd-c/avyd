@@ -1,5 +1,17 @@
-import { NotFoundException } from '@nestjs/common';
+/*
+ * Route handlers are read as values below so their decorator metadata can be
+ * inspected. They are never invoked unbound.
+ */
+/* eslint-disable @typescript-eslint/unbound-method */
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
+import { REQUIRED_CAPABILITIES } from 'src/auth/decorators/capabilities.decorator';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { OrderController } from './order.controller';
 import { OrdersController } from './orders.controller';
 import { ResponseFactory } from 'src/common/response/response.factory';
@@ -534,5 +546,310 @@ describe('OrdersController', () => {
       days: 30,
       from: '2026-01-01',
     });
+  });
+});
+
+describe('OrderController capability enforcement (#258)', () => {
+  type Handler = (...args: never[]) => unknown;
+
+  const debtReads: Array<[string, Handler]> = [
+    ['listDebts', OrderController.prototype.listDebts],
+    ['getDebtDetail', OrderController.prototype.getDebtDetail],
+  ];
+  const debtWrites: Array<[string, Handler]> = [
+    ['settleDebt', OrderController.prototype.settleDebt],
+  ];
+  const orderReads: Array<[string, Handler]> = [
+    ['getOrderById', OrderController.prototype.getOrderById],
+    ['getOwnerToken', OrderController.prototype.getOwnerToken],
+    ['listOrders', OrdersController.prototype.listOrders],
+    ['getSummary', OrdersController.prototype.getSummary],
+    ['getTrend', OrdersController.prototype.getTrend],
+    ['getFeed', OrdersController.prototype.getFeed],
+  ];
+  const orderWrites: Array<[string, Handler]> = [
+    ['createManualOrder', OrderController.prototype.createManualOrder],
+    ['changeStatus', OrderController.prototype.changeStatus],
+  ];
+
+  function guardsOf(handler: Handler) {
+    return (Reflect.getMetadata(GUARDS_METADATA, handler) ?? []) as unknown[];
+  }
+
+  function requiredOf(handler: Handler) {
+    return Reflect.getMetadata(REQUIRED_CAPABILITIES, handler) as
+      | string[]
+      | undefined;
+  }
+
+  function callerContext(handler: Handler, user: Record<string, unknown>) {
+    return {
+      getHandler: () => handler,
+      switchToHttp: () => ({ getRequest: () => ({ user }) }),
+    } as never;
+  }
+
+  it.each(debtReads)('%s requires debts:read', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['debts:read']);
+    expect(guards.indexOf(JwtAuthGuard)).toBeGreaterThanOrEqual(0);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+  });
+
+  it.each(debtWrites)('%s requires debts:write', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['debts:write']);
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+    expect(guards.indexOf(ThrottlerGuard)).toBeGreaterThan(
+      guards.indexOf(CapabilitiesGuard),
+    );
+  });
+
+  it.each(orderReads)('%s requires orders:read', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['orders:read']);
+    expect(guards.indexOf(JwtAuthGuard)).toBeGreaterThanOrEqual(0);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+  });
+
+  it.each(orderWrites)('%s requires orders:write', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['orders:write']);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+    expect(guards.indexOf(ThrottlerGuard)).toBeGreaterThan(
+      guards.indexOf(CapabilitiesGuard),
+    );
+  });
+
+  it('denies an employee without debts:read', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.listDebts;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['debts:write'],
+    });
+
+    const read = async () => {
+      guard.canActivate(ctx);
+      return controller.listDebts(
+        {} as never,
+        { userId: randomUUID(), ownerId, role: 'employee' } as never,
+      );
+    };
+
+    await expect(read()).rejects.toThrow(ForbiddenException);
+    expect(orderService.listDebts).not.toHaveBeenCalled();
+  });
+
+  it('denies an employee without debts:write', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.settleDebt;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['debts:read'],
+    });
+
+    const settle = async () => {
+      guard.canActivate(ctx);
+      return controller.settleDebt(
+        { orderId, amount: 1000 } as never,
+        { userId: randomUUID(), ownerId, role: 'employee' } as never,
+      );
+    };
+
+    await expect(settle()).rejects.toThrow(ForbiddenException);
+    expect(orderService.settleDebt).not.toHaveBeenCalled();
+  });
+
+  it('admits an employee holding debts:read', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = OrderController.prototype.listDebts;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['debts:read'],
+    });
+    orderService.listDebts.mockResolvedValue({ items: [], totals: {} });
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.listDebts(
+      {} as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    // The capability never replaces the register scope: the service still
+    // receives the employee identity and pins the read to its registers.
+    expect(orderService.listDebts).toHaveBeenCalledWith(
+      ownerId,
+      {},
+      undefined,
+      undefined,
+      employeeId,
+    );
+  });
+
+  it('admits an employee holding debts:write', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = OrderController.prototype.settleDebt;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['debts:write'],
+    });
+    orderService.settleDebt.mockResolvedValue({ balance: 0 });
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.settleDebt(
+      { orderId, amount: 1000 } as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    expect(orderService.settleDebt).toHaveBeenCalledWith(
+      ownerId,
+      orderId,
+      1000,
+      employeeId,
+    );
+  });
+
+  it('denies an employee without orders:read', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.getOrderById;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:write'],
+    });
+
+    const read = async () => {
+      guard.canActivate(ctx);
+      return controller.getOrderById(
+        { id: orderId } as never,
+        { userId: randomUUID(), ownerId, role: 'employee' } as never,
+      );
+    };
+
+    await expect(read()).rejects.toThrow(ForbiddenException);
+    expect(orderService.getOrderDetail).not.toHaveBeenCalled();
+  });
+
+  it('denies an employee without orders:write', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.createManualOrder;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:read'],
+    });
+    const dto = { items: [], type: 'takeaway' } as never;
+
+    const create = async () => {
+      guard.canActivate(ctx);
+      return controller.createManualOrder(dto, {
+        userId: randomUUID(),
+        ownerId,
+        role: 'employee',
+      } as never);
+    };
+
+    await expect(create()).rejects.toThrow(ForbiddenException);
+    expect(orderService.createCashierOrder).not.toHaveBeenCalled();
+    expect(orderService.createManualOrder).not.toHaveBeenCalled();
+  });
+
+  it('admits an employee holding orders:read', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = OrderController.prototype.getOrderById;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:read'],
+    });
+    orderService.getOrderDetail.mockResolvedValue(orderView());
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.getOrderById(
+      { id: orderId } as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    // Register scoping still comes from the token identity, never the query.
+    expect(orderService.getOrderDetail).toHaveBeenCalledWith(
+      ownerId,
+      orderId,
+      employeeId,
+    );
+  });
+
+  it('admits an employee holding orders:write', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = OrderController.prototype.createManualOrder;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:write'],
+    });
+    orderService.createCashierOrder.mockResolvedValue(orderView());
+    const dto = { items: [], type: 'takeaway' } as never;
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.createManualOrder(dto, {
+      userId: employeeId,
+      ownerId,
+      role: 'employee',
+    } as never);
+
+    // The capability never replaces the cashier register flow.
+    expect(orderService.createCashierOrder).toHaveBeenCalledWith(
+      ownerId,
+      employeeId,
+      dto,
+    );
+    expect(orderService.createManualOrder).not.toHaveBeenCalled();
+  });
+
+  it('leaves the owner and admin unlimited', () => {
+    const guard = new CapabilitiesGuard(new Reflector());
+    const handlers: Handler[] = [
+      OrderController.prototype.listDebts,
+      OrderController.prototype.createManualOrder,
+      OrdersController.prototype.listOrders,
+    ];
+
+    for (const handler of handlers) {
+      expect(guard.canActivate(callerContext(handler, { role: 'user' }))).toBe(
+        true,
+      );
+      expect(guard.canActivate(callerContext(handler, { role: 'admin' }))).toBe(
+        true,
+      );
+    }
   });
 });

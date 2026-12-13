@@ -53,7 +53,9 @@ src/<feature>/
   `trustProxy: true`) resolves `req.ip` to the entry Nginx appended; the left-most
   `X-Forwarded-For` entry is client-spoofable. Watch the tightest per-client buckets:
   `POST /auth/refresh` 20/min and `POST /user/check-phone` 3/min.
-- Identity: `@User() { userId }: payloadType` where `payloadType = { userId, phonenumber, role }`.
+- Identity: `@User() { userId }: payloadType` where `payloadType` carries `userId`, `ownerId?`,
+  `phonenumber`, `role` (`user|admin|employee`), optional `capabilities` (employee only) and the
+  session/device claims (`sid`/`did`).
 - Controllers **forward `userId` and delegate authorization to the service**. Never compare ownership
   in a controller.
 - **Return a `Result` from `ResponseFactory`.** The four forms are in use across the controllers:

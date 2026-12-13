@@ -10,7 +10,9 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
+import { RequireCapabilities } from 'src/auth/decorators/capabilities.decorator';
 import { User } from 'src/common/decorators/User';
 import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
 import { ResponseFactory } from 'src/common/response/response.factory';
@@ -41,8 +43,9 @@ export class CashRegisterController {
   }
 
   @Get('/')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
   @Roles('user', 'admin', 'employee')
+  @RequireCapabilities('registers:read')
   async list(@User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     if (user.role === 'employee') {

@@ -1,4 +1,16 @@
+/*
+ * Route handlers are read as values below so their decorator metadata can be
+ * inspected. They are never invoked unbound.
+ */
+/* eslint-disable @typescript-eslint/unbound-method */
+import { ForbiddenException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
 import { randomUUID } from 'crypto';
+import { REQUIRED_CAPABILITIES } from '../../auth/decorators/capabilities.decorator';
+import { CapabilitiesGuard } from '../../auth/guards/capabilities.guard';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
 import {
   DataResult,
   MessageResult,
@@ -113,5 +125,118 @@ describe('CustomerController', () => {
     expect(customerService.remove).toHaveBeenCalledWith(ownerId, customerId);
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('customer.customer_deleted');
+  });
+});
+
+describe('CustomerController capability enforcement (#258)', () => {
+  type Handler = (...args: never[]) => unknown;
+
+  const reads: Array<[string, Handler]> = [
+    ['listCustomers', CustomerController.prototype.listCustomers],
+    ['getCustomerById', CustomerController.prototype.getCustomerById],
+  ];
+
+  function guardsOf(handler: Handler) {
+    return (Reflect.getMetadata(GUARDS_METADATA, handler) ?? []) as unknown[];
+  }
+
+  function callerContext(handler: Handler, user: Record<string, unknown>) {
+    return {
+      getHandler: () => handler,
+      switchToHttp: () => ({ getRequest: () => ({ user }) }),
+    } as never;
+  }
+
+  it.each(reads)('%s requires customers:read', (_, handler: Handler) => {
+    const guards = guardsOf(handler);
+
+    expect(
+      Reflect.getMetadata(REQUIRED_CAPABILITIES, handler) as unknown,
+    ).toEqual(['customers:read']);
+    expect(guards.indexOf(JwtAuthGuard)).toBeGreaterThanOrEqual(0);
+    expect(guards.indexOf(RolesGuard)).toBeGreaterThan(
+      guards.indexOf(JwtAuthGuard),
+    );
+    expect(guards.indexOf(CapabilitiesGuard)).toBeGreaterThan(
+      guards.indexOf(RolesGuard),
+    );
+  });
+
+  it('denies an employee without customers:read', async () => {
+    const { controller, customerService } = setup();
+    const handler: Handler = CustomerController.prototype.listCustomers;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, { role: 'employee', capabilities: [] });
+
+    const list = async () => {
+      guard.canActivate(ctx);
+      return controller.listCustomers(
+        Object.assign(new ListCustomersDto(), { page: 1, limit: 20 }),
+        { userId: randomUUID(), ownerId, role: 'employee' } as never,
+      );
+    };
+
+    await expect(list()).rejects.toThrow(ForbiddenException);
+    expect(customerService.list).not.toHaveBeenCalled();
+  });
+
+  it('reads the tenant for an employee holding customers:read', async () => {
+    const { controller, customerService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = CustomerController.prototype.listCustomers;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['customers:read'],
+    });
+    customerService.list.mockResolvedValue({ items: [], total: 0 });
+    const query = Object.assign(new ListCustomersDto(), { page: 1, limit: 20 });
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.listCustomers(query, {
+      userId: employeeId,
+      ownerId,
+      role: 'employee',
+    } as never);
+
+    // The tenant is the owner: the employee id is never a customer tenant.
+    expect(customerService.list).toHaveBeenCalledWith(ownerId, query);
+    expect(customerService.list).not.toHaveBeenCalledWith(employeeId, query);
+  });
+
+  it('reads one customer for a capable employee', async () => {
+    const { controller, customerService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = CustomerController.prototype.getCustomerById;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['customers:read'],
+    });
+    customerService.getById.mockResolvedValue(customerView());
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.getCustomerById(
+      { id: customerId } as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    expect(customerService.getById).toHaveBeenCalledWith(ownerId, customerId);
+    expect(customerService.getById).not.toHaveBeenCalledWith(
+      employeeId,
+      customerId,
+    );
+  });
+
+  it('leaves the owner and admin unlimited', () => {
+    const guard = new CapabilitiesGuard(new Reflector());
+    const handler: Handler = CustomerController.prototype.listCustomers;
+
+    expect(guard.canActivate(callerContext(handler, { role: 'user' }))).toBe(
+      true,
+    );
+    expect(guard.canActivate(callerContext(handler, { role: 'admin' }))).toBe(
+      true,
+    );
   });
 });

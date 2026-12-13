@@ -12,7 +12,9 @@ import type { FastifyRequest } from 'fastify';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
+import { CapabilitiesGuard } from 'src/auth/guards/capabilities.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
+import { RequireCapabilities } from 'src/auth/decorators/capabilities.decorator';
 import { User } from 'src/common/decorators/User';
 import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
 import { ResponseFactory } from 'src/common/response/response.factory';
@@ -49,8 +51,9 @@ export class OrderController {
   }
 
   @Post('/create')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
   @Roles('user', 'admin', 'employee')
+  @RequireCapabilities('orders:write')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   async createManualOrder(
     @Body() dto: CreateManualOrderDto,
@@ -100,7 +103,8 @@ export class OrderController {
   // its assigned registers (#201); the service pins that scope from the token
   // identity, never from the query.
   @Get('/debt')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('debts:read')
   async listDebts(@Query() query: ListDebtDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;
     const employeeId = user.role === 'employee' ? user.userId : undefined;
@@ -117,7 +121,8 @@ export class OrderController {
   }
 
   @Get('/debt/:orderId')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('debts:read')
   async getDebtDetail(
     @Param('orderId') orderId: string,
     @User() user: payloadType,
@@ -133,7 +138,8 @@ export class OrderController {
   }
 
   @Get('/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('orders:read')
   async getOrderById(
     @Param() params: OrderIdParamDto,
     @User() user: payloadType,
@@ -152,7 +158,8 @@ export class OrderController {
   // the other owner routes (30/min); `ThrottlerGuard` is what applies it —
   // `@Throttle` alone enforces nothing under the global `ThrottlerSkipGuard`.
   @Get('/:id/token')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @RequireCapabilities('orders:read')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   async getOwnerToken(
     @Param() params: OrderIdParamDto,
@@ -170,7 +177,8 @@ export class OrderController {
   // `ThrottlerSkipGuard` reads a `'throttle'` metadata key that
   // `@nestjs/throttler` v6 never writes, so `@Throttle` alone enforces nothing.
   @Post('/status')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @RequireCapabilities('orders:write')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   async changeStatus(
     @Body() dto: ChangeStatusDto,
@@ -204,8 +212,9 @@ export class OrderController {
   // `ThrottlerSkipGuard`. An employee token may only settle orders on its
   // assigned registers (#201), and every settlement is audited.
   @Post('/debt/settle')
-  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
   @Roles('user', 'admin', 'employee')
+  @RequireCapabilities('debts:write')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   async settleDebt(@Body() dto: SettleDebtDto, @User() user: payloadType) {
     const ownerId = user.ownerId || user.userId;

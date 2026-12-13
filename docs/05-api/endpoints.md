@@ -388,6 +388,25 @@
 
 ---
 
+## دسترسی کارمند بر پایهٔ Capability (#258)
+
+برای توکن کارمند، مسیرهای زیر capability می‌خواهند (مالک/ادمین همیشه مجاز است؛ scope صندوق هم
+چنان اعمال می‌شود). بدون capability → ۴۰۳ با `employee.capability_denied`.
+
+| گروه | مسیرها | capability |
+| --- | --- | --- |
+| گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
+| انبار | GETهای `/inventory/*` | `inventory:read` |
+| انبار | `POST /inventory/proposal/create` | `inventory:write` |
+| سفارش | `/order/create`، `/order/status` | `orders:write` |
+| سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
+| بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
+| بدهی | `POST /order/debt/settle` | `debts:write` |
+| شیفت | `POST /shift/clock-in`، `POST /shift/clock-out` | `shifts:write` |
+| شیفت | `/shift/open`، `/shift` | `shifts:read` |
+| صندوق | `GET /cash-register` | `registers:read` |
+| مشتری | `/customer`، `/customer/:id` | `customers:read` |
+
 ## شمارش
 
 | گروه | تعداد مسیر |
