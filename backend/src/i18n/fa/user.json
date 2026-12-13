@@ -8,5 +8,6 @@
   "phone_changed_successfully": "شماره تلفن با موفقیت تغییر یافت.",
   "info_sent_successfully": "اطلاعات با موفقیت ارسال شد.",
   "info_updated_successfully": "اطلاعات با موفقیت بروزرسانی شد.",
-  "phone_invalid": "شماره تلفن معتبر نیست."
+  "phone_invalid": "شماره تلفن معتبر نیست.",
+  "working_hours_invalid": "ساعت کاری باید در قالب HH:MM-HH:MM باشد."
 }

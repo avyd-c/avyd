@@ -223,6 +223,9 @@ function setup(cache?: unknown) {
   };
   const prisma = {
     $transaction: jest.fn(),
+    // #205: the owner's business settings. Null is the unconfigured owner,
+    // which every gate treats as permissive.
+    user: { findUnique: jest.fn().mockResolvedValue(null) },
     cashRegister: { findFirst: jest.fn().mockResolvedValue(null) },
     shift: { findFirst: jest.fn().mockResolvedValue(null) },
     employeeCashRegister: {
@@ -1009,6 +1012,59 @@ describe('OrderService', () => {
       // Once per attempt, but the loser's increment was rolled back.
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(2);
       expect(ctx.orderRepository.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a disabled order type, writing nothing', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: ['takeaway'],
+        payment_methods: [],
+      });
+
+      const dto = createDto({ type: 'dine_in' });
+
+      await expect(
+        ctx.service.createPublicOrder('my-menu', dto),
+      ).rejects.toMatchObject({ message: 'order.ordering_method_disabled' });
+
+      // The settings belong to the menu owner, never to the anonymous caller.
+      expect(ctx.prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { id: ownerId },
+        select: { ordering_methods: true, payment_methods: true },
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts an order type the business configured', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: ['dine_in'],
+        payment_methods: [],
+      });
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ type: 'dine_in' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps taking orders when settings cannot be read', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockRejectedValue(new Error('db down'));
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ type: 'delivery' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -3117,6 +3173,29 @@ describe('OrderService', () => {
         expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
         expect(ctx.orderRepository.create).not.toHaveBeenCalled();
       });
+
+      it('answers the plan gate before the method check', async () => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuBySlug.mockResolvedValue(
+          publicMenuOwnedBy(menuOwnerId),
+        );
+        planRefuses(ctx);
+        ctx.prisma.user.findUnique.mockResolvedValue({
+          ordering_methods: ['takeaway'],
+          payment_methods: [],
+        });
+
+        await expect(
+          ctx.service.createPublicOrder(
+            'my-menu',
+            createDto({ type: 'dine_in' }),
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+
+        // The settings row is never read when the plan already refuses.
+        expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      });
     });
 
     describe('owner routes', () => {
@@ -3329,6 +3408,42 @@ describe('OrderService', () => {
       expect(ctx.orderRepository.create).not.toHaveBeenCalled();
     });
 
+    it('refuses a disabled cash payment, creating nothing', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: [],
+        payment_methods: ['card'],
+      });
+
+      await expect(
+        ctx.service.createCashierOrder(ownerId, employeeId, cashierDto()),
+      ).rejects.toMatchObject({ message: 'order.payment_method_disabled' });
+
+      expect(ctx.shiftService.getOpenShift).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps credit allowed when only cash is configured', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: [],
+        payment_methods: ['cash'],
+      });
+
+      await ctx.service.createCashierOrder(
+        ownerId,
+        employeeId,
+        cashierDto({ paymentMethod: 'credit', customerPhone: '09123456789' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'credit' }),
+        expect.anything(),
+      );
+    });
+
     it('creates a cash order bound to the open register and echoes the wire', async () => {
       const ctx = setup();
       wireCashierOk(ctx);
@@ -3533,6 +3648,52 @@ describe('OrderService', () => {
       ).rejects.toMatchObject({ message: 'order.credit_phone_required' });
       expect(ctx.prisma.cashRegister.findFirst).not.toHaveBeenCalled();
       expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a disabled owner payment, creating nothing', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: [],
+        payment_methods: ['card'],
+      });
+
+      await expect(
+        ctx.service.createManualOrder(
+          ownerId,
+          createDto({ menuId, paymentMethod: 'cash' }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.payment_method_disabled' });
+
+      expect(ctx.prisma.cashRegister.findFirst).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts every payment method when none is configured', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, paymentMethod: 'cash' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a cash order when settings cannot be read', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockRejectedValue(new Error('db down'));
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, paymentMethod: 'cash' }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
     });
   });
 

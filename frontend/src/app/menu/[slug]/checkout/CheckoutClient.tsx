@@ -11,7 +11,11 @@ import {
   createCheckoutSchema,
   type CheckoutValues,
 } from "@/features/order/schemas";
-import { orderTypeLabelFor, ORDER_TYPES } from "@/features/order/constants";
+import {
+  orderTypeLabelFor,
+  type OrderTypeCode,
+} from "@/features/order/constants";
+import { checkoutTypesFor } from "@/features/order/checkout-types";
 import {
   formatString,
   matchOptionOrderError,
@@ -30,15 +34,15 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 /**
- * The three order types, labelled in the visitor's language.
+ * The order types the business allows, labelled in the visitor's language.
  *
  * A function rather than a module-level array because the labels move with
- * `lang` — a constant array is exactly the kind of thing that silently stays
- * Persian — and the list is mapped off `ORDER_TYPES` so a fourth type lands in
- * the dropdown and in the label helper at the same time.
+ * `lang` and the list moves with the menu's business config (#205) — a constant
+ * array is exactly the kind of thing that silently stays Persian or offers a
+ * type the owner disabled.
  */
-function typeOptions(lang: string) {
-  return ORDER_TYPES.filter((value) => value !== "delivery").map((value) => ({
+function typeOptions(lang: string, types: readonly OrderTypeCode[]) {
+  return types.map((value) => ({
     value,
     label: orderTypeLabelFor(lang, value),
   }));
@@ -77,15 +81,20 @@ export default function CheckoutClient({
 
   const cart = useCart(slug);
 
+  // #205: only the types this business accepts. An absent business block (an
+  // old cached menu) means every type, and an empty result means nothing is
+  // orderable — the form is replaced by the notice further down.
+  const types = useMemo(() => checkoutTypesFor(menu.business), [menu.business]);
+
   // Every visible word on this page follows the menu's language, including the
   // validation messages — `s` comes from the provider and is read everywhere
   // below, so no branch can fall back to a hardcoded Persian string.
-  const options = useMemo(() => typeOptions(lang), [lang]);
+  const options = useMemo(() => typeOptions(lang, types), [lang, types]);
 
   // Rebuilt when the language resolves, so a form that was already validated
   // shows the right language's messages on the next keystroke
-  // (`mode: "onChange"`).
-  const schema = useMemo(() => createCheckoutSchema(s), [s]);
+  // (`mode: "onChange"`), and when the allowed types change.
+  const schema = useMemo(() => createCheckoutSchema(s, types), [s, types]);
 
   const {
     control,
@@ -98,7 +107,7 @@ export default function CheckoutClient({
     resolver: zodResolver(schema),
     mode: "onChange",
     defaultValues: {
-      type: "dine_in",
+      type: types[0] ?? "dine_in",
       table: initialTable ?? "",
       customerName: "",
       customerPhone: "",
@@ -160,7 +169,12 @@ export default function CheckoutClient({
                 : {}),
             })),
             type: values.type,
-            table: values.table?.trim() || undefined,
+            // #205: a QR-prefilled table belongs to dine-in; delivery carries
+            // none, even when the visitor switched away from the table field.
+            table:
+              values.type === "delivery"
+                ? undefined
+                : values.table?.trim() || undefined,
             customerName: values.customerName.trim(),
             customerPhone: values.customerPhone?.trim() || undefined,
             notes: values.notes?.trim() || undefined,
@@ -437,6 +451,24 @@ export default function CheckoutClient({
           </div>
         </section>
 
+        {types.length === 0 ? (
+          // #205: the business disabled every order type the checkout knows.
+          // No form is rendered rather than a form whose every choice the
+          // server would reject with `order.ordering_method_disabled`.
+          <section
+            className={`${tokens.surface} rounded-2xl border ${tokens.surfaceBorder} shadow-sm p-5 space-y-3 text-center`}
+          >
+            <p className={`text-sm ${tokens.muted}`}>
+              {s.menu_ordering_disabled}
+            </p>
+            <Link
+              href={`/menu/${encodeURIComponent(slug)}`}
+              className={`inline-flex items-center justify-center px-5 py-2 rounded-xl ${tokens.page} ${tokens.text} border ${tokens.fieldBorder} text-sm hover:opacity-90 transition`}
+            >
+              {s.common_back_to_menu}
+            </Link>
+          </section>
+        ) : (
         <form
           onSubmit={submit}
           className={`${tokens.surface} rounded-2xl border ${tokens.surfaceBorder} shadow-sm p-5 space-y-4`}
@@ -546,6 +578,7 @@ export default function CheckoutClient({
             {s.common_back_to_menu}
           </Link>
         </form>
+        )}
       </div>
     </OrderThemeShell>
   );

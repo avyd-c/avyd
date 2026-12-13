@@ -11,6 +11,8 @@
   "invalid_option_selection": "گزینه انتخاب‌شده معتبر نیست.",
   "table_required": "برای سفارش حضوری، شماره میز الزامی است.",
   "payment_required": "روش پرداخت الزامی است.",
+  "ordering_method_disabled": "این روش سفارش برای این کسب‌وکار فعال نیست.",
+  "payment_method_disabled": "این روش پرداخت برای این کسب‌وکار فعال نیست.",
   "credit_phone_required": "برای سفارش نسیه، شماره تماس مشتری الزامی است.",
   "order_not_created": "ثبت سفارش انجام نشد. لطفاً دوباره تلاش کنید.",
   "order_created": "سفارش با موفقیت ثبت شد.",

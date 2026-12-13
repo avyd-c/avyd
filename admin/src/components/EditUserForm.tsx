@@ -33,6 +33,9 @@ import { objectToFormData } from "@/libs/form-data";
 import type { ApiEnvelope } from "@/libs/api";
 import {
   type AdminUserDetail,
+  joinWorkingHours,
+  sanitizeWorkingHours,
+  splitWorkingHours,
   userDetailFromEnvelope,
   valuesFromUser,
 } from "@/libs/user-detail";
@@ -59,6 +62,11 @@ export function EditUserForm() {
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [locale, setLocale] = useState<"fa" | "en">("fa");
+  // Half-filled day rows live here until both times are set, so picking a start
+  // time does not immediately reset the row.
+  const [hourDrafts, setHourDrafts] = useState<
+    Record<string, { start: string; end: string }>
+  >({});
   const plans = usePlansStore((s) => s.plans);
   const fetchPlans = usePlansStore((s) => s.fetchPlans);
 
@@ -107,6 +115,7 @@ export function EditUserForm() {
         if (cancelled) return;
         const data = userDetailFromEnvelope(res.data);
         setUser(data);
+        setHourDrafts({});
         form.reset(valuesFromUser(data));
       })
       .catch((err) => {
@@ -145,6 +154,15 @@ export function EditUserForm() {
       const reason = reasonForActiveChange(wasActive, nextActive, data.reason);
       if (reason) payload.reason = reason;
       else delete payload.reason;
+      // A legacy stored workingHours value would 400 the whole save on the
+      // backend's strict workingHours DTO, so only well-formed days travel.
+      const workingHours = sanitizeWorkingHours(payload.workingHours);
+      if (workingHours) payload.workingHours = workingHours;
+      else if (Object.keys(user.workingHours ?? {}).length > 0)
+        // Every day was cleared: one blank day makes the DTO transform and
+        // rewrite the column, instead of the old JSON surviving the save.
+        payload.workingHours = { sat: "" };
+      else delete payload.workingHours;
       const formData = objectToFormData(payload);
       const res = await api.post<ApiEnvelope<unknown>>(`/admin/user/${id}`, formData);
       setSuccess(res.data?.message ?? "ذخیره شد");
@@ -196,6 +214,106 @@ export function EditUserForm() {
         <InputField control={form.control} name="instagramHandle" label="اینستاگرام" placeholder="@yourbusiness" Icon={Instagram} />
         <InputField control={form.control} name="telegramHandle" label="تلگرام" placeholder="@yourchannel" Icon={Send} />
         <MultiSelectInput control={form.control} name="workingDays" label="روزهای کاری" placeholder="انتخاب روزها" options={workingDaysOptions} />
+        <Controller
+          control={form.control}
+          name="workingHours"
+          render={({ field, fieldState }) => {
+            const hours: Record<string, string> = field.value ?? {};
+            const dayValue = (day: string) =>
+              hourDrafts[day] ?? splitWorkingHours(hours[day]);
+            const timeInputClass = `w-32 rounded-xl border bg-white dark:bg-night-800 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 ${
+              fieldState.error
+                ? "border-red-500"
+                : "border-stone-300 dark:border-white/10"
+            }`;
+            const setDay = (
+              day: string,
+              part: "start" | "end",
+              value: string,
+            ) => {
+              const current = dayValue(day);
+              const next = {
+                start: part === "start" ? value : current.start,
+                end: part === "end" ? value : current.end,
+              };
+              const range = joinWorkingHours(next.start, next.end);
+              const nextHours: Record<string, string> = { ...hours };
+              if (range) nextHours[day] = range;
+              else delete nextHours[day];
+              field.onChange(
+                Object.keys(nextHours).length > 0 ? nextHours : undefined,
+              );
+              setHourDrafts((drafts) => {
+                const rest = { ...drafts };
+                if (range) delete rest[day];
+                else rest[day] = next;
+                return rest;
+              });
+            };
+
+            return (
+              <div className="space-y-2">
+                <span
+                  id="working-hours-label"
+                  className="text-sm font-medium text-stone-700 dark:text-stone-200"
+                >
+                  ساعت کاری
+                  <span className="text-xs font-normal text-stone-400 dark:text-stone-500">
+                    {" "}
+                    (اختیاری)
+                  </span>
+                </span>
+                <div
+                  role="group"
+                  aria-labelledby="working-hours-label"
+                  className="space-y-2"
+                >
+                  {workingDaysOptions.map((day) => {
+                    const { start, end } = dayValue(day.value);
+                    return (
+                      <div
+                        key={day.value}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="w-16 shrink-0 text-sm text-stone-700 dark:text-stone-200">
+                          {day.label}
+                        </span>
+                        <input
+                          type="time"
+                          dir="ltr"
+                          value={start}
+                          onChange={(e) =>
+                            setDay(day.value, "start", e.target.value)
+                          }
+                          aria-label={`ساعت شروع ${day.label}`}
+                          className={timeInputClass}
+                        />
+                        <span className="text-xs text-stone-400 dark:text-stone-500">
+                          تا
+                        </span>
+                        <input
+                          type="time"
+                          dir="ltr"
+                          value={end}
+                          onChange={(e) =>
+                            setDay(day.value, "end", e.target.value)
+                          }
+                          aria-label={`ساعت پایان ${day.label}`}
+                          className={timeInputClass}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                {fieldState.error && (
+                  <p className="text-red-500 text-sm">
+                    {fieldState.error.message ?? "ساعت کاری معتبر نیست"}
+                  </p>
+                )}
+              </div>
+            );
+          }}
+        />
         <MultiSelectInput control={form.control} name="menuLanguages" label="زبان‌های منو" placeholder="انتخاب زبان‌ها" options={menuLanguageOptions} />
         <MultiSelectInput control={form.control} name="ordering_methods" label="روش‌های سفارش" placeholder="انتخاب روش‌ها" options={orderingMethods} />
         <MultiSelectInput control={form.control} name="payment_methods" label="روش‌های پرداخت" placeholder="انتخاب روش‌ها" options={paymentMethods} />
@@ -410,6 +528,7 @@ export function EditUserForm() {
             variant="outline"
             onClick={() => {
               // Restore the loaded user instead of emptying the form.
+              setHourDrafts({});
               if (user) form.reset(valuesFromUser(user));
             }}
           >

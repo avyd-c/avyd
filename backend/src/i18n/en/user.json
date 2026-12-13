@@ -8,5 +8,6 @@
   "phone_changed_successfully": "Phone number changed successfully.",
   "info_sent_successfully": "Information sent successfully.",
   "info_updated_successfully": "Information updated successfully.",
-  "phone_invalid": "Invalid phone number."
+  "phone_invalid": "Invalid phone number.",
+  "working_hours_invalid": "Working hours must use the HH:MM-HH:MM format."
 }

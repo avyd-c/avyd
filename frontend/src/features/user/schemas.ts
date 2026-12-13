@@ -70,6 +70,77 @@ export const workingDayValues = workingDaysOptions.map((day) => day.value) as [
   "fri"
 ];
 
+export type WorkingDay = (typeof workingDayValues)[number];
+
+// Same closed vocabularies as the backend's ORDERING_METHODS / PAYMENT_METHODS
+// (`user.constants.ts`) and the admin panel's copy of this schema. Declared once
+// here and shared by `businessSchema` and `editUserSchema` below.
+export const orderingMethods = [
+  { value: "qr", label: "QR کد" },
+  { value: "online", label: "آنلاین" },
+  { value: "dine_in", label: "حضوری" },
+  { value: "takeaway", label: "بیرون‌بر" },
+  { value: "delivery", label: "ارسال" },
+];
+
+export const orderingMethodValues = orderingMethods.map((m) => m.value) as [
+  "qr",
+  "online",
+  "dine_in",
+  "takeaway",
+  "delivery"
+];
+
+export const paymentMethods = [
+  { value: "cash", label: "نقدی" },
+  { value: "card", label: "کارت" },
+  { value: "online", label: "آنلاین" },
+  { value: "wallet", label: "کیف پول" },
+];
+
+export const paymentMethodValues = paymentMethods.map((m) => m.value) as [
+  "cash",
+  "card",
+  "online",
+  "wallet"
+];
+
+/**
+ * One day's opening range, `HH:MM-HH:MM` 24-hour zero-padded.
+ *
+ * Mirrors `WORKING_HOURS_RANGE` in `backend/src/user/dto/update-user-info.dto.ts`:
+ * a range where the opening time is later than the closing one crosses
+ * midnight (`18:00-02:00`) and is valid; the DTO pins the format only.
+ */
+export const WORKING_HOURS_RANGE =
+  /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Per-day opening range. A blank value means "closed for the form's purposes":
+ * the backend transforms blanks to absent, so only filled days are validated.
+ */
+const workingHoursRange = z
+  .string()
+  .refine((value) => value === "" || WORKING_HOURS_RANGE.test(value), {
+    message: "ساعت کاری معتبر نیست (مثلاً 09:00-18:00)",
+  });
+
+export const workingHoursSchema = z
+  .record(z.string(), workingHoursRange)
+  .superRefine((value, ctx) => {
+    if (!value) return;
+    for (const day of Object.keys(value)) {
+      if (!(workingDayValues as readonly string[]).includes(day)) {
+        ctx.addIssue({
+          code: "custom",
+          message: "روز کاری نامعتبر است",
+          path: [day],
+        });
+      }
+    }
+  })
+  .optional();
+
 /**
  * `File` for a fresh upload, a repo-relative path for a gallery pick (#28).
  * `""` and `undefined` keep the current logo — the user thunk drops blank
@@ -97,6 +168,9 @@ export const businessSchema = z.object({
     .positive("ظرفیت باید بزرگ‌تر از صفر باشد")
     .optional(),
   workingDays: z.array(z.enum(workingDayValues)).optional(),
+  workingHours: workingHoursSchema,
+  ordering_methods: z.array(z.enum(orderingMethodValues)).optional(),
+  payment_methods: z.array(z.enum(paymentMethodValues)).optional(),
   fullAddress: z.string().optional(),
   location: z.tuple([z.number(), z.number()]).optional(),
   instagramHandle: z.string().optional().or(z.literal("")),
@@ -134,6 +208,9 @@ export const editUserSchema = z.object({
     .positive("ظرفیت باید بزرگ‌تر از صفر باشد")
     .optional(),
   workingDays: z.array(z.enum(workingDayValues)).optional(),
+  workingHours: workingHoursSchema,
+  ordering_methods: z.array(z.enum(orderingMethodValues)).optional(),
+  payment_methods: z.array(z.enum(paymentMethodValues)).optional(),
   fullAddress: z.string().optional(),
   location: z.tuple([z.number(), z.number()]).optional(),
   instagramHandle: z.string().optional().or(z.literal("")),

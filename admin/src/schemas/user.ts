@@ -74,6 +74,18 @@ const paymentMethodValues = paymentMethods.map((m) => m.value) as [
   "wallet",
 ];
 
+/**
+ * One day's opening range, `HH:MM-HH:MM` (24-hour, zero padded) — the exact
+ * shape the backend's `WorkingHoursDto` accepts. Exported so the DTO mapping
+ * in `libs/user-detail.ts` can drop legacy stored values the backend would
+ * now reject with a 400.
+ */
+export const WORKING_HOURS_RANGE =
+  /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+export const WORKING_HOURS_INVALID_MESSAGE =
+  "ساعت کاری باید به شکل HH:MM-HH:MM باشد (مثلاً 09:00-18:00)";
+
 function normalizePhoneDigits(value: string): string {
   return value
     .trim()
@@ -116,7 +128,12 @@ export const editUserSchema = z.object({
   menuLanguages: z.array(z.string()).optional(),
   ordering_methods: z.array(z.enum(orderingMethodValues)).optional(),
   payment_methods: z.array(z.enum(paymentMethodValues)).optional(),
-  workingHours: z.record(z.string(), z.string()).optional(),
+  workingHours: z
+    .record(
+      z.string(),
+      z.string().regex(WORKING_HOURS_RANGE, WORKING_HOURS_INVALID_MESSAGE),
+    )
+    .optional(),
   established_date: z.preprocess(blankToUndefined, z.string().optional().nullable()),
   business_license_number: z.preprocess(blankToUndefined, z.string().optional()),
   tax_id: z.preprocess(blankToUndefined, z.string().optional()),

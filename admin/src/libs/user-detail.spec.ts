@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ApiEnvelope } from "./api";
 import {
   type AdminUserDetail,
+  joinWorkingHours,
+  sanitizeWorkingHours,
+  splitWorkingHours,
   userDetailFromEnvelope,
   valuesFromUser,
 } from "./user-detail";
@@ -54,5 +57,59 @@ describe("valuesFromUser", () => {
     expect(values.established_date).toBe("2020-03-01T12:00:00.000Z");
     expect(values.business_license_number).toBe("14012345678");
     expect(values.tax_id).toBe("0012345678");
+  });
+
+  it("drops a legacy workingHours value before it reaches the form", () => {
+    const values = valuesFromUser({
+      ...user,
+      workingHours: { sat: "09:00-18:00", mon: "9-18", xyz: "10:00-11:00" },
+    });
+
+    expect(values.workingHours).toEqual({ sat: "09:00-18:00" });
+  });
+});
+
+describe("sanitizeWorkingHours", () => {
+  it("keeps well-formed ranges on working days", () => {
+    expect(
+      sanitizeWorkingHours({ sat: "09:00-18:00", mon: "18:00-02:00" }),
+    ).toEqual({ sat: "09:00-18:00", mon: "18:00-02:00" });
+  });
+
+  it("drops values the strict backend DTO would reject", () => {
+    expect(
+      sanitizeWorkingHours({ mon: "9-18", tue: "09:00-25:00", wed: "" }),
+    ).toBeUndefined();
+  });
+
+  it("drops day keys outside the seven working days", () => {
+    expect(
+      sanitizeWorkingHours({ xyz: "09:00-18:00", fri: "10:00-12:00" }),
+    ).toEqual({ fri: "10:00-12:00" });
+  });
+
+  it("returns undefined when there is nothing to send", () => {
+    expect(sanitizeWorkingHours(undefined)).toBeUndefined();
+    expect(sanitizeWorkingHours({})).toBeUndefined();
+  });
+});
+
+describe("splitWorkingHours / joinWorkingHours", () => {
+  it("splits a valid range for the two time inputs", () => {
+    expect(splitWorkingHours("09:00-18:00")).toEqual({
+      start: "09:00",
+      end: "18:00",
+    });
+  });
+
+  it("shows empty inputs for a legacy value instead of invalid times", () => {
+    expect(splitWorkingHours("9-18")).toEqual({ start: "", end: "" });
+    expect(splitWorkingHours(undefined)).toEqual({ start: "", end: "" });
+  });
+
+  it("joins only a complete range and treats a half-filled day as closed", () => {
+    expect(joinWorkingHours("09:00", "18:00")).toBe("09:00-18:00");
+    expect(joinWorkingHours("09:00", "")).toBeUndefined();
+    expect(joinWorkingHours("", "18:00")).toBeUndefined();
   });
 });

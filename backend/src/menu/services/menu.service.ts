@@ -29,6 +29,18 @@ import { MediaService } from 'src/media/services/media.service';
 import { RecipeService } from 'src/inventory/services/recipe.service';
 import type { InlineRecipeDto } from '../dto/inline-recipe.dto';
 import { isUuid, toUuidOrNull } from 'src/common/utils/uuid';
+import {
+  ORDERING_METHODS,
+  PAYMENT_METHODS,
+  WORKING_DAYS,
+} from 'src/user/user.constants';
+import type {
+  OrderingMethod,
+  PaymentMethod,
+  WorkingDay,
+} from 'src/user/user.constants';
+import { resolveOrderTypes } from 'src/order/order-status';
+import type { OrderType } from 'src/order/order-status';
 
 /** The contract discriminator: a UUID is a Media id, a path is not. */
 function isMediaId(value: unknown): value is string {
@@ -57,9 +69,77 @@ const publicMenuCacheKey = (
   version: string,
 ) => `menu:public:${slug}:${lang ?? 'default'}:v${version}`;
 
+/**
+ * The owner's business settings as the public storefront reads them (#205).
+ *
+ * Effective values: a list the owner never configured is every value in its
+ * vocabulary, because an empty config is permissive. `orderTypes` is the
+ * order-type half of `orderingMethods`.
+ */
+export interface PublicMenuBusiness {
+  /**
+   * Per-day opening range in week order. The key is omitted entirely when the
+   * owner configured none; a client must never read an empty object as
+   * "closed all week".
+   */
+  workingHours?: Partial<Record<WorkingDay, string>>;
+  workingDays: WorkingDay[];
+  orderingMethods: OrderingMethod[];
+  orderTypes: OrderType[];
+  paymentMethods: PaymentMethod[];
+}
+
 type PublicMenu = NonNullable<
   Awaited<ReturnType<MenuRepository['findMenuBySlug']>>
-> & { orderingEnabled: boolean };
+> & { orderingEnabled: boolean; business: PublicMenuBusiness };
+
+/**
+ * Stored working hours as a week-ordered day→range record.
+ *
+ * The column is free JSON, so unknown keys, non-strings and blanks are dropped
+ * and only the seven `WorkingDay` keys survive. An empty record means "no
+ * opening hours configured", which the payload omits.
+ */
+function normalizeWorkingHours(
+  value: unknown,
+): Partial<Record<WorkingDay, string>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const hours: Partial<Record<WorkingDay, string>> = {};
+  for (const day of WORKING_DAYS) {
+    const range = record[day];
+    if (typeof range === 'string' && range.trim() !== '') hours[day] = range;
+  }
+  return hours;
+}
+
+/**
+ * Stored working days as the known values, in the owner's order. `[]` when the
+ * row carries none; an unknown value (only possible in legacy data) is dropped
+ * rather than echoed to a public client.
+ */
+function normalizeWorkingDays(value: unknown): WorkingDay[] {
+  if (!Array.isArray(value)) return [];
+  const days = value as unknown[];
+  return days.filter(
+    (day): day is WorkingDay =>
+      typeof day === 'string' &&
+      (WORKING_DAYS as readonly string[]).includes(day),
+  );
+}
+
+/**
+ * A configured closed vocabulary as effective values: nothing configured is
+ * permissive (every value), and a stored value outside the vocabulary is
+ * dropped rather than echoed to a public client.
+ */
+function effectiveMethods<T extends string>(
+  stored: readonly string[] | null | undefined,
+  vocabulary: readonly T[],
+): T[] {
+  if (!stored || stored.length === 0) return [...vocabulary];
+  return vocabulary.filter((value) => stored.includes(value));
+}
 
 /**
  * Both recorded forms of one path. Media rows record `./uploads/...` while
@@ -352,9 +432,56 @@ export class MenuService {
     } catch {
       orderingEnabled = true;
     }
-    const payload: PublicMenu = { ...menu, orderingEnabled };
+    const business = await this.readPublicBusiness(menu.userId);
+    const payload: PublicMenu = { ...menu, orderingEnabled, business };
     await this.writePublicMenu(key, payload);
     return payload;
+  }
+
+  /**
+   * The menu owner's business settings for the public storefront (#205).
+   *
+   * Read from the owner row, never from the menu: the settings belong to the
+   * business. A missing row or a failed read is `{}`-equivalent (permissive),
+   * because the menu itself must never be lost to a settings lookup, and an
+   * empty config means every method is available.
+   */
+  private async readPublicBusiness(
+    userId: string,
+  ): Promise<PublicMenuBusiness> {
+    let row: {
+      workingHours: unknown;
+      workingDays: unknown;
+      ordering_methods: string[];
+      payment_methods: string[];
+    } | null = null;
+    try {
+      row = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          workingHours: true,
+          workingDays: true,
+          ordering_methods: true,
+          payment_methods: true,
+        },
+      });
+    } catch (err) {
+      // Permissive: a settings outage must never hide the menu itself, but a
+      // permanent failure must not look like "no settings" either.
+      console.error('public menu business settings skipped:', err);
+    }
+    const workingHours = normalizeWorkingHours(row?.workingHours);
+    const orderingMethods = effectiveMethods(
+      row?.ordering_methods,
+      ORDERING_METHODS,
+    );
+    return {
+      ...(Object.keys(workingHours).length > 0 ? { workingHours } : {}),
+      workingDays: normalizeWorkingDays(row?.workingDays),
+      orderingMethods,
+      orderTypes: resolveOrderTypes(orderingMethods),
+      paymentMethods: effectiveMethods(row?.payment_methods, PAYMENT_METHODS),
+    };
   }
 
   /** The slug's current generation, or `0` before the first write. */

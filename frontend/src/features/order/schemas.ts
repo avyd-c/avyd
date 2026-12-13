@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { publicStrings, type PublicStrings } from "@/features/i18n/public-strings";
+import { ORDER_TYPES, type OrderTypeCode } from "./constants";
 
 /**
  * The backend's mobile-number rule, unchanged: an Iranian `09xxxxxxxxx`. It is
@@ -20,10 +21,20 @@ const phoneRegex = /^09\d{9}$/;
  * `checkoutSchema` below is the Persian instance of this, kept as a named export
  * so every existing importer keeps compiling unchanged.
  */
-export function createCheckoutSchema(s: PublicStrings) {
+export function createCheckoutSchema(
+  s: PublicStrings,
+  allowedTypes: readonly OrderTypeCode[] = ORDER_TYPES
+) {
+  // #205: the business config decides which types are on offer. An empty list
+  // means "nothing to check out" and the caller renders no form; the enum still
+  // has to be constructible, so it falls back to the full set.
+  const types = (allowedTypes.length > 0 ? allowedTypes : ORDER_TYPES) as [
+    OrderTypeCode,
+    ...OrderTypeCode[],
+  ];
   return z
     .object({
-      type: z.enum(["dine_in", "takeaway"], {
+      type: z.enum(types, {
         error: s.checkout_type_required,
       }),
       table: z.string().max(40, s.checkout_table_too_long),

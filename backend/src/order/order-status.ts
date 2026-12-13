@@ -34,6 +34,34 @@ export type OrderPaymentMethod = (typeof ORDER_PAYMENT_METHODS)[number];
 
 export type OrderActor = 'owner' | 'customer';
 
+/**
+ * The order types a business accepts given its configured ordering methods
+ * (#205). Only a method that names a type narrows the list; a business that
+ * configured nothing, or only methods that are not order types (`qr`,
+ * `online`), keeps every type available.
+ */
+export function resolveOrderTypes(
+  orderingMethods: readonly string[],
+): OrderType[] {
+  const typed = ORDER_TYPES.filter((type) => orderingMethods.includes(type));
+  return typed.length > 0 ? typed : [...ORDER_TYPES];
+}
+
+/**
+ * Whether an order may use `paymentMethod` given the business's configured
+ * payment methods (#205). Nothing configured accepts everything; `credit` is
+ * a debt the ledger collects rather than a method the business opts into, so
+ * it is always allowed.
+ */
+export function isOrderPaymentMethodAllowed(
+  paymentMethod: string,
+  paymentMethods: readonly string[],
+): boolean {
+  if (paymentMethods.length === 0) return true;
+  if (paymentMethod === 'credit') return true;
+  return paymentMethods.includes(paymentMethod);
+}
+
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['preparing', 'cancelled'],

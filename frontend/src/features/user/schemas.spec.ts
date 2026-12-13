@@ -78,6 +78,49 @@ describe("normalizePhoneDigits (#36)", () => {
   });
 });
 
+// #205: the DTO rejects malformed working hours and unknown method values,
+// so the form schema must too.
+describe("business config schemas (#205)", () => {
+  it("accepts valid ranges, including one crossing midnight", () => {
+    expect(
+      businessSchema.safeParse({
+        workingHours: { sat: "09:00-18:00", mon: "18:00-02:00" },
+      }).success
+    ).toBe(true);
+  });
+
+  it("accepts a blank range (a cleared day) and an absent record", () => {
+    expect(businessSchema.safeParse({ workingHours: { sat: "" } }).success).toBe(
+      true
+    );
+    expect(businessSchema.safeParse({}).success).toBe(true);
+  });
+
+  it("rejects a malformed range and an unknown day", () => {
+    expect(
+      businessSchema.safeParse({ workingHours: { sat: "9-18" } }).success
+    ).toBe(false);
+    expect(
+      businessSchema.safeParse({ workingHours: { xyz: "09:00-18:00" } }).success
+    ).toBe(false);
+  });
+
+  it("accepts the method vocabularies and rejects unknown values", () => {
+    expect(
+      businessSchema.safeParse({
+        ordering_methods: ["qr", "delivery"],
+        payment_methods: ["cash", "wallet"],
+      }).success
+    ).toBe(true);
+    expect(
+      businessSchema.safeParse({ ordering_methods: ["telepathy"] }).success
+    ).toBe(false);
+    expect(
+      businessSchema.safeParse({ payment_methods: ["bitcoin"] }).success
+    ).toBe(false);
+  });
+});
+
 describe("profileSchema phonenumber folds digits before validation (#36)", () => {
   for (const [label, input] of [
     ["Persian", "۰۹۱۲۳۴۵۶۷۸۹"],

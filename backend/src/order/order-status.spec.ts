@@ -1,11 +1,13 @@
 import {
   allowedNext,
   isFinalStatus,
+  isOrderPaymentMethodAllowed,
   isOrderStatus,
   isValidTransition,
   ORDER_PAYMENT_METHODS,
   ORDER_SOURCES,
   ORDER_STATUSES,
+  resolveOrderTypes,
 } from './order-status';
 
 describe('order status machine', () => {
@@ -77,5 +79,36 @@ describe('order status machine', () => {
       false,
     );
     expect((ORDER_SOURCES as readonly string[]).includes('pos')).toBe(true);
+  });
+});
+
+describe('business order settings (#205)', () => {
+  it('narrows the order types to the configured methods', () => {
+    expect(resolveOrderTypes(['dine_in', 'qr'])).toEqual(['dine_in']);
+    expect(resolveOrderTypes(['delivery', 'takeaway'])).toEqual([
+      'takeaway',
+      'delivery',
+    ]);
+  });
+
+  it('accepts every order type when none is configured', () => {
+    expect(resolveOrderTypes([])).toEqual(['dine_in', 'takeaway', 'delivery']);
+    expect(resolveOrderTypes(['qr', 'online'])).toEqual([
+      'dine_in',
+      'takeaway',
+      'delivery',
+    ]);
+  });
+
+  it('accepts every payment method when none is configured', () => {
+    for (const method of ['cash', 'card', 'credit']) {
+      expect(isOrderPaymentMethodAllowed(method, [])).toBe(true);
+    }
+  });
+
+  it('keeps credit allowed but drops unconfigured cash/card', () => {
+    expect(isOrderPaymentMethodAllowed('cash', ['card'])).toBe(false);
+    expect(isOrderPaymentMethodAllowed('card', ['card'])).toBe(true);
+    expect(isOrderPaymentMethodAllowed('credit', ['card'])).toBe(true);
   });
 });

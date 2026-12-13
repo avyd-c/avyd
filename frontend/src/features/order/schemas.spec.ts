@@ -26,10 +26,12 @@ describe("createCheckoutSchema", () => {
     ).toBe(true);
   });
 
-  it("rejects a delivery order (not offered in public checkout)", () => {
+  // #205: delivery is part of ORDER_TYPES, so the default checkout offers it;
+  // the business config is what removes it (see the allowed-types block below).
+  it("accepts a delivery order without a table", () => {
     expect(
       schema.safeParse({ ...base, type: "delivery", table: "" }).success,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("accepts an empty phone (optional) and a valid phone", () => {
@@ -81,5 +83,38 @@ describe("createCheckoutSchema", () => {
         discountCode: "x".repeat(41),
       }).success,
     ).toBe(false);
+  });
+
+  // #205: the business config narrows the enum. A disabled type is rejected
+  // even though the default schema accepts it.
+  describe("allowedTypes (#205)", () => {
+    it("rejects a type the business disabled", () => {
+      const narrowed = createCheckoutSchema(s, ["dine_in", "takeaway"]);
+      expect(
+        narrowed.safeParse({ ...base, type: "delivery", table: "" }).success,
+      ).toBe(false);
+      expect(
+        narrowed.safeParse({ ...base, type: "takeaway", table: "" }).success,
+      ).toBe(true);
+    });
+
+    it("still requires a table for dine_in and not for delivery", () => {
+      const deliveryOnly = createCheckoutSchema(s, ["delivery"]);
+      expect(
+        deliveryOnly.safeParse({ ...base, type: "delivery", table: "" }).success,
+      ).toBe(true);
+      // dine_in is not offered at all when the business disabled it.
+      expect(
+        deliveryOnly.safeParse({ ...base, type: "dine_in", table: "5" }).success,
+      ).toBe(false);
+
+      const dineInOnly = createCheckoutSchema(s, ["dine_in"]);
+      expect(
+        dineInOnly.safeParse({ ...base, type: "dine_in", table: "" }).success,
+      ).toBe(false);
+      expect(
+        dineInOnly.safeParse({ ...base, type: "dine_in", table: "5" }).success,
+      ).toBe(true);
+    });
   });
 });

@@ -18,6 +18,10 @@ export type UserType = {
   businessName?: string;
   seatingCapacity?: number;
   workingDays?: ("sat" | "sun" | "mon" | "tue" | "wed" | "thu" | "fri")[];
+  /** `HH:MM-HH:MM` per day (#205); an absent day is closed. */
+  workingHours?: Record<string, string>;
+  ordering_methods?: string[];
+  payment_methods?: string[];
   fullAddress?: string;
   location?: [number, number];
   instagramHandle?: string;

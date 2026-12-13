@@ -26,8 +26,10 @@ import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
 import {
   allowedNext,
+  isOrderPaymentMethodAllowed,
   isValidTransition,
   ORDER_PAYMENT_METHODS,
+  resolveOrderTypes,
 } from '../order-status';
 import type {
   OrderPaymentMethod,
@@ -521,6 +523,31 @@ export class OrderService {
     return { id: doc.id, code: doc.code, maxUses: doc.maxUses, amount };
   }
 
+  /**
+   * The owner's order settings for gating (#205): which order types and
+   * payment methods the business accepts. A failed read is `null`, and every
+   * caller treats `null` as "nothing configured" — permissive. A settings
+   * outage must never close a business that is still taking orders.
+   */
+  private async readOrderSettings(ownerId: string): Promise<{
+    ordering_methods: string[];
+    payment_methods: string[];
+  } | null> {
+    try {
+      return await this.prisma.user.findUnique({
+        where: { id: ownerId },
+        select: { ordering_methods: true, payment_methods: true },
+      });
+    } catch (err) {
+      // Fail-open is contractual, but a permanent failure must not read as
+      // "nothing configured" without a signal.
+      this.logger.warn(
+        `Order settings unreadable for owner ${ownerId}: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
   async createPublicOrder(
     slug: string,
     dto: CreatePublicOrderDto,
@@ -534,6 +561,13 @@ export class OrderService {
     // for. This route has no signed-in customer to read an id from, and before
     // this check nothing has been written or even costed.
     await this.planLimits.assertFeatureAllowed(menu.userId, 'orders');
+    // #205: the business may take only some order types. Nothing configured
+    // accepts every type, and an unreadable settings row counts as nothing.
+    const settings = await this.readOrderSettings(menu.userId);
+    const orderTypes = resolveOrderTypes(settings?.ordering_methods ?? []);
+    if (!(orderTypes as readonly string[]).includes(dto.type)) {
+      throw new BadRequestException('order.ordering_method_disabled');
+    }
     // QR orders are attributed to the register on duty; the customer never
     // chooses one and cannot forge one.
     const cashRegisterId = await this.resolveOrderRegister(menu.userId);
@@ -580,6 +614,20 @@ export class OrderService {
       !(ORDER_PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
     ) {
       throw new BadRequestException('order.payment_required');
+    }
+    // #205: a cash/card order the business does not accept is refused before
+    // the credit/register checks, and `credit` is always accepted. Nothing
+    // configured (or an unreadable settings row) accepts everything.
+    if (paymentMethod) {
+      const settings = await this.readOrderSettings(userId);
+      if (
+        !isOrderPaymentMethodAllowed(
+          paymentMethod,
+          settings?.payment_methods ?? [],
+        )
+      ) {
+        throw new BadRequestException('order.payment_method_disabled');
+      }
     }
     if (paymentMethod === 'credit' && !dto.customerPhone?.trim()) {
       throw new BadRequestException('order.credit_phone_required');
@@ -647,6 +695,18 @@ export class OrderService {
       !(ORDER_PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
     ) {
       throw new BadRequestException('order.payment_required');
+    }
+    // #205: the cashier may take only the payment methods the business
+    // accepts. `credit` is always accepted, and nothing configured (or an
+    // unreadable settings row) accepts everything.
+    const settings = await this.readOrderSettings(ownerId);
+    if (
+      !isOrderPaymentMethodAllowed(
+        paymentMethod,
+        settings?.payment_methods ?? [],
+      )
+    ) {
+      throw new BadRequestException('order.payment_method_disabled');
     }
     // A credit order without a phone is an unnamed debt the ledger (#141/6)
     // could never collect — reject it at the wire root, not downstream.

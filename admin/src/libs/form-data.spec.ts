@@ -20,6 +20,17 @@ describe("objectToFormData", () => {
     expect(fd.get("days[1]")).toBe("یکشنبه");
   });
 
+  it("appends a [] marker for an empty array so the backend can clear the list", () => {
+    const fd = objectToFormData({ ordering_methods: [] });
+    expect(fd.get("ordering_methods")).toBe("[]");
+    expect(fd.getAll("ordering_methods")).toHaveLength(1);
+  });
+
+  it("appends the [] marker with nested bracket keys", () => {
+    const fd = objectToFormData({ user: { tags: [] } });
+    expect(fd.get("user[tags]")).toBe("[]");
+  });
+
   it("appends Files as-is", () => {
     const file = new File(["x"], "logo.png", { type: "image/png" });
     const fd = objectToFormData({ logo: file });
