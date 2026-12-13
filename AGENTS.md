@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-13**: 27 controllers / 154 routes / 19 feature
+Verified against the working tree on **2026-12-14**: 27 controllers / 155 routes / 19 feature
 modules plus `common/` on the backend, 49 `page.tsx` files and 21 store slices on the frontend,
-177 backend specs, 106 frontend specs, 29 admin specs, 32 mobile test files.
+178 backend specs, 107 frontend specs, 29 admin specs, 32 mobile test files.
 
 ---
 
@@ -38,7 +38,7 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 `recommendations`, `reports` — plus the cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (154 routes).
+prefix — Nginx strips `/api`. The authoritative source is the controllers (155 routes).
 [`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 27
 of them) — regenerate it there when a route changes before relying on the table.
 
@@ -179,7 +179,7 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
   Add every new reducer to `src/store/rootReducer.ts`; the persist whitelist in `src/store/index.ts` is
   `["ui", "auth", "menu", "push"]` (menu = offline last-good cache transform, push = Web Push
   subscription controls; logout resets push).
-- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 106 files). There
+- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 107 files). There
   is no DOM/component test setup. Don't add one unless asked; the gate is
   `npm run lint && npm run test && npm run build`.
 - UI is Persian RTL: `<html lang="fa" dir="rtl">`, Vazirmatn, toast `rtl`. Keep new UI RTL-aware,

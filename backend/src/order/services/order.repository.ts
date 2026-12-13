@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   CustomerDebt,
   OrderPaymentMethod,
+  OrderRefund,
   OrderSource,
   OrderStatus,
   OrderType,
@@ -151,6 +152,38 @@ export interface CustomerDebtInput {
 
 /** A ledger row as Prisma returns it. */
 export type CustomerDebtRow = CustomerDebt;
+
+/** One refund row as Prisma returns it. Append-only: never updated. */
+export type OrderRefundRow = OrderRefund;
+
+/**
+ * The order columns the guarded refund UPDATE returns (#198). `refundedTotal`
+ * is the value AFTER this refund, so the caller echoes it and decides stock
+ * reversal without a second read.
+ */
+export interface RefundedOrderRow {
+  id: string;
+  orderNumber: string;
+  total: number;
+  refundedTotal: number;
+}
+
+/** Everything one refund ledger row carries. */
+export interface OrderRefundInput {
+  orderId: string;
+  /** Tenant dimension, a plain column (no relation). */
+  userId: string;
+  amount: number;
+  reason: string;
+  /** Who asked: an owner id or an Employee id (no FK either way). */
+  actorId: string;
+  actorRole: string;
+  idempotencyKey: string;
+  /** The order's refunded total right after this row was applied. */
+  refundedAfter: number;
+  /** True only when this refund gave the order's stock back. */
+  stockReversed: boolean;
+}
 
 /** Order fields the debt ledger actually renders (#212). */
 const DEBT_ORDER_SELECT = {
@@ -531,6 +564,143 @@ export class OrderRepository {
                 "createdAt", "updatedAt"
     `;
     return rows[0] ?? null;
+  }
+
+  // ------------------------------------------------------ refunds (#198)
+
+  /**
+   * Row lock on one order for the rest of the transaction.
+   *
+   * Every transaction that can give stock back (a refund, a public
+   * cancellation, a status change to `cancelled`) takes this as its FIRST
+   * statement and re-reads the order afterwards. They then serialize on the
+   * order row, so the stock debits are reversed at most once no matter which
+   * of them commits first. A malformed id locks nothing and the caller's
+   * re-read answers 404.
+   */
+  async lockOrder(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return false;
+    const db: Pick<Prisma.TransactionClient, '$queryRaw'> = tx ?? this.prisma;
+    const rows = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM orders WHERE id = ${oid}::uuid FOR UPDATE
+    `;
+    return rows.length > 0;
+  }
+
+  /**
+   * The refund recorded for one `(orderId, idempotencyKey)` pair, if any.
+   *
+   * This unique pair is the replay authority: a retried request reads the
+   * winner's row here, and a concurrent loser of the insert reads it back.
+   */
+  async findRefundByKey(
+    orderId: string,
+    idempotencyKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRefundRow | null> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid || !idempotencyKey) return null;
+    const db = tx ?? this.prisma;
+    return db.orderRefund.findUnique({
+      where: { orderId_idempotencyKey: { orderId: oid, idempotencyKey } },
+    });
+  }
+
+  /**
+   * The one write that can raise an order's refunded total.
+   *
+   * Guard and increment are the same statement: it only matches while
+   * `refundedTotal + amount <= paidBase`, so two concurrent refunds can never
+   * pass the cap together even when both read the same balance. Returns the
+   * updated columns, or `null` when the guard matched nothing (row gone,
+   * foreign owner, or the refundable balance shrank since the caller's read).
+   */
+  async incrementRefundedTotal(
+    orderId: string,
+    userId: string,
+    amount: number,
+    paidBase: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<RefundedOrderRow | null> {
+    const oid = toUuidOrNull(orderId);
+    const uid = toUuidOrNull(userId);
+    if (!oid || !uid) return null;
+    if (!Number.isInteger(amount) || amount <= 0) return null;
+    if (!Number.isInteger(paidBase) || paidBase < 0) return null;
+    const db: Pick<Prisma.TransactionClient, '$queryRaw'> = tx ?? this.prisma;
+    const rows = await db.$queryRaw<RefundedOrderRow[]>`
+      UPDATE orders
+      SET "refundedTotal" = "refundedTotal" + ${amount}::int,
+          "updatedAt" = now()
+      WHERE id = ${oid}::uuid
+        AND "userId" = ${uid}::uuid
+        AND "refundedTotal" + ${amount}::int <= ${paidBase}::int
+      RETURNING id, "orderNumber", total, "refundedTotal"
+    `;
+    return rows[0] ?? null;
+  }
+
+  /** Appends one refund ledger row. The unique pair is the replay guard. */
+  async createRefund(
+    input: OrderRefundInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRefundRow> {
+    const db = tx ?? this.prisma;
+    return db.orderRefund.create({
+      data: {
+        orderId: input.orderId,
+        userId: input.userId,
+        amount: input.amount,
+        reason: input.reason,
+        actorId: input.actorId,
+        actorRole: input.actorRole,
+        idempotencyKey: input.idempotencyKey,
+        refundedAfter: input.refundedAfter,
+        stockReversed: input.stockReversed,
+      },
+    });
+  }
+
+  /**
+   * Removes an order's recorded stock debits after they were credited back.
+   * The same delete the cancellation path runs via `clearDebits`; a refund
+   * runs it explicitly so the ledger and the refund row commit together.
+   */
+  async deleteStockDebits(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return 0;
+    const db = tx ?? this.prisma;
+    const { count } = await db.orderStockDebit.deleteMany({
+      where: { orderId: oid },
+    });
+    return count;
+  }
+
+  /**
+   * Ledger totals for one order: the sum of its refund rows and how many
+   * there are. The detail read exposes the sum as `refunded`; the guarded
+   * `refundedTotal` column is what serialises the writes.
+   */
+  async listRefundTotals(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ refunded: number; count: number }> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return { refunded: 0, count: 0 };
+    const db = tx ?? this.prisma;
+    const agg = await db.orderRefund.aggregate({
+      where: { orderId: oid },
+      _sum: { amount: true },
+      _count: { _all: true },
+    });
+    return { refunded: agg._sum?.amount ?? 0, count: agg._count._all };
   }
 
   /**

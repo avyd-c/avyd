@@ -47,6 +47,7 @@ function setup() {
     getOwnerToken: jest.fn(),
     changeStatus: jest.fn(),
     settleDebt: jest.fn(),
+    refundOrder: jest.fn(),
     listDebts: jest.fn(),
     getDebtDetail: jest.fn(),
     listOrders: jest.fn(),
@@ -375,6 +376,49 @@ describe('OrderController', () => {
     await expect(failure).rejects.toThrow('order.debt_not_found');
   });
 
+  it('records a refund with a message key and forwards the caller identity', async () => {
+    const { controller, orderService } = setup();
+    orderService.refundOrder.mockResolvedValue({
+      refundId: randomUUID(),
+      orderId,
+      amount: 1000,
+    });
+    const dto = { orderId, amount: 1000, idempotencyKey: 'k-1' } as never;
+
+    const result = await controller.refundOrder(
+      dto,
+      { userId: ownerId, role: 'user' } as never,
+      { id: 'req-9' } as never,
+    );
+
+    expect(orderService.refundOrder).toHaveBeenCalledWith(ownerId, dto, {
+      employeeId: undefined,
+      actorRole: 'user',
+      requestId: 'req-9',
+    });
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('order.refund_created');
+  });
+
+  it('derives the owner and employee id for a cashier refund', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    orderService.refundOrder.mockResolvedValue({ refundId: randomUUID() });
+    const dto = { orderId, amount: 1000, idempotencyKey: 'k-2' } as never;
+
+    await controller.refundOrder(
+      dto,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+      { id: 'req-10' } as never,
+    );
+
+    expect(orderService.refundOrder).toHaveBeenCalledWith(ownerId, dto, {
+      employeeId,
+      actorRole: 'employee',
+      requestId: 'req-10',
+    });
+  });
+
   it('lists debts with a message key and forwards the search', async () => {
     const { controller, orderService } = setup();
     orderService.listDebts.mockResolvedValue({ items: [], totals: {} });
@@ -570,6 +614,7 @@ describe('OrderController capability enforcement (#258)', () => {
   const orderWrites: Array<[string, Handler]> = [
     ['createManualOrder', OrderController.prototype.createManualOrder],
     ['changeStatus', OrderController.prototype.changeStatus],
+    ['refundOrder', OrderController.prototype.refundOrder],
   ];
 
   function guardsOf(handler: Handler) {
@@ -780,6 +825,31 @@ describe('OrderController capability enforcement (#258)', () => {
     await expect(create()).rejects.toThrow(ForbiddenException);
     expect(orderService.createCashierOrder).not.toHaveBeenCalled();
     expect(orderService.createManualOrder).not.toHaveBeenCalled();
+  });
+
+  it('denies a refund without orders:write and writes nothing', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.refundOrder;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:read'],
+    });
+    const dto = { orderId, amount: 1000, idempotencyKey: 'k' } as never;
+    const user = {
+      userId: randomUUID(),
+      ownerId,
+      role: 'employee',
+    } as never;
+    const request = { id: 'req-1' } as never;
+
+    const refund = async () => {
+      guard.canActivate(ctx);
+      return controller.refundOrder(dto, user, request);
+    };
+
+    await expect(refund()).rejects.toThrow(ForbiddenException);
+    expect(orderService.refundOrder).not.toHaveBeenCalled();
   });
 
   it('admits an employee holding orders:read', async () => {

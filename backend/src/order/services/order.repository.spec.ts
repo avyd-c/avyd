@@ -51,6 +51,15 @@ function setup() {
   const $queryRaw = jest.fn().mockResolvedValue([]);
   // #215: the sweep reads the tenant window from the users table.
   const user = { findMany: jest.fn().mockResolvedValue([]) };
+  // #198: the refund ledger.
+  const orderRefund = {
+    findUnique: jest.fn(),
+    create: jest.fn(),
+    aggregate: jest.fn().mockResolvedValue({
+      _sum: { amount: null },
+      _count: { _all: 0 },
+    }),
+  };
 
   const prisma: Record<string, unknown> = {
     order,
@@ -59,6 +68,7 @@ function setup() {
     orderStatusEntry,
     orderStockDebit,
     customerDebt,
+    orderRefund,
     user,
     $queryRaw,
   };
@@ -81,6 +91,7 @@ function setup() {
     orderStatusEntry,
     orderStockDebit,
     customerDebt,
+    orderRefund,
     user,
     $queryRaw,
   };
@@ -151,6 +162,24 @@ function createInput(overrides: Record<string, unknown> = {}) {
     cancelToken: 'token',
     ...overrides,
   } as never;
+}
+
+/** One refund ledger row as Prisma returns it (#198). */
+function refundRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    orderId,
+    userId: ownerId,
+    amount: 25000,
+    reason: '',
+    actorId: ownerId,
+    actorRole: 'user',
+    idempotencyKey: 'refund-1',
+    refundedAfter: 25000,
+    stockReversed: false,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
 }
 
 describe('OrderRepository', () => {
@@ -1295,6 +1324,181 @@ describe('OrderRepository', () => {
         ctx.repository.findExpiredPendingOrders('nope', new Date(), 10),
       ).resolves.toEqual([]);
       expect(ctx.order.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('refund ledger (#198)', () => {
+    it('locks the order row with the id as a bind value', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([{ id: orderId }]);
+
+      await expect(ctx.repository.lockOrder(orderId)).resolves.toBe(true);
+
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      const sql = (call[0] as string[]).join('?');
+      // The lock is what serialises refund vs cancellation on one order.
+      expect(sql).toContain('FOR UPDATE');
+      expect(call.slice(1)).toEqual([orderId]);
+    });
+
+    it('locks nothing for a malformed id', async () => {
+      const ctx = setup();
+
+      await expect(ctx.repository.lockOrder('nope')).resolves.toBe(false);
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing row as unlocked', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([]);
+
+      await expect(ctx.repository.lockOrder(orderId)).resolves.toBe(false);
+    });
+
+    it('raises refundedTotal under the paid-base cap in one guarded statement', async () => {
+      const ctx = setup();
+      const updated = {
+        id: orderId,
+        orderNumber: 'A-1001',
+        total: 100000,
+        refundedTotal: 60000,
+      };
+      ctx.$queryRaw.mockResolvedValue([updated]);
+
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, ownerId, 60000, 100000),
+      ).resolves.toBe(updated);
+
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      // amount, order id, tenant id, amount again, cap: every value is a bind.
+      expect(call.slice(1)).toEqual([60000, orderId, ownerId, 60000, 100000]);
+      const sql = (call[0] as string[]).join('?');
+      expect(sql).toContain('UPDATE orders');
+      expect(sql).toContain('"refundedTotal" +');
+      // Prisma's @updatedAt is client-side: the raw UPDATE must stamp it or
+      // the order feed (keyset on updatedAt) never sees the refund.
+      expect(sql).toContain('"updatedAt" = now()');
+      // The cap and the tenant are inside the statement, never re-checked in JS.
+      expect(sql).toContain('<= ');
+      expect(sql).toContain('RETURNING');
+    });
+
+    it('returns null when the guard matches no row', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, ownerId, 1000, 500),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses an unguarded increment for a malformed id, bad amount or negative base', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.incrementRefundedTotal('nope', ownerId, 1000, 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, 'nope', 1000, 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, ownerId, 0, 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, ownerId, 10.5, 1000),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.incrementRefundedTotal(orderId, ownerId, 1000, -1),
+      ).resolves.toBeNull();
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('reads a refund by the unique (order, key) pair', async () => {
+      const ctx = setup();
+      const row = refundRow();
+      ctx.orderRefund.findUnique.mockResolvedValue(row);
+
+      await expect(
+        ctx.repository.findRefundByKey(orderId, 'refund-1'),
+      ).resolves.toBe(row);
+
+      expect(ctx.orderRefund.findUnique).toHaveBeenCalledWith({
+        where: {
+          orderId_idempotencyKey: { orderId, idempotencyKey: 'refund-1' },
+        },
+      });
+    });
+
+    it('never queries for a malformed order or an empty key', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findRefundByKey('nope', 'k'),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findRefundByKey(orderId, ''),
+      ).resolves.toBeNull();
+      expect(ctx.orderRefund.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('appends the ledger row with its actor, replay key and post-refund total', async () => {
+      const ctx = setup();
+      const row = refundRow();
+      ctx.orderRefund.create.mockResolvedValue(row);
+      const input = {
+        orderId,
+        userId: ownerId,
+        amount: 25000,
+        reason: 'مشتری پشیمان شد',
+        actorId: randomUUID(),
+        actorRole: 'employee',
+        idempotencyKey: 'refund-7',
+        refundedAfter: 25000,
+        stockReversed: true,
+      };
+
+      await expect(ctx.repository.createRefund(input)).resolves.toBe(row);
+
+      expect(ctx.orderRefund.create).toHaveBeenCalledWith({ data: input });
+    });
+
+    it('deletes the order stock debits only for a well-formed order', async () => {
+      const ctx = setup();
+      ctx.orderStockDebit.deleteMany.mockResolvedValue({ count: 2 });
+
+      await expect(ctx.repository.deleteStockDebits(orderId)).resolves.toBe(2);
+      expect(ctx.orderStockDebit.deleteMany).toHaveBeenCalledWith({
+        where: { orderId },
+      });
+
+      await expect(ctx.repository.deleteStockDebits('nope')).resolves.toBe(0);
+      expect(ctx.orderStockDebit.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('sums one order refunds and counts them', async () => {
+      const ctx = setup();
+      ctx.orderRefund.aggregate.mockResolvedValue({
+        _sum: { amount: 70000 },
+        _count: { _all: 3 },
+      });
+
+      const totals = await ctx.repository.listRefundTotals(orderId);
+
+      expect(totals).toEqual({ refunded: 70000, count: 3 });
+      expect(ctx.orderRefund.aggregate).toHaveBeenCalledWith({
+        where: { orderId },
+        _sum: { amount: true },
+        _count: { _all: true },
+      });
+    });
+
+    it('reads zero totals for a malformed order without querying', async () => {
+      const ctx = setup();
+
+      const totals = await ctx.repository.listRefundTotals('nope');
+
+      expect(totals).toEqual({ refunded: 0, count: 0 });
+      expect(ctx.orderRefund.aggregate).not.toHaveBeenCalled();
     });
   });
 });

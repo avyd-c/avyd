@@ -27,6 +27,7 @@ import { ChangeStatusDto } from '../dto/change-status.dto';
 import { OrderIdParamDto } from '../dto/order-id.param.dto';
 import { SettleDebtDto } from '../dto/settle-debt.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
+import { RefundOrderDto } from '../dto/refund-order.dto';
 
 @Controller('/order')
 export class OrderController {
@@ -226,5 +227,30 @@ export class OrderController {
       employeeId,
     );
     return this.results.message(data, 'order.debt_settled');
+  }
+
+  // Owner/employee refund of an order (#198): one amount per call, replay-safe
+  // through the caller's idempotency key. `ThrottlerGuard` is what applies the
+  // limit — `@Throttle` alone enforces nothing under the global
+  // `ThrottlerSkipGuard`. The service keeps ownership and register scope, so a
+  // foreign order is a 404, never a 403.
+  @Post('/refund')
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @Roles('user', 'admin', 'employee')
+  @RequireCapabilities('orders:write')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async refundOrder(
+    @Body() dto: RefundOrderDto,
+    @User() user: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    const data = await this.orderService.refundOrder(ownerId, dto, {
+      employeeId,
+      actorRole: user.role,
+      requestId: req.id,
+    });
+    return this.results.message(data, 'order.refund_created');
   }
 }

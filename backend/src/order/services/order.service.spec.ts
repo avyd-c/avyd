@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -46,6 +47,7 @@ function orderRow(overrides: Record<string, unknown> = {}) {
     subtotal: 0,
     discount: 0,
     total: 0,
+    refundedTotal: 0,
     status: 'pending',
     statusHistory: [] as Record<string, unknown>[],
     stockDebit: [] as Record<string, unknown>[],
@@ -95,6 +97,34 @@ function debtRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** One refund ledger row as Prisma returns it (#198). */
+function refundRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    orderId: randomUUID(),
+    userId: ownerId,
+    amount: 50000,
+    reason: '',
+    actorId: ownerId,
+    actorRole: 'user',
+    idempotencyKey: 'refund-1',
+    refundedAfter: 50000,
+    stockReversed: false,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+/** A refund request body for one order (#198). */
+function refundDto(orderId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    orderId,
+    amount: 50000,
+    idempotencyKey: 'refund-1',
+    ...overrides,
+  } as never;
+}
+
 function setup(cache?: unknown) {
   const orderRepository = {
     create: jest.fn(),
@@ -119,6 +149,14 @@ function setup(cache?: unknown) {
       .mockResolvedValue({ total: 0, today: 0, active: 0 }),
     topItems: jest.fn().mockResolvedValue([]),
     nextOrderNumber: jest.fn().mockResolvedValue('A-1001'),
+    // #198: the refund ledger. Defaults describe a first refund on an order
+    // with nothing refunded yet; each test overrides what it is about.
+    lockOrder: jest.fn().mockResolvedValue(true),
+    findRefundByKey: jest.fn().mockResolvedValue(null),
+    incrementRefundedTotal: jest.fn(),
+    createRefund: jest.fn(),
+    deleteStockDebits: jest.fn().mockResolvedValue(0),
+    listRefundTotals: jest.fn().mockResolvedValue({ refunded: 0, count: 0 }),
   };
   // A create copies the submitted snapshot back, giving it the UUID the
   // database would mint, so the response mapper sees a real aggregate.
@@ -2540,12 +2578,15 @@ describe('OrderService', () => {
         'customerName',
         'customerPhone',
         'discount',
+        'fullyRefunded',
         'id',
         'items',
         'lang',
         'menuId',
         'notes',
         'orderNumber',
+        'refundable',
+        'refunded',
         'source',
         'status',
         'statusHistory',
@@ -4230,6 +4271,575 @@ describe('OrderService', () => {
         ctx.orderRepository.listDebts.mock.calls[0] as unknown as unknown[]
       )[1] as Record<string, unknown>;
       expect(opts.cashRegisterIds).toBeUndefined();
+    });
+  });
+
+  describe('order refunds (#198)', () => {
+    /** An order that paid `total` and has not been refunded yet. */
+    function refundableOrder(overrides: Record<string, unknown> = {}) {
+      return orderRow({
+        total: 100000,
+        refundedTotal: 0,
+        paymentMethod: 'cash',
+        ...overrides,
+      });
+    }
+
+    /** The guarded UPDATE's returning row. */
+    function updatedOrder(overrides: Record<string, unknown> = {}) {
+      return {
+        id: randomUUID(),
+        orderNumber: 'A-1001',
+        total: 100000,
+        refundedTotal: 100000,
+        ...overrides,
+      };
+    }
+
+    it('rejects an amount above the refundable balance without writing', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ refundedTotal: 40000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.refundOrder(ownerId, refundDto(base.id, { amount: 60001 })),
+      ).rejects.toMatchObject({ message: 'order.refund_amount_invalid' });
+      expect(ctx.orderRepository.incrementRefundedTotal).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('replays the original refund for a repeated key instead of refunding twice', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ refundedTotal: 50000 });
+      const existing = refundRow({
+        orderId: base.id,
+        amount: 50000,
+        refundedAfter: 50000,
+        reason: 'اول',
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findRefundByKey.mockResolvedValue(existing);
+
+      const result = await ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 50000 }),
+      );
+
+      expect(result).toMatchObject({
+        refundId: existing.id,
+        refundedTotal: existing.refundedAfter,
+        paid: 100000,
+        refundable: 50000,
+      });
+      // A replay is a read: no increment, no row, no audit.
+      expect(ctx.orderRepository.incrementRefundedTotal).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same key with a different amount as a conflict', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ refundedTotal: 50000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findRefundByKey.mockResolvedValue(
+        refundRow({ orderId: base.id, amount: 50000 }),
+      );
+
+      const failure = ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 30000 }),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.refund_idempotency_conflict',
+      );
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('re-reads after a lost guarded update instead of over-refunding', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.refundOrder(ownerId, refundDto(base.id, { amount: 50000 })),
+      ).rejects.toMatchObject({ message: 'order.refund_amount_invalid' });
+      expect(ctx.orderRepository.incrementRefundedTotal).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('reports 404 when the order vanished between the read and the guarded update', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      ctx.orderRepository.findOwnedById
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(null);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.refundOrder(ownerId, refundDto(base.id, { amount: 50000 })),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+    });
+
+    it('returns the stock exactly once when the refund reaches the order total', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ stockDebit: [debitRow()] });
+      const refundId = randomUUID();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id }),
+      );
+      ctx.inventoryService.returnAllocations.mockResolvedValue({});
+      ctx.orderRepository.createRefund.mockImplementation(
+        (input: Record<string, unknown>) =>
+          Promise.resolve(refundRow({ ...input, id: refundId })),
+      );
+
+      const result = await ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 100000 }),
+      );
+
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+      expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ referenceType: 'ORDER_REFUND' }),
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.deleteStockDebits).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      const written = (
+        ctx.orderRepository.createRefund.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      expect(written).toMatchObject({
+        refundedAfter: 100000,
+        stockReversed: true,
+      });
+      expect(result).toMatchObject({
+        refundId,
+        refundedTotal: 100000,
+        paid: 100000,
+        refundable: 0,
+        fullyRefunded: true,
+        stockReversed: true,
+      });
+    });
+
+    it('keeps the stock when the refund is partial', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ stockDebit: [debitRow()] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 40000 }),
+      );
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({ orderId: base.id, amount: 40000, refundedAfter: 40000 }),
+      );
+
+      const result = await ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 40000 }),
+      );
+
+      // The kitchen consumed the ingredients; a partial refund must not
+      // pretend the whole order came back.
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.deleteStockDebits).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        stockReversed: false,
+        fullyRefunded: false,
+      });
+    });
+
+    it('rolls the refund back when the stock reversal fails', async () => {
+      const ctx = setup();
+      const base = refundableOrder({ stockDebit: [debitRow()] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id }),
+      );
+      ctx.inventoryService.returnAllocations.mockRejectedValue(
+        new Error('inventory down'),
+      );
+      const dto = refundDto(base.id, { amount: 100000 });
+
+      const refund = ctx.service.refundOrder(ownerId, dto);
+
+      await expect(refund).rejects.toMatchObject({
+        message: 'order.refund_stock_reversal_failed',
+      });
+      // The throw aborts the transaction before the ledger row or audit exists.
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.deleteStockDebits).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('never reverses stock twice when the order was already cancelled', async () => {
+      const ctx = setup();
+      // The cancellation cleared the debits; the locked re-read is the
+      // authority, not the amount.
+      const base = orderRow({
+        total: 100000,
+        refundedTotal: 0,
+        status: 'cancelled',
+        stockDebit: [],
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id }),
+      );
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({ orderId: base.id, amount: 100000, refundedAfter: 100000 }),
+      );
+
+      const result = await ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 100000 }),
+      );
+
+      expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.deleteStockDebits).not.toHaveBeenCalled();
+      expect(result.stockReversed).toBe(false);
+    });
+
+    it('takes the order row lock before re-reading the order', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 50000 }),
+      );
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({ orderId: base.id }),
+      );
+
+      await ctx.service.refundOrder(ownerId, refundDto(base.id));
+
+      expect(ctx.orderRepository.lockOrder).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      // Ordering is the correctness argument: a read before the lock could
+      // see stock debits a waiting cancellation is about to clear.
+      const lock = ctx.orderRepository.lockOrder.mock.invocationCallOrder[0];
+      const read =
+        ctx.orderRepository.findOwnedById.mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(read);
+    });
+
+    it('replays the winner when the ledger insert loses the unique race', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      const existing = refundRow({
+        orderId: base.id,
+        amount: 50000,
+        refundedAfter: 50000,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findRefundByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(existing);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 50000 }),
+      );
+      ctx.orderRepository.createRefund.mockRejectedValue({ code: 'P2002' });
+
+      const dto = refundDto(base.id);
+      const result = await ctx.service.refundOrder(ownerId, dto);
+
+      expect(result).toMatchObject({
+        refundId: existing.id,
+        refundedTotal: existing.refundedAfter,
+      });
+      // The loser wrote no second row and no audit of its own.
+      expect(ctx.orderRepository.createRefund).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('reports a conflict when the raced key was used with another amount', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findRefundByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(refundRow({ amount: 70000 }));
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 50000 }),
+      );
+      ctx.orderRepository.createRefund.mockRejectedValue({ code: 'P2002' });
+
+      const failure = ctx.service.refundOrder(ownerId, refundDto(base.id));
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.refund_idempotency_conflict',
+      );
+    });
+
+    it('writes the refund and its audit row in the same transaction', async () => {
+      const ctx = setup();
+      const base = refundableOrder();
+      const refundId = randomUUID();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 50000 }),
+      );
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({
+          id: refundId,
+          orderId: base.id,
+          amount: 50000,
+          refundedAfter: 50000,
+        }),
+      );
+
+      await ctx.service.refundOrder(ownerId, refundDto(base.id), {
+        requestId: 'req-198',
+      });
+
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        {
+          actorId: ownerId,
+          ownerId,
+          action: 'order.refund_created',
+          targetType: 'order',
+          targetId: base.id,
+          details: {
+            refundId,
+            amount: 50000,
+            reason: '',
+            refundedTotal: 50000,
+            fullyRefunded: false,
+            stockReversed: false,
+          },
+          requestId: 'req-198',
+        },
+        expect.anything(),
+      );
+    });
+
+    it('caps a credit refund at what was collected on the debt', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 500000, paymentMethod: 'credit' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 500000, paid: 120000 }),
+      );
+
+      await expect(
+        ctx.service.refundOrder(
+          ownerId,
+          refundDto(base.id, { amount: 120001 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.refund_amount_invalid' });
+
+      expect(ctx.orderRepository.findDebtByOrderId).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      // A refund never moves the debt ledger.
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('refunds a credit order against what was paid, not its total', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 500000, paymentMethod: 'credit' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 500000, paid: 120000 }),
+      );
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue({
+        id: base.id,
+        orderNumber: 'A-1001',
+        total: 500000,
+        refundedTotal: 100000,
+      });
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({ orderId: base.id, amount: 100000, refundedAfter: 100000 }),
+      );
+      const dto = refundDto(base.id, { amount: 100000 });
+
+      await ctx.service.refundOrder(ownerId, dto);
+
+      // The fourth argument is the paid base from the debt ledger (120000),
+      // never the 500000 order total: a credit refund returns only money the
+      // customer actually handed over.
+      expect(ctx.orderRepository.incrementRefundedTotal).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        100000,
+        120000,
+        expect.anything(),
+      );
+    });
+
+    it('reports a replay against the current total, not the row snapshot', async () => {
+      const ctx = setup();
+      // The original refund left the order at 50000; later refunds raised it.
+      const base = refundableOrder({ refundedTotal: 100000 });
+      const existing = refundRow({
+        orderId: base.id,
+        amount: 50000,
+        refundedAfter: 50000,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findRefundByKey.mockResolvedValue(existing);
+
+      const result = await ctx.service.refundOrder(
+        ownerId,
+        refundDto(base.id, { amount: 50000 }),
+      );
+
+      // The echoed snapshot stays the row's, but what is still refundable is
+      // derived from the order as it is now, not from the old row.
+      expect(result.refundedTotal).toBe(50000);
+      expect(result.refundable).toBe(0);
+      expect(result.fullyRefunded).toBe(true);
+    });
+
+    it('reads an order on another register as absent for an employee', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const registerId = randomUUID();
+      const base = refundableOrder({ cashRegisterId: randomUUID() });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+        { cashRegisterId: registerId },
+      ]);
+
+      await expect(
+        ctx.service.refundOrder(ownerId, refundDto(base.id), { employeeId }),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.incrementRefundedTotal).not.toHaveBeenCalled();
+    });
+
+    it('lets an employee refund an order on an assigned register', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const registerId = randomUUID();
+      const base = refundableOrder({ cashRegisterId: registerId });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+        { cashRegisterId: registerId },
+      ]);
+      ctx.orderRepository.incrementRefundedTotal.mockResolvedValue(
+        updatedOrder({ id: base.id, refundedTotal: 50000 }),
+      );
+      ctx.orderRepository.createRefund.mockResolvedValue(
+        refundRow({ orderId: base.id }),
+      );
+
+      await ctx.service.refundOrder(ownerId, refundDto(base.id), {
+        employeeId,
+        actorRole: 'employee',
+      });
+
+      const written = (
+        ctx.orderRepository.createRefund.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      // The employee is the actor of the ledger row; the tenant is the owner.
+      expect(written).toMatchObject({
+        userId: ownerId,
+        actorId: employeeId,
+        actorRole: 'employee',
+      });
+    });
+
+    it('serializes a cancellation on the order row before reversing stock', async () => {
+      const ctx = setup();
+      const base = debitOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.orderRepository.lockOrder).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      const lock = ctx.orderRepository.lockOrder.mock.invocationCallOrder[0];
+      const read =
+        ctx.orderRepository.findOwnedById.mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(read);
+    });
+
+    it('does not lock the order for a move that cannot reverse stock', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      expect(ctx.orderRepository.lockOrder).not.toHaveBeenCalled();
+    });
+
+    it('serializes a public cancellation on the order row before the re-read', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await ctx.service.cancelPublicOrder(base.id, 'token-abc');
+
+      expect(ctx.orderRepository.lockOrder).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      const lock = ctx.orderRepository.lockOrder.mock.invocationCallOrder[0];
+      const read = ctx.orderRepository.findById.mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(read);
+    });
+
+    it('exposes the refund view on the single-order detail', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 100000, refundedTotal: 30000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.listRefundTotals.mockResolvedValue({
+        refunded: 30000,
+        count: 1,
+      });
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(detail).toMatchObject({
+        refunded: 30000,
+        refundable: 70000,
+        fullyRefunded: false,
+      });
+      expect(ctx.orderRepository.listRefundTotals).toHaveBeenCalled();
+    });
+
+    it('refuses the refund when the owner plan has no orders, before any read', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      const failure = ctx.service.refundOrder(ownerId, refundDto(randomUUID()));
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.lockOrder).not.toHaveBeenCalled();
+    });
+
+    it('reports a foreign order as absent, never as forbidden, without writing', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+      const failure = ctx.service.refundOrder(ownerId, refundDto(randomUUID()));
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.order_not_found');
+      await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
+      expect(ctx.orderRepository.incrementRefundedTotal).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
     });
   });
 

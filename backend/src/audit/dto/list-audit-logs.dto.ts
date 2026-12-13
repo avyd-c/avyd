@@ -44,6 +44,9 @@ export const AUDIT_ACTIONS = [
   // spec resolves it in `fa/` + `en/` without a duplicate label.
   'order.status_changed',
   'order.order_cancelled',
+  // #198: a refund, recorded in the refund transaction (same key as the
+  // route's message).
+  'order.refund_created',
   'inventory.adjust_done',
   'employee.updated',
   'employee.deleted',

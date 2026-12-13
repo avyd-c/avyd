@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۷ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۵۴ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۵۵ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۵۴).
+> (خروجی امروز: ۱۵۵).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -122,6 +122,7 @@
 | `/order/:id/token` | GET | JWT | ۳۰/دقیقه |
 | `/order/status` | POST | JWT | ۳۰/دقیقه |
 | `/order/debt/settle` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
+| `/order/refund` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۳۰/دقیقه |
 
 ## `orders` — `/orders` (مجموعه)
 
@@ -414,7 +415,7 @@
 | `auth` | ۱۲ |
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
-| `order` + `orders` | ۱۴ |
+| `order` + `orders` | ۱۵ |
 | `customer` | ۹ |
 | `inventory` + `recipe` | ۲۵ |
 | `media` | ۷ |
@@ -430,7 +431,7 @@
 | `messaging` | ۵ |
 | `reports` | ۱ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۵۴** |
+| **جمع** | **۱۵۵** |
 
 ## به‌روزرسانی
 

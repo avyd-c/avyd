@@ -132,6 +132,8 @@ function setupOrderInvalidation() {
   const orderRepository = {
     create: jest.fn(),
     findById: jest.fn(),
+    // #198: cancelPublicOrder takes the order row lock before its re-read.
+    lockOrder: jest.fn(),
     findOwnedById: jest.fn(),
     applyStatusChange: jest.fn(),
     findDebtByOrderId: jest.fn().mockResolvedValue(null),

@@ -1,6 +1,7 @@
 import api from "@/libs/axios";
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { ErrorResponse, handleError } from "../handleError";
+import { notifyError, notifySuccess } from "@/libs/toast";
 import type { ItemOptionGroupType } from "@/store/menu/menuSlice";
 import {
   normalizeLineSelections,
@@ -258,6 +259,19 @@ export interface ChangeOrderStatusBody {
   etaMinutes?: number;
 }
 
+export interface RefundOrderBody {
+  orderId: string;
+  /** Whole rials; the server caps it at the order's refundable balance. */
+  amount: number;
+  reason?: string;
+  /**
+   * Client-generated replay key, one per attempt. A retry after a failure
+   * reuses it so the server replays the original refund instead of writing a
+   * second one; the same key with another amount is a 409 conflict.
+   */
+  idempotencyKey: string;
+}
+
 export interface OrdersListParams {
   status?: string;
   type?: string;
@@ -407,6 +421,29 @@ export const changeOrderStatus = createAsyncThunk(
       const response = await api.post("/order/status", body);
       return response.data;
     } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * `POST /order/refund` (#198). The answer is one ledger row, not the order, so
+ * the detail is re-read on success instead of patching `current` with it. The
+ * request itself is idempotent on `(orderId, idempotencyKey)`; the caller owns
+ * keeping the same key across retries.
+ */
+export const refundOrder = createAsyncThunk(
+  "order/refundOrder",
+  async (body: RefundOrderBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/refund", body);
+      notifySuccess(response.data?.message, "بازپرداخت ثبت شد");
+      // Fire and forget: the refetch owns its own detail pending/error state,
+      // and a failed refetch must not turn a recorded refund into a failure.
+      ThunkAPI.dispatch(getOrder(body.orderId));
+      return response.data;
+    } catch (error) {
+      notifyError(error, "ثبت بازپرداخت انجام نشد");
       return handleError(error as ErrorResponse, ThunkAPI);
     }
   }

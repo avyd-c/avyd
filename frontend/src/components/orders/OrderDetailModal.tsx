@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, ClipboardList, CheckCircle2, Loader2 } from "lucide-react";
+import {
+  AlertCircle,
+  ClipboardList,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+} from "lucide-react";
 import Modal from "@/components/Modal";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import { Badge } from "@/components/Badge";
 import { orderStatusToTone } from "@/features/order/board";
 import { formatNumber, formatPrice } from "@/libs/price";
+import { getApiMessage } from "@/libs/api-errors";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import {
   formatFaDateTime,
@@ -16,15 +23,36 @@ import {
   ownerAllowedNext,
   STATUS_ACTION_LABEL,
 } from "@/features/order/constants";
-import { changeOrderStatus, getOrder } from "@/store/order/action";
+import {
+  changeOrderStatus,
+  getOrder,
+  refundOrder,
+} from "@/store/order/action";
 import { clearCurrent } from "@/store/order/orderSlice";
 import { detailForId } from "@/store/order/detail-state";
+import { refundAmountError } from "@/store/order/refund-state";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 
 interface OrderDetailModalProps {
   orderId: string | null;
   onClose: () => void;
   onChanged: () => void;
+}
+
+/**
+ * One replay key per refund attempt. `crypto.randomUUID` only exists in a
+ * secure context and the app is served over plain HTTP by default, so the
+ * fallback keeps the dialog usable there — the key only has to be unique,
+ * not cryptographically strong.
+ */
+function newRefundKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `refund-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export default function OrderDetailModal({
@@ -42,11 +70,20 @@ export default function OrderDetailModal({
   // Local, per-request busy marker. The slice-wide `s.order.pending` also flips
   // on the board's 20s poll, which would grey these buttons mid-interaction.
   const [pendingAction, setPendingAction] = useState<string | null>(null);
-  // Cancel is the only transition that needs a confirmation step.
+  // Cancel and refund are the two transitions that need a confirmation step.
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   // Prep estimate in minutes (#122), carried on the next status change.
   const [etaInput, setEtaInput] = useState("");
+  // Refund (#198). The dialog owns its draft, its replay key and its failure:
+  // a rejected attempt stays open with the server message and the same key, so
+  // the retry replays that attempt instead of starting a second refund.
+  const [confirmRefund, setConfirmRefund] = useState(false);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [refundKey, setRefundKey] = useState<string | null>(null);
+  const [refundPending, setRefundPending] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
 
   useEffect(() => {
     // Reset local per-order state on every open/switch; a confirm dialog or a
@@ -55,6 +92,12 @@ export default function OrderDetailModal({
     setConfirmCancel(false);
     setCancelReason("");
     setEtaInput("");
+    setConfirmRefund(false);
+    setRefundAmount("");
+    setRefundReason("");
+    setRefundKey(null);
+    setRefundPending(false);
+    setRefundError(null);
 
     if (orderId) {
       dispatch(getOrder(orderId));
@@ -89,11 +132,22 @@ export default function OrderDetailModal({
     setEtaInput(detail?.etaMinutes != null ? String(detail.etaMinutes) : "");
   }, [orderId, detail?.etaMinutes]);
 
+  /** Drop the refund draft, its replay key and its failure. */
+  const resetRefund = () => {
+    setConfirmRefund(false);
+    setRefundAmount("");
+    setRefundReason("");
+    setRefundKey(null);
+    setRefundPending(false);
+    setRefundError(null);
+  };
+
   const close = () => {
     setPendingAction(null);
     setConfirmCancel(false);
     setCancelReason("");
     setEtaInput("");
+    resetRefund();
     onClose();
   };
 
@@ -137,6 +191,55 @@ export default function OrderDetailModal({
 
   const confirmCancellation = () => {
     run("cancelled", cancelReason.trim());
+  };
+
+  const openRefund = () => {
+    if (!detail) return;
+    setRefundAmount("");
+    setRefundReason("");
+    setRefundError(null);
+    // One key per attempt: every retry inside this dialog reuses it.
+    setRefundKey(newRefundKey());
+    setConfirmRefund(true);
+  };
+
+  const amountError = refundAmountError(refundAmount, detail?.refundable ?? 0);
+
+  const confirmRefundAction = () => {
+    if (!detail || refundPending) return;
+    const error = refundAmountError(refundAmount, detail.refundable ?? 0);
+    if (error) {
+      setRefundError(error);
+      return;
+    }
+    // A retry after a failure must replay the same attempt; a new key here
+    // could write a second refund if the first request did reach the server.
+    const key = refundKey ?? newRefundKey();
+    if (!refundKey) setRefundKey(key);
+    setRefundError(null);
+    setRefundPending(true);
+    dispatch(
+      refundOrder({
+        orderId: detail.id,
+        amount: Number(refundAmount.trim()),
+        reason: refundReason.trim() || undefined,
+        idempotencyKey: key,
+      })
+    )
+      .unwrap()
+      .then(() => {
+        // The thunk already re-read the detail; the ledger row itself is never
+        // written over `current`.
+        resetRefund();
+      })
+      .catch((err) => {
+        // Stay open with the key and the server's message so the user can fix
+        // the input or retry the same attempt.
+        setRefundError(getApiMessage(err, "ثبت بازپرداخت انجام نشد"));
+      })
+      .finally(() => {
+        setRefundPending(false);
+      });
   };
 
   const next = detail ? ownerAllowedNext(detail.status) : [];
@@ -362,8 +465,19 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            {next.length > 0 && (
+            {(next.length > 0 || (detail.refundable ?? 0) > 0) && (
               <div className="flex flex-wrap gap-2 justify-end">
+                {(detail.refundable ?? 0) > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pendingAction !== null}
+                    onClick={openRefund}
+                  >
+                    <RotateCcw size={16} className="ms-1" />
+                    بازپرداخت
+                  </Button>
+                )}
                 {next.map((to) =>
                   to === "cancelled" ? (
                     <Button
@@ -436,6 +550,94 @@ export default function OrderDetailModal({
         onCancel={() => {
           setConfirmCancel(false);
           setCancelReason("");
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmRefund}
+        title="بازپرداخت سفارش"
+        description={
+          <>
+            <p>
+              بازپرداخت برای سفارش {detail?.orderNumber ?? ""} ثبت شود؟ این عمل
+              قابل بازگشت نیست.
+            </p>
+            <p className="mt-2 text-xs">
+              ماندهٔ قابل بازپرداخت: {formatPrice(detail?.refundable ?? 0)}
+            </p>
+            {(detail?.refunded ?? 0) > 0 && (
+              <p className="mt-1 text-xs">
+                تاکنون بازپرداخت شده: {formatPrice(detail?.refunded ?? 0)}
+              </p>
+            )}
+            <label
+              htmlFor="order-refund-amount"
+              className="block mt-3 text-sm font-medium text-stone-700 dark:text-stone-300"
+            >
+              مبلغ بازپرداخت (تومان)
+            </label>
+            <input
+              id="order-refund-amount"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={detail?.refundable ?? undefined}
+              step={1}
+              dir="ltr"
+              aria-required="true"
+              aria-invalid={
+                refundAmount.trim() !== "" && amountError ? "true" : undefined
+              }
+              value={refundAmount}
+              disabled={refundPending}
+              onChange={(e) => {
+                setRefundAmount(e.target.value);
+                setRefundError(null);
+              }}
+              placeholder="مثلاً ۵۰۰۰۰"
+              className="mt-1 w-full py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100 disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+            {refundAmount.trim() !== "" && amountError && (
+              <p className="mt-1 text-xs text-red-500 dark:text-red-400">
+                {amountError}
+              </p>
+            )}
+            <label
+              htmlFor="order-refund-reason"
+              className="block mt-3 text-sm font-medium text-stone-700 dark:text-stone-300"
+            >
+              دلیل بازپرداخت (اختیاری)
+            </label>
+            <textarea
+              id="order-refund-reason"
+              rows={3}
+              maxLength={500}
+              value={refundReason}
+              disabled={refundPending}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder="مثلاً اشتباه در مبلغ سفارش"
+              className="mt-1 w-full py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100 disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              حداکثر ۵۰۰ کاراکتر
+            </p>
+            {refundError && (
+              <p className="mt-2 flex items-start gap-1 text-sm text-red-600 dark:text-red-400">
+                <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                {refundError}
+              </p>
+            )}
+          </>
+        }
+        confirmText="بله، بازپرداخت کن"
+        cancelText="انصراف"
+        pending={refundPending}
+        onConfirm={confirmRefundAction}
+        onCancel={() => {
+          // A request in flight owns the dialog: its pending state and the
+          // server's answer have to stay visible until it settles.
+          if (refundPending) return;
+          resetRefund();
         }}
       />
     </>
