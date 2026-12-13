@@ -25,6 +25,7 @@ function row(overrides: Record<string, unknown> = {}) {
     instagramHandle: 'rose.cafe',
     telegramHandle: 'rose_cafe',
     menuLanguages: ['fa'],
+    pendingOrderTtlMinutes: 60,
     role: 'user',
     isActive: true,
     currentPlanId: null,
@@ -61,6 +62,14 @@ describe('UserSerializer', () => {
       expect(
         UserSerializer.serialize(row({ isActive: false }) as never).isActive,
       ).toBe(false);
+    });
+
+    it('keeps zero, which disables the expiry sweep', () => {
+      const result = UserSerializer.serialize(
+        row({ pendingOrderTtlMinutes: 0 }) as never,
+      );
+
+      expect(result.pendingOrderTtlMinutes).toBe(0);
     });
 
     it('maps the row id to the wire _id and the plan scalar to currentPlan', () => {
@@ -160,6 +169,7 @@ describe('UserSerializer', () => {
           'menuLanguages',
           'ordering_methods',
           'payment_methods',
+          'pendingOrderTtlMinutes',
           'established_date',
           'business_license_number',
           'tax_id',

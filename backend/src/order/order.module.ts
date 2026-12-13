@@ -8,6 +8,7 @@ import { SubscriptionModule } from '../subscription/subscription.module';
 import { EmployeeModule } from '../employee/employee.module';
 import { OrderService } from './services/order.service';
 import { OrderRepository } from './services/order.repository';
+import { PendingOrderExpiryService } from './services/pending-order-expiry.service';
 import { OrderController } from './controllers/order.controller';
 import { OrdersController } from './controllers/orders.controller';
 import { CustomerModule } from '../customer/customer.module';
@@ -33,7 +34,7 @@ import { AuditModule } from '../audit/audit.module';
     // #201: supplies `AuditService` for the settlement audit trail.
     AuditModule,
   ],
-  providers: [OrderService, OrderRepository],
+  providers: [OrderService, OrderRepository, PendingOrderExpiryService],
   controllers: [OrderController, OrdersController],
   exports: [OrderService],
 })

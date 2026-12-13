@@ -49,6 +49,8 @@ function setup() {
     create: jest.fn(),
   };
   const $queryRaw = jest.fn().mockResolvedValue([]);
+  // #215: the sweep reads the tenant window from the users table.
+  const user = { findMany: jest.fn().mockResolvedValue([]) };
 
   const prisma: Record<string, unknown> = {
     order,
@@ -57,6 +59,7 @@ function setup() {
     orderStatusEntry,
     orderStockDebit,
     customerDebt,
+    user,
     $queryRaw,
   };
   // Prisma's interactive form: run the callback with the same client, so the
@@ -78,6 +81,7 @@ function setup() {
     orderStatusEntry,
     orderStockDebit,
     customerDebt,
+    user,
     $queryRaw,
   };
 }
@@ -1234,6 +1238,63 @@ describe('OrderRepository', () => {
       expect(rows).toEqual([{ createdAt, status: 'completed', total: 360000 }]);
       expect(rows[0]).not.toHaveProperty('items');
       expect(rows[0]).not.toHaveProperty('cancelToken');
+    });
+  });
+
+  describe('pending-order expiry (#215)', () => {
+    it('selects only tenants with a positive window and a pending order', async () => {
+      const ctx = setup();
+      ctx.user.findMany.mockResolvedValue([
+        { id: ownerId, pendingOrderTtlMinutes: 60 },
+      ]);
+
+      const owners = await ctx.repository.findPendingOrderOwners();
+
+      expect(owners).toEqual([{ id: ownerId, pendingOrderTtlMinutes: 60 }]);
+      // Zero is the off switch, applied in SQL: a disabled tenant is never
+      // read, and a tenant with nothing pending is not swept either.
+      expect(ctx.user.findMany).toHaveBeenCalledWith({
+        where: {
+          pendingOrderTtlMinutes: { gt: 0 },
+          orders: { some: { status: 'pending' } },
+        },
+        select: { id: true, pendingOrderTtlMinutes: true },
+      });
+    });
+
+    it("reads one tenant's stale pending orders oldest-first, bounded", async () => {
+      const ctx = setup();
+      const cutoff = new Date('2026-12-13T11:00:00.000Z');
+      ctx.order.findMany.mockResolvedValue([{ id: orderId, userId: ownerId }]);
+
+      const rows = await ctx.repository.findExpiredPendingOrders(
+        ownerId,
+        cutoff,
+        100,
+      );
+
+      expect(rows).toEqual([{ id: orderId, userId: ownerId }]);
+      expect(ctx.order.findMany).toHaveBeenCalledWith({
+        // `status: 'pending'` is in the filter: a confirmed order can never be
+        // selected for expiry, whatever its age.
+        where: {
+          userId: ownerId,
+          status: 'pending',
+          createdAt: { lt: cutoff },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 100,
+        select: { id: true, userId: true },
+      });
+    });
+
+    it('never queries for a malformed owner', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findExpiredPendingOrders('nope', new Date(), 10),
+      ).resolves.toEqual([]);
+      expect(ctx.order.findMany).not.toHaveBeenCalled();
     });
   });
 });

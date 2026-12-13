@@ -73,6 +73,8 @@ export class UserService {
     'menuLanguages',
     'ordering_methods',
     'payment_methods',
+    // #215: the pending-order expiry window; zero disables the sweep.
+    'pendingOrderTtlMinutes',
     'businessName',
     'established_date',
     'business_license_number',

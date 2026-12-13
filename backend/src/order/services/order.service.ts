@@ -107,6 +107,18 @@ function cancelTokensMatch(actual: string, presented: string): boolean {
   return aBuf.length === bBuf.length && timingSafeEqual(aBuf, bBuf);
 }
 
+/**
+ * Internal marker for a lost pending-expiry race (#215): another runner moved
+ * the order between the read and the compare-and-set. The throw rolls the stock
+ * credit back with the transaction, and `expirePendingOrder` catches it and
+ * answers "nothing expired" — it never reaches the wire.
+ */
+class PendingExpiryRace extends Error {
+  constructor() {
+    super('pending order expiry lost the status race');
+  }
+}
+
 export interface OrderHistoryResponse {
   from: string;
   to: string;
@@ -1624,6 +1636,95 @@ export class OrderService {
     // Order status lives in the order feed, never in the messages inbox: the
     // inbox carries mandatory system notices only (see MessageService).
     return this.toOwnerResponse(updated);
+  }
+
+  /**
+   * #215: expires one stale pending order on behalf of the sweep.
+   *
+   * Safe under races and retries: the status write is a compare-and-set on
+   * `pending`, so two runners (or a retry after a crash) can call this for the
+   * same id and at most one moves the order. Stock is returned through the same
+   * path a manual cancellation uses, *before* the status write so a failed
+   * restock leaves the order pending instead of cancelled-with-lost-ingredients;
+   * if the compare-and-set then loses, the throw rolls that credit back.
+   *
+   * The audit row shares the transaction: an expiry is never committed without
+   * its trail. `by: 'system'` in the history and `source: 'automatic'` on the
+   * row are what tell it apart from an owner cancellation. The inbox message is
+   * the caller's (post-commit) concern.
+   */
+  async expirePendingOrder(
+    ownerId: string,
+    orderId: string,
+    reason: string,
+  ): Promise<OrderRow | null> {
+    let expired: OrderRow | null = null;
+    try {
+      expired = await this.prisma.$transaction(async (tx) => {
+        const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+        // A confirmed (or already cancelled) order is never touched: the sweep
+        // races the owner's confirmation and loses to it.
+        if (!order || order.status !== 'pending') return null;
+        const credited = await this.returnOutstandingDebits(
+          ownerId,
+          order,
+          'ORDER_EXPIRE',
+          tx,
+        );
+        const changed = await this.orderRepo.applyStatusChange(
+          order.id,
+          ownerId,
+          {
+            status: 'cancelled',
+            from: 'pending',
+            history: {
+              from: 'pending',
+              to: 'cancelled',
+              at: new Date(),
+              by: 'system',
+              note: reason,
+            },
+            cancelReason: reason,
+            ...(credited ? { clearDebits: true } : {}),
+          },
+          tx,
+        );
+        if (!changed) {
+          // Another runner moved the order between the read and the CAS. The
+          // throw rolls the credit above back; the caller sees a plain skip.
+          throw new PendingExpiryRace();
+        }
+        // #197: a cancellation gives the promo use back, exactly as the manual
+        // paths do; `cancelled` is terminal, so this runs once.
+        await this.releaseOrderDiscount(tx, order.discountCodeId);
+        await this.auditService.record(
+          {
+            // The automatic actor is the tenant itself (the actor FK points at
+            // a User); `source`/`details` carry the fact that no human did it.
+            actorId: ownerId,
+            ownerId,
+            action: 'order.order_cancelled',
+            targetType: 'order',
+            targetId: order.id,
+            source: 'automatic',
+            details: {
+              orderId: order.id,
+              from: 'pending',
+              to: 'cancelled',
+              automatic: true,
+              reason: 'expired',
+            },
+          },
+          tx,
+        );
+        return changed;
+      });
+    } catch (err) {
+      if (err instanceof PendingExpiryRace) return null;
+      throw err;
+    }
+    if (expired) await this.invalidateOrderCaches(ownerId);
+    return expired;
   }
 
   async getSummary(userId: string): Promise<OrderSummaryResponse> {

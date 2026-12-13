@@ -309,6 +309,40 @@ describe('UserService', () => {
       expect(Object.keys(written)).toEqual(['businessType', 'businessName']);
     });
 
+    it('persists the pending-order window, including zero', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+
+      await ctx.service.updateUserInfo(
+        userId,
+        await throughPipe({ pendingOrderTtlMinutes: 0 }),
+      );
+
+      // Zero is a value, not a blank: it disables the expiry sweep and must
+      // reach the row like any other number.
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { pendingOrderTtlMinutes: 0 },
+        ctx.prisma,
+      );
+    });
+
+    it('coerces a multipart window string before writing it', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+
+      await ctx.service.updateUserInfo(
+        userId,
+        await throughPipe({ pendingOrderTtlMinutes: '120' }),
+      );
+
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { pendingOrderTtlMinutes: 120 },
+        ctx.prisma,
+      );
+    });
+
     it('does not ask for a verification code for a blank email', async () => {
       const ctx = setup();
       ctx.userRepo.findById.mockResolvedValue(userDoc({ email }));

@@ -31,5 +31,8 @@
   "discount_invalid": "The discount code is invalid.",
   "discount_expired": "The discount code has expired.",
   "discount_used_up": "This discount code has no remaining uses.",
-  "discount_not_applicable": "This discount code cannot be used on orders."
+  "discount_not_applicable": "This discount code cannot be used on orders.",
+  "expired_cancel_reason": "This order was not confirmed in time and was cancelled automatically.",
+  "expired_title": "Order expired.",
+  "expired_body": "A pending order was not confirmed in time and was cancelled automatically."
 }

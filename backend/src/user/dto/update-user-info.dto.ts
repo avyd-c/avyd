@@ -9,6 +9,9 @@ import {
   IsObject,
   IsDate,
   IsNumber,
+  IsInt,
+  Max,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
@@ -186,6 +189,18 @@ export class UpdateUserInfoDto {
   @ArrayMaxSize(PAYMENT_METHODS.length)
   @IsIn(PAYMENT_METHODS as unknown as string[], { each: true })
   payment_methods?: PaymentMethod[];
+
+  /**
+   * Minutes a pending order may wait before the expiry sweep cancels it
+   * (#215). Zero is a value, not a blank: it disables automatic expiry for
+   * this tenant. One week is the cap.
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.pending_order_ttl_invalid' })
+  @Min(0, { message: 'user.pending_order_ttl_invalid' })
+  @Max(10080, { message: 'user.pending_order_ttl_invalid' })
+  @Type(() => Number)
+  pendingOrderTtlMinutes?: number;
 
   @IsOptional()
   @IsString()

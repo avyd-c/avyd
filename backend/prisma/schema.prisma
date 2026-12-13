@@ -247,6 +247,9 @@ model User {
   menuLanguages           String[]            @default(["fa"])
   ordering_methods        OrderingMethod[]    @default([])
   payment_methods         UserPaymentMethod[] @default([])
+  // #215: minutes a pending order may wait before the sweep cancels it.
+  // Zero disables automatic expiry for this tenant.
+  pendingOrderTtlMinutes  Int                 @default(60)
   established_date        DateTime?           @db.Timestamptz(3)
   business_license_number String?
   tax_id                  String?
