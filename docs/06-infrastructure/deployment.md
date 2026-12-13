@@ -25,6 +25,10 @@ secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
 ## اسکریپت‌ها
 
 - `scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/preflight.sh` (موجود و executable).
+  `deploy.sh` بعد از health و قبل از smoke داخل کانتینر nginx ابتدا `nginx -t` و در صورت
+  معتبر بودن `nginx -s reload` را اجرا می‌کند تا تغییر فایل‌های bind-mounted
+  (`nginx.conf` / `snippets` / `tls`) بدون recreate اعمال شود (#251)؛ شکست `nginx -t`
+  کل deploy را fail می‌کند و reload انجام نمی‌شود.
   `preflight.sh` در production سه متغیر `MELIPAYAMAK_USERNAME` /
   `MELIPAYAMAK_PASSWORD` / `MELIPAYAMAK_SENDER` را هم الزامی میکند (#49): بدون آنها
   adapter کنسول انتخاب میشود که «ارسال شد» میگوید ولی OTP نمیرسد.
