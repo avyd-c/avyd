@@ -52,6 +52,9 @@ function setup(cache?: unknown) {
       findMany: jest.fn(),
       update: jest.fn(),
     },
+    // #205: the public menu reads the owner's business settings. Null is the
+    // unconfigured owner, which every read treats as permissive.
+    user: { findUnique: jest.fn().mockResolvedValue(null) },
     // The interactive transaction hands the callback the same delegates, so a
     // unit test can assert one transaction and still see each update call.
     $transaction: jest.fn(),
@@ -2264,6 +2267,98 @@ describe('MenuService', () => {
         orderingEnabled: true,
       });
       expect(menuRepo.findMenuBySlug).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('public menu business settings (#205)', () => {
+    const publicMenu = {
+      id: menuId,
+      userId,
+      slug: 'cafe',
+      name: 'کافه',
+      languages: ['fa'],
+      defaultLanguage: 'fa',
+      categories: [],
+    };
+
+    it('carries the owner settings as effective values', async () => {
+      const { service, menuRepo, prisma } = setup();
+      menuRepo.findMenuBySlug.mockResolvedValue(publicMenu);
+      prisma.user.findUnique.mockResolvedValue({
+        workingHours: {
+          fri: '12:00-23:00',
+          xyz: '09:00-10:00',
+          sat: '09:00-18:00',
+          mon: '',
+        },
+        workingDays: ['mon', 'sat'],
+        ordering_methods: ['takeaway'],
+        payment_methods: ['card'],
+      });
+
+      const result = await service.getPublicMenuBySlug('cafe');
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { id: userId },
+        select: {
+          workingHours: true,
+          workingDays: true,
+          ordering_methods: true,
+          payment_methods: true,
+        },
+      });
+      expect(result.business).toEqual({
+        // Unknown keys and blanks are dropped, hours follow the week order.
+        workingHours: { sat: '09:00-18:00', fri: '12:00-23:00' },
+        workingDays: ['mon', 'sat'],
+        orderingMethods: ['takeaway'],
+        orderTypes: ['takeaway'],
+        paymentMethods: ['card'],
+      });
+    });
+
+    it('is permissive and omits empty working hours', async () => {
+      const { service, menuRepo } = setup();
+      menuRepo.findMenuBySlug.mockResolvedValue(publicMenu);
+
+      const result = await service.getPublicMenuBySlug('cafe');
+
+      expect(result.business).toEqual({
+        workingDays: [],
+        orderingMethods: ['qr', 'online', 'dine_in', 'takeaway', 'delivery'],
+        orderTypes: ['dine_in', 'takeaway', 'delivery'],
+        paymentMethods: ['cash', 'card', 'online', 'wallet'],
+      });
+      expect(result.business).not.toHaveProperty('workingHours');
+    });
+
+    it('keeps the plan flag independent of the methods', async () => {
+      const { service, menuRepo, planLimits, prisma } = setup();
+      menuRepo.findMenuBySlug.mockResolvedValue(publicMenu);
+      planLimits.resolvePlan.mockResolvedValue({ limits: { orders: false } });
+      prisma.user.findUnique.mockResolvedValue({
+        ordering_methods: ['dine_in'],
+        payment_methods: [],
+      });
+
+      const result = await service.getPublicMenuBySlug('cafe');
+
+      expect(result.orderingEnabled).toBe(false);
+      expect(result.business.orderTypes).toEqual(['dine_in']);
+    });
+
+    it('stays permissive when the owner row is unreadable', async () => {
+      const { service, menuRepo, prisma } = setup();
+      menuRepo.findMenuBySlug.mockResolvedValue(publicMenu);
+      prisma.user.findUnique.mockRejectedValue(new Error('db down'));
+
+      await expect(service.getPublicMenuBySlug('cafe')).resolves.toMatchObject({
+        slug: 'cafe',
+        business: {
+          orderTypes: ['dine_in', 'takeaway', 'delivery'],
+          paymentMethods: ['cash', 'card', 'online', 'wallet'],
+        },
+      });
     });
   });
 });

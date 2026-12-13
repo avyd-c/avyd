@@ -5,9 +5,11 @@ import {
   Matches,
   IsIn,
   IsArray,
+  ArrayMaxSize,
   IsObject,
   IsDate,
   IsNumber,
+  ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { normalizeIranPhone } from 'src/common/utils/phone';
@@ -39,6 +41,61 @@ export function blankStringToAbsent(params: { value: unknown }): unknown {
   return typeof params.value === 'string' && params.value.trim() === ''
     ? undefined
     : params.value;
+}
+
+/**
+ * One day's opening range: `HH:MM-HH:MM`, 24-hour, zero padded.
+ *
+ * `open` later than `close` is a range that crosses midnight (`18:00-02:00`),
+ * which a late-night business legitimately has, so the DTO pins the format
+ * only and leaves the meaning to the clients that render it.
+ */
+export const WORKING_HOURS_RANGE =
+  /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Per-day opening range, keyed by `WorkingDay`.
+ *
+ * A day that is absent (or sent blank) is closed. Declaring the seven days as
+ * properties rather than accepting a free record is what lets the global
+ * `whitelist + forbidNonWhitelisted` pipe reject `workingHours[xyz]` and
+ * `workingHours[mon] = '9-18'` instead of storing them as dead JSON.
+ */
+export class WorkingHoursDto {
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  sat?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  sun?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  mon?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  tue?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  wed?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  thu?: string;
+
+  @IsOptional()
+  @Matches(WORKING_HOURS_RANGE, { message: 'user.working_hours_invalid' })
+  @Transform(blankStringToAbsent)
+  fri?: string;
 }
 
 export class UpdateUserInfoDto {
@@ -84,10 +141,13 @@ export class UpdateUserInfoDto {
 
   @IsOptional()
   @IsObject()
-  workingHours?: Record<string, string>;
+  @ValidateNested()
+  @Type(() => WorkingHoursDto)
+  workingHours?: WorkingHoursDto;
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(WORKING_DAYS.length)
   @IsIn(WORKING_DAYS as unknown as string[], { each: true })
   workingDays?: WorkingDay[];
 
@@ -117,11 +177,13 @@ export class UpdateUserInfoDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(ORDERING_METHODS.length)
   @IsIn(ORDERING_METHODS as unknown as string[], { each: true })
   ordering_methods?: OrderingMethod[];
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(PAYMENT_METHODS.length)
   @IsIn(PAYMENT_METHODS as unknown as string[], { each: true })
   payment_methods?: PaymentMethod[];
 

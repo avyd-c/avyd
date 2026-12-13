@@ -23,6 +23,12 @@ export function objectToFormData(
     } else if (value instanceof File || value instanceof Blob) {
       formData.append(formKey, value);
     } else if (typeof value === "object" && value !== null) {
+      // An empty array emits no indexed fields, so the backend would never
+      // see it and would keep the stored list. The marker parses back to []
+      // in the upload interceptor (mirrors frontend/src/libs/utils.ts).
+      if (Array.isArray(value) && value.length === 0) {
+        formData.append(formKey, "[]");
+      }
       objectToFormData(value, formData, formKey);
     } else if (value !== undefined && value !== null) {
       formData.append(formKey, String(value));

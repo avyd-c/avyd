@@ -61,6 +61,23 @@ export type menuCategoryType = {
   translations?: TranslationEntry[];
 };
 
+/**
+ * The owner's business config as the public menu exposes it (#205).
+ *
+ * Additive on `GET /menu/public/:slug`: an old cached menu has no `business`
+ * at all, and an empty config is permissive (`[]` = everything enabled), so
+ * readers always treat an absent field as "no restriction".
+ */
+export type menuBusinessType = {
+  /** `HH:MM-HH:MM` per day; an absent day is closed. */
+  workingHours?: Record<string, string>;
+  workingDays: string[];
+  orderingMethods: string[];
+  /** Effective order types: `dine_in` | `takeaway` | `delivery`. */
+  orderTypes: string[];
+  paymentMethods: string[];
+};
+
 export type menuType = {
   id: string;
   name: string;
@@ -68,6 +85,7 @@ export type menuType = {
   image: string;
   slug: string;
   orderingEnabled?: boolean;
+  business?: menuBusinessType;
   theme: string;
   description: string;
   languages: string[];

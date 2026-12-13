@@ -6,8 +6,13 @@ import {
   BusinessInput,
   BusinessValues,
   businessTypes,
+  orderingMethodValues,
+  orderingMethods,
+  paymentMethodValues,
+  paymentMethods,
   workingDaysOptions,
 } from "../schemas";
+import { methodsToForm, workingHoursToForm } from "../business-config";
 import { useEffect, useState } from "react";
 import { InputField } from "@/components/forms/fields/InputField";
 import { NumericField } from "@/components/forms/fields/NumericField";
@@ -16,9 +21,12 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   Building2,
   Calendar,
+  Clock,
+  CreditCard,
   Instagram,
   MapPin,
   Send,
+  ShoppingBag,
   Type,
   Users,
   Globe,
@@ -51,6 +59,9 @@ export function BusinessForm() {
       businessType: undefined,
       seatingCapacity: undefined,
       workingDays: undefined,
+      workingHours: {},
+      ordering_methods: undefined,
+      payment_methods: undefined,
       fullAddress: undefined,
       location: undefined,
       instagramHandle: undefined,
@@ -69,6 +80,17 @@ export function BusinessForm() {
         businessType: user.businessType || undefined,
         seatingCapacity: user.seatingCapacity || undefined,
         workingDays: user.workingDays || undefined,
+        // A stored range the DTO now rejects is dropped, never painted into
+        // the form: saving it back would be a guaranteed 400.
+        workingHours: workingHoursToForm(user.workingHours),
+        ordering_methods: methodsToForm(
+          user.ordering_methods,
+          orderingMethodValues
+        ),
+        payment_methods: methodsToForm(
+          user.payment_methods,
+          paymentMethodValues
+        ),
         fullAddress: user.fullAddress || undefined,
         location:
           user.location && user.location.length === 2
@@ -130,6 +152,42 @@ export function BusinessForm() {
         placeholder="انتخاب روزهای کاری"
         options={workingDaysOptions}
         Icon={Calendar}
+      />
+      <div className="space-y-2">
+        <p className="text-sm font-medium text-stone-700 dark:text-stone-300">
+          ساعت کاری
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {workingDaysOptions.map((day) => (
+            <InputField
+              key={day.value}
+              control={form.control}
+              name={`workingHours.${day.value}`}
+              label={day.label}
+              placeholder="09:00-18:00"
+              // A clock range is a numeric code: the value stays LTR inside the
+              // RTL form, exactly like the phone/OTP fields.
+              dir="ltr"
+              Icon={Clock}
+            />
+          ))}
+        </div>
+      </div>
+      <MultiSelectInput
+        control={form.control}
+        name="ordering_methods"
+        label="روش‌های سفارش"
+        placeholder="انتخاب روش‌های سفارش"
+        options={orderingMethods}
+        Icon={ShoppingBag}
+      />
+      <MultiSelectInput
+        control={form.control}
+        name="payment_methods"
+        label="روش‌های پرداخت"
+        placeholder="انتخاب روش‌های پرداخت"
+        options={paymentMethods}
+        Icon={CreditCard}
       />
       <InputField
         control={form.control}

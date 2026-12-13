@@ -1,0 +1,90 @@
+import 'reflect-metadata';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { UpdateUserInfoDto } from './update-user-info.dto';
+
+async function validateBody(body: Record<string, unknown>) {
+  const instance = plainToInstance(UpdateUserInfoDto, body);
+  return validate(instance, { whitelist: true, forbidNonWhitelisted: true });
+}
+
+describe('UpdateUserInfoDto business settings (#205)', () => {
+  it('accepts a per-day working-hours range', async () => {
+    expect(
+      await validateBody({
+        workingHours: { sat: '09:00-18:00', mon: '18:00-02:00' },
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('treats a blank day as closed instead of rejecting the save', async () => {
+    expect(await validateBody({ workingHours: { mon: '' } })).toHaveLength(0);
+  });
+
+  it('rejects a malformed range with the working-hours key', async () => {
+    const errors = await validateBody({ workingHours: { mon: '9-18' } });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('workingHours');
+    expect(errors[0].children?.[0].property).toBe('mon');
+    expect(Object.values(errors[0].children?.[0].constraints ?? {})).toContain(
+      'user.working_hours_invalid',
+    );
+  });
+
+  it('rejects a day outside the working week', async () => {
+    const errors = await validateBody({
+      workingHours: { xyz: '09:00-18:00' },
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('workingHours');
+    expect(Object.keys(errors[0].children?.[0].constraints ?? {})).toContain(
+      'whitelistValidation',
+    );
+  });
+
+  it('accepts the three settings as configured lists', async () => {
+    expect(
+      await validateBody({
+        workingDays: ['sat', 'mon'],
+        ordering_methods: ['dine_in', 'takeaway'],
+        payment_methods: ['cash', 'card'],
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('caps each list at the size of its vocabulary', async () => {
+    const ordering = await validateBody({
+      ordering_methods: [
+        'qr',
+        'online',
+        'dine_in',
+        'takeaway',
+        'delivery',
+        'qr',
+      ],
+    });
+    const payment = await validateBody({
+      payment_methods: ['cash', 'card', 'online', 'wallet', 'cash'],
+    });
+    const days = await validateBody({
+      workingDays: ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+    });
+
+    for (const errors of [ordering, payment, days]) {
+      expect(errors).toHaveLength(1);
+      expect(Object.keys(errors[0].constraints ?? {})).toContain(
+        'arrayMaxSize',
+      );
+    }
+  });
+
+  it('rejects a method outside its vocabulary', async () => {
+    const errors = await validateBody({ ordering_methods: ['telepathy'] });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('ordering_methods');
+    expect(Object.keys(errors[0].constraints ?? {})).toContain('isIn');
+  });
+});

@@ -11,6 +11,8 @@
   "invalid_option_selection": "The selected option is invalid.",
   "table_required": "Table number is required for dine-in orders.",
   "payment_required": "Payment method is required.",
+  "ordering_method_disabled": "This ordering method is not enabled for this business.",
+  "payment_method_disabled": "This payment method is not enabled for this business.",
   "credit_phone_required": "Customer phone is required for a credit order.",
   "order_not_created": "Could not place the order. Please try again.",
   "order_created": "Order placed successfully.",

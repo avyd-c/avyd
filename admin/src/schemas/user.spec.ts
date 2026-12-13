@@ -41,4 +41,20 @@ describe("editUserSchema", () => {
     const res = editUserSchema.safeParse({ ...base, reason: "x".repeat(501) });
     expect(res.success).toBe(false);
   });
+
+  it("accepts per-day working hours in HH:MM-HH:MM with every day optional", () => {
+    const res = editUserSchema.safeParse({
+      ...base,
+      workingHours: { sat: "09:00-18:00", mon: "18:00-02:00" },
+    });
+    expect(res.success).toBe(true);
+  });
+
+  it("rejects a working hours value that is not HH:MM-HH:MM", () => {
+    const res = editUserSchema.safeParse({
+      ...base,
+      workingHours: { mon: "9-18" },
+    });
+    expect(res.success).toBe(false);
+  });
 });
