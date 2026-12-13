@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { CreditCard, Trash2, AlertTriangle, RefreshCw } from "lucide-react";
+import {
+  CreditCard,
+  Trash2,
+  AlertTriangle,
+  RefreshCw,
+  Edit,
+} from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import Modal from "@/components/Modal";
 import Pagination from "@/components/Pagination";
 import { Badge } from "@/components/Badge";
+import { EditSubscriptionForm } from "@/components/EditSubscriptionForm";
 import {
   clampPage,
   isEditableSubscriptionStatus,
@@ -11,15 +19,19 @@ import {
   subscriptionStatusTone,
 } from "@/libs/page-state";
 import { useSubscriptionsStore } from "@/stores/subscriptions-store";
+import { usePlansStore } from "@/stores/plans-store";
 import { formatNumber, formatPrice } from "@/libs/format";
+import type { AdminSubscription } from "@/schemas/subscription";
 
 const PAGE_SIZE = 10;
 
 export default function SubscriptionsPage() {
   const { subscriptions, totalPages, pending, error, fetchSubscriptions, deleteSubscription, updateSubscription } =
     useSubscriptionsStore();
+  const fetchPlans = usePlansStore((state) => state.fetchPlans);
   const [page, setPage] = useState(1);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<AdminSubscription | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const load = (targetPage: number) => {
@@ -29,6 +41,12 @@ export default function SubscriptionsPage() {
   useEffect(() => {
     load(page);
   }, [page]);
+
+  // The edit form's plan select reads the shared plan list; the plan API is
+  // the source of truth for names/prices, so re-read it on every visit.
+  useEffect(() => {
+    void fetchPlans();
+  }, [fetchPlans]);
 
   const handleDeleteConfirm = async () => {
     if (!deletingId) return;
@@ -64,6 +82,21 @@ export default function SubscriptionsPage() {
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeletingId(null)}
       />
+
+      <Modal
+        isOpen={editing !== null}
+        onClose={() => setEditing(null)}
+        title="ویرایش اشتراک"
+        maxWidth="max-w-2xl"
+      >
+        {editing && (
+          <EditSubscriptionForm
+            key={editing.id}
+            row={editing}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      </Modal>
 
       <div className="space-y-4">
         <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6">
@@ -175,10 +208,11 @@ export default function SubscriptionsPage() {
                               <select
                                 value={row.status ?? "pending"}
                                 disabled={submitting || pending}
+                                aria-label="تغییر وضعیت اشتراک"
                                 onChange={(e) => {
                                   const value = e.target.value as "pending" | "completed" | "failed";
                                   setSubmitting(true);
-                                  void updateSubscription(row.id, value).then((msg) => {
+                                  void updateSubscription({ id: row.id, status: value }).then((msg) => {
                                     setSubmitting(false);
                                     if (msg) {
                                       toast.success(msg);
@@ -202,6 +236,16 @@ export default function SubscriptionsPage() {
                                 وضعیت نهایی
                               </span>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => setEditing(row)}
+                              disabled={submitting || pending}
+                              aria-label="ویرایش اشتراک"
+                              title="ویرایش اشتراک"
+                              className="p-2 rounded-lg hover:bg-ember-500/10 text-ember-600 dark:text-ember-100 transition motion-reduce:transition-none disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Edit size={18} />
+                            </button>
                             <button
                               type="button"
                               onClick={() => setDeletingId(row.id)}
