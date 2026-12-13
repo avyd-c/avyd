@@ -409,8 +409,9 @@ tracked work, not accidents.
 - `frontend` has no DOM/component tests; `admin` and `mobile` test pure logic only.
 - No React Query in the frontend; `@tanstack/react-query` remains unused on purpose.
 - No WebSocket/SSE; mobile polls `GET /orders/feed` every 30 seconds.
-- No TLS in `nginx/nginx.conf` (`listen 80` only), so `COOKIE_SECURE=true` breaks cookie auth
-  on this stack.
+- TLS is opt-in only: `nginx/nginx.conf` is HTTP-only (`listen 80`) and `nginx/nginx-tls.conf`
+  adds 443. Certificate provisioning/DNS is the remaining ops step, so `COOKIE_SECURE=true`
+  still breaks cookie auth unless the TLS template is active.
 - Schema changes require a Prisma migration (`prisma migrate dev --name …` locally; the container
   runs `prisma migrate deploy`). There is no schema synchronisation and no hand-run SQL on prod.
 - Mobile has orders and assistant; menu/inventory screens and push-token registration are still missing.

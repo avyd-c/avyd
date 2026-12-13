@@ -28,6 +28,10 @@
 # enforced here — this script only prints what it can see, so the report says
 # whether DEPLOY_PROFILE was set and which directory it deployed. Confirm the
 # profile before running it.
+#
+# TLS is opt-in (#214): when the root .env sets NGINX_CONF_FILE=nginx-tls.conf
+# this script also loads docker-compose.tls.yml, which publishes the 443 host
+# port. Without that setting the stack is HTTP-only and the overlay is absent.
 
 set -euo pipefail
 
@@ -35,9 +39,11 @@ usage() {
   cat <<'EOF'
 usage: deploy.sh [prod|dev]
 
-  prod  (default)  the production stack: docker-compose.yml, project avyd
+  prod  (default)  the production stack: docker-compose.yml, project avyd;
+                   with NGINX_CONF_FILE=nginx-tls.conf in .env also
+                   docker-compose.tls.yml (the opt-in 443 host port)
   dev              the development stack: docker-compose.dev.yml, project
-                   avyd-dev
+                   avyd-dev (HTTP only)
 
 Options:
   -h, --help       print this text and exit
@@ -124,10 +130,20 @@ case "$TARGET" in
   dev)  CFILE=docker-compose.dev.yml ;;
 esac
 
+# One list for every compose invocation in this script. The TLS overlay only
+# adds the 443 host mapping (#214), so it is opt-in: a production deploy uses
+# it only when the root .env selects the TLS template. The dev stack stays
+# HTTP-only and never gets the overlay.
+COMPOSE_FILES=(-f "$CFILE")
+if [ "$TARGET" = prod ] &&
+  grep -qE '^NGINX_CONF_FILE=nginx-tls\.conf[[:space:]]*$' .env 2>/dev/null; then
+  COMPOSE_FILES+=(-f docker-compose.tls.yml)
+fi
+COMPOSE_DISPLAY="${COMPOSE_FILES[*]}"
+
 # The two project names, taken from each compose file's `name:` key. Only nginx
-# publishes a host port in either stack and both publish 8080 by default
-# (NGINX_PORT in prod, DEV_NGINX_PORT in dev), so
-# the two projects cannot be up at the same time (skill §3c).
+# publishes host ports in either stack (8080 by default; the TLS overlay adds
+# 443), so the two projects cannot be up at the same time (skill §3c).
 PROD_PROJECT=avyd
 DEV_PROJECT=avyd-dev
 
@@ -164,7 +180,7 @@ add_line() { # <table variable> <line> — append one line, no temp file, no eva
 print_report() {
   printf '\n'
   printf 'DEPLOY PROFILE : DEPLOY_PROFILE=%s PWD=%s\n' "${DEPLOY_PROFILE:-<unset>}" "$PWD"
-  printf 'STACK          : %s -> %s\n' "$TARGET" "$CFILE"
+  printf 'STACK          : %s -> %s\n' "$TARGET" "$COMPOSE_DISPLAY"
   printf 'COMMIT         : %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
   printf 'PREFLIGHT      : secrets %s; compose config %s; only-one-stack %s; tree %s\n' \
     "$PREFLIGHT_SECRETS" "$PREFLIGHT_CONFIG" "$PREFLIGHT_STACK" "$PREFLIGHT_TREE"
@@ -191,8 +207,8 @@ fail() { # <cause category> [detail]
   fi
   print_report FAIL
   printf '\ntriage: %s\n' "$CAUSE" >&2
-  printf '  next: docker compose -f %s logs --tail=50 %s\n' \
-    "$CFILE" "${LOGS_SERVICE:-backend}" >&2
+  printf '  next: docker compose %s logs --tail=50 %s\n' \
+    "$COMPOSE_DISPLAY" "${LOGS_SERVICE:-backend}" >&2
   printf '  no automatic recovery was attempted, and this script does not undo a\n' >&2
   printf '  deploy by itself: read that log, then deploy the fix, or run\n' >&2
   printf '  scripts/rollback.sh if this stack is already serving users.\n' >&2
@@ -219,7 +235,7 @@ count_lines() {
 
 printf '== avyd deploy ==\n'
 printf 'root   : %s\n' "$ROOT"
-printf 'target : %s (%s)\n' "$TARGET" "$CFILE"
+printf 'target : %s (%s)\n' "$TARGET" "$COMPOSE_DISPLAY"
 printf 'timeout: %ss\n' "$DEPLOY_TIMEOUT"
 
 # ── preflight (skill §3) ─────────────────────────────────────────────────────
@@ -253,12 +269,12 @@ fi
 # §3a, second half — Compose is the authority on the `:?` set and validates
 # without printing a value. An invalid config would otherwise surface as an
 # opaque build error after minutes of waiting.
-if docker compose -f "$CFILE" config --quiet; then
+if docker compose "${COMPOSE_FILES[@]}" config --quiet; then
   PREFLIGHT_CONFIG='valid'
-  printf 'compose config: valid (%s)\n' "$CFILE"
+  printf 'compose config: valid (%s)\n' "$COMPOSE_DISPLAY"
 else
   PREFLIGHT_CONFIG='invalid'
-  fail "docker compose -f $CFILE config --quiet exited non-zero" \
+  fail "docker compose $COMPOSE_DISPLAY config --quiet exited non-zero" \
     'A `:?` secret is missing from the root .env, the compose file has a syntax error, or this checkout has no .env. Nothing was started.'
 fi
 
@@ -326,7 +342,7 @@ if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
 fi
 
 printf '\n== up ==\n'
-if docker compose -f "$CFILE" up -d --build --remove-orphans; then
+if docker compose "${COMPOSE_FILES[@]}" up -d --build --remove-orphans; then
   printf 'up: containers created\n'
 else
   LOGS_SERVICE=backend
@@ -346,7 +362,7 @@ printf '\n== health (deadline %ss) ==\n' "$DEPLOY_TIMEOUT"
 # nothing here hardcodes the `avyd-` container-name prefix — the dev
 # project's containers are named `avyd-dev-<svc>-1`. The unquoted `$svcs`
 # in the loops below is deliberate word splitting of a cached newline-joined list.
-svcs="$(docker compose -f "$CFILE" config --services 2>/dev/null)" || svcs=''
+svcs="$(docker compose "${COMPOSE_FILES[@]}" config --services 2>/dev/null)" || svcs=''
 if [ -z "$svcs" ]; then
   LOGS_SERVICE=backend
   fail 'the service list could not be read' \
@@ -357,7 +373,7 @@ svcs_flat="${svcs//$'\n'/ }"
 
 svc_state() { # "<container state> <health>", or "missing" when there is no container
   local cid
-  cid="$(docker compose -f "$CFILE" ps -aq "$1" 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose "${COMPOSE_FILES[@]}" ps -aq "$1" 2>/dev/null | head -n1 || true)"
   if [ -z "$cid" ]; then
     printf 'missing\n'
   else
@@ -398,7 +414,7 @@ if [ -n "$ONE_SHOT_SVCS" ]; then
   for svc in $ONE_SHOT_SVCS; do
     case " $svcs_flat " in *" $svc "*) ;; *) continue ;; esac
     one_rc=0
-    timeout "$DEPLOY_TIMEOUT" docker compose -f "$CFILE" wait "$svc" || one_rc=$?
+    timeout "$DEPLOY_TIMEOUT" docker compose "${COMPOSE_FILES[@]}" wait "$svc" || one_rc=$?
     case "$one_rc" in
       0)
         add_line HEALTH_TABLE \
@@ -408,7 +424,7 @@ if [ -n "$ONE_SHOT_SVCS" ]; then
       124)
         LOGS_SERVICE="$svc"
         fail "one-shot service $svc did not exit within ${DEPLOY_TIMEOUT}s" \
-          "docker compose -f $CFILE wait $svc timed out; read that service log before retrying."
+          "docker compose $COMPOSE_DISPLAY wait $svc timed out; read that service log before retrying."
         ;;
       *)
         LOGS_SERVICE="$svc"
@@ -487,25 +503,25 @@ fi
 # daemon that publishes both 0.0.0.0 and [::], `P` would become "8080\n8080" and
 # trip the numeric guard below — failing a stack whose every container is healthy,
 # which is the same expensive failure this resolution exists to prevent.
-port_raw="$(docker compose -f "$CFILE" port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
+port_raw="$(docker compose "${COMPOSE_FILES[@]}" port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
 P="$port_raw"
 if [ -z "$P" ]; then
   LOGS_SERVICE=nginx
-  fail "the published port could not be resolved from $CFILE" \
+  fail "the published port could not be resolved from $COMPOSE_DISPLAY" \
     'docker compose port nginx 80 returned nothing, so nginx is not publishing. The port is never guessed from a shell variable or hardcoded.'
 fi
 case "$P" in
   *[!0-9]*)
     LOGS_SERVICE=nginx
-    fail "docker compose -f $CFILE port nginx 80 returned a non-numeric port: $P" \
+    fail "docker compose $COMPOSE_DISPLAY port nginx 80 returned a non-numeric port: $P" \
       'Refusing to probe it.'
     ;;
 esac
 
 BASE="http://127.0.0.1:${P}"
 # Printed so a reader can tell our stack apart from an unrelated listener.
-printf 'smoke test target: %s  (resolved from docker compose -f %s port nginx 80)\n' \
-  "$BASE" "$CFILE"
+printf 'smoke test target: %s  (resolved from docker compose %s port nginx 80)\n' \
+  "$BASE" "$COMPOSE_DISPLAY"
 
 smoke_abort() { # <cause> <detail> <service to read next> <row label> <row observed>
   # The failing check still gets its row, so a report whose SMOKE section reads

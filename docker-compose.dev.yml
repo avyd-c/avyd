@@ -219,6 +219,9 @@ services:
       BACKEND_PORT: "5000"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      # nginx.conf includes the shared route table; without this mount the dev
+      # stack fails `nginx -t` at boot.
+      - ./nginx/snippets:/etc/nginx/snippets:ro
     networks:
       - app
     ports:

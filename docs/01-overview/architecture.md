@@ -35,7 +35,7 @@ avyd/
 
 ```
 مرورگر
-  │  :$NGINX_PORT  (پیش‌فرض 8080 — تنها پورت میزبانِ منتشرشده)
+  │  :$NGINX_PORT  (پیش‌فرض 8080؛ TLS اختیاری :$NGINX_TLS_PORT روی ۴۴۳)
   ▼
 ┌─────────┐
 │  Nginx  │  nginx/nginx.conf  (مشترک production و development)

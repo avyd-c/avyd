@@ -1,0 +1,16 @@
+# ─── avyd TLS overlay (#214) ──────────────────────────────────────────────
+# Adds the 443 host mapping to the nginx service. It is deliberately a
+# separate file: publishing 8443 in the default stack would defeat the opt-in
+# and can make `up` fail when the port is already taken.
+#
+# scripts/deploy.sh adds this file automatically when the root .env sets
+# NGINX_CONF_FILE=nginx-tls.conf. By hand:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# Production only: the dev stack stays HTTP-only.
+
+services:
+  nginx:
+    ports:
+      - "${NGINX_TLS_PORT:-8443}:443"

@@ -41,7 +41,7 @@
 
 این مخزن **چهار بستهٔ مستقل** است (سه npm + یک Flutter) و **workspace ریشه ندارد**؛
 هیچ دستوری را از ریشه اجرا نکنید، همیشه داخل `backend/`، `frontend/`، `admin/` یا
-`mobile/` کار کنید. تنها فایل‌های مشترک، `nginx/nginx.conf` و فایل‌های Compose ریشه‌اند.
+`mobile/` کار کنید. تنها فایل‌های مشترک، پیکربندی Nginx (`nginx/`) و فایل‌های Compose ریشه‌اند.
 
 ```
 پورت ۸۰۸۰ (یا $NGINX_PORT)
@@ -255,7 +255,7 @@ NEXT_PUBLIC_API_URL=http://localhost:5000
 | بک‌اند (Fastify) | `5000` | `backend:5000` (فقط داخلی) |
 | فرانت‌اند (Next.js) | `3000` | `frontend:3000` (فقط داخلی) |
 | پنل ادمین (Vite) | `3100` | `admin:3100` (فقط داخلی، سرو شده در `/admin/`) |
-| Nginx | — | `8080` (یا `$NGINX_PORT`) |
+| Nginx | — | `8080` (یا `$NGINX_PORT`)؛ TLS اختیاری: `8443` (یا `$NGINX_TLS_PORT`) روی ۴۴۳ |
 | PostgreSQL / Redis | `5432` / `6379` | فقط داخلی |
 
 ---
@@ -288,7 +288,8 @@ NEXT_PUBLIC_API_URL=http://localhost:5000
 
 یک فایل `.env` در ریشه، تمام تنظیمات استک production را نگه می‌دارد و هرگز commit
 نمی‌شود. فایل `.env` دیگری نسازید — استک dev با `--env-file docker-compose.dev.env`
-فایل مخصوص خودش را میخواند (فاقد اسرار و commit شده). کلیدها: `NGINX_PORT`، `POSTGRES_USER`،
+فایل مخصوص خودش را میخواند (فاقد اسرار و commit شده). کلیدها: `NGINX_PORT`،
+`NGINX_CONF_FILE` (فقط `nginx.conf` یا `nginx-tls.conf`)، `NGINX_TLS_PORT`، `POSTGRES_USER`،
 `POSTGRES_PASSWORD`، `POSTGRES_DB`، `REDIS_HOST`، `REDIS_PORT`، `PORT`،
 `JWT_ACCESS_SECRET`، `JWT_ACCESS_EXPIRES_IN`، `JWT_REFRESH_SECRET`،
 `JWT_REFRESH_EXPIRES_IN`، `COOKIE_SECRET`، `COOKIE_DOMAIN`، `COOKIE_SECURE`،
@@ -423,8 +424,10 @@ flutter analyze && flutter test && flutter build apk --release
 * **پیامک/ایمیل با env پیکربندی می‌شوند:** SMTP و ملی‌پیامک آداپتور واقعی دارند؛
   اگر env خالی باشد، آداپتور کنسول پیام را در لاگ چاپ می‌کند.
 * **تست فرانت‌اند فقط pure است** (vitest برای helperها؛ بدون DOM/component).
-* **TLS در Nginx پیاده نشده** — `nginx.conf` فقط روی پورت ۸۰ گوش می‌دهد؛
-  بنابراین `COOKIE_SECURE=true` فعلاً روی این استک کار نمی‌کند.
+* **TLS اختیاری است** — `nginx.conf` پیش‌فرض فقط روی پورت ۸۰ گوش می‌دهد؛
+  قالب TLS (`nginx/nginx-tls.conf` + `docker-compose.tls.yml`) آماده است و فقط
+  صدور گواهی/DNS و فعال‌سازی (`NGINX_CONF_FILE=nginx-tls.conf`، `COOKIE_SECURE=true`)
+  باقی مانده است. بدون آن، `COOKIE_SECURE=true` کوکی‌ها را روی http از بین می‌برد.
 * استقرار **خودکار** است: بعد از سبز شدن CI روی `main`، workflow
   `.github/workflows/deploy.yml` با SSH همان commit را روی سرور مستقر می‌کند و
   health/smoke (شامل `/admin/`) را می‌سنجد؛ در شکست به آخرین commit سالم

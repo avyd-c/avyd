@@ -6,3 +6,9 @@ node_modules/
 # Local backup output (scripts/backup.sh default ./backups/). Archives can be
 # gigabytes; manifests are reproducible from the script + commit.
 backups/
+
+# TLS material for the opt-in Nginx 443 server (#214). Only nginx/tls/README.md
+# is tracked; certificates and keys are provisioned on the host.
+nginx/tls/**/*.pem
+nginx/tls/**/*.crt
+nginx/tls/**/*.key

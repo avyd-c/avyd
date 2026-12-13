@@ -241,11 +241,20 @@ services:
       # nginx.conf as a template with envsubst at boot, so /api/* follows PORT.
       BACKEND_PORT: ${PORT:-5000}
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      # Template selection is opt-in (#214): NGINX_CONF_FILE=nginx-tls.conf
+      # turns on the 443 server; unset keeps the HTTP-only nginx.conf.
+      - ./nginx/${NGINX_CONF_FILE:-nginx.conf}:/etc/nginx/templates/default.conf.template:ro
+      # Shared route table included by both templates.
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      # Let's Encrypt material (gitignored). An empty directory is fine while
+      # the HTTP-only template is selected.
+      - ./nginx/tls:/etc/nginx/tls:ro
     networks:
       - app
     ports:
-      # THE ONLY host port in production.
+      # THE ONLY host port in the default stack. The opt-in TLS overlay
+      # (docker-compose.tls.yml) adds ${NGINX_TLS_PORT:-8443}:443; the
+      # healthcheck and the deploy smoke stay on 80.
       - "${NGINX_PORT:-8080}:80"
     depends_on:
       backend:

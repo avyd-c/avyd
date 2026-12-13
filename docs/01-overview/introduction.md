@@ -116,7 +116,7 @@
 | ماژول اشتراک | API کامل (پلن/خرید/تأیید/تخفیف/تاریخچه)؛ تمدید از مسیر خرید، ارتقا با تفاوت، ۳ روز مهلت؛ اعمال محدودیت پلن باقی است |
 | تست فرانت‌اند | vitest فقط pure helpers؛ بدون component/DOM test |
 | i18n فرانت‌اند | UI فارسی؛ ترجمهٔ انگلیسی فقط بک‌اند |
-| TLS | nginx فقط `listen 80` |
+| TLS | قالب اختیاری آماده است (`nginx-tls.conf` + `docker-compose.tls.yml`)؛ پیش‌فرض HTTP و باقی‌مانده: صدور گواهی/DNS |
 | مهاجرت دیتابیس | Prisma migrations در `backend/prisma/migrations/`؛ کانتینر با `prisma migrate deploy` اجرا می‌کند |
 | Vector DB / کش دستیار | در حال طراحی |
 | اعمال محدودیت پلن | API کامل است؛ enforcement کامل نیست |
