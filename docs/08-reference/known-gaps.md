@@ -122,7 +122,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | مورد | وضعیت | issue |
 | --- | --- | --- |
 | **بدون TLS** | `nginx.conf` فقط `listen 80`؛ `COOKIE_SECURE=true` روی این استک **cookie auth را می‌شکند** | — |
-| **کوکی access/refresh در فایل متن ساده** | ظرف کوکی اپ روی `FileStorage` است؛ توکن refresh یک هفته زندگی می‌کند. راه سخت‌کارشده: `Storage` سفارشی روی `flutter_secure_storage` | فاز ۵ |
+| **کوکی access/refresh در فایل متن ساده** | ✅ رفع شد (#224): ظرف کوکی اپ روی `flutter_secure_storage` است، فایل قدیمی پس از مهاجرت پاک می‌شود و `shared_preferences` فقط تم را نگه می‌دارد | فاز ۵ |
 | **refresh فقط با کوکی** | `POST /auth/refresh` فقط `req.cookies['refreshToken']` را می‌خواند؛ کلاینت بومی ناچار است کوکی مدیریت کند | [`../09-mobile/auth-and-api.md`](../09-mobile/auth-and-api.md) §۶ |
 | **کارت و تاریخچه در localStorage** | صفحهٔ سفارش‌های عمومی (`frontend/src/app/orders/page.tsx`) سفارش‌ها را از `localStorage` می‌خواند | — |
 | **امتیازهای عمومی بدون سقف‌اند و deviceId را کلاینت تعیین می‌کند** | باگ باز بک‌اند | **#23** |

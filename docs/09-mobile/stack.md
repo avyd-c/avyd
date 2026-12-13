@@ -18,10 +18,11 @@
 | `dio` | `^5.11.1` | کلاینت HTTP | اینترسپتور، تایم‌اوت، و `QueuedInterceptorsWrapper` دارد — دقیقاً چیزی که الگوی refresh تک‌پرواز لازم دارد. `http` ساده این را ندارد |
 | `cookie_jar` | `^4.0.9` | ظرف کوکی | **بک‌اند توکن را فقط در کوکی می‌فرستد** و `POST /auth/refresh` فقط کوکی می‌خواند. بدون این، اپ نمی‌تواند نشست را تمدید کند |
 | `dio_cookie_manager` | `^3.5.0` | اتصال dio به ظرف کوکی | دو سر `Set-Cookie` و `Cookie` را خودکار مدیریت می‌کند |
-| `path_provider` | `^2.1.6` | مسیر حافظهٔ خصوصی | `FileStorage` ظرف کوکی باید جایی بنشیند که با uninstall پاک شود |
+| `path_provider` | `^2.1.6` | مسیر حافظهٔ خصوصی | فقط برای خواندن یک‌بارهٔ ظرف کوکی قدیمی هنگام مهاجرت به secure storage (#224) |
 | `go_router` | `^18.1.0` | مسیریابی | `redirect` مبتنی بر وضعیت + `router.refresh()`؛ الگوی `hooks/Auth.ts` وب را مستقیم ترجمه می‌کند |
 | `flutter_riverpod` | `^3.4.3` | state و DI | `Notifier`/`FutureProvider` + `overrideWithValue` برای وابستگی‌های async. جایگزینِ Redux در سمت دارت |
 | `shared_preferences` | `^2.5.6` | تنظیمات ماندگار | فقط **تم**. **نه توکن، نه state سرور** (زبان ثابت `fa`) |
+| `flutter_secure_storage` | `^11.2.0` | ذخیرهٔ امن | Keystore/Keychain برای کوکی‌های نشست و `avyd.device_id`؛ نه تنظیمات (#224) |
 | `equatable` | `^3.0.0` | برابری مقداری | بدون آن هر `build` یک state «جدید» به نظر می‌رسد |
 | `intl` | `^0.20.2` | قالب محلی | باید با نسخهٔ قفل‌شدهٔ `flutter_localizations` سازگار باشد؛ سقف باز گذاشته شده |
 | `flutter_localizations` | SDK | ترجمهٔ Material/Cupertino | بدون آن `DatePicker` و `TextField` فارسی رفتار درست ندارند |

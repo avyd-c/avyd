@@ -63,8 +63,12 @@ function sessionServiceMock() {
   return {
     register: jest.fn().mockResolvedValue({
       id: 'session-1',
+      deviceId: 'session-1',
+      deviceName: null,
+      userAgent: null,
       createdAt: '2026-01-01T00:00:00.000Z',
-      lastUsedAt: '2026-01-01T00:00:00.000Z',
+      lastSeenAt: '2026-01-01T00:00:00.000Z',
+      current: false,
     }),
     revokeSession: jest.fn().mockResolvedValue(undefined),
     listForUser: jest.fn().mockResolvedValue([]),
@@ -163,6 +167,7 @@ describe('TokenService', () => {
       USER_ID,
       refreshToken,
       'session-device-a',
+      {},
     );
   });
 
@@ -244,6 +249,7 @@ describe('TokenService', () => {
       USER_ID,
       refreshToken,
       sessionIdOf(jwtService, refreshToken),
+      {},
     );
   });
 
@@ -308,6 +314,7 @@ describe('TokenService', () => {
       USER_ID,
       rotated.refreshToken,
       verified.sessionId,
+      {},
     );
   });
 
@@ -491,8 +498,8 @@ describe('TokenService', () => {
       const sessionB = sessionIdOf(jwtService, deviceB.refreshToken);
       cache.__store.set(`refresh-prev:${USER_ID}:${sessionA}`, 'previous');
       sessionService.listForUser.mockResolvedValue([
-        { id: sessionA, createdAt: '', lastUsedAt: '' },
-        { id: sessionB, createdAt: '', lastUsedAt: '' },
+        { id: sessionA, createdAt: '', lastSeenAt: '' },
+        { id: sessionB, createdAt: '', lastSeenAt: '' },
       ]);
       sessionService.revokeAll.mockResolvedValue(2);
 
@@ -579,6 +586,173 @@ describe('TokenService', () => {
       );
 
       expect(service.extractSessionId(withoutJti)).toBeNull();
+    });
+  });
+
+  describe('device claims', () => {
+    it('names the session and the device on the access token', async () => {
+      const { accessToken } = await service.generateTokens(
+        makeUser(),
+        'session-a',
+        { deviceId: 'device-1' },
+      );
+
+      const payload: { sid?: string; did?: string } = jwtService.verify(
+        accessToken,
+        { secret: ACCESS_SECRET },
+      );
+
+      expect(payload.sid).toBe('session-a');
+      expect(payload.did).toBe('device-1');
+    });
+
+    it('leaves did off when the client sent no device id (implicit device)', async () => {
+      const { accessToken } = await service.generateTokens(
+        makeUser(),
+        'session-a',
+      );
+
+      const payload: { sid?: string; did?: string } = jwtService.verify(
+        accessToken,
+        { secret: ACCESS_SECRET },
+      );
+
+      // `sid` always names the session; an absent `did` means the device is
+      // implicit and equals the session id.
+      expect(payload.sid).toBe('session-a');
+      expect(payload.did).toBeUndefined();
+    });
+
+    it('carries the device id on the refresh token and returns it on verify', async () => {
+      const { refreshToken } = await service.generateTokens(
+        makeUser(),
+        'session-a',
+        { deviceId: 'device-1' },
+      );
+
+      const decoded: unknown = jwtService.decode(refreshToken);
+      expect((decoded as { did?: string }).did).toBe('device-1');
+      await expect(service.verifyRefreshToken(refreshToken)).resolves.toEqual({
+        userId: USER_ID,
+        sessionId: 'session-a',
+        deviceId: 'device-1',
+      });
+    });
+
+    it('returns no device id for a legacy refresh token (implicit device)', async () => {
+      const legacy = jwtService.sign(
+        {
+          userId: USER_ID,
+          ownerId: USER_ID,
+          role: 'user',
+          jti: 'legacy-session',
+        },
+        { secret: REFRESH_SECRET, expiresIn: '7d' },
+      );
+      cache.__store.set(
+        `refresh:${USER_ID}:legacy-session`,
+        createHash('sha256').update(legacy).digest('hex'),
+      );
+
+      await expect(service.verifyRefreshToken(legacy)).resolves.toEqual({
+        userId: USER_ID,
+        sessionId: 'legacy-session',
+        deviceId: undefined,
+      });
+    });
+
+    it('hands the device identity to the session store', async () => {
+      const device = {
+        deviceId: 'device-1',
+        deviceName: 'Chrome',
+        userAgent: 'Mozilla/5.0',
+      };
+
+      const { refreshToken } = await service.generateTokens(
+        makeUser(),
+        'session-a',
+        device,
+      );
+
+      expect(sessionService.register).toHaveBeenCalledWith(
+        USER_ID,
+        refreshToken,
+        'session-a',
+        device,
+      );
+    });
+  });
+
+  describe('invalidateSession', () => {
+    it('deletes both fingerprints of one session and leaves siblings live', async () => {
+      const deviceA = await service.generateTokens(makeUser());
+      const deviceB = await service.generateTokens(makeUser());
+      const sessionA = sessionIdOf(jwtService, deviceA.refreshToken);
+      const sessionB = sessionIdOf(jwtService, deviceB.refreshToken);
+      const previousKey = `refresh-prev:${USER_ID}:${sessionA}`;
+      cache.__store.set(previousKey, 'previous');
+
+      await service.invalidateSession(USER_ID, sessionA, 'an-access-token');
+
+      expect(cache.__store.has(`refresh:${USER_ID}:${sessionA}`)).toBe(false);
+      expect(cache.__store.has(previousKey)).toBe(false);
+      await expect(
+        service.verifyRefreshToken(deviceA.refreshToken),
+      ).resolves.toBeNull();
+      await expect(
+        service.verifyRefreshToken(deviceB.refreshToken),
+      ).resolves.toEqual({ userId: USER_ID, sessionId: sessionB });
+    });
+
+    it('blacklists the presented access token for the current session', async () => {
+      await service.invalidateSession(
+        USER_ID,
+        'session-a',
+        'an-access-token',
+        true,
+      );
+
+      expect(cache.set).toHaveBeenCalledWith(
+        'bl_access:an-access-token',
+        true,
+        900000,
+      );
+    });
+
+    it('never blacklists the access token when a sibling session is revoked', async () => {
+      await service.invalidateSession(
+        USER_ID,
+        'session-b',
+        'an-access-token',
+        false,
+      );
+
+      // Revoking another device must not sign this browser out.
+      expect(cache.set).not.toHaveBeenCalled();
+      expect(cache.del).toHaveBeenCalledWith(`refresh:${USER_ID}:session-b`);
+    });
+
+    it('never writes the account-wide key, even without an access token', async () => {
+      await service.invalidateSession(USER_ID, 'session-a', undefined, true);
+
+      expect(cache.set).not.toHaveBeenCalled();
+      expect(cache.__store.has(`bl_user:${USER_ID}`)).toBe(false);
+      expect(cache.del).toHaveBeenCalledWith(`refresh:${USER_ID}:session-a`);
+      expect(cache.del).toHaveBeenCalledWith(
+        `refresh-prev:${USER_ID}:session-a`,
+      );
+    });
+
+    it('fails the revoke when a fingerprint cannot be deleted', async () => {
+      cache.del.mockRejectedValueOnce(new Error('Connection is closed.'));
+
+      await expect(
+        service.invalidateSession(USER_ID, 'session-a'),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      // The caller must learn the revoke failed rather than assume the session
+      // is dead while its token still verifies.
+      expect(cache.del).toHaveBeenCalled();
     });
   });
 

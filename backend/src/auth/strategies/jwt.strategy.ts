@@ -94,6 +94,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       phonenumber: payload.phonenumber,
       username: payload.username,
       role: payload.role,
+      // Session and device claims are forwarded, never re-derived: a legacy
+      // access token simply carries neither and `sid` stays undefined.
+      sid: payload.sid,
+      did: payload.did,
     };
   }
 }

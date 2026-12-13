@@ -10,6 +10,8 @@
 | `/auth/refresh` | POST | تمدید توکن (throttle 20/min، فقط کوکی) |
 | `/auth/logout` | POST | خروج (پاک کردن کوکی) |
 | `/auth/logout-all` | POST | خروج از همهٔ نشست‌ها |
+| `/auth/sessions` | GET | فهرست نشست‌های فعال با دستگاه |
+| `/auth/sessions/:id` | DELETE | لغو یک نشست (مالکیت: ۴۰۴) |
 | `/auth/forgot-password` | POST | بازیابی رمز |
 | `/auth/verify-otp` | POST | تأیید OTP |
 | `/auth/resend-otp` | POST | ارسال مجدد OTP |
@@ -19,7 +21,13 @@
 - هر دو توکن (access + refresh) `httpOnly: true` (`auth/services/auth-cookie.service.ts`).
 - `secure` ← `COOKIE_SECURE === 'true'`؛ `sameSite` ← `COOKIE_SAMESITE` (پیش‌فرض `lax`).
 - توکن در کوکی، نه هدر. JS سمت کلاینت هرگز به آن‌ها دسترسی ندارد.
-- refresh token در Redis نگهداری می‌شود (per-user session store — issue #94).
+- refresh token در Redis نگهداری می‌شود (per-session store با ایندکس per-user — issue #94).
+- هر نشست یک دستگاه دارد (#224): `deviceId`/`deviceName` اختیاری از بدنهٔ ورود و `user-agent`
+  از هدر درخواست ثبت می‌شود؛ نشست‌های قدیمی به‌صورت ضمنی دستگاهشان همان `id` نشست است و با
+  refresh بعدی `did` می‌گیرند (بدون خروج اجباری). claimهای `sid`/`did` اختیاری‌اند تا توکن‌های
+  قدیمی تا پنجرهٔ ۱۵ دقیقه‌ای معتبر بمانند. `GET /auth/sessions` پرچم `current` و مرتب‌سازی
+  `lastSeenAt DESC` دارد؛ `DELETE /auth/sessions/:id` فقط برای نشست خودِ درخواست‌دهنده کوکی را
+  پاک و access token را blacklist می‌کند و هرگز `bl_user` نمی‌نویسد.
 
 ## OTP
 

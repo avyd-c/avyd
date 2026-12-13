@@ -1,6 +1,7 @@
 import { IsString, IsNotEmpty, MinLength, MaxLength } from 'class-validator';
+import { DeviceInfoDto } from './device-info.dto';
 
-export class employeeLoginDto {
+export class employeeLoginDto extends DeviceInfoDto {
   @IsString()
   @IsNotEmpty()
   @MinLength(3)

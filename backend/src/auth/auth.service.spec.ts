@@ -19,6 +19,7 @@ function setup() {
     extractSessionId: jest.fn(),
     invalidateTokens: jest.fn(),
     invalidateAllTokens: jest.fn(),
+    invalidateSession: jest.fn(),
     revokeAllSessions: jest.fn(),
     clearAccountBlacklist: jest.fn(),
   };
@@ -26,11 +27,15 @@ function setup() {
     findByUsername: jest.fn(),
     findByIdAny: jest.fn(),
   };
+  const sessionService = {
+    revokeSession: jest.fn(),
+  };
   const service = new AuthService(
     userService as never,
     otpService as never,
     tokenService as never,
     employeeService as never,
+    sessionService as never,
   );
   return {
     service,
@@ -38,6 +43,7 @@ function setup() {
     otpService,
     tokenService,
     employeeService,
+    sessionService,
   };
 }
 
@@ -79,12 +85,16 @@ describe('AuthService', () => {
 
     expect(result.accessToken).toBe('a');
     expect(result.refreshToken).toBe('r');
-    expect(tokenService.generateTokens).toHaveBeenCalledWith({
-      id: 'uid-1',
-      ownerId: 'uid-1',
-      role: 'user',
-      phonenumber: '09123456789',
-    });
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      {
+        id: 'uid-1',
+        ownerId: 'uid-1',
+        role: 'user',
+        phonenumber: '09123456789',
+      },
+      undefined,
+      {},
+    );
   });
 
   it('rejects login for an unknown phone number', async () => {
@@ -155,12 +165,16 @@ describe('AuthService', () => {
     expect(userService.create).toHaveBeenCalledWith({
       phonenumber: '09123456789',
     });
-    expect(tokenService.generateTokens).toHaveBeenCalledWith({
-      id: 'uid-1',
-      ownerId: 'uid-1',
-      role: 'user',
-      phonenumber: '09123456789',
-    });
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      {
+        id: 'uid-1',
+        ownerId: 'uid-1',
+        role: 'user',
+        phonenumber: '09123456789',
+      },
+      undefined,
+      {},
+    );
     expect(result.accessToken).toBe('a');
   });
 
@@ -177,12 +191,16 @@ describe('AuthService', () => {
     await service.loginWithOtp('09123456789', '123456');
 
     expect(userService.create).not.toHaveBeenCalled();
-    expect(tokenService.generateTokens).toHaveBeenCalledWith({
-      id: 'uid-1',
-      ownerId: 'uid-1',
-      role: 'user',
-      phonenumber: '09123456789',
-    });
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      {
+        id: 'uid-1',
+        ownerId: 'uid-1',
+        role: 'user',
+        phonenumber: '09123456789',
+      },
+      undefined,
+      {},
+    );
   });
 
   it('rejects an OTP login for an existing disabled user without minting', async () => {
@@ -227,6 +245,7 @@ describe('AuthService', () => {
         phonenumber: '09123456789',
       },
       'sid-1',
+      { deviceId: undefined },
     );
   });
 
@@ -301,6 +320,7 @@ describe('AuthService', () => {
         username: 'sara',
       },
       'sid-e',
+      { deviceId: undefined },
     );
   });
 
@@ -345,12 +365,16 @@ describe('AuthService', () => {
 
     const result = await service.loginEmployee('sara', PASSWORD);
 
-    expect(tokenService.generateTokens).toHaveBeenCalledWith({
-      id: 'emp-1',
-      ownerId: 'owner-1',
-      role: 'employee',
-      username: 'sara',
-    });
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      {
+        id: 'emp-1',
+        ownerId: 'owner-1',
+        role: 'employee',
+        username: 'sara',
+      },
+      undefined,
+      {},
+    );
     expect(result.accessToken).toBe('a');
     expect(result.user.role).toBe('employee');
   });
@@ -552,5 +576,89 @@ describe('AuthService', () => {
     await service.clearAccountBlacklist('uid-1');
 
     expect(tokenService.clearAccountBlacklist).toHaveBeenCalledWith('uid-1');
+  });
+
+  it('forwards the device identity to the token service on login', async () => {
+    const { service, userService, tokenService } = setup();
+    userService.findByPhone.mockResolvedValue(userRow());
+    tokenService.generateTokens.mockResolvedValue({
+      accessToken: 'a',
+      refreshToken: 'r',
+    });
+
+    await service.loginWithPassword('09123456789', PASSWORD, {
+      deviceId: 'device-1',
+      deviceName: 'Chrome',
+      userAgent: 'Mozilla/5.0',
+    });
+
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined,
+      {
+        deviceId: 'device-1',
+        deviceName: 'Chrome',
+        userAgent: 'Mozilla/5.0',
+      },
+    );
+  });
+
+  it('carries the verified device id forward on refresh', async () => {
+    const { service, userService, tokenService } = setup();
+    tokenService.verifyRefreshToken.mockResolvedValue({
+      userId: 'uid-1',
+      sessionId: 'sid-1',
+      deviceId: 'device-1',
+    });
+    userService.findById.mockResolvedValue(userRow());
+    tokenService.generateTokens.mockResolvedValue({
+      accessToken: 'new-a',
+      refreshToken: 'new-r',
+    });
+
+    await service.refreshToken('old-r');
+
+    // The device id rides through the rotation instead of being re-derived.
+    expect(tokenService.generateTokens).toHaveBeenCalledWith(
+      expect.anything(),
+      'sid-1',
+      { deviceId: 'device-1' },
+    );
+  });
+
+  describe('revokeSession', () => {
+    it('revokes the record and then its fingerprints', async () => {
+      const { service, sessionService, tokenService } = setup();
+      sessionService.revokeSession.mockResolvedValue(undefined);
+
+      await service.revokeSession('uid-1', 'sid-1', 'access-token', true);
+
+      expect(sessionService.revokeSession).toHaveBeenCalledWith(
+        'uid-1',
+        'sid-1',
+      );
+      expect(tokenService.invalidateSession).toHaveBeenCalledWith(
+        'uid-1',
+        'sid-1',
+        'access-token',
+        true,
+      );
+      // The account-wide logout paths must never run for one session.
+      expect(tokenService.invalidateTokens).not.toHaveBeenCalled();
+      expect(tokenService.invalidateAllTokens).not.toHaveBeenCalled();
+    });
+
+    it('never touches fingerprints for a foreign session', async () => {
+      const { service, sessionService, tokenService } = setup();
+      sessionService.revokeSession.mockRejectedValue(
+        new NotFoundException('auth.session_not_found'),
+      );
+
+      await expect(
+        service.revokeSession('uid-1', 'foreign-session'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(tokenService.invalidateSession).not.toHaveBeenCalled();
+    });
   });
 });

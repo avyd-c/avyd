@@ -1,16 +1,19 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:avyd_mobile/core/auth/auth_repository.dart';
+import 'package:avyd_mobile/core/auth/session_controller.dart';
+import 'package:avyd_mobile/core/device/device_identity.dart';
+import 'package:avyd_mobile/core/network/api_client.dart';
+import 'package:avyd_mobile/core/network/api_failure.dart';
+import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:avyd_mobile/core/auth/auth_repository.dart';
-import 'package:avyd_mobile/core/auth/session_controller.dart';
-import 'package:avyd_mobile/core/network/api_client.dart';
-import 'package:avyd_mobile/core/network/api_failure.dart';
-import 'package:avyd_mobile/core/network/endpoints.dart';
+import '../../support/memory_secure_store.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter(this.handler);
@@ -43,6 +46,12 @@ Map<String, dynamic> _envelope(Object? data) => <String, dynamic>{
       'data': data,
     };
 
+DeviceIdentity _identity() => DeviceIdentity(
+      store: MemorySecureKeyValueStore(),
+      platformName: 'android',
+      random: Random(42),
+    );
+
 void main() {
   group('SessionController.logout', () {
     test('ends in signedOut and clears cookies when POST fails', () async {
@@ -59,7 +68,9 @@ void main() {
       final container = ProviderContainer.test(
         overrides: [
           apiClientProvider.overrideWithValue(client),
-          authRepositoryProvider.overrideWithValue(AuthRepository(client)),
+          authRepositoryProvider.overrideWithValue(
+            AuthRepository(client, _identity()),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -86,7 +97,9 @@ void main() {
       final container = ProviderContainer.test(
         overrides: [
           apiClientProvider.overrideWithValue(client),
-          authRepositoryProvider.overrideWithValue(AuthRepository(client)),
+          authRepositoryProvider.overrideWithValue(
+            AuthRepository(client, _identity()),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -125,7 +138,9 @@ void main() {
       final container = ProviderContainer.test(
         overrides: [
           apiClientProvider.overrideWithValue(client),
-          authRepositoryProvider.overrideWithValue(AuthRepository(client)),
+          authRepositoryProvider.overrideWithValue(
+            AuthRepository(client, _identity()),
+          ),
         ],
       );
       addTearDown(container.dispose);

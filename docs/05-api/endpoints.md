@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۵ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۴۸ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۴۹ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۴۸).
+> (خروجی امروز: ۱۴۹).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -56,6 +56,7 @@
 | `/auth/forgot-password` | POST | عمومی | ۶/۳دقیقه |
 | `/auth/logout` | POST | JWT | — |
 | `/auth/sessions` | GET | JWT | — |
+| `/auth/sessions/:id` | DELETE | JWT | — |
 | `/auth/logout-all` | POST | JWT | — |
 
 > `login`، `verify-otp` و `resend-otp` **وجود ندارند**. ورود دو مسیر جداست
@@ -386,7 +387,7 @@
 
 | گروه | تعداد مسیر |
 | --- | --- |
-| `auth` | ۱۱ |
+| `auth` | ۱۲ |
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
 | `order` + `orders` | ۱۴ |
@@ -405,7 +406,7 @@
 | `messaging` | ۵ |
 | `reports` | ۱ |
 | healthcheck (`/` و `/health/ready`) | ۲ |
-| **جمع** | **۱۴۸** |
+| **جمع** | **۱۴۹** |
 
 ## به‌روزرسانی
 
