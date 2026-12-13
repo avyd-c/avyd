@@ -126,7 +126,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | **refresh فقط با کوکی** | `POST /auth/refresh` فقط `req.cookies['refreshToken']` را می‌خواند؛ کلاینت بومی ناچار است کوکی مدیریت کند | [`../09-mobile/auth-and-api.md`](../09-mobile/auth-and-api.md) §۶ |
 | **کارت و تاریخچه در localStorage** | صفحهٔ سفارش‌های عمومی (`frontend/src/app/orders/page.tsx`) سفارش‌ها را از `localStorage` می‌خواند | — |
 | **امتیازهای عمومی بدون سقف‌اند و deviceId را کلاینت تعیین می‌کند** | باگ باز بک‌اند | **#23** |
-| **Zarinpal sandbox در production** می‌تواند پلن پولی را رایگان فعال کند | `ZARINPAL_SANDBOX` از env می‌آید | **#4** |
+| **Zarinpal sandbox در production** می‌تواند پلن پولی را رایگان فعال کند | ✅ رفع شد (#4): `preflight.sh` برای `DEPLOY_PROFILE=server-production` اجباری است، compose پیش‌فرض ندارد (`${ZARINPAL_SANDBOX:?}`) و startup در `NODE_ENV=production` با sandbox خطای صریح لاگ می‌کند | **#4** |
 
 ---
 

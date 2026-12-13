@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 export interface ZarinpalRequestResult {
@@ -17,15 +17,28 @@ export interface ZarinpalVerifyResult {
 }
 
 /**
- * Thin wrapper around the Zarinpal v4 REST API, pinned to the SANDBOX in
- * this iteration (no production switch). Uses the global `fetch` available
- * in Node 22. Reads configuration from env:
- *   ZARINPAL_MERCHANT_ID (defaults to the Zarinpal sandbox test merchant),
+ * Thin wrapper around the Zarinpal v4 REST API. Uses the global `fetch`
+ * available in Node 22. Reads configuration from env:
+ *   ZARINPAL_SANDBOX (dev-only; production MUST be false),
+ *   ZARINPAL_MERCHANT_ID (production needs a real one; sandbox falls back to
+ *   the Zarinpal test merchant),
  *   ZARINPAL_CALLBACK_URL is NOT used here — callers pass the callback URL.
  */
 @Injectable()
 export class ZarinpalService {
-  constructor(private readonly config: ConfigService) {}
+  private readonly logger = new Logger(ZarinpalService.name);
+
+  constructor(private readonly config: ConfigService) {
+    // A sandbox gateway accepts its own verify() as paid, so a production
+    // process left in sandbox would activate paid plans without a real charge.
+    // Log loudly instead of throwing: the running stack must keep serving
+    // (preflight blocks a new production deploy, #4).
+    if (process.env.NODE_ENV === 'production' && this.isSandbox) {
+      this.logger.error(
+        'Zarinpal is in SANDBOX with NODE_ENV=production: sandbox verify() counts as paid and activates paid plans for free. Set ZARINPAL_SANDBOX=false and a real ZARINPAL_MERCHANT_ID.',
+      );
+    }
+  }
 
   private get merchantId(): string {
     return (
