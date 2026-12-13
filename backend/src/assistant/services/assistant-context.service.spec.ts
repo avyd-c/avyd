@@ -155,6 +155,7 @@ function setupOrderInvalidation() {
   const messaging = { send: jest.fn() };
   const pushService = {
     notifyOrderCreated: jest.fn().mockResolvedValue(undefined),
+    notifyOrderStatusChanged: jest.fn().mockResolvedValue(undefined),
   };
   const planLimits = { assertFeatureAllowed: jest.fn() };
   const shiftService = { getOpenShift: jest.fn() };

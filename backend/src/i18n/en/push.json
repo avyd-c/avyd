@@ -2,5 +2,17 @@
   "subscription_not_found": "This device was not found in the notification list.",
   "invalid_endpoint": "Invalid device endpoint.",
   "subscribed": "Order notifications enabled successfully.",
-  "unsubscribed": "Order notifications disabled successfully."
+  "unsubscribed": "Order notifications disabled successfully.",
+  "order_ready_title": "Order ready",
+  "order_ready_body": "Order {orderNumber} is ready to be served.",
+  "order_served_title": "Order served",
+  "order_served_body": "Order {orderNumber} has been served.",
+  "order_completed_title": "Order completed",
+  "order_completed_body": "Order {orderNumber} was completed successfully.",
+  "order_cancelled_title": "Order cancelled",
+  "order_cancelled_body": "Order {orderNumber} was cancelled.",
+  "low_stock_title": "Low stock",
+  "low_stock_body": "{itemName} is down to {currentStock} {unit} (minimum {minStock} {unit}).",
+  "expiring_title": "Expiring stock",
+  "expiring_body": "{count} stock batches expire within {days} days. Open inventory to review them."
 }

@@ -99,8 +99,11 @@ src/<feature>/
 - Concurrency: allocate sequences with an atomic `update`/`upsert` (or `$transaction`); multi-row
   invariants (order + stock debit, inventory FIFO, subscription + user plan) run in
   `prisma.$transaction(async (tx) => ...)`. Never open a second transaction inside one.
-- Caching (`@Inject(CACHE_MANAGER)`) is **only** for auth/OTP state: `otp:<phone>`,
-  `refresh:<userId>:<sessionId>`, `refresh-prev:<userId>:<sessionId>` (rotation grace), `bl_access:<token>`, `bl_user:<userId>`. Do not add read-through caching.
+- Caching (`@Inject(CACHE_MANAGER)`) is for **short-lived operational state only**: auth/OTP/session
+  keys (`otp:<phone>`, `refresh:<userId>:<sessionId>`, `refresh-prev:<userId>:<sessionId>` rotation
+  grace, `bl_access:<token>`, `bl_user:<userId>`), assistant context, order-summary caches, and
+  scheduler dedupe claims (subscription reminder, pending-order expiry, expiry alert). Do not add
+  read-through caching of business data.
 
 ## DTOs
 

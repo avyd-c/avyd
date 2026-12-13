@@ -2,5 +2,17 @@
   "subscription_not_found": "این دستگاه در فهرست اعلان‌ها پیدا نشد.",
   "invalid_endpoint": "نشانی دستگاه اعتبارسنجی نشد.",
   "subscribed": "اعلان‌های سفارش با موفقیت فعال شد.",
-  "unsubscribed": "اعلان‌های سفارش با موفقیت غیرفعال شد."
+  "unsubscribed": "اعلان‌های سفارش با موفقیت غیرفعال شد.",
+  "order_ready_title": "سفارش آماده شد",
+  "order_ready_body": "سفارش {orderNumber} آماده تحویل است.",
+  "order_served_title": "سفارش سرو شد",
+  "order_served_body": "سفارش {orderNumber} تحویل مشتری شد.",
+  "order_completed_title": "سفارش تکمیل شد",
+  "order_completed_body": "سفارش {orderNumber} با موفقیت تکمیل شد.",
+  "order_cancelled_title": "سفارش لغو شد",
+  "order_cancelled_body": "سفارش {orderNumber} لغو شد.",
+  "low_stock_title": "کمبود موجودی",
+  "low_stock_body": "موجودی {itemName} به {currentStock} {unit} رسیده است (حداقل {minStock} {unit}).",
+  "expiring_title": "انقضای نزدیک",
+  "expiring_body": "{count} مورد از موجودی انبار تا {days} روز آینده منقضی می‌شود. برای بررسی، بخش انبار را باز کنید."
 }

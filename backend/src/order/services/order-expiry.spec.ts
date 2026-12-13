@@ -15,6 +15,48 @@ const REASON = 'order.expired_cancel_reason';
 const objectContaining = (expected: object): unknown =>
   expect.objectContaining(expected);
 
+/**
+ * Holds the next `$transaction` open after its callback has run.
+ *
+ * The default mock executes the callback and commits in one step, so a side
+ * effect moved *inside* the transaction would still be observed by a test
+ * that only looks afterwards. Here the callback runs, `ran` resolves, and the
+ * transaction promise stays pending until `commit()`: asserting "not called"
+ * between the two proves the effect happens after the commit, not merely
+ * after the request.
+ */
+interface DeferredTransaction {
+  /** Resolves once the transaction callback has finished. */
+  ran: Promise<void>;
+  /** Commits: settles the transaction promise. */
+  commit: () => void;
+}
+
+function deferNextTransaction(prisma: {
+  $transaction: jest.Mock;
+}): DeferredTransaction {
+  let release: (() => void) | undefined;
+  let callbackDone: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const ran = new Promise<void>((resolve) => {
+    callbackDone = () => resolve();
+  });
+  prisma.$transaction.mockImplementationOnce(
+    async (fn: (tx: unknown) => Promise<unknown>) => {
+      // `finally` signals the callback is over even on a throw, so a failing
+      // test rejects instead of hanging on `ran`.
+      const result = await fn(prisma).finally(() => callbackDone?.());
+      await gate;
+      // The real transaction resolves with the callback's value; the service
+      // continues with it (the moved order row).
+      return result;
+    },
+  );
+  return { ran, commit: () => release?.() };
+}
+
 /** One plain Prisma order row with the child tables the service reads. */
 function orderRow(overrides: Record<string, unknown> = {}): OrderRow {
   return {
@@ -85,6 +127,10 @@ function setup() {
     fn(prisma),
   );
   const cache = { del: jest.fn().mockResolvedValue(undefined) };
+  const pushService = {
+    notifyOrderCreated: jest.fn().mockResolvedValue(undefined),
+    notifyOrderStatusChanged: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new OrderService(
     orderRepository as never,
     {
@@ -97,7 +143,7 @@ function setup() {
     inventoryService as never,
     { findById: jest.fn() } as never,
     { send: jest.fn() } as never,
-    { notifyOrderCreated: jest.fn().mockResolvedValue(undefined) } as never,
+    pushService as never,
     { assertFeatureAllowed: jest.fn(), consumeAiQuota: jest.fn() } as never,
     { getOpenShift: jest.fn() } as never,
     prisma as never,
@@ -109,7 +155,14 @@ function setup() {
     auditService as never,
     cache as never,
   );
-  return { service, orderRepository, inventoryService, auditService, prisma };
+  return {
+    service,
+    orderRepository,
+    inventoryService,
+    auditService,
+    prisma,
+    pushService,
+  };
 }
 
 describe('OrderService.expirePendingOrder', () => {
@@ -129,11 +182,16 @@ describe('OrderService.expirePendingOrder', () => {
         ),
     );
 
-    const result = await ctx.service.expirePendingOrder(
-      ownerId,
-      orderId,
-      REASON,
-    );
+    const tx = deferNextTransaction(ctx.prisma);
+
+    const pending = ctx.service.expirePendingOrder(ownerId, orderId, REASON);
+    // The callback has finished and the transaction is still open: a push
+    // moved inside it would already be visible here.
+    await tx.ran;
+    expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+
+    tx.commit();
+    const result = await pending;
 
     expect(result?.status).toBe('cancelled');
     expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
@@ -171,6 +229,13 @@ describe('OrderService.expirePendingOrder', () => {
       }),
       expect.anything(),
     );
+    // #223: one push for the committed automatic cancellation, after the
+    // transaction that moved the order.
+    expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
+    expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+      ownerId,
+      objectContaining({ id: orderId, status: 'cancelled' }),
+    );
   });
 
   it('never touches a confirmed order', async () => {
@@ -190,6 +255,8 @@ describe('OrderService.expirePendingOrder', () => {
     expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
     expect(ctx.inventoryService.returnAllocations).not.toHaveBeenCalled();
     expect(ctx.auditService.record).not.toHaveBeenCalled();
+    // Nor does it announce a cancellation that never happened.
+    expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
     // A confirmed order never reaches the promo release either.
     expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
   });
@@ -245,6 +312,8 @@ describe('OrderService.expirePendingOrder', () => {
     );
     await ctx.service.expirePendingOrder(ownerId, orderId, REASON);
     expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+    // A second sweep is a no-op, so the owner is not notified twice.
+    expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
   });
 
   it('reports a lost race as nothing expired and writes no audit row', async () => {
@@ -280,6 +349,8 @@ describe('OrderService.expirePendingOrder', () => {
     // No audit row (and the inbox message is the sweep's post-commit job,
     // covered in its own spec).
     expect(ctx.auditService.record).not.toHaveBeenCalled();
+    // The losing runner never announces the cancellation the winner owns.
+    expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
   });
 
   it('releases the promo reservation of the expired order', async () => {

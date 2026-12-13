@@ -10,6 +10,13 @@ interface OrderPayload {
   total?: number;
   orderType?: string;
   table?: string;
+  // Event pushes (status change, stock alert) send an already-translated
+  // title/body instead of order-created wording, plus the collapse tag and
+  // deep-link data the client needs.
+  title?: string;
+  body?: string;
+  tag?: string;
+  data?: Record<string, unknown>;
 }
 
 /**
@@ -99,9 +106,14 @@ export class OrderStrategy implements MessageStrategy {
         }
       ).subscription;
       return {
-        text: smsText,
-        subject: 'آوید — سفارش جدید',
-        data: { subscription: sub ?? {} },
+        text: payload?.body ?? smsText,
+        subject: payload?.title ?? 'آوید — سفارش جدید',
+        data: {
+          subscription: sub ?? {},
+          // Absent on the order-created push, which keeps its old shape.
+          ...(payload?.tag ? { tag: payload.tag } : {}),
+          ...(payload?.data ? { data: payload.data } : {}),
+        },
       };
     }
 

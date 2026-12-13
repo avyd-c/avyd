@@ -9,6 +9,8 @@ import { RecipeController } from './controller/recipe.controller';
 import { CommonModule } from '../common/Common.module';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { AuditModule } from '../audit/audit.module';
+import { PushModule } from '../push/push.module';
+import { ExpiryAlertService } from './services/expiry-alert.service';
 
 @Module({
   imports: [
@@ -21,12 +23,15 @@ import { AuditModule } from '../audit/audit.module';
     SubscriptionModule,
     // #206: stock adjustments append an audit row in the same transaction.
     AuditModule,
+    // #223: the expiring-batch sweep and the low-stock crossing push.
+    PushModule,
   ],
   providers: [
     InventoryService,
     RecipeService,
     FifoService,
     UnitConversionService,
+    ExpiryAlertService,
   ],
   controllers: [InventoryController, RecipeController],
   exports: [InventoryService, RecipeService],
