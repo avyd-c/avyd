@@ -4,6 +4,7 @@ import type { ApiResponse } from "@/types/api";
 import {
   getCurrentPlan,
   getPlans,
+  getSubscriptionHistory,
   purchaseSubscription,
   verifyPayment,
   validateDiscount,
@@ -96,12 +97,59 @@ export interface ValidateDiscountResult {
   payableAmount: number;
 }
 
+/**
+ * One row of the owner's subscription ledger (`GET /subscription/history`,
+ * issue #208). The wire shape is additive: the receipt fields may be absent on
+ * older rows, hence the `null`s.
+ *
+ * There is deliberately no `authority` field: it is a payment token, not a
+ * receipt field, and the server never sends it on this route.
+ */
+export interface SubscriptionHistoryItem {
+  id: string;
+  /** The plan id; resolve against the catalogue for a display name. */
+  plan: string;
+  /** `pending | completed | failed | expired | cancelled` (server string). */
+  status: string;
+  durationInMonths: number;
+  /** Toman actually paid. */
+  pricePaid: number;
+  /** Toman before discount and upgrade credit; null when not recorded. */
+  originalAmount: number | null;
+  /** Coupon + upgrade credit, in Toman; null when not recorded, 0 = none. */
+  discountAmount: number | null;
+  discountCode: string | null;
+  /** Gateway reference for the receipt. Never the payment `authority` token. */
+  refId: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  createdAt: string | null;
+}
+
+/**
+ * The `data` payload of `GET /subscription/history`. Page arithmetic lives
+ * inside `data` (the controller does not emit a top-level `meta`).
+ */
+export interface SubscriptionHistoryPage {
+  items: SubscriptionHistoryItem[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
 export interface SubscriptionState {
   plans: PlanResponse[];
   current: PlanSnapshotResponse | null;
   purchase: PurchaseResult | null;
   verifyResult: VerifyPaymentResult | null;
   discountPreview: ValidateDiscountResult | null;
+  history: SubscriptionHistoryPage | null;
+  /**
+   * The page of the newest dispatched history request. A slow older response
+   * must never replace newer rows (or clear the newer request's spinner), so a
+   * settlement whose `meta.arg.page` no longer matches is ignored.
+   */
+  historyRequestedPage: number | null;
   pending: boolean;
   error: string | null;
 }
@@ -112,6 +160,8 @@ const initialState: SubscriptionState = {
   purchase: null,
   verifyResult: null,
   discountPreview: null,
+  history: null,
+  historyRequestedPage: null,
   pending: false,
   error: null,
 };
@@ -132,6 +182,17 @@ function setDone(state: SubscriptionState) {
   state.error = null;
 }
 
+/**
+ * Whether a history settlement still belongs to the newest dispatched page.
+ * `null` (nothing tracked yet, e.g. right after a store reset) accepts it.
+ */
+function isCurrentHistoryRequest(
+  requestedPage: number | null,
+  arg: { page?: number } | undefined
+): boolean {
+  return requestedPage === null || (arg?.page ?? 1) === requestedPage;
+}
+
 const subscriptionSlice = createSlice({
   name: "subscription",
   initialState,
@@ -150,6 +211,25 @@ const subscriptionSlice = createSlice({
         );
       });
     }
+
+    // History is the one thunk that can settle out of order: the owner pages
+    // faster than the network answers, and a slow page-2 response must not
+    // overwrite page-3 rows or clear page-3's spinner.
+    builder.addCase(getSubscriptionHistory.pending, (state, action) => {
+      setPending(state);
+      state.historyRequestedPage = action.meta.arg?.page ?? 1;
+    });
+
+    builder.addCase(getSubscriptionHistory.rejected, (state, action) => {
+      if (!isCurrentHistoryRequest(state.historyRequestedPage, action.meta.arg)) {
+        return;
+      }
+      state.pending = false;
+      state.error = getApiMessage(
+        action.payload,
+        action.error.message ?? GENERIC_ERROR
+      );
+    });
 
     builder.addCase(getPlans.fulfilled, (state, action) => {
       setDone(state);
@@ -174,6 +254,14 @@ const subscriptionSlice = createSlice({
     builder.addCase(validateDiscount.fulfilled, (state, action) => {
       setDone(state);
       state.discountPreview = dataOf<ValidateDiscountResult>(action.payload);
+    });
+
+    builder.addCase(getSubscriptionHistory.fulfilled, (state, action) => {
+      if (!isCurrentHistoryRequest(state.historyRequestedPage, action.meta.arg)) {
+        return;
+      }
+      setDone(state);
+      state.history = dataOf<SubscriptionHistoryPage>(action.payload);
     });
   },
 });
