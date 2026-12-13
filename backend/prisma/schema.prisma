@@ -616,6 +616,11 @@ model Order {
   cancelReason  String              @default("")
   cancelToken   String
 
+  // #198: how much of the paid base has been refunded so far. Only a guarded
+  // UPDATE raises it (`refundedTotal + amount <= paid base`), so concurrent
+  // refunds can never pass the cap together. Ledger rows are in OrderRefund.
+  refundedTotal Int @default(0)
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -624,6 +629,7 @@ model Order {
   stockDebit    OrderStockDebit[]
   customerDebt  CustomerDebt?
   complaints    Complaint[]
+  refunds       OrderRefund[]
 
   @@unique([userId, orderNumber])
   @@index([userId, status, createdAt(sort: Desc)])
@@ -745,6 +751,42 @@ model OrderCounter {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("order_counters")
+}
+
+// #198: the refund ledger. Append-only history: a correction is a new row,
+// never an update, and a refund row is never deleted.
+//
+// `userId` is the tenant dimension as a plain column (same reasoning as
+// AuditLog.ownerId): deleting a business must not rewrite its refund history,
+// and the row already cascades through its Order. `actorId` is who asked for
+// the refund (an owner id or an Employee id) and deliberately has no FK.
+//
+// [orderId, idempotencyKey] is unique: a retried request can never refund
+// twice, and `refundedAfter` lets the replay echo the total it produced.
+model OrderRefund {
+  id String @id @default(uuid()) @db.Uuid
+
+  orderId String @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+
+  amount Int
+  reason String @default("")
+
+  actorId   String @db.Uuid
+  actorRole String
+
+  idempotencyKey String
+  refundedAfter  Int
+  stockReversed  Boolean @default(false)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([orderId, idempotencyKey])
+  @@index([orderId, createdAt])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("order_refunds")
 }
 
 // ─── Customers (CRM) ───────────────────────────────────────────────────────

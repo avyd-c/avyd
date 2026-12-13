@@ -9,6 +9,7 @@ import {
   getOrdersFeed,
   getOrdersSummary,
   getOrdersTrend,
+  refundOrder,
   trackPublicOrder,
   TREND_DEFAULT_DAYS,
 } from "./action";
@@ -58,6 +59,15 @@ export type OrderType = {
   paymentMethod?: string;
   /** Optional prep estimate in minutes (#122); absent means unknown. */
   etaMinutes?: number;
+  /**
+   * Refund ledger totals carried by the detail payload (#198): how much has
+   * already been refunded and how much is still refundable. The server owns
+   * both numbers and `fullyRefunded`; nothing here is derived on the client.
+   * Absent on rows that predate the ledger.
+   */
+  refunded?: number;
+  refundable?: number;
+  fullyRefunded?: boolean;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -296,6 +306,7 @@ const orderSlice = createSlice({
       getOrders,
       changeOrderStatus,
       getOrdersSummary,
+      refundOrder,
     ];
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
@@ -459,6 +470,15 @@ const orderSlice = createSlice({
           o.id === updated.id ? updated : o
         );
       }
+    });
+
+    /*
+      A refund answers with its ledger row, not the order. `current` is never
+      overwritten with it: the thunk re-reads the detail instead, so the modal
+      keeps showing a real `OrderType` with the new refundable balance.
+    */
+    builder.addCase(refundOrder.fulfilled, (state) => {
+      setDone(state);
     });
 
     builder.addCase(getOrdersSummary.fulfilled, (state, action) => {

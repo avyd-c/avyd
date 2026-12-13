@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -24,6 +25,7 @@ import { ListOrdersDto } from '../dto/list-orders.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
 import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
+import { RefundOrderDto } from '../dto/refund-order.dto';
 import {
   allowedNext,
   isOrderPaymentMethodAllowed,
@@ -41,6 +43,7 @@ import { OrderRepository } from './order.repository';
 import type {
   CustomerDebtRow,
   OrderFeedRow,
+  OrderRefundRow,
   OrderRow,
 } from './order.repository';
 import { CustomerService } from '../../customer/services/customer.service';
@@ -81,6 +84,40 @@ export interface CustomerDebtView {
   total: number;
   paid: number;
   balance: number;
+}
+
+/**
+ * One refund as the wire sees it (#198).
+ *
+ * `paid` is the base the refund was capped against (a credit order's
+ * collected debt, otherwise the order total). `refundedTotal` is the ledger
+ * row's snapshot: the order's total right after that refund, echoed verbatim
+ * on a replay. `refundable`/`fullyRefunded` describe the order NOW, from its
+ * current refunded total, so a replay after later refunds is not stale.
+ */
+export interface OrderRefundResponse {
+  refundId: string;
+  orderId: string;
+  orderNumber: string;
+  amount: number;
+  /** Trimmed request reason; `''` when none was given. */
+  reason: string;
+  refundedTotal: number;
+  paid: number;
+  refundable: number;
+  fullyRefunded: boolean;
+  stockReversed: boolean;
+  createdAt: unknown;
+}
+
+/** Caller identity the controller forwards for one refund (#198). */
+export interface RefundActor {
+  /** Employee id when an employee asked; the tenant owner otherwise. */
+  employeeId?: string;
+  /** Token role stored on the ledger row (`user|admin|employee`). */
+  actorRole?: string;
+  /** Fastify request id, copied onto the audit row. */
+  requestId?: string;
 }
 
 export interface OrderItemResponse {
@@ -156,6 +193,10 @@ export interface OrderResponse {
   cashRegisterId?: string;
   /** #194: the CRM customer the order was linked to, when there is one. */
   customerId?: string;
+  /** #198: refund ledger view, present on the single-order detail only. */
+  refunded?: number;
+  refundable?: number;
+  fullyRefunded?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
   [key: string]: unknown;
@@ -898,6 +939,220 @@ export class OrderService {
   }
 
   /**
+   * Records one refund against an order (#198).
+   *
+   * The money cap is the order's paid base (`paidBaseFor`): a credit order
+   * can return only what the customer actually paid, everything else returns
+   * the order total. The write runs in one transaction whose first statement
+   * locks the order row, so a refund, a public cancellation and a cancel
+   * status change serialize and stock is given back at most once.
+   *
+   * Ownership is reported as absence, never `Forbidden`: a missing or foreign
+   * order is `order_not_found` (404), also for an employee whose registers do
+   * not include it. `(orderId, idempotencyKey)` makes a retry a replay rather
+   * than a second refund; the same key with another amount is a 409.
+   */
+  async refundOrder(
+    ownerId: string,
+    dto: RefundOrderDto,
+    actor: RefundActor = {},
+  ): Promise<OrderRefundResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const orderId = dto.orderId;
+    const amount = dto.amount;
+    const reason = dto.reason?.trim() ?? '';
+    const key = dto.idempotencyKey;
+    const employeeId = actor.employeeId;
+
+    let outcome: {
+      row: OrderRefundRow;
+      orderNumber: string;
+      total: number;
+      paid: number;
+      /** The order's refunded total NOW (the row's on a fresh write). */
+      refundedTotal: number;
+      replayed: boolean;
+    };
+    try {
+      outcome = await this.prisma.$transaction(async (tx) => {
+        // FIRST statement: serialize with every other stock-reversing
+        // transaction on this order (refund, public cancel, cancel status).
+        await this.orderRepo.lockOrder(orderId, tx);
+        // Re-read AFTER the lock: the row is stable now, and a foreign or
+        // vanished order is absent (404, never 403).
+        const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+        if (!order) {
+          throw new NotFoundException('order.order_not_found');
+        }
+        if (employeeId) {
+          // Register scope: an order outside the employee's registers is
+          // absent for them, and nothing is written.
+          this.assertEmployeeRegisterAccess(
+            order,
+            await this.employeeRegisterIds(employeeId, tx),
+          );
+        }
+        const paid = await this.paidBaseFor(order, tx);
+        // A retry finds its own row before any cap check: the original refund
+        // may have consumed the whole balance, and a replay must still answer
+        // 200 instead of "amount invalid".
+        const prior = await this.orderRepo.findRefundByKey(orderId, key, tx);
+        if (prior) {
+          if (prior.amount !== amount) {
+            throw new ConflictException('order.refund_idempotency_conflict');
+          }
+          return {
+            row: prior,
+            orderNumber: str(order.orderNumber),
+            total: num(order.total),
+            paid,
+            // A replay reports the order as it is now, not as it was when
+            // the original row was written: later refunds must not make
+            // `refundable`/`fullyRefunded` stale.
+            refundedTotal: num(order.refundedTotal),
+            replayed: true,
+          };
+        }
+        if (amount > paid - num(order.refundedTotal)) {
+          throw new BadRequestException('order.refund_amount_invalid');
+        }
+        // Guard and increment are one statement: concurrent refunds serialize
+        // here even if both passed the read above.
+        const updated = await this.orderRepo.incrementRefundedTotal(
+          orderId,
+          ownerId,
+          amount,
+          paid,
+          tx,
+        );
+        if (!updated) {
+          // Lost the race, or the order changed hands: re-read to answer 404
+          // for a missing/foreign order and 400 for a shrunken balance.
+          const fresh = await this.orderRepo.findOwnedById(
+            ownerId,
+            orderId,
+            tx,
+          );
+          if (!fresh) {
+            throw new NotFoundException('order.order_not_found');
+          }
+          throw new BadRequestException('order.refund_amount_invalid');
+        }
+        // Stock is given back at most once, and only when the order is
+        // refunded in full: a partial refund leaves the kitchen's
+        // consumption in place. The locked re-read is the authority on
+        // whether debits still exist, so a prior cancellation already
+        // cleared them and this is a no-op.
+        const fullyRefunded =
+          num(updated.total) > 0 &&
+          num(updated.refundedTotal) >= num(updated.total);
+        let stockReversed = false;
+        if (fullyRefunded && (order.stockDebit?.length ?? 0) > 0) {
+          const credited = await this.returnOutstandingDebits(
+            ownerId,
+            order,
+            'ORDER_REFUND',
+            tx,
+            'order.refund_stock_reversal_failed',
+          );
+          if (credited) {
+            await this.orderRepo.deleteStockDebits(orderId, tx);
+            stockReversed = true;
+          }
+        }
+        const refund = await this.orderRepo.createRefund(
+          {
+            orderId,
+            userId: ownerId,
+            amount,
+            reason,
+            // Who asked: an employee id has no User FK and is kept here, the
+            // same way the audit details keep it.
+            actorId: employeeId ?? ownerId,
+            actorRole: actor.actorRole ?? 'user',
+            idempotencyKey: key,
+            refundedAfter: num(updated.refundedTotal),
+            stockReversed,
+          },
+          tx,
+        );
+        // The ledger row and its audit row share the transaction: a refund is
+        // never committed without its trail, nor audited without happening.
+        await this.auditService.record(
+          {
+            actorId: ownerId,
+            ownerId,
+            action: 'order.refund_created',
+            targetType: 'order',
+            targetId: orderId,
+            details: {
+              refundId: refund.id,
+              amount,
+              reason,
+              refundedTotal: num(updated.refundedTotal),
+              fullyRefunded,
+              stockReversed,
+              ...(employeeId ? { employeeId } : {}),
+            },
+            ...(actor.requestId ? { requestId: actor.requestId } : {}),
+          },
+          tx,
+        );
+        return {
+          row: refund,
+          orderNumber: str(updated.orderNumber),
+          total: num(updated.total),
+          paid,
+          refundedTotal: num(updated.refundedTotal),
+          replayed: false,
+        };
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      // Two first-time requests with the same key raced: the loser's whole
+      // transaction rolled back (no increment, no audit) and it reads the
+      // winner's row instead of writing a second one.
+      const existing = await this.orderRepo.findRefundByKey(orderId, key);
+      if (!existing) throw err;
+      if (existing.amount !== amount) {
+        throw new ConflictException('order.refund_idempotency_conflict');
+      }
+      const order = await this.orderRepo.findOwnedById(ownerId, orderId);
+      if (!order) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      outcome = {
+        row: existing,
+        orderNumber: str(order.orderNumber),
+        total: num(order.total),
+        paid: await this.paidBaseFor(order),
+        // Same rule as the pre-check replay: the current order state.
+        refundedTotal: num(order.refundedTotal),
+        replayed: true,
+      };
+    }
+
+    const response = this.toRefundResponse({
+      refundId: outcome.row.id,
+      orderId,
+      orderNumber: outcome.orderNumber,
+      amount: outcome.row.amount,
+      reason: outcome.row.reason,
+      refundedTotal: outcome.row.refundedAfter,
+      currentRefundedTotal: outcome.refundedTotal,
+      paid: outcome.paid,
+      total: outcome.total,
+      stockReversed: outcome.row.stockReversed,
+      createdAt: outcome.row.createdAt,
+    });
+    // A replay wrote nothing: there is no cached projection to invalidate.
+    if (!outcome.replayed) {
+      await this.invalidateOrderCaches(ownerId);
+    }
+    return response;
+  }
+
+  /**
    * Ledger read (#153): list + detail with the payment history.
    * `balance` is always computed as `total - paid`, never stored, so it
    * cannot drift. Search matches the ledger key `customerPhone` and — after
@@ -1363,6 +1618,10 @@ export class OrderService {
     // key. The constant-time compare is kept — it still runs before the
     // single throw, so the #30 timing fix stays intact.
     const updated = await this.prisma.$transaction(async (tx) => {
+      // #198: a cancellation can give stock back, so it serializes on the
+      // order row with refunds and other cancellations. FIRST statement, then
+      // the re-read below sees the committed state.
+      await this.orderRepo.lockOrder(orderId, tx);
       const order = await this.orderRepo.findById(orderId, tx);
       if (!order || !cancelTokensMatch(order.cancelToken, cancelToken)) {
         throw new NotFoundException('order.order_not_found');
@@ -1508,7 +1767,17 @@ export class OrderService {
         await this.employeeRegisterIds(employeeId),
       );
     }
-    return this.toOwnerResponse(order);
+    const response = this.toOwnerResponse(order);
+    // #198: the refund view rides only on the single-order detail, never on a
+    // list (that would be one aggregate per row). `refunded` is the ledger
+    // sum and `refundable` caps at the same paid base a refund uses.
+    const { refunded } = await this.orderRepo.listRefundTotals(order.id);
+    const paid = await this.paidBaseFor(order);
+    response.refunded = refunded;
+    response.refundable = Math.max(0, paid - refunded);
+    response.fullyRefunded =
+      num(order.total) > 0 && refunded >= num(order.total);
+    return response;
   }
 
   async changeStatus(
@@ -1525,6 +1794,12 @@ export class OrderService {
     let txRef: Prisma.TransactionClient | undefined;
     const updated = await this.prisma.$transaction(async (tx) => {
       txRef = tx;
+      // #198: a move to `cancelled` can give stock back, so it takes the
+      // order row lock before reading, exactly like a refund and a public
+      // cancellation. Other targets never touch stock and stay lock-free.
+      if (to === 'cancelled') {
+        await this.orderRepo.lockOrder(orderId, tx);
+      }
       const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
       if (!order) {
         throw new NotFoundException('order.order_not_found');
@@ -1975,6 +2250,23 @@ export class OrderService {
   }
 
   /**
+   * The money a refund may give back (#198): what the customer actually
+   * handed over. A credit order's base is its ledger `paid` (0 without a
+   * row), every other method is settled at creation and so uses the order
+   * total. A refund never mutates the debt row.
+   */
+  private async paidBaseFor(
+    order: { id: string; paymentMethod?: string | null; total: number },
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    if (order.paymentMethod === 'credit') {
+      const debt = await this.orderRepo.findDebtByOrderId(order.id, tx);
+      return debt ? num(debt.paid) : 0;
+    }
+    return num(order.total);
+  }
+
+  /**
    * #197: reserves one use of the applied promo inside the order transaction.
    *
    * The guard and the increment are the same statement, so the last use can be
@@ -2134,6 +2426,7 @@ export class OrderService {
     order: OrderRow,
     referenceType: string,
     tx?: Prisma.TransactionClient,
+    errorKey = 'order.stock_restock_failed',
   ): Promise<boolean> {
     // A row without an item cannot be credited back; a row without a batch is
     // an oversell deficit and is restored to `currentStock` only. Everything
@@ -2157,7 +2450,7 @@ export class OrderService {
       // the item, a write failure) means the same thing to the caller: the
       // order must NOT be cancelled, because the ingredients would stay lost.
       // The original error rides along as `cause` so the cause is not lost.
-      throw new BadRequestException('order.stock_restock_failed', {
+      throw new BadRequestException(errorKey, {
         cause: err,
       });
     }
@@ -2309,6 +2602,46 @@ export class OrderService {
 
   private toOwnerResponse(order: OrderRow): OrderResponse {
     return this.toResponse(order, false);
+  }
+
+  /**
+   * The refund wire shape: the ledger row plus the base it was capped
+   * against. `refundedTotal` is echoed from the row (a replay's snapshot),
+   * while `refundable`/`fullyRefunded` read the order's current total, so a
+   * replay after later refunds still tells the truth. `fullyRefunded` uses
+   * the same test as the stock-reversal gate (the total is reached and
+   * positive), so the flag never claims a free order was refunded.
+   */
+  private toRefundResponse(input: {
+    refundId: string;
+    orderId: string;
+    orderNumber: string;
+    amount: number;
+    reason: string;
+    /** The row's post-refund total, echoed verbatim. */
+    refundedTotal: number;
+    /** The order's refunded total now; drives refundable + fullyRefunded. */
+    currentRefundedTotal: number;
+    paid: number;
+    total: number;
+    stockReversed: boolean;
+    createdAt: unknown;
+  }): OrderRefundResponse {
+    const paid = num(input.paid);
+    const current = num(input.currentRefundedTotal);
+    return {
+      refundId: input.refundId,
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      amount: num(input.amount),
+      reason: str(input.reason),
+      refundedTotal: num(input.refundedTotal),
+      paid,
+      refundable: Math.max(0, paid - current),
+      fullyRefunded: num(input.total) > 0 && current >= num(input.total),
+      stockReversed: input.stockReversed === true,
+      createdAt: input.createdAt,
+    };
   }
 
   private toFeedResponse(order: OrderFeedRow): OrderFeedItemResponse {
