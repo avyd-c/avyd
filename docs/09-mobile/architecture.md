@@ -34,6 +34,7 @@
        │                  lib/features/                          │
        │  auth/splash_page · auth/login_screen                   │
        │  orders/orders_screen · orders/order_detail_screen      │
+       │  debts/debts_screen · debts/debt_detail_screen          │
        │  assistant/assistant_screen                             │
        │  «فقط ویجت و orchestration»                             │
        └───────────────────────────┬───────────────────────────┘
@@ -42,14 +43,16 @@
        │                    lib/core/                            │
        │  config/    network/   auth/     realtime/             │
        │  notifications/  storage/  format/  theme/  validation/│
-       │  orders/ (مدل، گذار، ادغام، مخزن)                      │
+       │  orders/ (مدل، گذار، ادغام، مخزن) · debts/ (مدل، مبلغ، │
+       │  دسترسی، صفحه‌بندی، مخزن)                               │
        │  «بدون ویجت، بدون BuildContext، تست‌پذیر»               │
        └───────────────────────────┬───────────────────────────┘
                                    │
               ┌────────────────────▼────────────────────┐
               │  HTTP: dio + CookieManager + AuthInterceptor │
               │  GET /user/me · /orders/feed · /orders ·     │
-              │  /order/:id · /order/status · /auth/*        │
+              │  /order/:id · /order/status · /order/debt* · │
+              │  /auth/*                                     │
               └─────────────────────────────────────────────┘
 ```
 
@@ -104,8 +107,9 @@ feature → repository.get(...)
 | provider | نوع | مالک چه چیزی است |
 | --- | --- | --- |
 | `sessionControllerProvider` | `Notifier<SessionState>` | تنها منبع حقیقت «وارد شده یا نه» + کاربر جاری + خطای نشست |
-| `sessionScopeProvider` | `Provider<void>` (ریشهٔ اپ) | با هر تغییر هویت نشست، `ordersControllerProvider.resetForSession()` را صدا می‌زند و `assistantControllerProvider` را invalidate می‌کند |
-| `routerProvider` | `Provider<GoRouter>` | نگاشت مسیر→ویجت + `redirect` مبتنی بر نشست؛ فاز ۱ با `StatefulShellRoute` (شاخه‌های `orders` و `assistant`) + زیرمسیر جزئیات `orders/:id` |
+| `sessionScopeProvider` | `Provider<void>` (ریشهٔ اپ) | با هر تغییر هویت نشست، `ordersControllerProvider.resetForSession()` را صدا می‌زند و `assistantControllerProvider` و `debtsControllerProvider` را invalidate می‌کند |
+| `routerProvider` | `Provider<GoRouter>` | نگاشت مسیر→ویجت + `redirect` مبتنی بر نشست؛ فاز ۱ با `StatefulShellRoute` (شاخه‌های `orders`، `debts` و `assistant`) + زیرمسیرهای جزئیات `orders/:id` و `debts/:orderId` |
+| `debtsControllerProvider` | `Notifier<DebtsState>` | فهرست صفحه‌بندی‌شده + جستجو + جزئیات + تسویه با اعتبارسنجی مبلغ و جلوگیری از ثبت دوباره؛ وابسته به محدودهٔ صندوق سمت سرور |
 | `themeModeProvider` | `Notifier<ThemeMode>` | انتخاب تم کاربر (ماندگار) |
 | `ordersControllerProvider` | `Notifier<OrdersState>` | فهرست + خلاصه + watermark فید + جزئیات انتخاب‌شده + پرچم تغییر وضعیت؛ پولر ۳۰ ثانیه‌ای و `NewOrderDetector` داخل همین کنترلر |
 | `notificationCenterProvider` | `Provider<NotificationCenter>` | گذرگاه اعلان درون‌برنامه‌ای سفارش تازه (تک‌نمونه، بدون state) |

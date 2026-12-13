@@ -1,14 +1,15 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-
 import 'package:avyd_mobile/app/app_shell.dart';
 import 'package:avyd_mobile/app/navigation.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/features/assistant/assistant_screen.dart';
 import 'package:avyd_mobile/features/auth/login_screen.dart';
 import 'package:avyd_mobile/features/auth/splash_page.dart';
+import 'package:avyd_mobile/features/debts/debt_detail_screen.dart';
+import 'package:avyd_mobile/features/debts/debts_screen.dart';
 import 'package:avyd_mobile/features/orders/order_detail_screen.dart';
 import 'package:avyd_mobile/features/orders/orders_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// تنها جایی که مسیرها به صفحه‌ها وصل می‌شوند.
 ///
@@ -71,6 +72,22 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: ':id',
                     builder: (context, state) => OrderDetailScreen(
                       orderId: state.pathParameters['id'] ?? '',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.debts,
+                builder: (context, state) => const DebtsScreen(),
+                routes: <RouteBase>[
+                  GoRoute(
+                    path: ':orderId',
+                    builder: (context, state) => DebtDetailScreen(
+                      orderId: state.pathParameters['orderId'] ?? '',
                     ),
                   ),
                 ],

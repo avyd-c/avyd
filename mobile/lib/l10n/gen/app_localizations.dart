@@ -823,6 +823,240 @@ abstract class AppLocalizations {
   /// In fa, this message translates to:
   /// **'لغو سفارش'**
   String get orderActionCancelled;
+
+  /// No description provided for @navDebts.
+  ///
+  /// In fa, this message translates to:
+  /// **'بدهی‌ها'**
+  String get navDebts;
+
+  /// No description provided for @debtsTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'بدهی مشتریان'**
+  String get debtsTitle;
+
+  /// No description provided for @debtsSearchHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'جستجو با نام، شماره یا شمارهٔ سفارش…'**
+  String get debtsSearchHint;
+
+  /// No description provided for @debtsLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت بدهی‌ها…'**
+  String get debtsLoading;
+
+  /// No description provided for @debtsEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'بدهی‌ای پیدا نشد'**
+  String get debtsEmpty;
+
+  /// No description provided for @debtsEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'با ثبت سفارش نسیه، بدهی مشتری اینجا جمع می‌شود.'**
+  String get debtsEmptyBody;
+
+  /// No description provided for @debtsLoadMore.
+  ///
+  /// In fa, this message translates to:
+  /// **'بارگذاری بدهی‌های بیشتر'**
+  String get debtsLoadMore;
+
+  /// No description provided for @debtsLoadingMore.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال بارگذاری بدهی‌های بیشتر…'**
+  String get debtsLoadingMore;
+
+  /// No description provided for @debtsEndOfList.
+  ///
+  /// In fa, this message translates to:
+  /// **'همهٔ بدهی‌ها نمایش داده شد'**
+  String get debtsEndOfList;
+
+  /// No description provided for @debtsSummaryCount.
+  ///
+  /// In fa, this message translates to:
+  /// **'تعداد بدهی‌ها'**
+  String get debtsSummaryCount;
+
+  /// No description provided for @debtsSummaryPaid.
+  ///
+  /// In fa, this message translates to:
+  /// **'پرداخت‌شده'**
+  String get debtsSummaryPaid;
+
+  /// No description provided for @debtsSummaryBalance.
+  ///
+  /// In fa, this message translates to:
+  /// **'مانده'**
+  String get debtsSummaryBalance;
+
+  /// No description provided for @debtsBalance.
+  ///
+  /// In fa, this message translates to:
+  /// **'مانده بدهی'**
+  String get debtsBalance;
+
+  /// No description provided for @debtsTotal.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ کل'**
+  String get debtsTotal;
+
+  /// No description provided for @debtsPaid.
+  ///
+  /// In fa, this message translates to:
+  /// **'پرداخت‌شده'**
+  String get debtsPaid;
+
+  /// No description provided for @debtsPhone.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ تماس'**
+  String get debtsPhone;
+
+  /// No description provided for @debtsOrderNumber.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ سفارش'**
+  String get debtsOrderNumber;
+
+  /// No description provided for @debtsDetailTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'جزئیات بدهی'**
+  String get debtsDetailTitle;
+
+  /// No description provided for @debtsDetailLoadFailedBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت جزئیات این بدهی ناموفق بود؛ دوباره تلاش کنید.'**
+  String get debtsDetailLoadFailedBody;
+
+  /// No description provided for @debtsViewOrder.
+  ///
+  /// In fa, this message translates to:
+  /// **'مشاهدهٔ سفارش'**
+  String get debtsViewOrder;
+
+  /// No description provided for @debtsHistory.
+  ///
+  /// In fa, this message translates to:
+  /// **'تاریخچهٔ سفارش'**
+  String get debtsHistory;
+
+  /// No description provided for @debtsSettleTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'تسویه حساب'**
+  String get debtsSettleTitle;
+
+  /// No description provided for @debtsSettleAmountLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ تسویه (تومان)'**
+  String get debtsSettleAmountLabel;
+
+  /// No description provided for @debtsSettleAmountHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'مثلاً ۲۰۰۰۰۰'**
+  String get debtsSettleAmountHint;
+
+  /// No description provided for @debtsSettleAction.
+  ///
+  /// In fa, this message translates to:
+  /// **'ثبت تسویه'**
+  String get debtsSettleAction;
+
+  /// No description provided for @debtsSettleConfirmTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'تأیید تسویه'**
+  String get debtsSettleConfirmTitle;
+
+  /// No description provided for @debtsSettleConfirmBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'{amount} از بدهی {customer} تسویه شود؟'**
+  String debtsSettleConfirmBody(String amount, String customer);
+
+  /// No description provided for @debtsSettleSuccess.
+  ///
+  /// In fa, this message translates to:
+  /// **'تسویه ثبت شد'**
+  String get debtsSettleSuccess;
+
+  /// No description provided for @debtsSettledFully.
+  ///
+  /// In fa, this message translates to:
+  /// **'این بدهی تسویه شده است'**
+  String get debtsSettledFully;
+
+  /// No description provided for @debtsAccessDeniedTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسترسی به بدهی‌ها ندارید'**
+  String get debtsAccessDeniedTitle;
+
+  /// No description provided for @debtsAccessDeniedBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این بخش برای حساب شما مجاز نیست. اگر کارمند هستید، از مالک بخواهید دسترسی بدهی‌ها را بدهد؛ اگر پلن شما این قابلیت را ندارد، اشتراک را ارتقا دهید.'**
+  String get debtsAccessDeniedBody;
+
+  /// No description provided for @debtsNotFound.
+  ///
+  /// In fa, this message translates to:
+  /// **'این بدهی پیدا نشد'**
+  String get debtsNotFound;
+
+  /// No description provided for @debtsNotFoundBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'ممکن است تسویه شده یا سفارشش لغو شده باشد.'**
+  String get debtsNotFoundBody;
+
+  /// No description provided for @debtsOffline.
+  ///
+  /// In fa, this message translates to:
+  /// **'اتصال اینترنت برقرار نیست؛ پس از برقراری اتصال دوباره تلاش کنید.'**
+  String get debtsOffline;
+
+  /// No description provided for @debtsAmountRequired.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ را وارد کنید'**
+  String get debtsAmountRequired;
+
+  /// No description provided for @debtsAmountInvalid.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ معتبر نیست'**
+  String get debtsAmountInvalid;
+
+  /// No description provided for @debtsAmountPositive.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ باید بیشتر از صفر باشد'**
+  String get debtsAmountPositive;
+
+  /// No description provided for @debtsAmountExceeds.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ بیشتر از مانده بدهی است'**
+  String get debtsAmountExceeds;
+
+  /// No description provided for @debtsAmountTooLarge.
+  ///
+  /// In fa, this message translates to:
+  /// **'حداکثر مبلغ هر تسویه یک میلیارد تومان است'**
+  String get debtsAmountTooLarge;
 }
 
 class _AppLocalizationsDelegate

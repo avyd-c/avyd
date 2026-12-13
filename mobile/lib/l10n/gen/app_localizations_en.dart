@@ -400,4 +400,129 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get orderActionCancelled => 'Cancel order';
+
+  @override
+  String get navDebts => 'Debts';
+
+  @override
+  String get debtsTitle => 'Customer debts';
+
+  @override
+  String get debtsSearchHint => 'Search by name, phone or order number…';
+
+  @override
+  String get debtsLoading => 'Loading debts…';
+
+  @override
+  String get debtsEmpty => 'No debts found';
+
+  @override
+  String get debtsEmptyBody => 'Credit orders collect here as customer debts.';
+
+  @override
+  String get debtsLoadMore => 'Load more debts';
+
+  @override
+  String get debtsLoadingMore => 'Loading more debts…';
+
+  @override
+  String get debtsEndOfList => 'All debts loaded';
+
+  @override
+  String get debtsSummaryCount => 'Debts';
+
+  @override
+  String get debtsSummaryPaid => 'Paid';
+
+  @override
+  String get debtsSummaryBalance => 'Outstanding';
+
+  @override
+  String get debtsBalance => 'Outstanding balance';
+
+  @override
+  String get debtsTotal => 'Total';
+
+  @override
+  String get debtsPaid => 'Paid';
+
+  @override
+  String get debtsPhone => 'Phone';
+
+  @override
+  String get debtsOrderNumber => 'Order';
+
+  @override
+  String get debtsDetailTitle => 'Debt details';
+
+  @override
+  String get debtsDetailLoadFailedBody =>
+      'Could not load this debt; try again.';
+
+  @override
+  String get debtsViewOrder => 'View order';
+
+  @override
+  String get debtsHistory => 'Order history';
+
+  @override
+  String get debtsSettleTitle => 'Settlement';
+
+  @override
+  String get debtsSettleAmountLabel => 'Settlement amount (Toman)';
+
+  @override
+  String get debtsSettleAmountHint => 'e.g. 200000';
+
+  @override
+  String get debtsSettleAction => 'Record settlement';
+
+  @override
+  String get debtsSettleConfirmTitle => 'Confirm settlement';
+
+  @override
+  String debtsSettleConfirmBody(String amount, String customer) {
+    return 'Settle $amount of $customer\'s debt?';
+  }
+
+  @override
+  String get debtsSettleSuccess => 'Settlement recorded';
+
+  @override
+  String get debtsSettledFully => 'This debt is fully settled';
+
+  @override
+  String get debtsAccessDeniedTitle => 'No access to debts';
+
+  @override
+  String get debtsAccessDeniedBody =>
+      'This section is not available for your account. If you are an employee, ask the owner for debt access; if your plan does not include it, upgrade your subscription.';
+
+  @override
+  String get debtsNotFound => 'This debt was not found';
+
+  @override
+  String get debtsNotFoundBody =>
+      'It may be settled already, or its order cancelled.';
+
+  @override
+  String get debtsOffline =>
+      'No internet connection; try again once you are back online.';
+
+  @override
+  String get debtsAmountRequired => 'Enter an amount';
+
+  @override
+  String get debtsAmountInvalid => 'That amount is not valid';
+
+  @override
+  String get debtsAmountPositive => 'The amount must be greater than zero';
+
+  @override
+  String get debtsAmountExceeds =>
+      'The amount is more than the outstanding balance';
+
+  @override
+  String get debtsAmountTooLarge =>
+      'One settlement is at most one billion tomans';
 }

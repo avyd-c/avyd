@@ -183,5 +183,54 @@
         "type": "String"
       }
     }
-  }
+  },
+  "navDebts": "بدهی‌ها",
+  "debtsTitle": "بدهی مشتریان",
+  "debtsSearchHint": "جستجو با نام، شماره یا شمارهٔ سفارش…",
+  "debtsLoading": "در حال دریافت بدهی‌ها…",
+  "debtsEmpty": "بدهی‌ای پیدا نشد",
+  "debtsEmptyBody": "با ثبت سفارش نسیه، بدهی مشتری اینجا جمع می‌شود.",
+  "debtsLoadMore": "بارگذاری بدهی‌های بیشتر",
+  "debtsLoadingMore": "در حال بارگذاری بدهی‌های بیشتر…",
+  "debtsEndOfList": "همهٔ بدهی‌ها نمایش داده شد",
+  "debtsSummaryCount": "تعداد بدهی‌ها",
+  "debtsSummaryPaid": "پرداخت‌شده",
+  "debtsSummaryBalance": "مانده",
+  "debtsBalance": "مانده بدهی",
+  "debtsTotal": "مبلغ کل",
+  "debtsPaid": "پرداخت‌شده",
+  "debtsPhone": "شمارهٔ تماس",
+  "debtsOrderNumber": "شمارهٔ سفارش",
+  "debtsDetailTitle": "جزئیات بدهی",
+  "debtsDetailLoadFailedBody": "دریافت جزئیات این بدهی ناموفق بود؛ دوباره تلاش کنید.",
+  "debtsViewOrder": "مشاهدهٔ سفارش",
+  "debtsHistory": "تاریخچهٔ سفارش",
+  "debtsSettleTitle": "تسویه حساب",
+  "debtsSettleAmountLabel": "مبلغ تسویه (تومان)",
+  "debtsSettleAmountHint": "مثلاً ۲۰۰۰۰۰",
+  "debtsSettleAction": "ثبت تسویه",
+  "debtsSettleConfirmTitle": "تأیید تسویه",
+  "debtsSettleConfirmBody": "{amount} از بدهی {customer} تسویه شود؟",
+  "@debtsSettleConfirmBody": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      },
+      "customer": {
+        "type": "String"
+      }
+    }
+  },
+  "debtsSettleSuccess": "تسویه ثبت شد",
+  "debtsSettledFully": "این بدهی تسویه شده است",
+  "debtsAccessDeniedTitle": "دسترسی به بدهی‌ها ندارید",
+  "debtsAccessDeniedBody": "این بخش برای حساب شما مجاز نیست. اگر کارمند هستید، از مالک بخواهید دسترسی بدهی‌ها را بدهد؛ اگر پلن شما این قابلیت را ندارد، اشتراک را ارتقا دهید.",
+  "debtsNotFound": "این بدهی پیدا نشد",
+  "debtsNotFoundBody": "ممکن است تسویه شده یا سفارشش لغو شده باشد.",
+  "debtsOffline": "اتصال اینترنت برقرار نیست؛ پس از برقراری اتصال دوباره تلاش کنید.",
+  "debtsAmountRequired": "مبلغ را وارد کنید",
+  "debtsAmountInvalid": "مبلغ معتبر نیست",
+  "debtsAmountPositive": "مبلغ باید بیشتر از صفر باشد",
+  "debtsAmountExceeds": "مبلغ بیشتر از مانده بدهی است",
+  "debtsAmountTooLarge": "حداکثر مبلغ هر تسویه یک میلیارد تومان است"
 }

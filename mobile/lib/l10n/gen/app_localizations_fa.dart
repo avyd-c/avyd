@@ -397,4 +397,127 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get orderActionCancelled => 'لغو سفارش';
+
+  @override
+  String get navDebts => 'بدهی‌ها';
+
+  @override
+  String get debtsTitle => 'بدهی مشتریان';
+
+  @override
+  String get debtsSearchHint => 'جستجو با نام، شماره یا شمارهٔ سفارش…';
+
+  @override
+  String get debtsLoading => 'در حال دریافت بدهی‌ها…';
+
+  @override
+  String get debtsEmpty => 'بدهی‌ای پیدا نشد';
+
+  @override
+  String get debtsEmptyBody =>
+      'با ثبت سفارش نسیه، بدهی مشتری اینجا جمع می‌شود.';
+
+  @override
+  String get debtsLoadMore => 'بارگذاری بدهی‌های بیشتر';
+
+  @override
+  String get debtsLoadingMore => 'در حال بارگذاری بدهی‌های بیشتر…';
+
+  @override
+  String get debtsEndOfList => 'همهٔ بدهی‌ها نمایش داده شد';
+
+  @override
+  String get debtsSummaryCount => 'تعداد بدهی‌ها';
+
+  @override
+  String get debtsSummaryPaid => 'پرداخت‌شده';
+
+  @override
+  String get debtsSummaryBalance => 'مانده';
+
+  @override
+  String get debtsBalance => 'مانده بدهی';
+
+  @override
+  String get debtsTotal => 'مبلغ کل';
+
+  @override
+  String get debtsPaid => 'پرداخت‌شده';
+
+  @override
+  String get debtsPhone => 'شمارهٔ تماس';
+
+  @override
+  String get debtsOrderNumber => 'شمارهٔ سفارش';
+
+  @override
+  String get debtsDetailTitle => 'جزئیات بدهی';
+
+  @override
+  String get debtsDetailLoadFailedBody =>
+      'دریافت جزئیات این بدهی ناموفق بود؛ دوباره تلاش کنید.';
+
+  @override
+  String get debtsViewOrder => 'مشاهدهٔ سفارش';
+
+  @override
+  String get debtsHistory => 'تاریخچهٔ سفارش';
+
+  @override
+  String get debtsSettleTitle => 'تسویه حساب';
+
+  @override
+  String get debtsSettleAmountLabel => 'مبلغ تسویه (تومان)';
+
+  @override
+  String get debtsSettleAmountHint => 'مثلاً ۲۰۰۰۰۰';
+
+  @override
+  String get debtsSettleAction => 'ثبت تسویه';
+
+  @override
+  String get debtsSettleConfirmTitle => 'تأیید تسویه';
+
+  @override
+  String debtsSettleConfirmBody(String amount, String customer) {
+    return '$amount از بدهی $customer تسویه شود؟';
+  }
+
+  @override
+  String get debtsSettleSuccess => 'تسویه ثبت شد';
+
+  @override
+  String get debtsSettledFully => 'این بدهی تسویه شده است';
+
+  @override
+  String get debtsAccessDeniedTitle => 'دسترسی به بدهی‌ها ندارید';
+
+  @override
+  String get debtsAccessDeniedBody =>
+      'این بخش برای حساب شما مجاز نیست. اگر کارمند هستید، از مالک بخواهید دسترسی بدهی‌ها را بدهد؛ اگر پلن شما این قابلیت را ندارد، اشتراک را ارتقا دهید.';
+
+  @override
+  String get debtsNotFound => 'این بدهی پیدا نشد';
+
+  @override
+  String get debtsNotFoundBody => 'ممکن است تسویه شده یا سفارشش لغو شده باشد.';
+
+  @override
+  String get debtsOffline =>
+      'اتصال اینترنت برقرار نیست؛ پس از برقراری اتصال دوباره تلاش کنید.';
+
+  @override
+  String get debtsAmountRequired => 'مبلغ را وارد کنید';
+
+  @override
+  String get debtsAmountInvalid => 'مبلغ معتبر نیست';
+
+  @override
+  String get debtsAmountPositive => 'مبلغ باید بیشتر از صفر باشد';
+
+  @override
+  String get debtsAmountExceeds => 'مبلغ بیشتر از مانده بدهی است';
+
+  @override
+  String get debtsAmountTooLarge => 'حداکثر مبلغ هر تسویه یک میلیارد تومان است';
 }

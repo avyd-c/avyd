@@ -73,6 +73,24 @@ abstract final class Endpoints {
   /// فقط گذارهای `ownerAllowedNext` دکمه می‌شوند؛ سرور دوباره چک می‌کند.
   static const String orderStatus = '/order/status';
 
+  // ── دفتر بدهی مشتری (#226) ───────────────────────────────────────────────
+  // سه مسیر از `OrderController`: فهرست و جزئیات با قابلیت `debts:read` و
+  // تسویه با `debts:write`. مالک/ادمین از دروازهٔ قابلیت رد نمی‌شوند؛ کارمند
+  // بدون قابلیت ۴۰۳ می‌گیرد و بدهی کس دیگر ۴۰۴ است (هرگز ۴۰۳).
+
+  /// `GET /order/debt?page=&limit=&search=` — فهرست صفحه‌ای دفتر بدهی.
+  /// `search` حداکثر ۸۰ کاراکتر است (`ListDebtDto`). بدون سقف صریح.
+  static const String debts = '/order/debt';
+
+  /// `GET /order/debt/:orderId` — یک ردیف دفتر + خلاصهٔ سفارش + تاریخچه.
+  /// بدون سقف. `orderId` روی سیم UUID است ولی encode می‌شود (مثل بقیه).
+  static String debtOf(String orderId) =>
+      '$debts/${Uri.encodeComponent(orderId)}';
+
+  /// `POST /order/debt/settle` — بدنه دقیقاً `{ orderId, amount }`
+  /// (`SettleDebtDto`؛ فیلد اضافه ۴۰۰ است). سقف ۳۰ در دقیقه.
+  static const String settleDebt = '$debts/settle';
+
   // ── دستیار ──────────────────────────────────────────────────────────────────
   // شش مسیر، چهار ثابت: هر دو route گفتگو یک مسارند و با **متد** فرق دارند،
   // و ثابت فقط مسیر نگه می‌دارد (مثل بقیهٔ همین فایل).

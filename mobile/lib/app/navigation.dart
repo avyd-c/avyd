@@ -16,6 +16,12 @@ abstract final class AppRoutes {
   /// جزئیات یک سفارش — زیرمسیر `orders` برای دیپ‌لینک اعلان.
   static String orderDetail(String id) => '$orders/$id';
 
+  /// دفتر بدهی مشتریان (#226).
+  static const String debts = '/debts';
+
+  /// جزئیات یک بدهی — زیرمسیر `debts`؛ `orderId` کلید ردیف دفتر است.
+  static String debtDetail(String orderId) => '$debts/$orderId';
+
   /// صفحهٔ میزبان قدیمی (فاز بیس). نگه داشته شده تا لینک‌های قدیمی به
   /// `/orders` برگردند؛ صفحهٔ تازه همان `orders` است.
   static const String shell = '/shell';
@@ -42,6 +48,8 @@ bool canUseAssistant(SessionState session) {
 bool isBusinessLocation(String location) =>
     location == AppRoutes.orders ||
     location.startsWith('${AppRoutes.orders}/') ||
+    location == AppRoutes.debts ||
+    location.startsWith('${AppRoutes.debts}/') ||
     location == AppRoutes.assistant ||
     location.startsWith('${AppRoutes.assistant}/');
 
@@ -78,9 +86,9 @@ String? returnAfterLogin(SessionState session, String? from) {
 /// | `signedIn` | orders، مگر همین حالا آنجا باشد |
 /// | `signedIn` کارمند + `assistant` | orders (دستیار ممنوع) |
 ///
-/// یعنی صفحه‌های کسب‌وکار (`orders` و `assistant`) **پشت همین یک قاعده**‌اند:
-/// کاربر واردشده مستقیم به آن‌ها می‌رسد و هر وضعیت دیگری به `login`/`splash`
-/// برمی‌گردد. صفحهٔ قدیمی `shell` هم به `orders` هدایت می‌شود.
+/// یعنی صفحه‌های کسب‌وکار (`orders`، `debts` و `assistant`) **پشت همین یک
+/// قاعده**‌اند: کاربر واردشده مستقیم به آن‌ها می‌رسد و هر وضعیت دیگری به
+/// `login`/`splash` برمی‌گردد. صفحهٔ قدیمی `shell` هم به `orders` هدایت می‌شود.
 String? redirectFor(String location, SessionState session) {
   final status = session.status;
   final isAtLogin = location == AppRoutes.login;
@@ -88,9 +96,11 @@ String? redirectFor(String location, SessionState session) {
   final isAtShell = location == AppRoutes.shell;
   final isAtOrders = location == AppRoutes.orders ||
       location.startsWith('${AppRoutes.orders}/');
+  final isAtDebts = location == AppRoutes.debts ||
+      location.startsWith('${AppRoutes.debts}/');
   final isAtAssistant = location == AppRoutes.assistant ||
       location.startsWith('${AppRoutes.assistant}/');
-  final isAtBusiness = isAtOrders || isAtAssistant || isAtShell;
+  final isAtBusiness = isAtOrders || isAtDebts || isAtAssistant || isAtShell;
 
   return switch (status) {
     SessionStatus.unknown => isAtSplash ? null : AppRoutes.splash,
@@ -106,3 +116,23 @@ String? redirectFor(String location, SessionState session) {
                     : AppRoutes.orders,
   };
 }
+
+/// شاخه‌های ثابت `StatefulShellRoute` در `app/router.dart` و `app_shell.dart`.
+///
+/// ترتیب همان ترتیب مقصدهای نوار پایین است (به‌جز دستیار که برای کارمند
+/// ساخته نمی‌شود): ۰ سفارش‌ها، ۱ بدهی‌ها، ۲ دستیار.
+abstract final class AppShellBranch {
+  static const int orders = 0;
+  static const int debts = 1;
+  static const int assistant = 2;
+}
+
+/// شاخه‌ای که نوار پایین باید انتخاب‌شده نشان دهد.
+///
+/// تب دستیار برای کارمند وجود ندارد؛ اگر به هر دلیلی روی شاخهٔ ۲ مانده باشد،
+/// سفارش‌ها انتخاب‌شده دیده می‌شود (redirect همان لحظه هم او را به سفارش‌ها
+/// می‌برد). بدون این، `NavigationBar` با ایندکس بی‌مقصد assert می‌شکند.
+int shellSelectedBranch(int branchIndex, {required bool showAssistant}) =>
+    !showAssistant && branchIndex == AppShellBranch.assistant
+        ? AppShellBranch.orders
+        : branchIndex;
