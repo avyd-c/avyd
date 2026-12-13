@@ -6,10 +6,11 @@ import {
 import * as bcrypt from 'bcrypt';
 import { UserService } from 'src/user/services/user.service';
 import { OtpService } from './otp.service';
-import { TokenService } from './token.service';
+import { TokenService, type DeviceInfo } from './token.service';
 import { UserSerializer } from 'src/user/services/user.serializer';
 import { EmployeeService } from 'src/employee/services/employee.service';
 import { EmployeeSerializer } from 'src/employee/serializers/employee.serializer';
+import { SessionService } from './session.service';
 import type { User } from 'src/generated/prisma/client';
 
 @Injectable()
@@ -19,6 +20,7 @@ export class AuthService {
     private readonly otpService: OtpService,
     private readonly tokenService: TokenService,
     private readonly employeeService: EmployeeService,
+    private readonly sessionService: SessionService,
   ) {}
 
   /** The user subject is its own tenant; an employee belongs to an owner. */
@@ -42,7 +44,11 @@ export class AuthService {
       throw new UnauthorizedException('auth.account_disabled');
   }
 
-  async loginWithPassword(phonenumber: string, password: string) {
+  async loginWithPassword(
+    phonenumber: string,
+    password: string,
+    device: DeviceInfo = {},
+  ) {
     const user = await this.userService.findByPhone(phonenumber, true);
     if (!user) throw new NotFoundException('user.user_not_found');
 
@@ -56,7 +62,11 @@ export class AuthService {
       throw new UnauthorizedException('auth.account_disabled');
 
     const { accessToken, refreshToken } =
-      await this.tokenService.generateTokens(this.userSubject(user));
+      await this.tokenService.generateTokens(
+        this.userSubject(user),
+        undefined,
+        device,
+      );
 
     return {
       user: UserSerializer.serialize(user),
@@ -65,7 +75,11 @@ export class AuthService {
     };
   }
 
-  async loginEmployee(username: string, password: string) {
+  async loginEmployee(
+    username: string,
+    password: string,
+    device: DeviceInfo = {},
+  ) {
     const emp = await this.employeeService.findByUsername(username);
     if (!emp) throw new NotFoundException('employee.not_found');
 
@@ -80,12 +94,16 @@ export class AuthService {
     await this.assertOwnerActive(String(emp.ownerId));
 
     const { accessToken, refreshToken } =
-      await this.tokenService.generateTokens({
-        id: String(emp.id),
-        ownerId: String(emp.ownerId),
-        role: 'employee',
-        username: emp.username,
-      });
+      await this.tokenService.generateTokens(
+        {
+          id: String(emp.id),
+          ownerId: String(emp.ownerId),
+          role: 'employee',
+          username: emp.username,
+        },
+        undefined,
+        device,
+      );
 
     return {
       user: EmployeeSerializer.serialize(emp),
@@ -94,7 +112,7 @@ export class AuthService {
     };
   }
 
-  async loginWithOtp(phone: string, otp: string) {
+  async loginWithOtp(phone: string, otp: string, device: DeviceInfo = {}) {
     const isValid = await this.otpService.verifyOtp(phone, otp);
     if (!isValid) throw new UnauthorizedException('auth.invalid_otp');
 
@@ -109,7 +127,11 @@ export class AuthService {
       });
     }
     const { accessToken, refreshToken } =
-      await this.tokenService.generateTokens(this.userSubject(user));
+      await this.tokenService.generateTokens(
+        this.userSubject(user),
+        undefined,
+        device,
+      );
 
     return {
       user: UserSerializer.serialize(user),
@@ -123,7 +145,7 @@ export class AuthService {
     if (!verified) {
       throw new UnauthorizedException('auth.invalid_refresh_token');
     }
-    const { userId, sessionId } = verified;
+    const { userId, sessionId, deviceId } = verified;
 
     const user = await this.userService.findById(userId).catch(() => null);
     if (user) {
@@ -132,6 +154,7 @@ export class AuthService {
       return await this.tokenService.generateTokens(
         this.userSubject(user),
         sessionId,
+        { deviceId },
       );
     }
 
@@ -150,6 +173,7 @@ export class AuthService {
         username: employee.username,
       },
       sessionId,
+      { deviceId },
     );
   }
 
@@ -191,6 +215,27 @@ export class AuthService {
       userId,
       accessToken,
       sessionIds,
+    );
+  }
+
+  /**
+   * Revokes one session of the caller. The session record is checked first:
+   * a foreign or unknown id is a 404 and its fingerprints are never touched.
+   * Only the caller's own session may blacklist the presented access token;
+   * the account-wide key is never written, so every other device survives.
+   */
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+    accessToken?: string,
+    isCurrent = false,
+  ) {
+    await this.sessionService.revokeSession(userId, sessionId);
+    await this.tokenService.invalidateSession(
+      userId,
+      sessionId,
+      accessToken,
+      isCurrent,
     );
   }
 

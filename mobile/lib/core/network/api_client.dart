@@ -1,17 +1,21 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:cookie_jar/cookie_jar.dart';
-import 'package:dio/dio.dart';
-import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
-
 import 'package:avyd_mobile/core/config/app_config.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:avyd_mobile/core/network/single_flight.dart';
+import 'package:avyd_mobile/core/storage/cookie_migration.dart';
+import 'package:avyd_mobile/core/storage/flutter_secure_store.dart';
+import 'package:avyd_mobile/core/storage/secure_cookie_storage.dart';
+import 'package:avyd_mobile/core/storage/secure_store.dart';
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:dio/dio.dart';
+import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// تنها کلاینت HTTP اپ — هم‌نقش `frontend/src/libs/axios.ts`.
 ///
@@ -39,22 +43,34 @@ class ApiClient {
   factory ApiClient.forTest(Dio dio, {CookieJar? cookieJar}) =>
       ApiClient._(dio, cookieJar ?? CookieJar(), AppConfig.fromEnvironment());
 
-  /// راه‌اندازی: ظرف کوکی دائمی + دو اینترسپتور.
-  static Future<ApiClient> open({AppConfig? config}) async {
+  /// راه‌اندازی: ظرف کوکی امن + دو اینترسپتور.
+  ///
+  /// [secureStore] در `main()` با شناسهٔ دستگاه شریک است؛ اگر داده نشود یک
+  /// انبار امن تازه ساخته می‌شود.
+  static Future<ApiClient> open({
+    AppConfig? config,
+    SecureKeyValueStore? secureStore,
+  }) async {
     final effective = config ?? AppConfig.fromEnvironment();
+    final store =
+        secureStore ?? const FlutterSecureKeyValueStore(FlutterSecureStorage());
     final supportDir = await getApplicationSupportDirectory();
 
-    // کوکی‌ها در مسیر خصوصی اپ ذخیره می‌شوند و بین اجراها می‌مانند — وگرنه
-    // هر بار که سیستم اپ را کشت، کاربر دوباره باید وارد می‌شد.
-    //
-    // ⚠️ `FileStorage` متن ساده است. توکن refresh یک هفته زندگی می‌کند، پس
-    // این یک بدهی امنیتی آگاهانه است: راه سخت‌کارشده، پیاده‌سازی `Storage`
-    // روی `flutter_secure_storage` است (gap ثبت‌شده در known-gaps.md).
+    // issue #224: کوکی‌های نشست (توکن httpOnly) در انبار امن دستگاه می‌مانند،
+    // نه فایل متن‌ساده. نسخهٔ قدیمی کوکی‌ها را در `avyd_cookies` (FileStorage)
+    // می‌نوشت؛ یک‌بار منتقل و پاک می‌شود تا کاربر بعد از آپدیت بیرون نیفتد.
+    await CookieStoreMigrator(
+      secure: store,
+      legacy: FileLegacyCookieStore(
+        Directory('${supportDir.path}${Platform.pathSeparator}avyd_cookies'),
+      ),
+    ).run();
+
+    // `ignoreExpires: true` عمداً همان قبلی است: عمر کوکی را سرور تعیین
+    // می‌کند و ۴۰۱/refresh مسیر واقعی تمدید است.
     final cookieJar = PersistCookieJar(
       ignoreExpires: true,
-      storage: FileStorage(
-        '${supportDir.path}${Platform.pathSeparator}avyd_cookies',
-      ),
+      storage: SecureCookieStorage(store),
     );
 
     final dio = Dio(
@@ -286,5 +302,54 @@ class AuthInterceptor extends InterceptorsWrapper {
       return false;
     }
     return true;
+  }
+}
+
+/// ظرف کوکی قدیمی روی فایل متن‌ساده.
+///
+/// چیدمان از خود `cookie_jar` می‌آید، نه از حدس: `FileStorage.init` مسیر را
+/// `<dir>/ie<ignoreExpires?1:0>_ps<persistSession?1:0>/` می‌سازد
+/// (`cookie_jar-4.0.9/lib/src/file_storage.dart`) و کلید هر ورودی دقیقاً نام
+/// فایل است. ظرف قبلی اپ `PersistCookieJar(ignoreExpires: true)` با
+/// `persistSession` پیش‌فرض (`true`) بود، پس `ie1_ps1`.
+///
+/// این کلاس فقط خواندن/حذف می‌کند؛ تصمیم مهاجرت در
+/// `core/storage/cookie_migration.dart` خالص و تست‌شده است. `dart:io` فقط در
+/// همین فایل از `core/` مجاز است (mobile/AGENTS.md §۱).
+class FileLegacyCookieStore implements LegacyCookieStore {
+  FileLegacyCookieStore(this._root);
+
+  /// پوشهٔ `avyd_cookies`؛ نه خودِ زیرپوشهٔ `ie1_ps1`.
+  final Directory _root;
+
+  Directory get _cookiesDir =>
+      Directory('${_root.path}${Platform.pathSeparator}ie1_ps1');
+
+  @override
+  Future<Map<String, String>> readAll() async {
+    if (!await _cookiesDir.exists()) {
+      return const <String, String>{};
+    }
+    final entries = <String, String>{};
+    await for (final entity in _cookiesDir.list(followLinks: false)) {
+      if (entity is! File) {
+        continue;
+      }
+      final name = entity.uri.pathSegments.last;
+      try {
+        entries[name] = await entity.readAsString();
+      } on Object {
+        // فایل خراب/غیرقابل‌خواندن: نادیده گرفته می‌شود و در پایان با کل پوشه
+        // پاک می‌شود؛ ماندن توکن در متن ساده بدتر از از دست رفتن نشست است.
+      }
+    }
+    return entries;
+  }
+
+  @override
+  Future<void> deleteAll() async {
+    if (await _root.exists()) {
+      await _root.delete(recursive: true);
+    }
   }
 }

@@ -80,6 +80,29 @@ describe('JwtStrategy', () => {
     ).resolves.toMatchObject({ userId: USER_ID });
   });
 
+  it('forwards the session and device claims of the access token', async () => {
+    const { strategy } = setup();
+
+    await expect(
+      strategy.validate(request(), {
+        ...payload(CUTOFF / 1000),
+        sid: 'session-1',
+        did: 'device-1',
+      }),
+    ).resolves.toMatchObject({ sid: 'session-1', did: 'device-1' });
+  });
+
+  it('forwards neither claim for a legacy access token', async () => {
+    const { strategy } = setup();
+
+    const user = await strategy.validate(request(), payload(CUTOFF / 1000));
+
+    // No sid/did claim: routes fall back to "no current session" and the
+    // implicit device, instead of failing.
+    expect(user.sid).toBeUndefined();
+    expect(user.did).toBeUndefined();
+  });
+
   it('fails closed on a cutoff with no token issue time', async () => {
     const { strategy } = setup({ [`bl_user:${USER_ID}`]: CUTOFF });
 

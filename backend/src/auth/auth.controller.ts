@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
   Post,
   Req,
   Res,
@@ -18,6 +20,7 @@ import {
   SetPasswordDto,
   verifyOtpDto,
 } from './dto';
+import { DeviceInfoDto } from './dto/device-info.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
@@ -28,6 +31,24 @@ import { PasswordService } from './services/password.service';
 import { AuthCookieService } from './services/auth-cookie.service';
 import { ResponseFactory } from 'src/common/response/response.factory';
 import { SessionService } from './services/session.service';
+import type { DeviceInfo } from './services/token.service';
+
+/**
+ * Longest `User-Agent` kept on a session record. The header is
+ * client-controlled and only ever displayed, so it is truncated rather than
+ * trusted at any length.
+ */
+const USER_AGENT_MAX_LENGTH = 512;
+
+/** The device identity a login forwards from the body and the request header. */
+function deviceInfo(dto: DeviceInfoDto, req: FastifyRequest): DeviceInfo {
+  const userAgent = req.headers['user-agent'];
+  return {
+    deviceId: dto.deviceId,
+    deviceName: dto.deviceName,
+    userAgent: userAgent?.slice(0, USER_AGENT_MAX_LENGTH),
+  };
+}
 
 @Controller('auth')
 export class AuthController {
@@ -44,10 +65,15 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   async loginWithPassword(
     @Body() dto: loginDto,
+    @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
     const { accessToken, refreshToken, user } =
-      await this.authService.loginWithPassword(dto.phonenumber, dto.password);
+      await this.authService.loginWithPassword(
+        dto.phonenumber,
+        dto.password,
+        deviceInfo(dto, req),
+      );
     this.authCookies.setAuthCookies(res, { accessToken, refreshToken });
     return this.results.message({ user }, 'auth.login_success');
   }
@@ -57,10 +83,15 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 5 } })
   async employeeLogin(
     @Body() dto: employeeLoginDto,
+    @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
     const { accessToken, refreshToken, user } =
-      await this.authService.loginEmployee(dto.username, dto.password);
+      await this.authService.loginEmployee(
+        dto.username,
+        dto.password,
+        deviceInfo(dto, req),
+      );
     this.authCookies.setAuthCookies(res, { accessToken, refreshToken });
     return this.results.message({ user }, 'auth.login_success');
   }
@@ -86,10 +117,15 @@ export class AuthController {
   @Throttle({ default: { ttl: 180000, limit: 6 } })
   async loginWithOtp(
     @Body() dto: verifyOtpDto,
+    @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
     const { accessToken, refreshToken, user } =
-      await this.authService.loginWithOtp(dto.phonenumber, dto.code);
+      await this.authService.loginWithOtp(
+        dto.phonenumber,
+        dto.code,
+        deviceInfo(dto, req),
+      );
     this.authCookies.setAuthCookies(res, { accessToken, refreshToken });
 
     return this.results.message({ user }, 'auth.login_success');
@@ -173,8 +209,45 @@ export class AuthController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Get('sessions')
   async getSessions(@Req() req: CustomFastifyRequest) {
-    const sessions = await this.sessionService.listForUser(req.user.userId);
+    const sessions = await this.sessionService.listForUser(
+      req.user.userId,
+      // The access token's session id marks exactly one row as `current`; a
+      // legacy token carries none and marks no row.
+      req.user.sid,
+    );
     return this.results.message(sessions, 'common.operation_successful');
+  }
+
+  /**
+   * Revokes one session of the caller. Ownership is the service's job: a
+   * session that is not the caller's is reported as absent (404), never as
+   * forbidden, so ids cannot be probed.
+   *
+   * Only when the revoked session is the one making this request are the auth
+   * cookies cleared and the presented access token blacklisted (15 minutes,
+   * like logout). The account-wide key is never written, so every other
+   * device stays signed in.
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Delete('sessions/:id')
+  async revokeSession(
+    @Req() req: CustomFastifyRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    const accessToken =
+      req.headers.authorization?.replace('Bearer ', '') ||
+      req.cookies?.['accessToken'] ||
+      '';
+    const isCurrent = id === req.user.sid;
+    await this.authService.revokeSession(
+      req.user.userId,
+      id,
+      accessToken,
+      isCurrent,
+    );
+    if (isCurrent) this.authCookies.clearAuthCookies(res);
+    return this.results.messageOnly('auth.session_revoked');
   }
 
   /**

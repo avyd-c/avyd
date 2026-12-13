@@ -23,10 +23,23 @@ export interface AuthSubject {
   username?: string;
 }
 
+/** Client-supplied identity of the device a session belongs to. */
+export interface DeviceInfo {
+  deviceId?: string;
+  deviceName?: string;
+  /** `User-Agent` captured at login; free-form, already truncated by the caller. */
+  userAgent?: string;
+}
+
 /** A verified refresh token: its owner and the device session it opens. */
 export interface VerifiedRefreshToken {
   userId: string;
   sessionId: string;
+  /**
+   * Device id carried by the token, or undefined for a token minted before
+   * device ids existed. The implicit device is then the session id.
+   */
+  deviceId?: string;
 }
 
 /** One session's live fingerprint. Rotation overwrites it; logout deletes it. */
@@ -96,8 +109,14 @@ export class TokenService {
    * Issues an access + refresh pair. `sessionId` is the device session the
    * pair belongs to: logins omit it (a new session opens), refreshes pass back
    * the verified one so the session — and every other device — survives.
+   * `device` is the client-supplied device identity: logins forward it from
+   * the body, refreshes carry the verified device id forward.
    */
-  async generateTokens(subject: AuthSubject, sessionId: string = randomUUID()) {
+  async generateTokens(
+    subject: AuthSubject,
+    sessionId: string = randomUUID(),
+    device: DeviceInfo = {},
+  ) {
     const { id, ownerId, role, phonenumber, username } = subject;
 
     const payload: payloadType = {
@@ -108,17 +127,29 @@ export class TokenService {
       role,
     };
 
-    const accessToken = this.jwtService.sign(payload, {
-      secret: this.config.get<string>('JWT_ACCESS_SECRET'),
-      expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN') || '15m',
-    });
+    // The access token names the session it belongs to (`sid`) so a route can
+    // tell which listed row is the caller's own. `did` is the device id when
+    // the client sent one; absent means the implicit device is `sid`.
+    const accessToken = this.jwtService.sign(
+      { ...payload, sid: sessionId, did: device.deviceId },
+      {
+        secret: this.config.get<string>('JWT_ACCESS_SECRET'),
+        expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN') || '15m',
+      },
+    );
 
     // The session id stays stable (`jti`) so the device keeps its session
     // across rotations, while a per-issuance `nonce` keeps every issuance
     // unique: two issuances in the same second must still differ, otherwise
-    // rotation cannot invalidate the previous token.
+    // rotation cannot invalidate the previous token. `did` rides along so a
+    // refresh can carry the device id forward.
     const refreshToken = this.jwtService.sign(
-      { ...payload, jti: sessionId, nonce: randomUUID() },
+      {
+        ...payload,
+        did: device.deviceId,
+        jti: sessionId,
+        nonce: randomUUID(),
+      },
       {
         secret:
           this.config.get<string>('JWT_REFRESH_SECRET') ||
@@ -168,7 +199,7 @@ export class TokenService {
     // every issued refresh token has exactly one session record behind it and
     // no login route can forget to write one. Re-issuing the same session only
     // rotates its fingerprint: other devices keep their own sessions untouched.
-    await this.sessionService.register(id, refreshToken, sessionId);
+    await this.sessionService.register(id, refreshToken, sessionId, device);
 
     return { accessToken, refreshToken };
   }
@@ -226,7 +257,7 @@ export class TokenService {
       typeof stored === 'string' &&
       fingerprintsEqual(stored, hashRefreshToken(token))
     ) {
-      return { userId, sessionId };
+      return { userId, sessionId, deviceId: payload.did };
     }
 
     // The token rotated a moment ago: the replaced fingerprint is still valid
@@ -242,7 +273,7 @@ export class TokenService {
       typeof previous === 'string' &&
       fingerprintsEqual(previous, hashRefreshToken(token))
     ) {
-      return { userId, sessionId };
+      return { userId, sessionId, deviceId: payload.did };
     }
 
     // An unknown session — neither fingerprint exists — is simply rejected:
@@ -336,6 +367,43 @@ export class TokenService {
     } catch (error) {
       if (!(error instanceof NotFoundException)) throw error;
     }
+  }
+
+  /**
+   * Deletes the refresh fingerprints of ONE session. Unlike `invalidateTokens`
+   * this never writes the account-wide `bl_user` key: revoking one device must
+   * leave every other device signed in.
+   *
+   * The presented access token is blacklisted (15 minutes, like logout) only
+   * when the revoked session is the caller's own: revoking a sibling device
+   * must not sign this browser out. Without an access token nothing is
+   * blacklisted at all — never the whole account.
+   */
+  async invalidateSession(
+    userId: string,
+    sessionId: string,
+    accessToken?: string,
+    isCurrent = false,
+  ): Promise<void> {
+    if (isCurrent && accessToken) {
+      // Fail-closed: without the blacklist entry the caller's access token
+      // keeps working after its session was revoked.
+      await guardRedis(
+        () => this.cache.set(`bl_access:${accessToken}`, true, 900000),
+        'auth.redis_unavailable',
+        'token.service: cache.set access blacklist (session revoke)',
+      );
+    }
+    await guardRedis(
+      () => this.cache.del(refreshKey(userId, sessionId)),
+      'auth.redis_unavailable',
+      'token.service: cache.del refresh session (revoke)',
+    );
+    await guardRedis(
+      () => this.cache.del(previousRefreshKey(userId, sessionId)),
+      'auth.redis_unavailable',
+      'token.service: cache.del previous refresh session (revoke)',
+    );
   }
 
   /**

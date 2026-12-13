@@ -1,9 +1,9 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:avyd_mobile/core/device/device_identity.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// ورود و خروج. تنها جایی که endpointهای auth صدا زده می‌شوند.
 ///
@@ -11,13 +11,28 @@ import 'package:avyd_mobile/core/network/endpoints.dart';
 /// می‌پذیرد. پایپ سراسری با `forbidNonWhitelisted` هر فیلد اضافه را ۴۰۰
 /// می‌کند (`backend/src/common/apply-http-globals.ts`).
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => AuthRepository(ref.watch(apiClientProvider)),
+  (ref) => AuthRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(deviceIdentityProvider),
+  ),
 );
 
 class AuthRepository {
-  const AuthRepository(this._client);
+  const AuthRepository(this._client, this._deviceIdentity);
 
   final ApiClient _client;
+  final DeviceIdentity _deviceIdentity;
+
+  /// اعتبارنامه + هویت اختیاری دستگاه (`deviceId`/`deviceName`).
+  ///
+  /// هر سه مسیر ورود بک‌اند `DeviceInfoDto` را ارث می‌برند؛ اپ فقط دو مسیر
+  /// ورود مالک را دارد (رمز و OTP) و `employee-login` در آن وجود ندارد.
+  Future<Map<String, Object?>> _loginBody(
+    Map<String, Object?> credentials,
+  ) async => <String, Object?>{
+    ...credentials,
+    ...await _deviceIdentity.loginFields(),
+  };
 
   /// آیا این شماره رمز دارد؟ قدم اول جریان ورود.
   Future<PhoneProbe> checkPhone(String phonenumber) async {
@@ -41,7 +56,10 @@ class AuthRepository {
   Future<UserProfile> loginWithPassword(String phonenumber, String password) async {
     final response = await _client.post<UserProfile>(
       Endpoints.loginWithPassword,
-      body: <String, dynamic>{'phonenumber': phonenumber, 'password': password},
+      body: await _loginBody(<String, Object?>{
+        'phonenumber': phonenumber,
+        'password': password,
+      }),
       decode: userFromEnvelope,
     );
     return response.requireData();
@@ -50,7 +68,10 @@ class AuthRepository {
   Future<UserProfile> loginWithOtp(String phonenumber, String code) async {
     final response = await _client.post<UserProfile>(
       Endpoints.loginWithOtp,
-      body: <String, dynamic>{'phonenumber': phonenumber, 'code': code},
+      body: await _loginBody(<String, Object?>{
+        'phonenumber': phonenumber,
+        'code': code,
+      }),
       decode: userFromEnvelope,
     );
     return response.requireData();

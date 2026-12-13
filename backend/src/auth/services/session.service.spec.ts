@@ -19,6 +19,9 @@ interface StoredSession {
   createdAt: string;
   lastUsedAt: string;
   revoked: boolean;
+  deviceId?: string;
+  deviceName?: string;
+  userAgent?: string;
 }
 
 type MockCache = ReturnType<typeof atomicCacheMock>;
@@ -187,14 +190,80 @@ describe('SessionService', () => {
       expect(indexOf(sets, otherUserId)).toEqual([theirs.id]);
     });
 
-    it('reports createdAt as lastUsedAt for a session nobody used yet', async () => {
+    it('reports createdAt as lastSeenAt for a session nobody used yet', async () => {
       const { service } = setup();
 
       const view = await service.register(ownerId, 'r1', 'sid-a');
 
       expect(view.id).toBe('sid-a');
       expect(Number.isNaN(Date.parse(view.createdAt))).toBe(false);
-      expect(view.lastUsedAt).toBe(view.createdAt);
+      expect(view.lastSeenAt).toBe(view.createdAt);
+      expect(view.current).toBe(false);
+    });
+
+    it('stores the device identity the login supplies', async () => {
+      const { service, values } = setup();
+
+      const view = await service.register(ownerId, 'r1', 'sid-a', {
+        deviceId: 'device-1',
+        deviceName: 'Chrome on macOS',
+        userAgent: 'Mozilla/5.0',
+      });
+
+      expect(view.deviceId).toBe('device-1');
+      expect(view.deviceName).toBe('Chrome on macOS');
+      expect(view.userAgent).toBe('Mozilla/5.0');
+      const record = recordOf(values, 'sid-a');
+      expect(record.deviceId).toBe('device-1');
+      expect(record.deviceName).toBe('Chrome on macOS');
+      expect(record.userAgent).toBe('Mozilla/5.0');
+    });
+
+    it('falls back to the session id when the client sends no device id', async () => {
+      const { service, values } = setup();
+
+      const view = await service.register(ownerId, 'r1', 'sid-a');
+
+      // Implicit device: `deviceId` is never null on the wire.
+      expect(view.deviceId).toBe('sid-a');
+      expect(view.deviceName).toBeNull();
+      expect(view.userAgent).toBeNull();
+      expect(recordOf(values, 'sid-a').deviceId).toBe('sid-a');
+    });
+
+    it('keeps the stored device fields when a rotation carries none', async () => {
+      const { service, values } = setup();
+      await service.register(ownerId, 'r1', 'sid-a', {
+        deviceId: 'device-1',
+        deviceName: 'Chrome',
+        userAgent: 'Mozilla/5.0',
+      });
+
+      await service.register(ownerId, 'r2', 'sid-a');
+
+      // A refresh request has no body: it must not erase what the login knew.
+      const record = recordOf(values, 'sid-a');
+      expect(record.deviceId).toBe('device-1');
+      expect(record.deviceName).toBe('Chrome');
+      expect(record.userAgent).toBe('Mozilla/5.0');
+    });
+
+    it('updates only the device fields a rotation actually carries', async () => {
+      const { service, values } = setup();
+      await service.register(ownerId, 'r1', 'sid-a', {
+        deviceId: 'device-1',
+        deviceName: 'Chrome',
+        userAgent: 'Mozilla/5.0',
+      });
+
+      await service.register(ownerId, 'r2', 'sid-a', {
+        deviceName: 'Firefox',
+      });
+
+      const record = recordOf(values, 'sid-a');
+      expect(record.deviceId).toBe('device-1');
+      expect(record.deviceName).toBe('Firefox');
+      expect(record.userAgent).toBe('Mozilla/5.0');
     });
   });
 
@@ -206,18 +275,29 @@ describe('SessionService', () => {
 
       const sessions = await service.listForUser(ownerId);
 
-      expect(sessions).toEqual([
-        {
-          id: first.id,
-          createdAt: first.createdAt,
-          lastUsedAt: first.createdAt,
-        },
-        {
-          id: second.id,
-          createdAt: second.createdAt,
-          lastUsedAt: second.createdAt,
-        },
-      ]);
+      expect(sessions).toHaveLength(2);
+      expect(sessions).toEqual(
+        expect.arrayContaining([
+          {
+            id: first.id,
+            deviceId: first.id,
+            deviceName: null,
+            userAgent: null,
+            createdAt: first.createdAt,
+            lastSeenAt: first.createdAt,
+            current: false,
+          },
+          {
+            id: second.id,
+            deviceId: second.id,
+            deviceName: null,
+            userAgent: null,
+            createdAt: second.createdAt,
+            lastSeenAt: second.createdAt,
+            current: false,
+          },
+        ]),
+      );
     });
 
     it('never lists the session of another user', async () => {
@@ -280,7 +360,17 @@ describe('SessionService', () => {
       values.set(`sessions:${ownerId}`, JSON.stringify(['sid-old']));
 
       await expect(service.listForUser(ownerId)).resolves.toEqual([
-        expect.objectContaining({ id: 'sid-old' }),
+        {
+          id: 'sid-old',
+          // A record written before device ids existed reads as an implicit
+          // device: no forced logout, no null on the wire.
+          deviceId: 'sid-old',
+          deviceName: null,
+          userAgent: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          lastSeenAt: '2026-01-01T00:00:00.000Z',
+          current: false,
+        },
       ]);
       expect(indexOf(sets, ownerId)).toEqual(['sid-old']);
       expect(values.has(`sessions:${ownerId}`)).toBe(false);
@@ -303,7 +393,87 @@ describe('SessionService', () => {
 
       expect(sessions).toHaveLength(1);
       expect(sessions[0].id).toBe(sessionId);
-      expect(sessions[0].lastUsedAt).toBe('2026-01-01T00:00:00.000Z');
+      expect(sessions[0].deviceId).toBe(sessionId);
+      expect(sessions[0].lastSeenAt).toBe('2026-01-01T00:00:00.000Z');
+    });
+
+    it('marks the caller current session and no other', async () => {
+      const { service } = setup();
+      await service.register(ownerId, 'r1', 'sid-a');
+      await service.register(ownerId, 'r2', 'sid-b');
+
+      const sessions = await service.listForUser(ownerId, 'sid-b');
+
+      expect(sessions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'sid-a', current: false }),
+          expect.objectContaining({ id: 'sid-b', current: true }),
+        ]),
+      );
+      // Exactly one row can be current.
+      expect(sessions.filter((session) => session.current)).toHaveLength(1);
+    });
+
+    it('marks no row current for a legacy access token without a session id', async () => {
+      const { service } = setup();
+      await service.register(ownerId, 'r1', 'sid-a');
+
+      const sessions = await service.listForUser(ownerId);
+
+      expect(sessions.every((session) => session.current === false)).toBe(true);
+    });
+
+    it('lists the most recently seen session first', async () => {
+      const { service, values, sets } = setup();
+      seedIndex(sets, ownerId, ['sid-older', 'sid-newer']);
+      values.set(
+        'session:sid-older',
+        JSON.stringify({
+          userId: ownerId,
+          refreshTokenHash: 'h',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          lastUsedAt: '2026-01-01T00:00:00.000Z',
+          revoked: false,
+        }),
+      );
+      values.set(
+        'session:sid-newer',
+        JSON.stringify({
+          userId: ownerId,
+          refreshTokenHash: 'h',
+          createdAt: '2026-02-01T00:00:00.000Z',
+          lastUsedAt: '2026-02-01T00:00:00.000Z',
+          revoked: false,
+        }),
+      );
+
+      const sessions = await service.listForUser(ownerId);
+
+      expect(sessions.map((session) => session.id)).toEqual([
+        'sid-newer',
+        'sid-older',
+      ]);
+    });
+
+    it('breaks a lastSeenAt tie by session id', async () => {
+      const { service, values, sets } = setup();
+      seedIndex(sets, ownerId, ['sid-b', 'sid-a']);
+      for (const id of ['sid-b', 'sid-a']) {
+        values.set(
+          `session:${id}`,
+          JSON.stringify({
+            userId: ownerId,
+            refreshTokenHash: 'h',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            lastUsedAt: '2026-01-01T00:00:00.000Z',
+            revoked: false,
+          }),
+        );
+      }
+
+      const sessions = await service.listForUser(ownerId);
+
+      expect(sessions.map((session) => session.id)).toEqual(['sid-a', 'sid-b']);
     });
   });
 

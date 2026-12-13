@@ -1,4 +1,5 @@
 import {
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,11 +10,13 @@ import { MessageResult } from 'src/common/response/result';
 function setup() {
   const authService = {
     loginWithPassword: jest.fn(),
+    loginEmployee: jest.fn(),
     loginWithOtp: jest.fn(),
     refreshToken: jest.fn(),
     getProfile: jest.fn(),
     logout: jest.fn(),
     logoutAll: jest.fn(),
+    revokeSession: jest.fn(),
   };
   const authCookies = {
     setAuthCookies: jest.fn(),
@@ -42,6 +45,13 @@ function setup() {
   };
 }
 
+/** A request as Fastify hands it to a login route: only the UA header matters. */
+function loginRequest(userAgent?: string) {
+  return {
+    headers: userAgent === undefined ? {} : { 'user-agent': userAgent },
+  };
+}
+
 describe('AuthController', () => {
   it('issues HttpOnly cookies on password login', async () => {
     const { controller, authService, authCookies, res } = setup();
@@ -52,7 +62,13 @@ describe('AuthController', () => {
     });
 
     const result = await controller.loginWithPassword(
-      { phonenumber: '09123456789', password: 'secret' } as never,
+      {
+        phonenumber: '09123456789',
+        password: 'secret',
+        deviceId: 'device-1',
+        deviceName: 'Chrome',
+      } as never,
+      loginRequest('jest-agent') as never,
       res as never,
     );
 
@@ -60,6 +76,12 @@ describe('AuthController', () => {
       accessToken: 'a',
       refreshToken: 'r',
     });
+    // The device identity is forwarded from the body and the UA header.
+    expect(authService.loginWithPassword).toHaveBeenCalledWith(
+      '09123456789',
+      'secret',
+      { deviceId: 'device-1', deviceName: 'Chrome', userAgent: 'jest-agent' },
+    );
     // The controller returns a key, never a rendered sentence — the
     // interceptor translates it in the request language.
     expect(result).toBeInstanceOf(MessageResult);
@@ -67,7 +89,33 @@ describe('AuthController', () => {
     expect(result.data).toEqual({ user: { _id: 'u1' } });
   });
 
-  it('issues cookies on OTP login', async () => {
+  it('truncates a long User-Agent before storing it', async () => {
+    const { controller, authService, res } = setup();
+    authService.loginWithPassword.mockResolvedValue({
+      user: { _id: 'u1' },
+      accessToken: 'a',
+      refreshToken: 'r',
+    });
+
+    await controller.loginWithPassword(
+      { phonenumber: '09123456789', password: 'secret' } as never,
+      loginRequest('x'.repeat(600)) as never,
+      res as never,
+    );
+
+    // The header is client-controlled and only displayed: 512 chars is kept.
+    expect(authService.loginWithPassword).toHaveBeenCalledWith(
+      '09123456789',
+      'secret',
+      {
+        deviceId: undefined,
+        deviceName: undefined,
+        userAgent: 'x'.repeat(512),
+      },
+    );
+  });
+
+  it('issues cookies on OTP login and forwards the device', async () => {
     const { controller, authService, authCookies, res } = setup();
     authService.loginWithOtp.mockResolvedValue({
       user: { _id: 'u1' },
@@ -76,17 +124,52 @@ describe('AuthController', () => {
     });
 
     const result = await controller.loginWithOtp(
-      { phonenumber: '09123456789', code: '123456' } as never,
+      {
+        phonenumber: '09123456789',
+        code: '123456',
+        deviceId: 'device-1',
+      } as never,
+      loginRequest() as never,
       res as never,
     );
     expect(authCookies.setAuthCookies).toHaveBeenCalledWith(res, {
       accessToken: 'a',
       refreshToken: 'r',
     });
+    expect(authService.loginWithOtp).toHaveBeenCalledWith(
+      '09123456789',
+      '123456',
+      {
+        deviceId: 'device-1',
+        deviceName: undefined,
+        userAgent: undefined,
+      },
+    );
     expect(result).toBeInstanceOf(MessageResult);
     expect((result as MessageResult<unknown>).messageKey).toBe(
       'auth.login_success',
     );
+  });
+
+  it('forwards the device on employee login', async () => {
+    const { controller, authService, res } = setup();
+    authService.loginEmployee.mockResolvedValue({
+      user: { _id: 'e1' },
+      accessToken: 'a',
+      refreshToken: 'r',
+    });
+
+    await controller.employeeLogin(
+      { username: 'sara', password: 'secret', deviceId: 'device-1' } as never,
+      loginRequest('agent') as never,
+      res as never,
+    );
+
+    expect(authService.loginEmployee).toHaveBeenCalledWith('sara', 'secret', {
+      deviceId: 'device-1',
+      deviceName: undefined,
+      userAgent: 'agent',
+    });
   });
 
   it('answers a delivered OTP with a message-only result', async () => {
@@ -253,30 +336,49 @@ describe('AuthController', () => {
     sessionService.listForUser.mockResolvedValue([
       {
         id: 's1',
+        deviceId: 's1',
+        deviceName: null,
+        userAgent: null,
         createdAt: '2026-01-01T00:00:00.000Z',
-        lastUsedAt: '2026-01-01T00:00:00.000Z',
+        lastSeenAt: '2026-01-01T00:00:00.000Z',
+        current: true,
       },
     ]);
 
     const result = await controller.getSessions({
-      user: { userId: 'u1' },
+      user: { userId: 'u1', sid: 's1' },
       // A caller asking for someone else's sessions must get their own.
       query: { userId: 'attacker' },
       body: { userId: 'attacker' },
     } as never);
 
     expect(sessionService.listForUser).toHaveBeenCalledTimes(1);
-    expect(sessionService.listForUser).toHaveBeenCalledWith('u1');
+    // The access token's session id marks the caller's own row as current.
+    expect(sessionService.listForUser).toHaveBeenCalledWith('u1', 's1');
     expect(sessionService.listForUser).not.toHaveBeenCalledWith('attacker');
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('common.operation_successful');
     expect(result.data).toEqual([
       {
         id: 's1',
+        deviceId: 's1',
+        deviceName: null,
+        userAgent: null,
         createdAt: '2026-01-01T00:00:00.000Z',
-        lastUsedAt: '2026-01-01T00:00:00.000Z',
+        lastSeenAt: '2026-01-01T00:00:00.000Z',
+        current: true,
       },
     ]);
+  });
+
+  it('lists without a current session for a legacy access token', async () => {
+    const { controller, sessionService } = setup();
+    sessionService.listForUser.mockResolvedValue([]);
+
+    await controller.getSessions({ user: { userId: 'u1' } } as never);
+
+    // No `sid` claim: nothing can be marked current, and the id is undefined.
+    expect(sessionService.listForUser).toHaveBeenCalledWith('u1', undefined);
   });
 
   it('returns an empty session list, never null, when the caller has none', async () => {
@@ -297,8 +399,12 @@ describe('AuthController', () => {
     sessionService.listForUser.mockResolvedValue([
       {
         id: 's1',
+        deviceId: 's1',
+        deviceName: null,
+        userAgent: null,
         createdAt: '2026-01-01T00:00:00.000Z',
-        lastUsedAt: '2026-01-01T00:00:00.000Z',
+        lastSeenAt: '2026-01-01T00:00:00.000Z',
+        current: true,
       },
     ]);
     sessionService.revokeAll.mockResolvedValue(1);
@@ -350,5 +456,97 @@ describe('AuthController', () => {
       [],
     );
     expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(res);
+  });
+
+  it('revoking the current session clears the cookies and blacklists the token', async () => {
+    const { controller, authService, authCookies, res } = setup();
+    authService.revokeSession.mockResolvedValue(undefined);
+
+    const result = await controller.revokeSession(
+      {
+        user: { userId: 'u1', sid: 's1' },
+        headers: { authorization: 'Bearer abc' },
+        cookies: {},
+      } as never,
+      's1',
+      res as never,
+    );
+
+    expect(authService.revokeSession).toHaveBeenCalledWith(
+      'u1',
+      's1',
+      'abc',
+      true,
+    );
+    // Revoking the session this browser is using signs it out locally too.
+    expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(res);
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('auth.session_revoked');
+  });
+
+  it('revoking a sibling session leaves this browser signed in', async () => {
+    const { controller, authService, authCookies, res } = setup();
+    authService.revokeSession.mockResolvedValue(undefined);
+
+    await controller.revokeSession(
+      {
+        user: { userId: 'u1', sid: 's1' },
+        headers: {},
+        cookies: { accessToken: 'cookie-token' },
+      } as never,
+      's2',
+      res as never,
+    );
+
+    expect(authService.revokeSession).toHaveBeenCalledWith(
+      'u1',
+      's2',
+      'cookie-token',
+      false,
+    );
+    // The caller's own cookies and access token are untouched.
+    expect(authCookies.clearAuthCookies).not.toHaveBeenCalled();
+  });
+
+  it('never clears the cookies when the session is not the caller', async () => {
+    const { controller, authService, authCookies, res } = setup();
+    authService.revokeSession.mockRejectedValue(
+      new NotFoundException('auth.session_not_found'),
+    );
+
+    await expect(
+      controller.revokeSession(
+        {
+          user: { userId: 'u1', sid: 's1' },
+          headers: {},
+          cookies: {},
+        } as never,
+        'foreign-session',
+        res as never,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    // A foreign id is a 404 and this browser stays signed in.
+    expect(authCookies.clearAuthCookies).not.toHaveBeenCalled();
+  });
+
+  it('revoking a legacy access token session compares against no sid', async () => {
+    const { controller, authService, authCookies, res } = setup();
+    authService.revokeSession.mockResolvedValue(undefined);
+
+    await controller.revokeSession(
+      { user: { userId: 'u1' }, headers: {}, cookies: {} } as never,
+      's1',
+      res as never,
+    );
+
+    // No sid claim: no id can be the caller's own, so nothing is blacklisted.
+    expect(authService.revokeSession).toHaveBeenCalledWith(
+      'u1',
+      's1',
+      '',
+      false,
+    );
+    expect(authCookies.clearAuthCookies).not.toHaveBeenCalled();
   });
 });

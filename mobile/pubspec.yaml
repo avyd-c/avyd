@@ -29,8 +29,11 @@ dependencies:
   # کوکی می‌خواند؛ پس اپ «ظرف کوکی» لازم دارد. جایگزین نیست.
   cookie_jar: ^4.0.9
   dio_cookie_manager: ^3.5.0
-  # مسیر دائمی کوکی‌ها داخل حافظهٔ خصوصی اپ (FileStorage در cookie_jar).
+  # مسیر حافظهٔ خصوصی اپ برای خواندن ظرف کوکی قدیمی (FileStorage) و مهاجرت یک‌باره.
   path_provider: ^2.1.6
+  # کوکی‌های نشست (توکن httpOnly) و شناسهٔ دستگاه باید رمزنگاری‌شده بمانند، نه
+  # متن ساده روی دیسک؛ کلید در Keystore/Keychain دستگاه است (issue #224).
+  flutter_secure_storage: ^11.2.0
   # مسیریابی با redirect مبتنی بر نشست + refresh بدون بازسازی ویجت‌ها.
   go_router: ^18.1.0
   # state و DI. جایگزینِ «Redux Toolkit» این پروژه در سمت موبایل.

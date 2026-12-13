@@ -1,13 +1,11 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
-
-import 'package:dio/dio.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_test/flutter_test.dart';
 
 import 'package:avyd_mobile/app/session_scope.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:avyd_mobile/core/device/device_identity.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
@@ -15,6 +13,11 @@ import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/memory_secure_store.dart';
 
 /// آداپتر جعلی — هیچ شبکهٔ واقعی و هیچ `path_provider`ای در کار نیست.
 class _FakeAdapter implements HttpClientAdapter {
@@ -196,6 +199,13 @@ void main() {
       final container = ProviderContainer.test(
         overrides: [
           apiClientProvider.overrideWithValue(apiClient),
+          deviceIdentityProvider.overrideWithValue(
+            DeviceIdentity(
+              store: MemorySecureKeyValueStore(),
+              platformName: 'android',
+              random: Random(42),
+            ),
+          ),
           ordersRepositoryProvider.overrideWithValue(
             _FakeOrdersRepository(backend, apiClient),
           ),

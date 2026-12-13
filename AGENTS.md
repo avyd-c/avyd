@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-13**: 25 controllers / 148 routes / 19 feature
+Verified against the working tree on **2026-12-13**: 25 controllers / 149 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-158 backend specs, 100 frontend specs, 29 admin specs, 28 mobile test files.
+159 backend specs, 100 frontend specs, 29 admin specs, 32 mobile test files.
 
 ---
 
@@ -38,7 +38,7 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 `recommendations`, `reports` — plus the cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (148 routes).
+prefix — Nginx strips `/api`. The authoritative source is the controllers (149 routes).
 [`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 25
 of them) — regenerate it there when a route changes before relying on the table.
 
@@ -390,7 +390,7 @@ cd frontend && npm run lint && npm run test && npm run build
 # admin
 cd admin && npm run lint && npm run test && npm run build
 
-# mobile (Flutter at /opt/flutter on this server; 28 test files / 309 cases last verified green)
+# mobile (Flutter at /opt/flutter on this server; 32 test files / 336 cases last verified green)
 cd mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 

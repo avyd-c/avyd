@@ -11,7 +11,7 @@ import {
 } from './redis-script.util';
 import { SessionView } from '../dto/sessions-response.dto';
 import { REFRESH_COOKIE_MAX_AGE } from './auth-cookie.service';
-import { hashRefreshToken } from './token.service';
+import { hashRefreshToken, type DeviceInfo } from './token.service';
 
 /**
  * cache-manager TTLs are milliseconds. A session may never outlive the refresh
@@ -38,6 +38,15 @@ interface SessionRecord {
   createdAt: string;
   lastUsedAt: string;
   revoked: boolean;
+  /**
+   * Stable device id. Absent on a record written before device ids existed,
+   * so readers treat the session id as the implicit device id.
+   */
+  deviceId?: string;
+  /** Client label for the device, when the client sent one. */
+  deviceName?: string;
+  /** `User-Agent` captured at login, when the header was present. */
+  userAgent?: string;
 }
 
 /**
@@ -64,11 +73,16 @@ export class SessionService {
    * Opens a session for a freshly issued refresh token, or rotates the
    * fingerprint of the session a refresh re-issued. The index only ever
    * appends: a second device never closes the first.
+   *
+   * Device fields are write-once-ish: a rotation that carries none (a refresh
+   * request has no body) keeps what the login stored, and an absent device id
+   * falls back to the session id (the implicit device).
    */
   async register(
     userId: string,
     refreshToken: string,
     sessionId: string,
+    device: DeviceInfo = {},
   ): Promise<SessionView> {
     const now = new Date().toISOString();
     const existing = await this.readRecord(sessionId);
@@ -87,6 +101,11 @@ export class SessionService {
         ...existing,
         refreshTokenHash: hashRefreshToken(refreshToken),
         lastUsedAt: now,
+        // A legacy record gains its implicit device id on its next rotation,
+        // which is why no forced mass logout is needed for this contract.
+        deviceId: device.deviceId ?? existing.deviceId ?? sessionId,
+        deviceName: device.deviceName ?? existing.deviceName,
+        userAgent: device.userAgent ?? existing.userAgent,
       };
       // The index read lands before the record rewrite: a failed index read
       // must leave the stored fingerprint exactly as it was.
@@ -103,6 +122,11 @@ export class SessionService {
       // created, so clients need no null branch.
       lastUsedAt: now,
       revoked: false,
+      // Implicit device: a client that sent no device id is identified by the
+      // session id, so `deviceId` is never empty on the wire.
+      deviceId: device.deviceId ?? sessionId,
+      deviceName: device.deviceName,
+      userAgent: device.userAgent,
     };
     // Same ordering as the rotation path: the index entry for a record whose
     // write then fails is simply skipped when listing, and the next register
@@ -113,18 +137,34 @@ export class SessionService {
     return this.toView(sessionId, record);
   }
 
-  /** The caller's live sessions. Always an array, `[]` when there are none. */
-  async listForUser(userId: string): Promise<SessionView[]> {
+  /**
+   * The caller's live sessions, most recently seen first. `currentSessionId`
+   * is the caller's access-token `sid`, so exactly one row can be `current`;
+   * a legacy access token carries no `sid` and marks none.
+   */
+  async listForUser(
+    userId: string,
+    currentSessionId?: string,
+  ): Promise<SessionView[]> {
     const sessionIds = await this.readIndex(userId);
     const sessions: SessionView[] = [];
 
     for (const sessionId of sessionIds) {
       const record = await this.readRecord(sessionId);
       if (!record || record.userId !== userId || record.revoked) continue;
-      sessions.push(this.toView(sessionId, record));
+      sessions.push(this.toView(sessionId, record, currentSessionId));
     }
 
-    return sessions;
+    // Newest first. The id breaks ties so two sessions registered in the same
+    // millisecond still list deterministically.
+    const seenAt = (session: SessionView): number => {
+      const parsed = Date.parse(session.lastSeenAt);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    };
+    return sessions.sort((a, b) => {
+      const bySeen = seenAt(b) - seenAt(a);
+      return bySeen !== 0 ? bySeen : a.id.localeCompare(b.id);
+    });
   }
 
   /**
@@ -273,11 +313,21 @@ export class SessionService {
     );
   }
 
-  private toView(sessionId: string, record: SessionRecord): SessionView {
+  private toView(
+    sessionId: string,
+    record: SessionRecord,
+    currentSessionId?: string,
+  ): SessionView {
     return {
       id: sessionId,
+      // Implicit device: a session opened before device ids existed (or
+      // without one) reports its own id, so the field is never null.
+      deviceId: record.deviceId ?? sessionId,
+      deviceName: record.deviceName ?? null,
+      userAgent: record.userAgent ?? null,
       createdAt: record.createdAt,
-      lastUsedAt: record.lastUsedAt || record.createdAt,
+      lastSeenAt: record.lastUsedAt || record.createdAt,
+      current: sessionId === currentSessionId,
     };
   }
 
