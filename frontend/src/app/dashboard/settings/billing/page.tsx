@@ -1,17 +1,30 @@
 // app/settings/billing/page.tsx
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
+import {
+  ArrowUpRight,
+  CreditCard,
+  FileText,
+  Printer,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { getCurrentPlan, getPlans } from "@/store/subscription/action";
+import {
+  getCurrentPlan,
+  getPlans,
+  getSubscriptionHistory,
+} from "@/store/subscription/action";
 import type {
   PlanLimitsResponse,
   PlanResponse,
   PlanSnapshotResponse,
   PlanSubscriptionResponse,
   PlanUsageResponse,
+  SubscriptionHistoryItem,
+  SubscriptionHistoryPage,
 } from "@/store/subscription/subscriptionSlice";
 import {
   NOT_IN_PLAN_LABEL,
@@ -29,6 +42,27 @@ import {
   planRelation,
   subscriptionPhase,
 } from "@/features/subscription/upgrade-estimate";
+import {
+  HISTORY_PAGE_SIZE,
+  formatHistoryDate,
+  historyNewestFirst,
+  historyPageParams,
+  historyPlanName,
+  historyStatusLabel,
+  historyStatusTone,
+  historyTotalPages,
+  historyValidityLabel,
+  receiptAmountLines,
+  receiptReferences,
+} from "@/features/subscription/history";
+import Pagination from "@/components/dashboard/Pagination";
+import { Badge } from "@/components/Badge";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import {
+  classifyLoad,
+  loadErrorMessage,
+  type LoadState,
+} from "@/features/dashboard/load-state";
 
 /**
  * The three counters the server reports a live usage number for. Every other
@@ -318,22 +352,387 @@ function CurrentPlan({
   );
 }
 
+/**
+ * One ledger row's receipt. Amount lines come from the pure helper, and the
+ * references render only when the server actually sent them: a `null` discount
+ * code or `refId` is absent, never an empty labelled row. The print block hides
+ * the dashboard chrome so only this receipt reaches paper.
+ */
+function PaymentReceipt({
+  item,
+  planName,
+  onClose,
+}: {
+  item: SubscriptionHistoryItem;
+  planName: string;
+  onClose: () => void;
+}) {
+  const amountLines = receiptAmountLines(item);
+  const { discountCode, refId } = receiptReferences(item);
+  const metaRow =
+    "flex items-center justify-between gap-3 border-b border-stone-100 dark:border-white/5 py-2 print:border-black";
+  const metaLabel = "text-stone-500 dark:text-stone-400 print:text-black";
+  const metaValue =
+    "font-medium text-stone-900 dark:text-stone-100 print:text-black";
+
+  return (
+    <>
+      <section
+        id="billing-receipt"
+        aria-label="رسید پرداخت"
+        className="rounded-2xl border border-stone-200 dark:border-white/10 bg-cream-50 dark:bg-night-900 p-4 md:p-6 space-y-4 print:border-black print:bg-white print:text-black print:shadow-none"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+            رسید پرداخت
+          </h3>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-stone-200 dark:border-white/10 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer"
+            >
+              <Printer size={16} />
+              چاپ رسید
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="بستن رسید"
+              title="بستن"
+              className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold text-stone-900 dark:text-stone-100 print:text-black">
+            {planName}
+          </p>
+          <Badge tone={historyStatusTone(item.status)}>
+            {historyStatusLabel(item.status)}
+          </Badge>
+        </div>
+
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 text-sm">
+          {amountLines.map((line) => (
+            <div key={line.key} className={metaRow}>
+              <dt className={metaLabel}>{line.label}</dt>
+              <dd className="font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap print:text-black">
+                {formatToman(line.amount)}
+              </dd>
+            </div>
+          ))}
+          <div className={metaRow}>
+            <dt className={metaLabel}>بازه اعتبار</dt>
+            <dd className={metaValue}>{historyValidityLabel(item)}</dd>
+          </div>
+          <div className={metaRow}>
+            <dt className={metaLabel}>تاریخ خرید</dt>
+            <dd className={metaValue}>{formatHistoryDate(item.createdAt)}</dd>
+          </div>
+          {discountCode && (
+            <div className={metaRow}>
+              <dt className={metaLabel}>کد تخفیف</dt>
+              <dd dir="ltr" className={`${metaValue} font-mono`}>
+                {discountCode}
+              </dd>
+            </div>
+          )}
+          {refId && (
+            <div className={metaRow}>
+              <dt className={metaLabel}>شماره پیگیری</dt>
+              <dd dir="ltr" className={`${metaValue} font-mono`}>
+                {refId}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </section>
+
+      {/*
+       * Print-only isolation, same idea as the order tracking receipt: hide the
+       * dashboard chrome and keep this receipt visible. `fixed`, not
+       * `absolute`: the dashboard shell is a set of overflow containers, which
+       * would clip an absolutely positioned receipt.
+       */}
+      <style>{`@media print {
+        body * { visibility: hidden; }
+        #billing-receipt, #billing-receipt * { visibility: visible; }
+        #billing-receipt { position: fixed; top: 0; right: 0; left: 0; margin: 0 auto; max-width: 100%; border: none; box-shadow: none; }
+      }`}</style>
+    </>
+  );
+}
+
+/**
+ * The owner's subscription ledger. Rows are the server's newest-first page and
+ * the receipt opens in place. `loadState` keeps a failed fetch distinct from an
+ * empty ledger, and a stale page keeps its rows on screen with a warning.
+ */
+function HistoryLedger({
+  history,
+  plans,
+  loadState,
+  errorText,
+  page,
+  onPageChange,
+  onRetry,
+}: {
+  history: SubscriptionHistoryPage | null;
+  plans: PlanResponse[];
+  loadState: LoadState;
+  errorText: string;
+  page: number;
+  onPageChange: (page: number) => void;
+  onRetry: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const items = historyNewestFirst(history?.items ?? []);
+  const totalPages = historyTotalPages(
+    history?.total ?? 0,
+    history?.limit ?? HISTORY_PAGE_SIZE
+  );
+  // A page change can leave the selection behind; it then simply closes.
+  const selected = items.find((item) => item.id === selectedId) ?? null;
+
+  const emptyText =
+    loadState === "loading"
+      ? "در حال دریافت..."
+      : loadState === "error"
+        ? null
+        : "هنوز پرداختی ثبت نشده است";
+
+  const errorBlock = (
+    <ErrorState compact message={errorText} onRetry={onRetry} />
+  );
+
+  return (
+    <section
+      aria-label="تاریخچه پرداخت‌ها"
+      className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-4 md:p-6 space-y-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
+          تاریخچه پرداخت‌ها
+        </h2>
+        {history && history.total > 0 && (
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            {toFaDigits(history.total)} پرداخت
+          </p>
+        )}
+      </div>
+
+      {loadState === "stale" && <StaleNotice onRetry={onRetry} />}
+
+      {/* Desktop table */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-sm text-right">
+          <caption className="sr-only">
+            تاریخچه پرداخت‌های اشتراک، جدیدترین در بالا
+          </caption>
+          <thead className="text-xs uppercase text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-white/10">
+            <tr>
+              <th scope="col" className="px-4 py-3">
+                تاریخ
+              </th>
+              <th scope="col" className="px-4 py-3">
+                پلن
+              </th>
+              <th scope="col" className="px-4 py-3">
+                مدت
+              </th>
+              <th scope="col" className="px-4 py-3">
+                مبلغ پرداختی
+              </th>
+              <th scope="col" className="px-4 py-3">
+                بازه اعتبار
+              </th>
+              <th scope="col" className="px-4 py-3">
+                وضعیت
+              </th>
+              <th scope="col" className="px-4 py-3">
+                <span className="sr-only">رسید</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr
+                key={item.id}
+                className="border-b border-stone-100 dark:border-white/5 hover:bg-stone-50 dark:hover:bg-white/5 transition-colors motion-reduce:transition-none"
+              >
+                <td className="px-4 py-3 whitespace-nowrap text-stone-600 dark:text-stone-300">
+                  {formatHistoryDate(item.createdAt)}
+                </td>
+                <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100">
+                  {historyPlanName(plans, item.plan)}
+                </td>
+                <td className="px-4 py-3 whitespace-nowrap text-stone-600 dark:text-stone-300">
+                  {durationLabel(item.durationInMonths)}
+                </td>
+                <td className="px-4 py-3 whitespace-nowrap font-semibold text-stone-900 dark:text-stone-100">
+                  {formatToman(item.pricePaid)}
+                </td>
+                <td className="px-4 py-3 whitespace-nowrap text-stone-600 dark:text-stone-300">
+                  {historyValidityLabel(item)}
+                </td>
+                <td className="px-4 py-3">
+                  <Badge tone={historyStatusTone(item.status)}>
+                    {historyStatusLabel(item.status)}
+                  </Badge>
+                </td>
+                <td className="px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(item.id)}
+                    aria-label={`مشاهده رسید ${historyPlanName(plans, item.plan)}`}
+                    title="مشاهده رسید"
+                    className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                  >
+                    <FileText size={18} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {items.length === 0 && (
+              <tr>
+                <td
+                  colSpan={7}
+                  className="text-center py-6 text-stone-500 dark:text-stone-400"
+                >
+                  {loadState === "error" ? errorBlock : emptyText}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Phone cards: one payment per row, no horizontal scroll */}
+      <div className="md:hidden space-y-2">
+        {items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSelectedId(item.id)}
+            aria-label={`مشاهده رسید ${historyPlanName(plans, item.plan)}`}
+            className="block w-full text-start rounded-xl border border-stone-200 dark:border-white/10 p-3 space-y-2 hover:border-ember-500/40 transition motion-reduce:transition-none cursor-pointer"
+          >
+            <span className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-medium text-stone-900 dark:text-stone-100">
+                {historyPlanName(plans, item.plan)}
+              </span>
+              <Badge tone={historyStatusTone(item.status)}>
+                {historyStatusLabel(item.status)}
+              </Badge>
+            </span>
+            <span className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
+              <span>{formatHistoryDate(item.createdAt)}</span>
+              <span>{durationLabel(item.durationInMonths)}</span>
+            </span>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-stone-900 dark:text-stone-100">
+                {formatToman(item.pricePaid)}
+              </span>
+              <span className="text-xs text-stone-500 dark:text-stone-400">
+                {historyValidityLabel(item)}
+              </span>
+            </span>
+          </button>
+        ))}
+        {items.length === 0 && (
+          <div className="rounded-xl border border-stone-200 dark:border-white/10 p-3">
+            {loadState === "error" ? (
+              errorBlock
+            ) : (
+              <p className="text-center text-sm text-stone-500 dark:text-stone-400">
+                {emptyText}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <PaymentReceipt
+          item={selected}
+          planName={historyPlanName(plans, selected.plan)}
+          onClose={() => setSelectedId(null)}
+        />
+      )}
+
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        onPageChange={onPageChange}
+      />
+    </section>
+  );
+}
+
 export default function BillingPage() {
   const dispatch = useAppDispatch();
-  const { current, plans, pending, error } = useAppSelector(
+  const { current, plans, history, pending, error } = useAppSelector(
     (state) => state.subscription
   );
+  const [historyPage, setHistoryPage] = useState(1);
+  // The slice has ONE pending/error for all its thunks, and this page runs
+  // three in parallel on mount: a successful plan fetch would clear a failed
+  // history fetch's error and the ledger would lie («هنوز پرداختی ثبت نشده
+  // است»). Per CONVENTIONS-frontend §State, a page that needs per-request
+  // loading keeps it locally; the slice still stores the rows. `true` on the
+  // first paint so the empty state never flashes before the effect fires.
+  const [historyPending, setHistoryPending] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  // Sequence of history requests: only the newest one may settle the local
+  // pending/error state (a superseded response settling later must not).
+  const historyRequestId = useRef(0);
 
   useEffect(() => {
     dispatch(getCurrentPlan());
   }, [dispatch]);
 
   // The upgrade buttons need the catalogue's ranking, not just the current
-  // plan; fetch it once when the page is opened directly.
+  // plan; fetch it once when the page is opened directly. It also resolves the
+  // ledger's plan ids to names.
   const hasPlans = plans.length > 0;
   useEffect(() => {
     if (!hasPlans) dispatch(getPlans());
   }, [dispatch, hasPlans]);
+
+  // The ledger is paged server-side: refetch on mount and on every page change.
+  const loadHistory = useCallback(() => {
+    const requestId = ++historyRequestId.current;
+    setHistoryPending(true);
+    setHistoryError(null);
+    dispatch(getSubscriptionHistory(historyPageParams(historyPage)))
+      .unwrap()
+      .catch((err) => {
+        if (requestId !== historyRequestId.current) return;
+        setHistoryError(
+          loadErrorMessage(err, "دریافت تاریخچه پرداخت‌ها انجام نشد")
+        );
+      })
+      .finally(() => {
+        if (requestId === historyRequestId.current) setHistoryPending(false);
+      });
+  }, [dispatch, historyPage]);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
+
+  // One decision for loading / empty / error / stale: a failed fetch must never
+  // render as «هنوز پرداختی ثبت نشده است», and a failed refresh keeps the rows
+  // already on screen with a warning.
+  const historyState = classifyLoad({
+    pending: historyPending,
+    error: historyError,
+    count: history?.items.length ?? 0,
+  });
 
   return (
     <div className="space-y-6">
@@ -367,6 +766,16 @@ export default function BillingPage() {
           </p>
         </div>
       )}
+
+      <HistoryLedger
+        history={history}
+        plans={plans}
+        loadState={historyState}
+        errorText={historyError ?? "دریافت تاریخچه پرداخت‌ها انجام نشد"}
+        page={historyPage}
+        onPageChange={setHistoryPage}
+        onRetry={loadHistory}
+      />
     </div>
   );
 }

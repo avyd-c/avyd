@@ -36,6 +36,10 @@ import {
   ValidateDiscountResponse,
   DiscountType,
 } from '../dto/discount-response';
+import {
+  SubscriptionHistoryResponse,
+  UserSubscriptionItem,
+} from '../dto/history-response';
 
 import { PlanLimitsService, planLimitsOf } from './plan-limits.service';
 import {
@@ -87,20 +91,6 @@ export function addMonths(date: Date, months: number): Date {
   return d;
 }
 
-/** The owner-facing subscription row for the history ledger. */
-export interface UserSubscriptionItem {
-  id: string;
-  /** The plan id; the row is read without a relation, so no key/name here. */
-  plan: string;
-  status: string;
-  durationInMonths: number;
-  /** Toman actually paid. */
-  pricePaid: number;
-  startDate: string | null;
-  endDate: string | null;
-  createdAt: string | null;
-}
-
 /** The columns `toUserSubscriptionResponse` reads off a stored row. */
 interface UserSubscriptionRow {
   id: string;
@@ -108,6 +98,10 @@ interface UserSubscriptionRow {
   status: string;
   durationInMonths: number;
   pricePaid: number;
+  originalAmount?: number | null;
+  discountAmount?: number | null;
+  discountCode?: string | null;
+  refId?: string | null;
   startDate: Date | string | null;
   endDate: Date | string | null;
   createdAt: Date | string | null;
@@ -138,6 +132,13 @@ export function toUserSubscriptionResponse(
     durationInMonths:
       typeof row.durationInMonths === 'number' ? row.durationInMonths : 0,
     pricePaid: typeof row.pricePaid === 'number' ? row.pricePaid : 0,
+    originalAmount:
+      typeof row.originalAmount === 'number' ? row.originalAmount : null,
+    discountAmount:
+      typeof row.discountAmount === 'number' ? row.discountAmount : null,
+    discountCode:
+      typeof row.discountCode === 'string' ? row.discountCode : null,
+    refId: row.refId ? row.refId : null,
     startDate: isoOrNull(row.startDate),
     endDate: isoOrNull(row.endDate),
     createdAt: isoOrNull(row.createdAt),
@@ -757,12 +758,7 @@ export class SubscriptionService {
   async history(
     userId: string,
     query: ListSubscriptionsQueryDto,
-  ): Promise<{
-    items: UserSubscriptionItem[];
-    total: number;
-    page: number;
-    limit: number;
-  }> {
+  ): Promise<SubscriptionHistoryResponse> {
     const page = query.pageNumber;
     const limit = query.pageSize;
     const skip = (page - 1) * limit;

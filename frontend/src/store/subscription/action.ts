@@ -84,3 +84,21 @@ export const validateDiscount = createAsyncThunk(
     }
   }
 );
+
+/**
+ * `GET /subscription/history` — the owner's own ledger, newest first, behind
+ * `JwtAuthGuard`. `page`/`limit` default to 1/20 server-side and `limit` caps at
+ * 100. The controller wraps the page inside `data`, so a fulfilled payload is
+ * `{ ..., data: { items, total, page, limit } }`.
+ */
+export const getSubscriptionHistory = createAsyncThunk(
+  "subscription/getSubscriptionHistory",
+  async (params: { page?: number; limit?: number } = {}, ThunkAPI) => {
+    try {
+      const response = await api.get("/subscription/history", { params });
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);

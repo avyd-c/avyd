@@ -1964,6 +1964,81 @@ describe('SubscriptionService', () => {
       });
       expect(result).toEqual({ items: [], total: 0, page: 2, limit: 5 });
     });
+
+    it('maps a completed receipt: the price breakdown, coupon and gateway ref', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findMany.mockResolvedValue([
+        completedSub({
+          originalAmount: 1497000,
+          discountAmount: 300000,
+          discountCode: 'WELCOME10',
+          refId: 'REF-208',
+          authority: 'AUTH-208',
+        }),
+      ]);
+      ctx.prisma.userSubscription.count.mockResolvedValue(1);
+
+      const result = await ctx.service.history(userId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(result.items[0]).toEqual({
+        id: subscriptionId,
+        plan: proPlanId,
+        status: 'completed',
+        durationInMonths: 3,
+        pricePaid: 1197000,
+        originalAmount: 1497000,
+        discountAmount: 300000,
+        discountCode: 'WELCOME10',
+        refId: 'REF-208',
+        startDate: '2026-01-01T00:00:00.000Z',
+        endDate: '2026-04-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+      // `authority` is the gateway payment token, never a receipt field.
+      expect(result.items[0]).not.toHaveProperty('authority');
+    });
+
+    it('reads a legacy row with no receipt columns as null, never zero or empty', async () => {
+      const ctx = setup();
+      // A row written before the columns existed carries none of them.
+      ctx.prisma.userSubscription.findMany.mockResolvedValue([completedSub()]);
+      ctx.prisma.userSubscription.count.mockResolvedValue(1);
+
+      const result = await ctx.service.history(userId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      // 0 would read as a free plan and '' as a real coupon; null is the only
+      // honest "not recorded".
+      expect(result.items[0]).toMatchObject({
+        originalAmount: null,
+        discountAmount: null,
+        discountCode: null,
+        refId: null,
+      });
+    });
+
+    it('keeps a recorded zero discount and normalizes an empty gateway ref', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findMany.mockResolvedValue([
+        completedSub({ discountAmount: 0, refId: '' }),
+      ]);
+      ctx.prisma.userSubscription.count.mockResolvedValue(1);
+
+      const result = await ctx.service.history(userId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      // 0 is "recorded, nothing deducted" and must not collapse into the null
+      // that means "not recorded"; an empty stored ref is no reference at all.
+      expect(result.items[0].discountAmount).toBe(0);
+      expect(result.items[0].refId).toBeNull();
+    });
   });
 
   describe('validateDiscount', () => {
