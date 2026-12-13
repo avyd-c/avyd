@@ -79,14 +79,27 @@ function setup() {
   const messageService = {
     createMessage: jest.fn().mockResolvedValue({}),
   };
+  // #223: the low-stock push shares the post-commit flush with the inbox row.
+  const pushService = {
+    notifyLowStock: jest.fn().mockResolvedValue(undefined),
+  };
   const auditService = { record: jest.fn() };
   const service = new InventoryService(
     prisma as never,
     planLimits as never,
     auditService as never,
     messageService as never,
+    pushService as never,
   );
-  return { service, prisma, tx, planLimits, messageService, auditService };
+  return {
+    service,
+    prisma,
+    tx,
+    planLimits,
+    messageService,
+    pushService,
+    auditService,
+  };
 }
 
 const userId = randomUUID();
@@ -678,6 +691,73 @@ describe('InventoryService', () => {
       service.flushLowStockInbox(tx as never);
 
       expect(messageService.createMessage).not.toHaveBeenCalled();
+    });
+
+    it('pushes one low-stock alert with the item id when a decrease crosses below minStock', async () => {
+      const { service, item, pushService } = lowStockSetup();
+
+      await service.consume(userId, consumeDto());
+
+      expect(pushService.notifyLowStock).toHaveBeenCalledTimes(1);
+      expect(pushService.notifyLowStock).toHaveBeenCalledWith(userId, {
+        id: item.id,
+        name: 'Flour',
+        currentStock: 15000,
+        minStock: 20000,
+        baseUnit: 'g',
+      });
+    });
+
+    it('holds the low-stock push while a transaction is open, then sends it on commit', async () => {
+      const { service, item, tx, pushService } = lowStockSetup();
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+      // Same rule as the inbox row: a rollback must leave no push behind.
+      expect(pushService.notifyLowStock).not.toHaveBeenCalled();
+
+      service.flushLowStockInbox(tx as never);
+      expect(pushService.notifyLowStock).toHaveBeenCalledTimes(1);
+    });
+
+    it('never pushes a held alert after a rollback', async () => {
+      const { service, item, tx, pushService } = lowStockSetup();
+
+      await service.consumeBase(userId, consumeBaseInput(item.id), tx as never);
+      service.flushLowStockInbox({} as never);
+
+      expect(pushService.notifyLowStock).not.toHaveBeenCalled();
+    });
+
+    it('stays quiet when a decrease stays above minStock', async () => {
+      const { service, pushService } = lowStockSetup(10000);
+
+      await service.consume(userId, consumeDto());
+
+      expect(pushService.notifyLowStock).not.toHaveBeenCalled();
+    });
+
+    it('stays quiet once the item is already below the minimum', async () => {
+      const { service, tx, pushService } = lowStockSetup();
+      // The locked level is already low: this sale is a level, not a crossing.
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 15000 }]);
+      tx.stockBatch.findMany.mockResolvedValue([
+        batchRow({ initialQty: 15000, remainingQty: 15000, unitCost: 0.1 }),
+      ]);
+
+      await service.consume(userId, consumeDto());
+
+      expect(pushService.notifyLowStock).not.toHaveBeenCalled();
+    });
+
+    it('still completes the consumption when the push fails', async () => {
+      const { service, tx, pushService } = lowStockSetup();
+      pushService.notifyLowStock.mockRejectedValue(new Error('push down'));
+
+      const result = await service.consume(userId, consumeDto());
+
+      expect(result.balanceAfter).toBe(15000);
+      expect(tx.inventoryTransaction.createMany).toHaveBeenCalled();
+      expect(pushService.notifyLowStock).toHaveBeenCalledTimes(1);
     });
   });
 

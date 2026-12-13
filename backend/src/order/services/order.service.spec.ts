@@ -198,6 +198,9 @@ function setup(cache?: unknown) {
   };
   const pushService = {
     notifyOrderCreated: jest.fn().mockResolvedValue(undefined),
+    // #223: status pushes are fire-and-forget, so the mock must return a
+    // promise the service can attach its catch to.
+    notifyOrderStatusChanged: jest.fn().mockResolvedValue(undefined),
   };
   // A stub, not a real plan lookup: the plan itself is another service's
   // contract, and every test here states what the gate answers.
@@ -375,6 +378,48 @@ function memoryCache() {
     }),
     _store: store,
   };
+}
+
+/**
+ * Holds the next `$transaction` open after its callback has run.
+ *
+ * The default mock executes the callback and commits in one step, so a side
+ * effect moved *inside* the transaction would still be observed by a test
+ * that only looks afterwards. Here the callback runs, `ran` resolves, and the
+ * transaction promise stays pending until `commit()`: asserting "not called"
+ * between the two proves the effect happens after the commit, not merely
+ * after the request.
+ */
+interface DeferredTransaction {
+  /** Resolves once the transaction callback has finished. */
+  ran: Promise<void>;
+  /** Commits: settles the transaction promise. */
+  commit: () => void;
+}
+
+function deferNextTransaction(prisma: {
+  $transaction: jest.Mock;
+}): DeferredTransaction {
+  let release: (() => void) | undefined;
+  let callbackDone: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const ran = new Promise<void>((resolve) => {
+    callbackDone = () => resolve();
+  });
+  prisma.$transaction.mockImplementationOnce(
+    async (fn: (tx: unknown) => Promise<unknown>) => {
+      // `finally` signals the callback is over even on a throw, so a failing
+      // test rejects instead of hanging on `ran`.
+      const result = await fn(prisma).finally(() => callbackDone?.());
+      await gate;
+      // The real transaction resolves with the callback's value; the service
+      // continues with it (the moved order row).
+      return result;
+    },
+  );
+  return { ran, commit: () => release?.() };
 }
 
 describe('OrderService', () => {
@@ -1130,8 +1175,17 @@ describe('OrderService', () => {
       const ctx = setup();
       const base = orderRow();
       ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      const tx = deferNextTransaction(ctx.prisma);
 
-      await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+      const pending = ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+      // The callback has finished and the transaction is still open: a flush
+      // moved inside it would already be visible here.
+      await tx.ran;
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.inventoryService.flushLowStockInbox).not.toHaveBeenCalled();
+
+      tx.commit();
+      await pending;
 
       expect(ctx.inventoryService.flushLowStockInbox).toHaveBeenCalledTimes(1);
       expect(ctx.inventoryService.flushLowStockInbox).toHaveBeenCalledWith(
@@ -1154,6 +1208,83 @@ describe('OrderService', () => {
       // The transaction never committed: a queued «low stock» message would be
       // a lie, so nothing may be flushed (#24).
       expect(ctx.inventoryService.flushLowStockInbox).not.toHaveBeenCalled();
+    });
+
+    it('pushes the status change only after the transaction commits', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      const tx = deferNextTransaction(ctx.prisma);
+
+      const pending = ctx.service.changeStatus(ownerId, base.id, 'ready');
+      // The callback has finished and the transaction is still open: a push
+      // moved inside it would already be visible here.
+      await tx.ran;
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+
+      tx.commit();
+      await pending;
+
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+        ownerId,
+        { id: base.id, orderNumber: base.orderNumber, status: 'ready' },
+      );
+    });
+
+    it('does not push when the status machine rejects the move', async () => {
+      const ctx = setup();
+      const base = orderRow(); // pending
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'ready'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('does not push when the compare-and-set lost the race', async () => {
+      const ctx = setup();
+      const base = orderRow();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.applyStatusChange.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'confirmed'),
+      ).rejects.toThrow('order.invalid_status_transition');
+
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('pushes once per transition; a retry is rejected and pushes nothing', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(orderRow({ id: base.id, status: 'ready' }));
+
+      await ctx.service.changeStatus(ownerId, base.id, 'ready');
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'ready'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('still returns the moved order when the status push fails', async () => {
+      const ctx = setup();
+      const base = orderRow();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.pushService.notifyOrderStatusChanged.mockRejectedValue(
+        new Error('push down'),
+      );
+
+      const res = await ctx.service.changeStatus(ownerId, base.id, 'confirmed');
+
+      // Best effort: the status write already committed, so a push failure
+      // must not surface as a failed request.
+      expect(res.status).toBe('confirmed');
     });
 
     it('confirms lines without a recipe (no inventory control)', async () => {
@@ -1997,6 +2128,39 @@ describe('OrderService', () => {
         expect.objectContaining({ status: 'cancelled', from: 'pending' }),
         expect.anything(),
       );
+    });
+
+    it('pushes the customer cancellation only after the transaction commits', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+      const tx = deferNextTransaction(ctx.prisma);
+
+      const pending = ctx.service.cancelPublicOrder(base.id, 'secret');
+      // The callback has finished and the transaction is still open: a push
+      // moved inside it would already be visible here.
+      await tx.ran;
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+
+      tx.commit();
+      await pending;
+
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+        ownerId,
+        { id: base.id, orderNumber: base.orderNumber, status: 'cancelled' },
+      );
+    });
+
+    it('does not push when the cancel token is wrong', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', cancelToken: 'secret' });
+      ctx.orderRepository.findById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.cancelPublicOrder(base.id, 'wrong'),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
     });
 
     it('releases the reserved promo use exactly once when the customer cancels', async () => {

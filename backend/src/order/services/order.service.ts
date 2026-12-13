@@ -1406,6 +1406,8 @@ export class OrderService {
       return changed;
     });
     await this.invalidateOrderCaches(idStr(updated.userId));
+    // #223: the customer's cancellation is committed; the owner hears about it.
+    this.notifyOrderStatusChanged(idStr(updated.userId), updated);
     return this.toTrackResponse(updated);
   }
 
@@ -1633,6 +1635,8 @@ export class OrderService {
     // no false «low stock» message survives it (#24).
     if (txRef) this.inventoryService.flushLowStockInbox(txRef);
     await this.invalidateOrderCaches(ownerId);
+    // #223: the status move is committed; tell the owner's other devices.
+    this.notifyOrderStatusChanged(ownerId, updated);
     // Order status lives in the order feed, never in the messages inbox: the
     // inbox carries mandatory system notices only (see MessageService).
     return this.toOwnerResponse(updated);
@@ -1724,6 +1728,9 @@ export class OrderService {
       throw err;
     }
     if (expired) await this.invalidateOrderCaches(ownerId);
+    // #223: the automatic cancellation is committed; announce it once. The
+    // compare-and-set above means a lost race returns null and never gets here.
+    if (expired) this.notifyOrderStatusChanged(ownerId, expired);
     return expired;
   }
 
@@ -2357,6 +2364,28 @@ export class OrderService {
       .catch((err: unknown) => {
         this.logger.warn(
           `Order-created push skipped for owner ${ownerId}: ${String(err)}`,
+        );
+      });
+  }
+
+  /**
+   * Fire-and-forget status push for one committed transition (#223).
+   *
+   * Only called after the transaction resolved: a rolled-back move must never
+   * announce a status it did not reach. The push service decides which
+   * statuses are worth a notification and never throws, so this adds no
+   * failure path to the request.
+   */
+  private notifyOrderStatusChanged(ownerId: string, order: OrderRow): void {
+    this.pushService
+      .notifyOrderStatusChanged(ownerId, {
+        id: idStr(order.id),
+        orderNumber: str(order.orderNumber),
+        status: str(order.status),
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Order-status push skipped for owner ${ownerId}: ${String(err)}`,
         );
       });
   }

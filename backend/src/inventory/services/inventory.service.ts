@@ -37,6 +37,7 @@ import {
 } from './inventory-csv.service';
 import { PlanLimitsService } from '../../subscription/services/plan-limits.service';
 import { MessageService } from '../../messaging/services/message.service';
+import { PushService } from '../../push/services/push.service';
 import { AuditService } from '../../audit/services/audit.service';
 import { CreateInventoryItemDto } from '../dto/create-inventory-item.dto';
 import { UpdateInventoryItemDto } from '../dto/update-inventory-item.dto';
@@ -197,6 +198,7 @@ interface StockBatchSnapshot {
 
 /** The item columns the low-stock inbox renders. */
 interface LowStockItem {
+  id: string;
   name: string;
   baseUnit: string;
   minStock: number;
@@ -233,6 +235,10 @@ export class InventoryService {
     // bootstrap instead of committing stock with no audit row.
     private readonly auditService: AuditService,
     @Optional() private readonly messageService?: MessageService,
+    // #223: low-stock push after the stock transaction commits. Optional so
+    // older manual constructions (specs) keep working; every driver of a
+    // committed movement flushes through `flushLowStockInbox`.
+    @Optional() private readonly pushService?: PushService,
   ) {}
 
   // ----------------------------------------------------------------- gates
@@ -692,15 +698,15 @@ export class InventoryService {
   }
 
   /**
-   * Best-effort inbox copy when a decrease pushes stock to or below the
-   * minimum (#110). `MESSAGE_KINDS` has no `stock` kind, so the row is filed
-   * as `info` — the body still names the item, which is what the contract
-   * asserts.
+   * Best-effort inbox copy and push when a decrease pushes stock to or below
+   * the minimum (#110, #223). `MESSAGE_KINDS` has no `stock` kind, so the row
+   * is filed as `info` — the body still names the item, which is what the
+   * contract asserts.
    *
    * A crossing, not a level: only a decrease arriving from above the minimum
    * fires, so an already-low item stays quiet on later consumes and increases
    * never notify. Every failure is swallowed — the stock write already
-   * succeeded, and the inbox must never fail it.
+   * succeeded, and neither channel may fail it.
    */
   private notifyLowStockInbox(
     userId: string,
@@ -708,8 +714,18 @@ export class InventoryService {
     before: number,
     after: number,
   ): void {
-    if (!this.messageService) return;
     if (!(before > item.minStock && after <= item.minStock)) return;
+    this.notifyLowStockMessage(userId, item, after);
+    this.notifyLowStockPush(userId, item, after);
+  }
+
+  /** Inbox half of one low-stock crossing; silent without a MessageService. */
+  private notifyLowStockMessage(
+    userId: string,
+    item: LowStockItem,
+    after: number,
+  ): void {
+    if (!this.messageService) return;
     const name = item.name;
     try {
       this.messageService
@@ -727,6 +743,35 @@ export class InventoryService {
   }
 
   /**
+   * Push half of the same crossing (#223). Only reached through
+   * `flushLowStockInbox` (or a movement that owns its transaction), so it runs
+   * after the commit: a rolled-back movement never announces.
+   */
+  private notifyLowStockPush(
+    userId: string,
+    item: LowStockItem,
+    after: number,
+  ): void {
+    if (!this.pushService) return;
+    const name = item.name;
+    try {
+      this.pushService
+        .notifyLowStock(userId, {
+          id: item.id,
+          name,
+          currentStock: after,
+          minStock: item.minStock,
+          baseUnit: item.baseUnit,
+        })
+        .catch(() => {
+          this.logger.warn(`low-stock push skipped for item ${name}`);
+        });
+    } catch {
+      this.logger.warn(`low-stock push skipped for item ${name}`);
+    }
+  }
+
+  /**
    * Holds a crossing until the outer transaction that produced it commits.
    *
    * Nothing is written from here: a rollback simply never flushes the queue,
@@ -739,7 +784,7 @@ export class InventoryService {
     before: number,
     after: number,
   ): void {
-    if (!this.messageService) return;
+    if (!this.messageService && !this.pushService) return;
     if (!(before > item.minStock && after <= item.minStock)) return;
     const notices = this.pendingLowStock.get(tx) ?? [];
     notices.push({ userId, item, before, after });
@@ -747,9 +792,9 @@ export class InventoryService {
   }
 
   /**
-   * Sends the low-stock notices queued inside a transaction that has now
-   * committed. Call it only after the commit succeeds: on a rollback the
-   * queue must be dropped, never flushed.
+   * Sends the low-stock notices (inbox + push) queued inside a transaction
+   * that has now committed. Call it only after the commit succeeds: on a
+   * rollback the queue must be dropped, never flushed.
    */
   flushLowStockInbox(tx: Prisma.TransactionClient): void {
     const notices = this.pendingLowStock.get(tx);

@@ -18,8 +18,8 @@
 | کلیدهای VAPID | ✅ در root `.env` (الگو: `backend/.env.sample`) | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` |
 | ثبت دستگاه اندروید (FCM) | ❌ **اصلاً نیست** | — |
 | مسیر ثبت توکن در API | ❌ نیست | `POST /push/subscribe` فقط `PushSubscription` مرورگر می‌گیرد |
-| push روی تغییر وضعیت | ❌ فقط سفارش جدید | — |
-| `orderId` داخل payload | ❌ نیست | شمارهٔ سفارش و متن هست، شناسه نیست |
+| push روی تغییر وضعیت | ✅ بک‌اند (#223): ready/served/completed/cancelled + کمبود موجودی + انقضا | — |
+| `orderId` داخل payload | ✅ برای رویدادهای جدید (#223)؛ سفارش جدید هنوز شناسه ندارد | نگاشت به صفحهٔ اپ باقی است |
 | اعلان سیستم‌عاملی در اپ | ❌ نیست | — |
 | کانال جایگزین | ✅ پولینگ `/orders/feed` | `mobile/lib/core/realtime/` |
 

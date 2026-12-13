@@ -149,4 +149,62 @@ describe('OrderStrategy', () => {
       expect(compiled.html).toBeUndefined();
     });
   });
+
+  describe('push', () => {
+    const subscription = {
+      endpoint: 'https://fcm.googleapis.com/1',
+      p256dh: 'p1',
+      auth: 'a1',
+    };
+
+    it('keeps the order-created wording and shape when no event title is sent', () => {
+      const compiled = strategy.compile({
+        channel: 'push',
+        kind: 'transactional',
+        address: { to: subscription.endpoint },
+        payload: { ...payload, subscription },
+      });
+
+      expect(compiled.subject).toBe('آوید — سفارش جدید');
+      expect(compiled.text).toContain('سفارش جدید ثبت شد');
+      // Old shape: only the subscription is forwarded to the adapter.
+      expect(compiled.data).toEqual({ subscription });
+    });
+
+    it('forwards an event title, body, collapse tag and deep-link data', () => {
+      const compiled = strategy.compile({
+        channel: 'push',
+        kind: 'transactional',
+        address: { to: subscription.endpoint },
+        payload: {
+          title: 'سفارش آماده شد',
+          body: 'سفارش A-1001 آماده تحویل است.',
+          tag: 'order-ord1',
+          data: { orderId: 'ord1' },
+          subscription,
+        },
+      });
+
+      expect(compiled.subject).toBe('سفارش آماده شد');
+      expect(compiled.text).toBe('سفارش A-1001 آماده تحویل است.');
+      expect(compiled.data).toEqual({
+        subscription,
+        tag: 'order-ord1',
+        data: { orderId: 'ord1' },
+      });
+    });
+
+    it('sends an empty subscription object when the payload has none', () => {
+      const compiled = strategy.compile({
+        channel: 'push',
+        kind: 'transactional',
+        address: { to: 'https://fcm.googleapis.com/1' },
+        payload: { title: 't', body: 'b' },
+      });
+
+      // The adapter rejects this with `push_invalid_subscription`; the
+      // strategy still never throws on a malformed payload.
+      expect(compiled.data).toEqual({ subscription: {} });
+    });
+  });
 });

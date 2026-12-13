@@ -333,4 +333,218 @@ describe('PushService', () => {
     });
   });
   /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+
+  describe('notifyOrderStatusChanged', () => {
+    /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+    function activeSub() {
+      return {
+        id: randomUUID(),
+        endpoint: 'https://fcm.googleapis.com/1',
+        p256dh: 'p1',
+        auth: 'a1',
+      };
+    }
+
+    it('sends one status push per device with the order id for deep linking', async () => {
+      const { service, repo, messaging, i18n } = setup();
+      const sub = activeSub();
+      const orderId = randomUUID();
+      repo.findActiveByOwner.mockResolvedValue([sub]);
+      messaging.send.mockResolvedValue({ success: true });
+
+      await service.notifyOrderStatusChanged('owner1', {
+        id: orderId,
+        orderNumber: 'A-1001',
+        status: 'ready',
+      });
+
+      expect(messaging.send).toHaveBeenCalledTimes(1);
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'push',
+          kind: 'transactional',
+          address: { to: sub.endpoint },
+          idempotencyKey: `${orderId}:ready`,
+          meta: { event: 'order_ready', ownerId: 'owner1' },
+          payload: expect.objectContaining({
+            title: 'push.order_ready_title',
+            body: 'push.order_ready_body',
+            tag: `order-${orderId}`,
+            data: { orderId },
+            subscription: { endpoint: sub.endpoint, p256dh: 'p1', auth: 'a1' },
+          }),
+        }),
+      );
+      // The key alone is not the message: the order number must reach i18n.
+      expect(i18n.t).toHaveBeenCalledWith('push.order_ready_body', {
+        args: { orderNumber: 'A-1001' },
+      });
+    });
+
+    it('uses the cancelled keys for a cancellation', async () => {
+      const { service, repo, messaging } = setup();
+      const orderId = randomUUID();
+      repo.findActiveByOwner.mockResolvedValue([activeSub()]);
+      messaging.send.mockResolvedValue({ success: true });
+
+      await service.notifyOrderStatusChanged('owner1', {
+        id: orderId,
+        orderNumber: 'A-1001',
+        status: 'cancelled',
+      });
+
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idempotencyKey: `${orderId}:cancelled`,
+          payload: expect.objectContaining({
+            title: 'push.order_cancelled_title',
+            body: 'push.order_cancelled_body',
+          }),
+        }),
+      );
+    });
+
+    it('stays silent for a mid-flow status the owner does not need pushed', async () => {
+      const { service, repo, messaging } = setup();
+
+      await service.notifyOrderStatusChanged('owner1', {
+        id: randomUUID(),
+        orderNumber: 'A-1001',
+        status: 'preparing',
+      });
+
+      // No lookup, no send: the status is filtered before any device work.
+      expect(repo.findActiveByOwner).not.toHaveBeenCalled();
+      expect(messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the owner has no active device', async () => {
+      const { service, repo, messaging } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+
+      await service.notifyOrderStatusChanged('owner1', {
+        id: randomUUID(),
+        orderNumber: 'A-1001',
+        status: 'ready',
+      });
+
+      expect(messaging.send).not.toHaveBeenCalled();
+    });
+    /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+  });
+
+  describe('notifyLowStock', () => {
+    /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+    it('names the item and carries its id for deep linking', async () => {
+      const { service, repo, messaging, i18n } = setup();
+      const sub = {
+        id: randomUUID(),
+        endpoint: 'https://fcm.googleapis.com/1',
+        p256dh: 'p1',
+        auth: 'a1',
+      };
+      const itemId = randomUUID();
+      repo.findActiveByOwner.mockResolvedValue([sub]);
+      messaging.send.mockResolvedValue({ success: true });
+
+      await service.notifyLowStock('owner1', {
+        id: itemId,
+        name: 'Flour',
+        currentStock: 15000,
+        minStock: 20000,
+        baseUnit: 'g',
+      });
+
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idempotencyKey: `${itemId}:low-stock`,
+          meta: { event: 'low_stock', ownerId: 'owner1' },
+          payload: expect.objectContaining({
+            title: 'push.low_stock_title',
+            body: 'push.low_stock_body',
+            tag: `stock-${itemId}`,
+            data: { itemId },
+            subscription: expect.objectContaining({ endpoint: sub.endpoint }),
+          }),
+        }),
+      );
+      // The level and unit are arguments, not part of the key.
+      expect(i18n.t).toHaveBeenCalledWith('push.low_stock_body', {
+        args: {
+          itemName: 'Flour',
+          currentStock: 15000,
+          minStock: 20000,
+          unit: 'g',
+        },
+      });
+    });
+    /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+  });
+
+  describe('notifyExpiringBatches', () => {
+    /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+    it('sends one summary push with the soonest item as the deep-link target', async () => {
+      const { service, repo, messaging, i18n } = setup();
+      repo.findActiveByOwner.mockResolvedValue([
+        {
+          id: randomUUID(),
+          endpoint: 'https://fcm.googleapis.com/1',
+          p256dh: 'p1',
+          auth: 'a1',
+        },
+      ]);
+      messaging.send.mockResolvedValue({ success: true });
+      const flourId = randomUUID();
+      const milkId = randomUUID();
+
+      await service.notifyExpiringBatches(
+        'owner1',
+        [
+          {
+            itemId: flourId,
+            itemName: 'Flour',
+            expiryDate: new Date('2026-12-14T00:00:00.000Z'),
+            remainingQty: 100,
+            baseUnit: 'g',
+          },
+          {
+            itemId: milkId,
+            itemName: 'Milk',
+            expiryDate: new Date('2026-12-15T00:00:00.000Z'),
+            remainingQty: 50,
+            baseUnit: 'ml',
+          },
+        ],
+        3,
+      );
+
+      expect(messaging.send).toHaveBeenCalledTimes(1);
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idempotencyKey: `expiry:owner1:${flourId}:2026-12-14`,
+          meta: { event: 'expiring_batches', ownerId: 'owner1' },
+          payload: expect.objectContaining({
+            title: 'push.expiring_title',
+            body: 'push.expiring_body',
+            tag: 'expiry',
+            data: { itemId: flourId, itemIds: [flourId, milkId] },
+          }),
+        }),
+      );
+      // The summary sentence needs the batch count and the horizon.
+      expect(i18n.t).toHaveBeenCalledWith('push.expiring_body', {
+        args: { count: 2, days: 3 },
+      });
+    });
+
+    it('does not even look up devices when nothing is expiring', async () => {
+      const { service, repo, messaging } = setup();
+
+      await service.notifyExpiringBatches('owner1', [], 3);
+
+      expect(repo.findActiveByOwner).not.toHaveBeenCalled();
+      expect(messaging.send).not.toHaveBeenCalled();
+    });
+    /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+  });
 });
