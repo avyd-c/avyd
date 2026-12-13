@@ -49,6 +49,11 @@ export const AUDIT_ACTIONS = [
   'employee.deleted',
   'user.info_updated_successfully',
   'subscription.subscription_activated',
+  // #229: customer data lifecycle. Each code reuses the message key its route
+  // (or scheduler) answers with, so both locales resolve it.
+  'customer.data_erased',
+  'customer.retention_updated',
+  'customer.retention_purged',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
@@ -76,6 +81,8 @@ export const AUDIT_TARGETS = [
   'assistant',
   // #206: tenant-side employee edits.
   'employee',
+  // #229: customer personal-data erasure and retention purge.
+  'customer',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 
