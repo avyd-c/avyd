@@ -11,10 +11,11 @@ import SubscriptionsPage from "./pages/SubscriptionsPage";
 import LoginPage from "./pages/LoginPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
+import AuditPage from "./pages/AuditPage";
 
 /**
  * Routes mirror frontend/src/app/dashboard/admin/* so migration is 1:1.
- * users/plans/subscriptions/coupons/analytics are wired; dashboard is an
+ * users/plans/subscriptions/coupons/analytics/audit are wired; dashboard is an
  * overview of links, content/settings stay clean placeholders until a
  * backend scope lands (see docs/TODO.md phase 2). /login is public;
  * every other route sits behind the admin role guard.
@@ -49,6 +50,7 @@ export default function App() {
           <Route path="/plans" element={<PlansPage />} />
           <Route path="/coupons" element={<CouponsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/audit" element={<AuditPage />} />
           <Route
             path="/content"
             element={

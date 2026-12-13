@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-13**: 25 controllers / 148 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-155 backend specs, 99 frontend specs, 26 admin specs, 28 mobile test files.
+155 backend specs, 99 frontend specs, 28 admin specs, 28 mobile test files.
 
 ---
 
@@ -62,7 +62,7 @@ Design rules: [`frontend/AGENTS.md`](frontend/AGENTS.md) — read it before writ
 Vite 6 + React 19 SPA, Zustand, `react-router-dom` v7, `react-hook-form` + `zod`, Tailwind 4,
 `lucide-react`. Path alias `@/*` → `src/*`. Only HTTP client is `src/libs/api.ts`. Route base
 is `/admin/` (`vite.config.ts` `base`). Pages: users, edit user, plans, coupons,
-subscriptions, analytics, login, placeholder. Board and rules: [`admin/AGENTS.md`](admin/AGENTS.md)
+subscriptions, analytics, audit, login, placeholder. Board and rules: [`admin/AGENTS.md`](admin/AGENTS.md)
 and [`admin/docs/TODO.md`](admin/docs/TODO.md).
 
 ### mobile/
@@ -199,7 +199,7 @@ Reference: [`frontend/AGENTS.md`](frontend/AGENTS.md),
   `frontend/AGENTS.md`. `src/pages/UsersPage.tsx` is the reference page.
 - The SPA is served under `/admin/` (`base`, router basename, and `nginx-admin.conf` all agree).
   Do not change one without the others.
-- Tests are `vitest`, pure helpers/stores only (26 files). Gate:
+- Tests are `vitest`, pure helpers/stores only (28 files). Gate:
   `npm run lint && npm run test && npm run build`.
 - Do not touch `../frontend/` or `../backend/` from an admin-only task.
 
