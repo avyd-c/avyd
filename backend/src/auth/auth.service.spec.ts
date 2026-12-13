@@ -304,6 +304,7 @@ describe('AuthService', () => {
       ownerId: 'owner-1',
       username: 'sara',
       isActive: true,
+      permissions: ['orders:read'],
     });
     tokenService.generateTokens.mockResolvedValue({
       accessToken: 'a',
@@ -318,6 +319,7 @@ describe('AuthService', () => {
         ownerId: 'owner-1',
         role: 'employee',
         username: 'sara',
+        capabilities: ['orders:read'],
       },
       'sid-e',
       { deviceId: undefined },
@@ -357,6 +359,7 @@ describe('AuthService', () => {
       isActive: true,
       password: HASH,
       name: 'سارا',
+      permissions: ['orders:read', 'shifts:write'],
     });
     tokenService.generateTokens.mockResolvedValue({
       accessToken: 'a',
@@ -371,6 +374,7 @@ describe('AuthService', () => {
         ownerId: 'owner-1',
         role: 'employee',
         username: 'sara',
+        capabilities: ['orders:read', 'shifts:write'],
       },
       undefined,
       {},

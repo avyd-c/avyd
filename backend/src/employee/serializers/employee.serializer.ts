@@ -19,6 +19,7 @@ type EmployeeRow = Pick<
   | 'name'
   | 'position'
   | 'isActive'
+  | 'permissions'
   | 'createdAt'
   | 'updatedAt'
 > & { cashRegisters?: EmployeeCashRegisterLink[] | null };
@@ -73,6 +74,9 @@ export class EmployeeSerializer {
       username: emp.username,
       name: emp.name,
       position: emp.position ?? undefined,
+      // #257: the capability grant is part of the row's wire shape; an old row
+      // read before the migration defaults to none.
+      permissions: emp.permissions ?? [],
       cashRegisters: (emp.cashRegisters ?? []).map(
         (link) => link.cashRegisterId,
       ),

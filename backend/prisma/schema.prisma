@@ -506,6 +506,10 @@ model Employee {
   name     String
   position String?
   isActive Boolean @default(true)
+  // #257: capability grant, validated against EMPLOYEE_CAPABILITIES. A plain
+  // string array: the vocabulary lives in code, not in a PostgreSQL enum, so
+  // adding a capability never needs a migration.
+  permissions String[] @default([])
 
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

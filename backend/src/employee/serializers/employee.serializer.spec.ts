@@ -13,6 +13,7 @@ function employeeRow() {
     name: 'سارا',
     position: null,
     isActive: true,
+    permissions: ['orders:read'],
     createdAt: new Date('2026-10-01T08:00:00.000Z'),
     updatedAt: new Date('2026-10-02T08:00:00.000Z'),
     cashRegisters: [{ cashRegisterId: 'reg-1' }],
@@ -35,7 +36,17 @@ describe('EmployeeSerializer', () => {
     expect(out.username).toBe('sara');
     expect(out.cashRegisters).toEqual(['reg-1']);
     expect(out.isActive).toBe(true);
+    expect(out.permissions).toEqual(['orders:read']);
     expect(out).not.toHaveProperty('password');
+  });
+
+  it('defaults a row read before the migration to no permissions', () => {
+    const legacy = { ...employeeRow(), permissions: undefined };
+
+    const out = EmployeeSerializer.serialize(legacy as never);
+
+    // An absent column is an empty grant, never a wildcard.
+    expect(out.permissions).toEqual([]);
   });
 
   it('never emits an owner role for an employee row', () => {

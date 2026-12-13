@@ -35,6 +35,7 @@ function employeeRow(overrides: Record<string, unknown> = {}) {
     name: 'علی',
     position: null,
     isActive: true,
+    permissions: [] as string[],
     createdAt: new Date('2026-10-01T08:00:00.000Z'),
     updatedAt: new Date('2026-10-02T08:00:00.000Z'),
     cashRegisters: [{ cashRegisterId: registerA }],
@@ -96,6 +97,22 @@ function updateData(ctx: ReturnType<typeof setup>, call: number) {
   return args.data as Record<string, unknown>;
 }
 
+/** The `data` payload of one recorded employee.create call. */
+function createData(ctx: ReturnType<typeof setup>, call: number) {
+  const args = callArg(ctx.prisma.employee.create, call);
+  return args.data as { permissions: string[] };
+}
+
+/** The audit entry of one recorded call, typed only as the fields asserted. */
+function auditEntry(ctx: ReturnType<typeof setup>, call = 0) {
+  const args = ctx.auditService.record.mock.calls[call] as unknown[];
+  return args[0] as {
+    action: string;
+    targetId: string;
+    details: Record<string, unknown>;
+  };
+}
+
 describe('EmployeeService', () => {
   describe('create', () => {
     it('hashes the password in the service and links the validated registers', async () => {
@@ -130,6 +147,29 @@ describe('EmployeeService', () => {
       });
       expect(res.employee._id).toBe(employeeId);
       expect(res.employee.cashRegisters).toEqual([registerA]);
+    });
+
+    it('persists the capability grant, defaulting to none', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findUnique.mockResolvedValue(null);
+      ctx.prisma.employee.create.mockResolvedValue(employeeRow());
+
+      await ctx.service.create(ownerId, {
+        username: 'ali',
+        password: 'secret1',
+        name: 'علی',
+        permissions: ['orders:read'],
+      } as never);
+      await ctx.service.create(ownerId, {
+        username: 'sara',
+        password: 'secret1',
+        name: 'سارا',
+      } as never);
+
+      const first = createData(ctx, 0);
+      const second = createData(ctx, 1);
+      expect(first.permissions).toEqual(['orders:read']);
+      expect(second.permissions).toEqual([]);
     });
 
     it('rejects a foreign or unknown register id in one lookup and writes nothing', async () => {
@@ -309,6 +349,89 @@ describe('EmployeeService', () => {
         include: anyValue(Object),
       });
       expect(res.employee.cashRegisters).toEqual([registerB]);
+    });
+
+    it('replaces the capability grant in the same update', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(
+        employeeRow({ permissions: ['orders:read'] }),
+      );
+      ctx.prisma.employee.update.mockResolvedValue(
+        employeeRow({ permissions: ['shifts:write'] }),
+      );
+
+      await ctx.service.update(ownerId, employeeId, {
+        permissions: ['shifts:write'],
+      } as never);
+
+      const data = updateData(ctx, 0);
+      expect(data.permissions).toEqual({ set: ['shifts:write'] });
+    });
+
+    it('rejects a permission edit on a foreign employee', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(null);
+
+      const err = await ctx.service
+        .update(ownerId, employeeId, { permissions: ['orders:read'] } as never)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect(ctx.prisma.employee.update).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('audits the permission change with employee.updated', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(
+        employeeRow({ permissions: ['orders:read'] }),
+      );
+      ctx.prisma.employee.update.mockResolvedValue(
+        employeeRow({ permissions: ['orders:read', 'shifts:write'] }),
+      );
+
+      await ctx.service.update(ownerId, employeeId, {
+        permissions: ['orders:read', 'shifts:write'],
+      } as never);
+
+      const entry = auditEntry(ctx);
+      expect(entry.action).toBe('employee.updated');
+      expect(entry.details.before).toMatchObject({
+        permissions: ['orders:read'],
+      });
+      expect(entry.details.after).toMatchObject({
+        permissions: ['orders:read', 'shifts:write'],
+      });
+      expect(entry.details.permissionsChanged).toBe(true);
+    });
+
+    it('leaves the permission flag off an unchanged grant', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(
+        employeeRow({ permissions: ['orders:read'] }),
+      );
+      ctx.prisma.employee.update.mockResolvedValue(employeeRow());
+
+      await ctx.service.update(ownerId, employeeId, {
+        permissions: ['orders:read'],
+      } as never);
+
+      const entry = auditEntry(ctx);
+      expect(entry.details.permissionsChanged).toBeUndefined();
+    });
+
+    it('ignores a null grant instead of writing NULL', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockResolvedValue(employeeRow());
+
+      await ctx.service.update(ownerId, employeeId, {
+        permissions: null,
+      } as never);
+
+      const data = updateData(ctx, 0);
+      expect(data).not.toHaveProperty('permissions');
+      expect(auditEntry(ctx).details.permissionsChanged).toBeUndefined();
     });
 
     it('hashes a new password but leaves the stored hash alone when none is sent', async () => {

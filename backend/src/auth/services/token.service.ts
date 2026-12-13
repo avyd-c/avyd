@@ -21,6 +21,12 @@ export interface AuthSubject {
   role: payloadType['role'];
   phonenumber?: string;
   username?: string;
+  /**
+   * Employee capability claim (#257), read from the employee row at issuance.
+   * Owners/admins omit it: they are never capability-limited, and the claim is
+   * never accepted from the client.
+   */
+  capabilities?: payloadType['capabilities'];
 }
 
 /** Client-supplied identity of the device a session belongs to. */
@@ -117,7 +123,7 @@ export class TokenService {
     sessionId: string = randomUUID(),
     device: DeviceInfo = {},
   ) {
-    const { id, ownerId, role, phonenumber, username } = subject;
+    const { id, ownerId, role, phonenumber, username, capabilities } = subject;
 
     const payload: payloadType = {
       userId: id,
@@ -126,6 +132,11 @@ export class TokenService {
       username,
       role,
     };
+    // Only an employee subject carries capabilities; owner/admin tokens stay
+    // exactly as they were, even if a caller handed us a claim.
+    if (role === 'employee' && capabilities !== undefined) {
+      payload.capabilities = capabilities;
+    }
 
     // The access token names the session it belongs to (`sid`) so a route can
     // tell which listed row is the caller's own. `did` is the device id when
