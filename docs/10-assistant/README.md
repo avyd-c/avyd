@@ -304,7 +304,7 @@ embeddings:
 | `ASSISTANT_LEGACY_EXECUTE` | `false` | مسیر بدون actionId (فقط گذار) |
 | `ASSISTANT_DESTRUCTIVE_TOOLS` | `false` | ابزار حذف/لغو |
 | `ASSISTANT_LOG_PROMPTS` | `false` | ذخیرهٔ prompt خام (فقط دیباگ) |
-| `ASSISTANT_CONVERSATION_RETENTION_DAYS` | `0` | صفر = بدون حذف خودکار؛ مقدار مثبت = purge دوره‌ای (job آینده) |
+| `ASSISTANT_CONVERSATION_RETENTION_DAYS` | `0` | منسوخ شد: نگهداری گفتگو اکنون per-tenant از `/customer/data/retention` خوانده می‌شود (#229)؛ صفر = بدون حذف خودکار |
 | `AI_PRICING_JSON` | `{}` | قیمت per 1M توکن |
 
 `scripts/preflight.sh` تغییر نمی‌کند: `AI_API_KEY` اختیاری می‌ماند (دستیار degrade می‌کند)، اما اگر `EMBEDDINGS_BASE_URL` تنظیم شد، health آن در deploy smoke بررسی می‌شود.

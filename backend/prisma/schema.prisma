@@ -220,6 +220,15 @@ enum AuditTarget {
   assistant
   // #206: tenant-side employee edits.
   employee
+  // #229: customer data lifecycle (erasure, retention).
+  customer
+}
+
+// #229: the data-retention categories an owner can configure. One PostgreSQL
+// enum so a category the API accepts is never one the database refuses.
+enum RetentionCategory {
+  assistant_conversations
+  order_pii
 }
 
 // ─── Business owner ─────────────────────────────────────────────────────────
@@ -273,6 +282,7 @@ model User {
   orderCounter                 OrderCounter?
   customerDebts                CustomerDebt[]
   customers                    Customer[]
+  retentionPolicies            RetentionPolicy[]
   inventoryItems               InventoryItem[]
   inventoryTransactions        InventoryTransaction[]  @relation("InventoryTransactionOwner")
   inventoryTransactionsCreated InventoryTransaction[]  @relation("InventoryTransactionCreator")
@@ -767,6 +777,28 @@ model Customer {
   @@index([userId, deletedAt])
   @@index([userId, name])
   @@map("customers")
+}
+
+// Per-tenant data-retention window (#229).
+//
+// One row per category the owner configured; a missing row means "keep
+// forever" (the read reports retentionDays 0). The purge scheduler scans
+// [category, retentionDays] to find every tenant with an active window.
+model RetentionPolicy {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  category      RetentionCategory
+  retentionDays Int               @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, category])
+  @@index([category, retentionDays])
+  @@map("retention_policies")
 }
 
 // ─── Inventory ──────────────────────────────────────────────────────────────

@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۵ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۴۹ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۵۳ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۴۹).
+> (خروجی امروز: ۱۵۳).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -150,6 +150,10 @@
 | `/customer/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/customer/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/customer/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/customer/data/export` | GET | JWT — `user`, `admin` | ۵/دقیقه |
+| `/customer/data/retention` | GET | JWT — `user`, `admin` | ۶۰/دقیقه |
+| `/customer/data/retention/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/customer/data/erase` | POST | JWT — `user`, `admin` | ۵/دقیقه |
 
 > مشتری با جفت `[کسب‌وکار، شماره تلفن]` یکتاست و هر درخواست فقط به مشتریان همان
 > کسب‌وکار دسترسی دارد (شناسهٔ مشتری دیگران → ۴۰۴). `DELETE` حذف نرم است:
@@ -391,7 +395,7 @@
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
 | `order` + `orders` | ۱۴ |
-| `customer` | ۵ |
+| `customer` | ۹ |
 | `inventory` + `recipe` | ۲۵ |
 | `media` | ۷ |
 | `assistant` | ۶ |
@@ -406,7 +410,7 @@
 | `messaging` | ۵ |
 | `reports` | ۱ |
 | healthcheck (`/` و `/health/ready`) | ۲ |
-| **جمع** | **۱۴۹** |
+| **جمع** | **۱۵۳** |
 
 ## به‌روزرسانی
 

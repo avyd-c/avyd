@@ -3,5 +3,13 @@
   "customer_created": "Customer created successfully.",
   "customer_updated": "Customer updated successfully.",
   "customer_deleted": "Customer deleted.",
-  "customer_exists": "Another customer with this phone number already exists in this business."
+  "customer_exists": "Another customer with this phone number already exists in this business.",
+  "data_exported": "Customer data exported successfully.",
+  "data_erased": "Customer personal data erased.",
+  "data_already_erased": "This customer's personal data was already erased.",
+  "retention_updated": "Data retention settings updated.",
+  "retention_purged": "Automatic retention purge completed.",
+  "retention_category_duplicate": "Each retention category may be sent only once.",
+  "retention_days_invalid": "Retention days must be a number between 0 and 3650.",
+  "erase_confirmation_required": "Explicit confirmation is required to erase customer data."
 }
