@@ -5,8 +5,10 @@ import {
   Get,
   Param,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
@@ -60,9 +62,18 @@ export class EmployeeController {
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Roles('user', 'admin')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
-  async update(@Body() body: UpdateEmployeeBodyDto, @User() user: payloadType) {
+  async update(
+    @Body() body: UpdateEmployeeBodyDto,
+    @User() user: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
     const ownerId = user.ownerId || user.userId;
-    const data = await this.employeeService.update(ownerId, body.id, body);
+    const data = await this.employeeService.update(
+      ownerId,
+      body.id,
+      body,
+      req.id,
+    );
     return this.results.message(data, 'employee.updated');
   }
 
@@ -70,9 +81,13 @@ export class EmployeeController {
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Roles('user', 'admin')
   @Throttle({ default: { ttl: 60000, limit: 60 } })
-  async remove(@Param() params: EmployeeIdParamDto, @User() user: payloadType) {
+  async remove(
+    @Param() params: EmployeeIdParamDto,
+    @User() user: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
     const ownerId = user.ownerId || user.userId;
-    const data = await this.employeeService.remove(ownerId, params.id);
+    const data = await this.employeeService.remove(ownerId, params.id, req.id);
     return this.results.message(data, 'employee.deleted');
   }
 }

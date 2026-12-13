@@ -199,9 +199,11 @@ describe('OrderController', () => {
     orderService.changeStatus.mockResolvedValue(orderView());
     const dto = { orderId, to: 'confirmed' } as never;
 
-    const result = await controller.changeStatus(dto, {
-      userId: ownerId,
-    } as never);
+    const result = await controller.changeStatus(
+      dto,
+      { userId: ownerId } as never,
+      { id: 'req-1' } as never,
+    );
 
     expect(orderService.changeStatus).toHaveBeenCalledWith(
       ownerId,
@@ -211,6 +213,7 @@ describe('OrderController', () => {
       undefined,
       undefined,
       undefined,
+      'req-1',
     );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('order.status_changed');
@@ -221,7 +224,11 @@ describe('OrderController', () => {
     orderService.changeStatus.mockResolvedValue(orderView());
     const dto = { orderId, to: 'confirmed', etaMinutes: 25 } as never;
 
-    await controller.changeStatus(dto, { userId: ownerId } as never);
+    await controller.changeStatus(
+      dto,
+      { userId: ownerId } as never,
+      { id: 'req-2' } as never,
+    );
 
     expect(orderService.changeStatus).toHaveBeenCalledWith(
       ownerId,
@@ -231,6 +238,7 @@ describe('OrderController', () => {
       undefined,
       undefined,
       25,
+      'req-2',
     );
   });
 

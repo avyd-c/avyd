@@ -781,6 +781,7 @@ export class OrderService {
           // Employee row, so the tenant owner is the actor and the employee
           // who took the payment is recorded in the details.
           actorId: ownerId,
+          ownerId,
           action: 'order.debt_settled',
           targetType: 'order',
           targetId: orderId,
@@ -1444,6 +1445,7 @@ export class OrderService {
     actorId?: string,
     cashRegisterId?: string,
     etaMinutes?: number,
+    requestId?: string,
   ): Promise<OrderResponse> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     let txRef: Prisma.TransactionClient | undefined;
@@ -1524,6 +1526,34 @@ export class OrderService {
       if (target === 'cancelled') {
         await this.releaseOrderDiscount(tx, order.discountCodeId);
       }
+      // #206: the status move and its audit row share the transaction, so a
+      // rolled-back move writes no row and a failed row rolls the move back.
+      // An employee is not a User row (the actor FK), so the owner is the
+      // actor and the employee who made the move is kept in `details` — the
+      // same rule #201 uses for settlements.
+      const employeeId = actorId && actorId !== ownerId ? actorId : undefined;
+      await this.auditService.record(
+        {
+          actorId: ownerId,
+          ownerId,
+          action:
+            target === 'cancelled'
+              ? 'order.order_cancelled'
+              : 'order.status_changed',
+          targetType: 'order',
+          targetId: order.id,
+          details: {
+            orderId: order.id,
+            from,
+            to: target,
+            ...(note?.trim() ? { note: note.trim() } : {}),
+            ...(employeeId ? { employeeId } : {}),
+            ...(employeeId && cashRegisterId ? { cashRegisterId } : {}),
+          },
+          ...(requestId ? { requestId } : {}),
+        },
+        tx,
+      );
       return changed;
     });
     // The stock debit is committed only now: release the low-stock inbox

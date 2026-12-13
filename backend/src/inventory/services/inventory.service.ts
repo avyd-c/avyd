@@ -37,6 +37,7 @@ import {
 } from './inventory-csv.service';
 import { PlanLimitsService } from '../../subscription/services/plan-limits.service';
 import { MessageService } from '../../messaging/services/message.service';
+import { AuditService } from '../../audit/services/audit.service';
 import { CreateInventoryItemDto } from '../dto/create-inventory-item.dto';
 import { UpdateInventoryItemDto } from '../dto/update-inventory-item.dto';
 import { ImportInventoryDto } from '../dto/import-inventory.dto';
@@ -227,6 +228,10 @@ export class InventoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
+    // #206: stock adjustments append their audit row in the same transaction.
+    // Required, like OrderService: a missing AuditModule must fail at
+    // bootstrap instead of committing stock with no audit row.
+    private readonly auditService: AuditService,
     @Optional() private readonly messageService?: MessageService,
   ) {}
 
@@ -1071,6 +1076,7 @@ export class InventoryService {
     dto: AdjustStockDto,
     createdBy?: string,
     outerTx?: Prisma.TransactionClient,
+    requestId?: string,
   ) {
     await this.assertInventoryAllowed(userId);
     const item = await this.findOwnedItem(userId, dto.itemId);
@@ -1140,6 +1146,27 @@ export class InventoryService {
           where: { id: item.id },
           data: { currentStock: { increment: qtyBase } },
         });
+        // #206: the stock move and its audit row commit together.
+        await this.auditService.record(
+          {
+            actorId: userId,
+            ownerId: userId,
+            action: 'inventory.adjust_done',
+            targetType: 'inventory',
+            targetId: item.id,
+            details: {
+              itemId: item.id,
+              itemName: item.name,
+              delta,
+              unit: originalUnit,
+              qtyBase,
+              balanceAfter,
+              ...(createdBy && createdBy !== userId ? { createdBy } : {}),
+            },
+            ...(requestId ? { requestId } : {}),
+          },
+          tx,
+        );
         return {
           batch: withWireId(batch),
           transaction: withWireId(transaction),
@@ -1149,19 +1176,54 @@ export class InventoryService {
       return outerTx ? run(outerTx) : this.prisma.$transaction(run);
     }
 
-    return this.consumeBase(
-      userId,
-      {
-        itemId: item.id,
-        qtyBase,
-        originalQty: Math.abs(delta),
-        originalUnit,
-        type: 'ADJUSTMENT',
-        notes: dto.notes ?? '',
-        createdBy: createdBy ?? userId,
-      },
-      outerTx,
-    );
+    // A decrease goes through FIFO; it shares one transaction with the audit
+    // row, so a failed consumption leaves neither a ledger move nor a row.
+    let txRef: Prisma.TransactionClient | undefined;
+    const run = async (tx: Prisma.TransactionClient) => {
+      txRef = tx;
+      const result = await this.consumeBase(
+        userId,
+        {
+          itemId: item.id,
+          qtyBase,
+          originalQty: Math.abs(delta),
+          originalUnit,
+          type: 'ADJUSTMENT',
+          notes: dto.notes ?? '',
+          createdBy: createdBy ?? userId,
+        },
+        tx,
+      );
+      await this.auditService.record(
+        {
+          actorId: userId,
+          ownerId: userId,
+          action: 'inventory.adjust_done',
+          targetType: 'inventory',
+          targetId: item.id,
+          details: {
+            itemId: item.id,
+            itemName: item.name,
+            delta,
+            unit: originalUnit,
+            qtyBase,
+            balanceAfter: result.balanceAfter,
+            ...(createdBy && createdBy !== userId ? { createdBy } : {}),
+          },
+          ...(requestId ? { requestId } : {}),
+        },
+        tx,
+      );
+      return result;
+    };
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.prisma.$transaction(run);
+    // `consumeBase` queues low-stock notices against the transaction it runs
+    // in. When adjust owns that transaction, release them only after the
+    // commit; an outer owner (the order flow) flushes its own.
+    if (!outerTx && txRef) this.flushLowStockInbox(txRef);
+    return result;
   }
 
   // ------------------------------------------------------ stock proposals

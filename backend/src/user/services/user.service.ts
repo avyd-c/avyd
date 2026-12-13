@@ -14,6 +14,7 @@ import { OtpService } from 'src/auth/services/otp.service';
 import { MediaService } from 'src/media/services/media.service';
 import { UserSerializer } from './user.serializer';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { AuditService } from 'src/audit/services/audit.service';
 import { isUuid, toUuidOrNull } from 'src/common/utils/uuid';
 import {
   isUniqueViolation,
@@ -49,6 +50,10 @@ export class UserService {
     // Records one Media row per uploaded logo (slice #117).
     private readonly mediaService: MediaService,
     private readonly prisma: PrismaService,
+    // #206: a tenant profile edit appends its audit row in the same
+    // transaction. Required, like OrderService: a missing AuditModule must
+    // fail at bootstrap instead of committing an edit with no audit row.
+    private readonly auditService: AuditService,
   ) {}
   private static readonly ALLOWED_FIELDS = makeKeyArray<UpdateUserInfoDto>()([
     'name',
@@ -294,7 +299,11 @@ export class UserService {
     );
   }
 
-  async updateUserInfo(userId: string, dto: UpdateUserInfoDto) {
+  async updateUserInfo(
+    userId: string,
+    dto: UpdateUserInfoDto,
+    requestId?: string,
+  ) {
     const updates = UserService.pickDefined(dto, UserService.ALLOWED_FIELDS);
     // An all-empty body is the caller's own doing, not a missing resource.
     if (Object.keys(updates).length === 0)
@@ -338,8 +347,38 @@ export class UserService {
       isOtpSend.phonenumber = sent.success;
     }
 
+    // Only the fields that actually changed reach the audit row: the email and
+    // phone were nulled above when an OTP is still pending, so they are never
+    // recorded as written.
+    const written = updates as unknown as Record<string, unknown>;
+    const changed = Object.keys(written).filter(
+      (key) => written[key] !== undefined,
+    );
+    const snapshot = (source: Record<string, unknown>) =>
+      Object.fromEntries(changed.map((key) => [key, source[key] ?? null]));
+
     try {
-      await this.userRepo.updateUser(userId, updates);
+      // #206: the profile write and its audit row are one unit. A failed
+      // audit rolls the edit back, and the media compensation below still
+      // runs for either failure.
+      await this.prisma.$transaction(async (tx) => {
+        await this.userRepo.updateUser(userId, updates, tx);
+        await this.auditService.record(
+          {
+            actorId: userId,
+            ownerId: userId,
+            action: 'user.info_updated_successfully',
+            targetType: 'user',
+            targetId: userId,
+            details: {
+              before: snapshot(user as unknown as Record<string, unknown>),
+              after: snapshot(written),
+            },
+            ...(requestId ? { requestId } : {}),
+          },
+          tx,
+        );
+      });
     } catch (err) {
       await this.compensateFreshMedia(freshMediaId);
       throw err;

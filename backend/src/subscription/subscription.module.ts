@@ -1,6 +1,7 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { AuthModule } from 'src/auth/auth.module';
 import { CommonModule } from 'src/common/Common.module';
+import { AuditModule } from 'src/audit/audit.module';
 import { SubscriptionController } from './subscription.controller';
 import { SubscriptionService } from './services/subscription.service';
 import { PlanLimitsService } from './services/plan-limits.service';
@@ -15,7 +16,12 @@ import { ZarinpalService } from './services/zarinpal.service';
  * just to run a `count`.
  */
 @Module({
-  imports: [CommonModule, forwardRef(() => AuthModule)],
+  imports: [
+    CommonModule,
+    forwardRef(() => AuthModule),
+    // #206: activation appends its audit row in the same transaction.
+    AuditModule,
+  ],
   providers: [
     SubscriptionService,
     PlanLimitsService,

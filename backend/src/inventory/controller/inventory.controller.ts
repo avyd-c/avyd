@@ -6,10 +6,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { FastifyReply } from 'fastify';
+import { FastifyReply, FastifyRequest } from 'fastify';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
@@ -135,8 +136,18 @@ export class InventoryController {
   @Roles('user', 'admin')
   @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
   @Throttle({ default: { ttl: 60000, limit: 60 } })
-  async adjust(@Body() dto: AdjustStockDto, @User() { userId }: payloadType) {
-    const data = await this.inventoryService.adjust(userId, dto);
+  async adjust(
+    @Body() dto: AdjustStockDto,
+    @User() { userId }: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
+    const data = await this.inventoryService.adjust(
+      userId,
+      dto,
+      undefined,
+      undefined,
+      req.id,
+    );
     return this.results.message(data, 'inventory.adjust_done');
   }
 

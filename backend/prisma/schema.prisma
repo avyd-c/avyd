@@ -218,6 +218,8 @@ enum AuditTarget {
   inventory
   order
   assistant
+  // #206: tenant-side employee edits.
+  employee
 }
 
 // ─── Business owner ─────────────────────────────────────────────────────────
@@ -1178,6 +1180,12 @@ model AuditLog {
   actorId String? @db.Uuid
   actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  // #206 tenant dimension. Nullable: platform-admin events belong to no
+  // business. Deliberately a plain column, not a relation to User: deleting a
+  // tenant must NOT delete or rewrite its audit history (same reasoning as
+  // `conversationId` below).
+  ownerId String? @db.Uuid
+
   action     String
   targetType AuditTarget
   targetId   String      @db.Uuid
@@ -1197,6 +1205,8 @@ model AuditLog {
   @@index([actorId])
   @@index([targetId])
   @@index([conversationId])
+  // #206: the owner's own log reads newest-first inside one tenant.
+  @@index([ownerId, createdAt(sort: Desc)])
   @@map("audit_logs")
 }
 

@@ -52,7 +52,7 @@
 | اعلان | `PushSubscription` | `push_subscriptions` | Web Push |
 | نظرسنجی | `Rating` | `ratings` | یک رأی per (item, device) |
 | شکایت | `Complaint` | `complaints` | شکایت عمومی + پاسخ مالک |
-| ممیزی | `AuditLog` | `audit_logs` | ثبت تغییرات ادمین و نوشته‌های تأییدشدهٔ دستیار (append-only)؛ ستون‌های `source` (پیشفرض `manual`)، `requestId`، `conversationId` (بدون FK — حذف گفتگو Audit را پاک نمیکند) و مقادیر جدید `AuditTarget`: `menu`، `category`، `item`، `inventory`، `order`، `assistant` (Migration `20261210000000_audit_assistant`) |
+| ممیزی | `AuditLog` | `audit_logs` | ثبت تغییرات ادمین، نوشته‌های تأییدشدهٔ دستیار و اقدام‌های پرخطر کسب‌وکار (append-only)؛ ستون‌های `source` (پیشفرض `manual`)، `requestId`، `conversationId` (بدون FK — حذف گفتگو Audit را پاک نمیکند) و مقادیر جدید `AuditTarget`: `menu`، `category`، `item`، `inventory`، `order`، `assistant`، `employee` (Migrationها `20261210000000_audit_assistant` و `20261213000001_audit_tenant`؛ `ownerId` بدون FK با ایندکس `[ownerId, createdAt desc]` برای اقدام‌های پرخطر کسب‌وکار) |
 
 > جدول‌های `schema_migrations` قدیمی MongoDB حذف شده‌اند؛ تاریخچه اکنون
 > `_prisma_migrations` است و با `prisma migrate deploy` اعمال می‌شود.

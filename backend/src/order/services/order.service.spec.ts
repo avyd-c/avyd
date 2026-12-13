@@ -1241,6 +1241,90 @@ describe('OrderService', () => {
       });
     });
 
+    it('audits a status change with actor, tenant and before/after', async () => {
+      const ctx = setup();
+      const base = orderRow({ items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(
+        ownerId,
+        base.id,
+        'confirmed',
+        'تماس گرفته شد',
+        undefined,
+        undefined,
+        undefined,
+        'req-2',
+      );
+
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      const entry = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        targetType: string;
+        targetId: string;
+        requestId?: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        actorId: ownerId,
+        ownerId,
+        action: 'order.status_changed',
+        targetType: 'order',
+        targetId: base.id,
+        requestId: 'req-2',
+      });
+      expect(entry.details).toMatchObject({
+        from: 'pending',
+        to: 'confirmed',
+        note: 'تماس گرفته شد',
+      });
+      // The audit row joins the status transaction, never the base client.
+      const auditArgs = ctx.auditService.record.mock.calls[0] as unknown[];
+      expect(auditArgs[1]).toBe(ctx.prisma);
+    });
+
+    it('audits a cancellation with the cancellation code', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(
+        ownerId,
+        base.id,
+        'cancelled',
+        'مشتری منصرف شد',
+      );
+
+      const entry = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        action: string;
+        ownerId: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        action: 'order.order_cancelled',
+        ownerId,
+      });
+      expect(entry.details).toMatchObject({ to: 'cancelled' });
+    });
+
+    it('writes no audit row when the transition is rejected', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', items: [] });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'completed'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
     it('stores the prep estimate when the restaurant sends one (#122)', async () => {
       const ctx = setup();
       const base = orderRow({ items: [] });
@@ -3748,6 +3832,7 @@ describe('OrderService', () => {
       expect(ctx.auditService.record).toHaveBeenCalledWith(
         {
           actorId: ownerId,
+          ownerId,
           action: 'order.debt_settled',
           targetType: 'order',
           targetId: debt.orderId,
@@ -4359,6 +4444,20 @@ describe('OrderService', () => {
 
       expect(result.cashRegisterId).toBe(ownRegisterId);
       expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledTimes(1);
+      // An employee is not a User row, so the audit actor/tenant is the
+      // business owner and the employee is only recorded in the details.
+      const entry = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        actorId: string;
+        ownerId: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        actorId: ownerId,
+        ownerId,
+        details: { employeeId, cashRegisterId: ownRegisterId },
+      });
     });
 
     it('pins the debt ledger to the employee assigned registers', async () => {
@@ -4521,8 +4620,17 @@ describe('OrderService', () => {
       // is `any` and would trip no-unsafe-assignment on the `details` property.
       const auditArgs = (
         ctx.auditService.record.mock.calls[0] as unknown as unknown[]
-      )[0] as { action: string; details: Record<string, unknown> };
-      expect(auditArgs.action).toBe('order.debt_settled');
+      )[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        details: Record<string, unknown>;
+      };
+      expect(auditArgs).toMatchObject({
+        actorId: ownerId,
+        ownerId,
+        action: 'order.debt_settled',
+      });
       expect(auditArgs.details.employeeId).toBe(employeeId);
     });
   });

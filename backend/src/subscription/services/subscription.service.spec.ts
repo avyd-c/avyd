@@ -210,6 +210,7 @@ function setup() {
   const i18n = { t: jest.fn((key: string) => key) };
   const config = { get: () => 'http://localhost:3000' };
   const messaging = { send: jest.fn().mockResolvedValue({ success: true }) };
+  const auditService = { record: jest.fn() };
   const service = new SubscriptionService(
     prisma as never,
     planLimits as never,
@@ -217,6 +218,7 @@ function setup() {
     i18n as never,
     config as never,
     messaging as never,
+    auditService as never,
   );
   return {
     service,
@@ -227,6 +229,7 @@ function setup() {
     i18n,
     config,
     messaging,
+    auditService,
   };
 }
 
@@ -1411,6 +1414,84 @@ describe('SubscriptionService', () => {
       // The activation email stays best-effort: no address, no send, and the
       // payment is still recorded.
       expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('audits the activation inside the same transaction', async () => {
+      const ctx = setup();
+      const sub = pendingSub();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(sub);
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+
+      await ctx.service.verify(
+        userId,
+        { authority: 'AUTH-1', status: 'OK' } as never,
+        'req-11',
+      );
+
+      expect(ctx.auditService.record).toHaveBeenCalledTimes(1);
+      const entry = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        actorId: string;
+        ownerId: string;
+        action: string;
+        targetType: string;
+        targetId: string;
+        requestId?: string;
+        details: Record<string, unknown>;
+      };
+      expect(entry).toMatchObject({
+        actorId: userId,
+        ownerId: userId,
+        action: 'subscription.subscription_activated',
+        targetType: 'subscription',
+        targetId: sub.id,
+        requestId: 'req-11',
+      });
+      expect(entry.details).toMatchObject({
+        planId: proPlanId,
+        planKey: 'pro',
+        refId: 'REF-1',
+      });
+      // The row joins the activation transaction, never the base client.
+      const auditArgs = ctx.auditService.record.mock.calls[0] as unknown[];
+      expect(auditArgs[1]).toBe(ctx.tx);
+    });
+
+    it('propagates a failed audit write instead of activating silently', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zarinpal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+      });
+      ctx.auditService.record.mockRejectedValue(new Error('audit store down'));
+
+      await expect(
+        ctx.service.verify(userId, {
+          authority: 'AUTH-1',
+          status: 'OK',
+        } as never),
+      ).rejects.toThrow('audit store down');
+    });
+
+    it('writes no audit row when the payment is already completed', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(
+        pendingSub({ status: 'completed', refId: 'REF-7' }),
+      );
+
+      await ctx.service.verify(userId, {
+        authority: 'AUTH-1',
+        status: 'OK',
+      } as never);
+
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
 
     it('sends the best-effort activation email when the owner has one', async () => {

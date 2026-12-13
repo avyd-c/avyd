@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { payloadType } from 'src/auth/interfaces/jwt-payload.interface';
@@ -43,16 +52,21 @@ export class SubscriptionController {
   async purchase(
     @User() { userId }: payloadType,
     @Body() dto: PurchaseSubscriptionDto,
+    @Req() req: FastifyRequest,
   ) {
-    const data = await this.subscriptionService.purchase(userId, dto);
+    const data = await this.subscriptionService.purchase(userId, dto, req.id);
     return this.results.message(data, 'subscription.purchase_created');
   }
 
   @UseGuards(JwtAuthGuard, ThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Post('/verify')
-  async verify(@User() { userId }: payloadType, @Body() dto: VerifyPaymentDto) {
-    const data = await this.subscriptionService.verify(userId, dto);
+  async verify(
+    @User() { userId }: payloadType,
+    @Body() dto: VerifyPaymentDto,
+    @Req() req: FastifyRequest,
+  ) {
+    const data = await this.subscriptionService.verify(userId, dto, req.id);
     return this.results.message(data, 'subscription.payment_verified');
   }
 

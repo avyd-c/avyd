@@ -45,6 +45,7 @@ import {
 } from '../subscription.constants';
 import { ZarinpalService } from './zarinpal.service';
 import { MessagingService } from 'src/messaging/messaging.service';
+import { AuditService } from 'src/audit/services/audit.service';
 import { calculateUpgradeCredit } from '../upgrade-credit';
 
 import { PurchaseSubscriptionDto } from '../dto/purchase-subscription.dto';
@@ -152,6 +153,10 @@ export class SubscriptionService {
     private readonly i18n: I18nService,
     private readonly config: ConfigService,
     private readonly messaging: MessagingService,
+    // #206: activation appends its audit row in the same transaction.
+    // Required, like OrderService: a missing AuditModule must fail at
+    // bootstrap instead of activating a plan with no audit row.
+    private readonly auditService: AuditService,
   ) {}
 
   /** The purchasable catalogue, free first. A retired plan is not offered. */
@@ -231,6 +236,7 @@ export class SubscriptionService {
   async purchase(
     userId: string,
     dto: PurchaseSubscriptionDto,
+    requestId?: string,
   ): Promise<PaymentResponse> {
     if (!dto || !dto.planKey) {
       throw new BadRequestException(
@@ -418,7 +424,7 @@ export class SubscriptionService {
       // shape with an empty `authority`/`paymentUrl` and `amount: 0`: callers
       // must branch on `amount === 0`, never redirect to an empty URL.
       try {
-        await this.activatePendingTerm(userId, sub, plan, null);
+        await this.activatePendingTerm(userId, sub, plan, null, requestId);
       } catch (err) {
         // The row can never be verified (no authority), so it must not stay
         // pending, and its reserved discount use must go back.
@@ -477,6 +483,7 @@ export class SubscriptionService {
   async verify(
     userId: string,
     dto: VerifyPaymentDto,
+    requestId?: string,
   ): Promise<VerifyPaymentResponse> {
     const sub = await this.prisma.userSubscription.findFirst({
       where: { authority: dto.authority },
@@ -571,7 +578,13 @@ export class SubscriptionService {
     // the claim and the term calculation are serialized per owner.
     let outcome: ActivationOutcome;
     try {
-      outcome = await this.activatePendingTerm(userId, sub, plan, refId);
+      outcome = await this.activatePendingTerm(
+        userId,
+        sub,
+        plan,
+        refId,
+        requestId,
+      );
     } catch (err) {
       // The row vanished between the read and the write: absent, not a 500.
       if (isPrismaCode(err, PRISMA_NOT_FOUND)) {
@@ -642,6 +655,7 @@ export class SubscriptionService {
     sub: UserSubscription,
     plan: SubscriptionPlan,
     refId: string | null,
+    requestId?: string,
   ): Promise<ActivationOutcome> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
@@ -705,6 +719,30 @@ export class SubscriptionService {
           subscriptionEndDate: endDate,
         },
       });
+
+      // #206: the claim, the owner's plan switch and the audit row are one
+      // unit; a replay returned above never writes a second row.
+      await this.auditService.record(
+        {
+          actorId: userId,
+          ownerId: userId,
+          action: 'subscription.subscription_activated',
+          targetType: 'subscription',
+          targetId: sub.id,
+          details: {
+            subscriptionId: sub.id,
+            planId: plan.id,
+            planKey: plan.key,
+            durationInMonths: sub.durationInMonths,
+            pricePaid: sub.pricePaid,
+            startDate: startDate.toISOString(),
+            endDate: endDate.toISOString(),
+            ...(refId ? { refId } : {}),
+          },
+          ...(requestId ? { requestId } : {}),
+        },
+        tx,
+      );
 
       return { kind: 'activation' as const, startDate, endDate };
     });

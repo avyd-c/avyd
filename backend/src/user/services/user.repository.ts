@@ -46,7 +46,15 @@ export class UserRepository {
    * `currentPlan` is the admin DTO's name for the relation; the scalar column
    * is `currentPlanId`. Everything else is a column of the same name.
    */
-  async updateUser(id: string, dto: Record<string, unknown>) {
+  /**
+   * `tx` joins the write to the caller's transaction (#206): the profile edit
+   * and its audit row commit or roll back together.
+   */
+  async updateUser(
+    id: string,
+    dto: Record<string, unknown>,
+    tx?: Prisma.TransactionClient,
+  ) {
     const userId = toUuidOrNull(id);
     if (!userId) return null;
 
@@ -59,7 +67,8 @@ export class UserRepository {
       ...(currentPlan !== undefined ? { currentPlanId: currentPlan } : {}),
     } as Prisma.UserUncheckedUpdateInput;
 
-    return this.prisma.user.update({ where: { id: userId }, data });
+    const db: Pick<Prisma.TransactionClient, 'user'> = tx ?? this.prisma;
+    return db.user.update({ where: { id: userId }, data });
   }
 
   async getUsers({
