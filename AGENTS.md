@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-14**: 27 controllers / 155 routes / 19 feature
 modules plus `common/` on the backend, 49 `page.tsx` files and 21 store slices on the frontend,
-178 backend specs, 107 frontend specs, 29 admin specs, 32 mobile test files.
+178 backend specs, 107 frontend specs, 29 admin specs, 38 mobile test files.
 
 ---
 
@@ -21,7 +21,7 @@ modules plus `common/` on the backend, 49 `page.tsx` files and 21 store slices o
 backend/     NestJS 11 + Fastify + Prisma 7 + PostgreSQL 16 + Redis (port 5000)
 frontend/    Next.js 15 App Router + Redux Toolkit + Tailwind 4 (port 3000)
 admin/       Vite 6 + React 19 SPA admin panel                (port 3100, served at /admin/)
-mobile/      Flutter Android app for business owners          (orders + assistant)
+mobile/      Flutter Android app for business owners          (orders + debts + assistant)
 nginx/       one shared reverse-proxy config for both Compose stacks
 scripts/     preflight · deploy · rollback · backup · update · next-batch
 .github/     workflows: CI (lint/test/build + image build) and Deploy (SSH on main)
@@ -393,7 +393,7 @@ cd frontend && npm run lint && npm run test && npm run build
 # admin
 cd admin && npm run lint && npm run test && npm run build
 
-# mobile (Flutter at /opt/flutter on this server; 32 test files / 336 cases last verified green)
+# mobile (Flutter at /opt/flutter on this server; 38 test files / 393 cases last verified green)
 cd mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 
@@ -417,7 +417,7 @@ tracked work, not accidents.
   still breaks cookie auth unless the TLS template is active.
 - Schema changes require a Prisma migration (`prisma migrate dev --name …` locally; the container
   runs `prisma migrate deploy`). There is no schema synchronisation and no hand-run SQL on prod.
-- Mobile has orders and assistant; menu/inventory screens and push-token registration are still missing.
+- Mobile has orders, customer debts and assistant; menu/inventory screens and push-token registration are still missing.
 - CI does not cover `mobile/`: no Flutter SDK on the runners, so `flutter analyze && flutter test`
   stays manual. The three Node packages and their Docker images do have CI.
 - `docs/08-reference/known-gaps.md` is the maintained list of open gaps and doc/code drift.

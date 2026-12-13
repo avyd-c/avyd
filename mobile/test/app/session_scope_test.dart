@@ -5,6 +5,9 @@ import 'dart:typed_data';
 import 'package:avyd_mobile/app/session_scope.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:avyd_mobile/core/debts/debt_models.dart';
+import 'package:avyd_mobile/core/debts/debt_pagination.dart';
+import 'package:avyd_mobile/core/debts/debts_repository.dart';
 import 'package:avyd_mobile/core/device/device_identity.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
@@ -12,6 +15,7 @@ import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
+import 'package:avyd_mobile/features/debts/debts_controller.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -157,6 +161,40 @@ class _FakeOrdersRepository extends OrdersRepository {
   }
 }
 
+/// دفتر بدهی هم مالک‌محور است: هر کاربر فقط ردیف خودش را می‌بیند.
+class _FakeDebtsRepository extends DebtsRepository {
+  _FakeDebtsRepository(this._backend, ApiClient client) : super(client);
+
+  final _FakeBackend _backend;
+
+  @override
+  Future<DebtPage> list({
+    String search = '',
+    int page = 1,
+    int limit = DebtPagination.pageSize,
+  }) async {
+    final user = _backend.signedInAs;
+    return DebtPage(
+      items: user == null
+          ? const <DebtRow>[]
+          : <DebtRow>[
+              DebtRow.fromJson(<String, dynamic>{
+                'orderId': '$user-debt',
+                'customerPhone': '0912',
+                'customerName': 'مشتری $user',
+                'orderNumber': 'A-$user',
+                'status': 'served',
+                'total': 1000,
+                'paid': 0,
+                'balance': 1000,
+              }),
+            ],
+      total: user == null ? 0 : 1,
+      totals: DebtTotals.empty,
+    );
+  }
+}
+
 void main() {
   const unknown = SessionState();
   const signedOut = SessionState(status: SessionStatus.signedOut);
@@ -209,6 +247,9 @@ void main() {
           ordersRepositoryProvider.overrideWithValue(
             _FakeOrdersRepository(backend, apiClient),
           ),
+          debtsRepositoryProvider.overrideWithValue(
+            _FakeDebtsRepository(backend, apiClient),
+          ),
         ],
       );
       container.read(sessionScopeProvider);
@@ -230,10 +271,19 @@ void main() {
       expect(assistantA.conversations.map((row) => row.id), <String>['conv-A']);
       expect(assistantA.messages.single.text, 'سؤال A');
 
+      await container.read(debtsControllerProvider.notifier).loadInitial();
+      expect(
+        container.read(debtsControllerProvider).rows.map((row) => row.orderId),
+        <String>['A-debt'],
+      );
+
       await session.logout();
       ordersState = container.read(ordersControllerProvider);
       expect(ordersState.orders, isEmpty);
       expect(ordersState.watermark, isNull);
+
+      // دفتر بدهی هم با invalidate از نو ساخته می‌شود؛ ردیف مالک قبلی نمی‌ماند.
+      expect(container.read(debtsControllerProvider).rows, isEmpty);
 
       final assistantAfterLogout = await container.read(
         assistantControllerProvider.future,
@@ -254,6 +304,12 @@ void main() {
       );
       expect(assistantB.conversations.map((row) => row.id), <String>['conv-B']);
       expect(assistantB.messages.single.text, 'سؤال B');
+
+      await container.read(debtsControllerProvider.notifier).loadInitial();
+      expect(
+        container.read(debtsControllerProvider).rows.map((row) => row.orderId),
+        <String>['B-debt'],
+      );
     },
   );
 }

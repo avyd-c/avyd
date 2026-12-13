@@ -183,5 +183,54 @@
         "type": "String"
       }
     }
-  }
+  },
+  "navDebts": "Debts",
+  "debtsTitle": "Customer debts",
+  "debtsSearchHint": "Search by name, phone or order number…",
+  "debtsLoading": "Loading debts…",
+  "debtsEmpty": "No debts found",
+  "debtsEmptyBody": "Credit orders collect here as customer debts.",
+  "debtsLoadMore": "Load more debts",
+  "debtsLoadingMore": "Loading more debts…",
+  "debtsEndOfList": "All debts loaded",
+  "debtsSummaryCount": "Debts",
+  "debtsSummaryPaid": "Paid",
+  "debtsSummaryBalance": "Outstanding",
+  "debtsBalance": "Outstanding balance",
+  "debtsTotal": "Total",
+  "debtsPaid": "Paid",
+  "debtsPhone": "Phone",
+  "debtsOrderNumber": "Order",
+  "debtsDetailTitle": "Debt details",
+  "debtsDetailLoadFailedBody": "Could not load this debt; try again.",
+  "debtsViewOrder": "View order",
+  "debtsHistory": "Order history",
+  "debtsSettleTitle": "Settlement",
+  "debtsSettleAmountLabel": "Settlement amount (Toman)",
+  "debtsSettleAmountHint": "e.g. 200000",
+  "debtsSettleAction": "Record settlement",
+  "debtsSettleConfirmTitle": "Confirm settlement",
+  "debtsSettleConfirmBody": "Settle {amount} of {customer}'s debt?",
+  "@debtsSettleConfirmBody": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      },
+      "customer": {
+        "type": "String"
+      }
+    }
+  },
+  "debtsSettleSuccess": "Settlement recorded",
+  "debtsSettledFully": "This debt is fully settled",
+  "debtsAccessDeniedTitle": "No access to debts",
+  "debtsAccessDeniedBody": "This section is not available for your account. If you are an employee, ask the owner for debt access; if your plan does not include it, upgrade your subscription.",
+  "debtsNotFound": "This debt was not found",
+  "debtsNotFoundBody": "It may be settled already, or its order cancelled.",
+  "debtsOffline": "No internet connection; try again once you are back online.",
+  "debtsAmountRequired": "Enter an amount",
+  "debtsAmountInvalid": "That amount is not valid",
+  "debtsAmountPositive": "The amount must be greater than zero",
+  "debtsAmountExceeds": "The amount is more than the outstanding balance",
+  "debtsAmountTooLarge": "One settlement is at most one billion tomans"
 }

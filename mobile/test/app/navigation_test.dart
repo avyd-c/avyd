@@ -1,8 +1,7 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/app/navigation.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const unknown = SessionState(); // status پیش‌فرض = unknown
@@ -132,6 +131,43 @@ void main() {
     test('سفارش‌ها و ورود همچنان کار می‌کنند', () {
       expect(redirectFor(AppRoutes.orders, employeeSignedIn), isNull);
       expect(redirectFor(AppRoutes.login, employeeSignedIn), AppRoutes.orders);
+    });
+  });
+
+  group('دفتر بدهی', () {
+    test('مقصد کسب‌وکار است و بعد از ورود برمی‌گردد', () {
+      expect(isBusinessLocation(AppRoutes.debts), isTrue);
+      expect(isBusinessLocation('${AppRoutes.debts}/x'), isTrue);
+      expect(
+        loginLocationFor(AppRoutes.debts),
+        '/login?from=%2Fdebts',
+      );
+      expect(returnAfterLogin(signedIn, AppRoutes.debts), AppRoutes.debts);
+      expect(redirectFor(AppRoutes.debts, signedIn), isNull);
+      expect(redirectFor(AppRoutes.debts, signedOut), AppRoutes.login);
+    });
+
+    test('کارمند هم می‌تواند واردش شود (قابلیت را سرور ۴۰۳ می‌سنجد)', () {
+      expect(redirectFor(AppRoutes.debts, employeeSignedIn), isNull);
+      expect(returnAfterLogin(employeeSignedIn, AppRoutes.debts), AppRoutes.debts);
+    });
+
+    test('شاخهٔ دستیارِ پنهان به سفارش‌ها نگاشت می‌شود', () {
+      expect(
+        shellSelectedBranch(
+          AppShellBranch.assistant,
+          showAssistant: false,
+        ),
+        AppShellBranch.orders,
+      );
+      expect(
+        shellSelectedBranch(AppShellBranch.debts, showAssistant: false),
+        AppShellBranch.debts,
+      );
+      expect(
+        shellSelectedBranch(AppShellBranch.assistant, showAssistant: true),
+        AppShellBranch.assistant,
+      );
     });
   });
 }

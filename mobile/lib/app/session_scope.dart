@@ -1,8 +1,8 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
+import 'package:avyd_mobile/features/debts/debts_controller.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// آیا تغییر نشست باید state مالک قبلی را پاک کند؟
 ///
@@ -35,5 +35,8 @@ final sessionScopeProvider = Provider<void>((ref) {
     }
     ref.read(ordersControllerProvider.notifier).resetForSession();
     ref.invalidate(assistantControllerProvider);
+    // دفتر بدهی هم مالک‌محور است: ردیف یا ماندهٔ کاربر قبلی نباید به نشست بعد
+    // برسد. Notifier با invalidate از نو ساخته می‌شود (state پیش‌فرض).
+    ref.invalidate(debtsControllerProvider);
   });
 });
