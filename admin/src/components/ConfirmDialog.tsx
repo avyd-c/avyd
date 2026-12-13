@@ -20,6 +20,12 @@ interface ConfirmDialogProps {
   /** Extra lock for callers that already gate the action elsewhere. */
   disabled?: boolean;
   /**
+   * Locks only the confirm button, for dialogs whose confirmation depends on
+   * an inner field (e.g. a required deactivation reason). Cancel stays usable
+   * so the operator can always back out.
+   */
+  confirmDisabled?: boolean;
+  /**
    * `destructive` (default) paints the confirm button red for deletes and
    * irreversible actions; `default` keeps the brand tone for normal
    * confirmations.
@@ -42,11 +48,13 @@ export default function ConfirmDialog({
   cancelText = "لغو",
   pending = false,
   disabled = false,
+  confirmDisabled = false,
   tone = "destructive",
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const locked = pending || disabled;
+  const confirmLocked = locked || confirmDisabled;
   return (
     <Modal isOpen={isOpen} onClose={onCancel} title={title} maxWidth="max-w-md">
       <div className="text-sm text-stone-600 dark:text-stone-300 mb-6">
@@ -64,10 +72,10 @@ export default function ConfirmDialog({
         <button
           type="button"
           onClick={() => {
-            if (locked) return;
+            if (confirmLocked) return;
             onConfirm();
           }}
-          disabled={locked}
+          disabled={confirmLocked}
           aria-busy={pending ? "true" : undefined}
           className={`px-4 py-2 rounded-xl transition motion-reduce:transition-none text-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${confirmToneClasses(tone)}`}
         >

@@ -27,4 +27,18 @@ describe("editUserSchema", () => {
     expect(res.success).toBe(true);
     if (res.success) expect(res.data.phonenumber).toBe("09123456789");
   });
+
+  it("trims the deactivation reason and caps it at 500 characters", () => {
+    const res = editUserSchema.safeParse({
+      ...base,
+      reason: `  ${"x".repeat(500)}  `,
+    });
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.reason).toBe("x".repeat(500));
+  });
+
+  it("rejects a deactivation reason longer than 500 characters", () => {
+    const res = editUserSchema.safeParse({ ...base, reason: "x".repeat(501) });
+    expect(res.success).toBe(false);
+  });
 });

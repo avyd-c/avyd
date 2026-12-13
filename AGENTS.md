@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-13**: 25 controllers / 148 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-153 backend specs, 97 frontend specs, 25 admin specs, 28 mobile test files.
+154 backend specs, 97 frontend specs, 26 admin specs, 28 mobile test files.
 
 ---
 
@@ -199,7 +199,7 @@ Reference: [`frontend/AGENTS.md`](frontend/AGENTS.md),
   `frontend/AGENTS.md`. `src/pages/UsersPage.tsx` is the reference page.
 - The SPA is served under `/admin/` (`base`, router basename, and `nginx-admin.conf` all agree).
   Do not change one without the others.
-- Tests are `vitest`, pure helpers/stores only (25 files). Gate:
+- Tests are `vitest`, pure helpers/stores only (26 files). Gate:
   `npm run lint && npm run test && npm run build`.
 - Do not touch `../frontend/` or `../backend/` from an admin-only task.
 

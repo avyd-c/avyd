@@ -3,6 +3,11 @@ import { Link } from "react-router-dom";
 import { Edit, Trash2, Search, ChevronDown, AlertTriangle, RefreshCw, Power } from "lucide-react";
 import { api, unwrap, type ApiEnvelope } from "@/libs/api";
 import { statusMessage } from "@/libs/status-message";
+import {
+  canConfirmDeactivation,
+  deactivationReasonError,
+  normalizeDeactivationReason,
+} from "@/libs/deactivation-reason";
 import { useUsersStore, type AdminUser } from "@/stores/users-store";
 import { activeTone, roleTone } from "@/libs/page-state";
 import { Badge } from "@/components/Badge";
@@ -33,6 +38,10 @@ export default function UsersPage() {
   const debouncedSearch = useDebouncedValue(searchTerm);
   const [roleFilter, setRoleFilter] = useState("all");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(null);
+  const [reason, setReason] = useState("");
+  const [reasonTouched, setReasonTouched] = useState(false);
+  const [deactivateError, setDeactivateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,11 +111,11 @@ export default function UsersPage() {
   };
 
 
-  const handleToggleActive = (userId: string, isActive: boolean) => {
+  const handleReactivate = (userId: string) => {
     setSubmitting(true);
     setError(null);
     api
-      .post(`/admin/user/${userId}`, { isActive: !isActive })
+      .post(`/admin/user/${userId}`, { isActive: true })
       .then(() => {
         // Fire-and-forget reload: the effect cleanup contract belongs to
         // the listing effect only, not to this one-shot refresh.
@@ -115,6 +124,49 @@ export default function UsersPage() {
       .catch((err) => setError(statusMessage(err)))
       .finally(() => setSubmitting(false));
   };
+
+  const handlePowerClick = (user: AdminUser) => {
+    if (user.isActive === false) {
+      // Reactivation stays one click: no reason, no dialog.
+      handleReactivate(user._id);
+      return;
+    }
+    setDeactivateTarget(user);
+    setReason("");
+    setReasonTouched(false);
+    setDeactivateError(null);
+  };
+
+  const closeDeactivateDialog = () => {
+    setDeactivateTarget(null);
+    setReason("");
+    setReasonTouched(false);
+    setDeactivateError(null);
+  };
+
+  const handleDeactivateConfirm = () => {
+    if (!deactivateTarget || submitting) return;
+    setReasonTouched(true);
+    if (deactivationReasonError(reason)) return;
+    setSubmitting(true);
+    setDeactivateError(null);
+    api
+      .post(`/admin/user/${deactivateTarget._id}`, {
+        isActive: false,
+        reason: normalizeDeactivationReason(reason),
+      })
+      .then(() => {
+        closeDeactivateDialog();
+        // Fire-and-forget reload: the effect cleanup contract belongs to
+        // the listing effect only, not to this one-shot refresh.
+        void loadUsers(page);
+      })
+      .catch((err) => setDeactivateError(statusMessage(err)))
+      .finally(() => setSubmitting(false));
+  };
+
+  const reasonValidation = deactivationReasonError(reason);
+  const showReasonValidation = reasonTouched && reasonValidation !== null;
 
   const isEmpty = !pending && users.length === 0 && !error;
 
@@ -129,6 +181,60 @@ export default function UsersPage() {
         pending={submitting}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setSelectedUserId(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={!!deactivateTarget}
+        title="غیرفعال‌سازی کاربر"
+        confirmText="بله، غیرفعال کن"
+        cancelText="لغو"
+        confirmDisabled={!canConfirmDeactivation(reason, submitting)}
+        onConfirm={handleDeactivateConfirm}
+        onCancel={closeDeactivateDialog}
+        description={
+          <div className="space-y-3">
+            <p>
+              با غیرفعال‌سازی این کاربر همه نشست‌های فعال او بسته می‌شود
+              {deactivateTarget ? ` (${deactivateTarget.name})` : ""}.
+            </p>
+            <div className="space-y-1">
+              <label
+                htmlFor="deactivation-reason"
+                className="text-sm font-medium text-stone-700 dark:text-stone-300"
+              >
+                دلیل غیرفعال‌سازی
+                <span className="text-red-500" aria-hidden="true">
+                  {" "}
+                  *
+                </span>
+              </label>
+              <textarea
+                id="deactivation-reason"
+                aria-required="true"
+                aria-invalid={showReasonValidation || undefined}
+                rows={3}
+                value={reason}
+                onChange={(e) => {
+                  setReason(e.target.value);
+                  setReasonTouched(true);
+                  setDeactivateError(null);
+                }}
+                placeholder="دلیل غیرفعال‌سازی حساب را بنویسید"
+                className={`w-full py-2 px-3 rounded-xl border bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 ${
+                  showReasonValidation
+                    ? "border-red-500"
+                    : "border-stone-300 dark:border-white/10"
+                }`}
+              />
+              {showReasonValidation && (
+                <p className="text-red-500 text-sm">{reasonValidation}</p>
+              )}
+              {deactivateError && (
+                <p className="text-red-500 text-sm">{deactivateError}</p>
+              )}
+            </div>
+          </div>
+        }
       />
 
       <div className="space-y-4">
@@ -250,9 +356,9 @@ export default function UsersPage() {
                           <button
                             type="button"
                             className="p-2 rounded-lg hover:bg-green-500/10 text-green-600 dark:text-green-400 transition motion-reduce:transition-none disabled:opacity-40 disabled:cursor-not-allowed"
-                            onClick={() => handleToggleActive(user._id, user.isActive !== false)}
+                            onClick={() => handlePowerClick(user)}
                             disabled={submitting || pending}
-                            aria-label="فعال/غیرفعال"
+                            aria-label={user.isActive === false ? "فعال‌سازی" : "غیرفعال‌سازی"}
                             title={user.isActive === false ? "فعال‌سازی" : "غیرفعال‌سازی"}
                           >
                             <Power size={18} />

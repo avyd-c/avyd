@@ -24,6 +24,10 @@ import {
   roleLabel,
 } from "@/schemas/user";
 import { api, getErrorMessage, getHttpStatus } from "@/libs/api";
+import {
+  deactivationReasonError,
+  reasonForActiveChange,
+} from "@/libs/deactivation-reason";
 import { buildImageUrl } from "@/libs/image-url";
 import { objectToFormData } from "@/libs/form-data";
 import type { ApiEnvelope } from "@/libs/api";
@@ -78,6 +82,7 @@ export function EditUserForm() {
       menuLanguages: ["fa"],
       role: "user",
       isActive: true,
+      reason: undefined,
       currentPlan: undefined,
       subscriptionStartDate: undefined,
       subscriptionEndDate: undefined,
@@ -118,11 +123,29 @@ export function EditUserForm() {
   }, [id, form, reloadToken]);
 
   const onSubmit = async (data: editUserValues) => {
-    if (!id) return;
+    if (!id || !user) return;
+    const wasActive = user.isActive !== false;
+    const nextActive = data.isActive !== false;
+    const deactivating = wasActive && !nextActive;
+
+    // Required only on active -> inactive; the schema cannot see the original
+    // isActive, so the transition check lives here (issue #218).
+    if (deactivating) {
+      const reasonError = deactivationReasonError(data.reason);
+      if (reasonError) {
+        form.setError("reason", { type: "manual", message: reasonError });
+        return;
+      }
+    }
+
     setError(null);
     setSuccess(null);
     try {
-      const formData = objectToFormData(data);
+      const payload: editUserValues = { ...data };
+      const reason = reasonForActiveChange(wasActive, nextActive, data.reason);
+      if (reason) payload.reason = reason;
+      else delete payload.reason;
+      const formData = objectToFormData(payload);
       const res = await api.post<ApiEnvelope<unknown>>(`/admin/user/${id}`, formData);
       setSuccess(res.data?.message ?? "ذخیره شد");
     } catch (err) {
@@ -151,6 +174,8 @@ export function EditUserForm() {
   const planOptions = plans.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }));
 
   const roleValue = form.watch("role");
+  const wasActive = user.isActive !== false;
+  const isActiveValue = form.watch("isActive");
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -246,7 +271,15 @@ export function EditUserForm() {
                 <input
                   type="checkbox"
                   checked={Boolean(field.value)}
-                  onChange={(e) => field.onChange(e.target.checked)}
+                  onChange={(e) => {
+                    field.onChange(e.target.checked);
+                    // A hidden reason must not keep blocking submit with a
+                    // stale max-length error after the user re-checks active.
+                    if (e.target.checked) {
+                      form.setValue("reason", undefined);
+                      form.clearErrors("reason");
+                    }
+                  }}
                   className="w-5 h-5 accent-ember-500"
                 />
                 <span className="text-sm font-medium text-stone-700 dark:text-stone-200">کاربر فعال باشد</span>
@@ -257,6 +290,48 @@ export function EditUserForm() {
             </div>
           )}
         />
+
+        {wasActive && isActiveValue === false && (
+          <Controller
+            control={form.control}
+            name="reason"
+            render={({ field, fieldState }) => (
+              <div className="space-y-1">
+                <label
+                  htmlFor="edit-user-reason"
+                  className="text-sm font-medium text-stone-700 dark:text-stone-200"
+                >
+                  دلیل غیرفعال‌سازی
+                  <span className="text-red-500" aria-hidden="true">
+                    {" "}
+                    *
+                  </span>
+                </label>
+                <textarea
+                  id="edit-user-reason"
+                  aria-required="true"
+                  aria-invalid={fieldState.error ? true : undefined}
+                  rows={3}
+                  value={field.value ?? ""}
+                  onChange={(e) => field.onChange(e.target.value)}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  placeholder="دلیل غیرفعال‌سازی حساب را بنویسید"
+                  className={`w-full py-2 px-3 rounded-xl border bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 ${
+                    fieldState.error
+                      ? "border-red-500"
+                      : "border-stone-300 dark:border-white/10"
+                  }`}
+                />
+                {fieldState.error && (
+                  <p className="text-red-500 text-sm">
+                    {fieldState.error.message}
+                  </p>
+                )}
+              </div>
+            )}
+          />
+        )}
         </div>
       </section>
 

@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  DEACTIVATION_REASON_MAX_LENGTH,
+  DEACTIVATION_REASON_TOO_LONG_MESSAGE,
+} from "@/libs/deactivation-reason";
 
 // Re-ported from frontend/src/features/user/schemas.ts so the admin panel
 // keeps the same wire-validated shape as the user's own edit form. Keep
@@ -118,6 +122,14 @@ export const editUserSchema = z.object({
   tax_id: z.preprocess(blankToUndefined, z.string().optional()),
   role: z.enum(["user", "admin"]).optional(),
   isActive: z.boolean().optional(),
+  // Required only when an active user is flipped to inactive (issue #218);
+  // that transition needs the original isActive, so the check lives in the
+  // edit form, not here. This only enforces the shared 500-char wire bound.
+  reason: z
+    .string()
+    .trim()
+    .max(DEACTIVATION_REASON_MAX_LENGTH, DEACTIVATION_REASON_TOO_LONG_MESSAGE)
+    .optional(),
   currentPlan: z.preprocess(blankToUndefined, z.string().optional()),
   subscriptionStartDate: z.preprocess(blankToUndefined, z.string().optional().nullable()),
   subscriptionEndDate: z.preprocess(blankToUndefined, z.string().optional().nullable()),

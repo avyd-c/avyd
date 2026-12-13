@@ -5,7 +5,11 @@
  * The wire shape is asserted, not the SQL.
  */
 
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { plainToInstance } from 'class-transformer';
 import { AdminService } from './admin.service';
@@ -33,6 +37,7 @@ function setup() {
   const userService = {
     getUsers: jest.fn(),
     getUser: jest.fn(),
+    findById: jest.fn(),
     adminUpdateUser: jest.fn(),
     deleteUser: jest.fn(),
   };
@@ -289,9 +294,15 @@ describe('AdminService', () => {
 
     it('revokes every session when the update disables the user', async () => {
       const { service, userService, authService } = setup();
+      // An active row plus a reason: the deactivation guard passes and the
+      // session/tenant side effects below are the real path, not a skip.
+      userService.findById.mockResolvedValue({ isActive: true });
       userService.adminUpdateUser.mockResolvedValue({ user: {} });
 
-      await service.updateUser(userId, { isActive: false } as never);
+      await service.updateUser(userId, {
+        isActive: false,
+        reason: 'abusive orders',
+      } as never);
 
       expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
       expect(authService.revokeAllSessions).toHaveBeenCalledWith(userId);
@@ -338,11 +349,13 @@ describe('AdminService', () => {
 
     it('revokes once when the same update disables the user and changes the role', async () => {
       const { service, userService, authService } = setup();
+      userService.findById.mockResolvedValue({ isActive: true });
       userService.adminUpdateUser.mockResolvedValue({ user: {} });
 
       await service.updateUser(userId, {
         isActive: false,
         role: 'admin',
+        reason: 'abusive orders',
       } as never);
 
       expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
@@ -359,6 +372,141 @@ describe('AdminService', () => {
       expect(authService.clearAccountBlacklist).not.toHaveBeenCalled();
       expect(authService.suspendTenant).not.toHaveBeenCalled();
       expect(authService.restoreTenant).not.toHaveBeenCalled();
+    });
+
+    it('refuses to deactivate an active account without a reason', async () => {
+      const { service, userService, authService, audit } = setup();
+      userService.findById.mockResolvedValue({ isActive: true });
+      const actor = randomUUID();
+
+      const failure = service.updateUser(
+        userId,
+        { isActive: false } as never,
+        actor,
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'admin.deactivation_reason_required',
+      );
+      // The guard reads the current row, then stops before every write and
+      // side effect: no update, no revoked session, no tenant suspension and
+      // no audit row for a request that was refused.
+      expect(userService.findById).toHaveBeenCalledTimes(1);
+      expect(userService.findById).toHaveBeenCalledWith(userId);
+      expect(userService.adminUpdateUser).not.toHaveBeenCalled();
+      expect(authService.revokeAllSessions).not.toHaveBeenCalled();
+      expect(authService.suspendTenant).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('records the reason with a deactivation', async () => {
+      const { service, userService, audit } = setup();
+      const actor = randomUUID();
+      userService.findById.mockResolvedValue({ isActive: true });
+      const updated = { user: { _id: userId, isActive: false } };
+      userService.adminUpdateUser.mockResolvedValue(updated);
+      const dto = { isActive: false, reason: 'abusive orders' } as never;
+
+      const result = await service.updateUser(userId, dto, actor);
+
+      expect(result).toBe(updated);
+      expect(userService.adminUpdateUser).toHaveBeenCalledWith(userId, dto);
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith({
+        actorId: actor,
+        action: 'audit.user_updated',
+        targetType: 'user',
+        targetId: userId,
+        details: { isActive: false, reason: 'abusive orders' },
+      });
+    });
+
+    it('deactivates an already-inactive account without a reason', async () => {
+      const { service, userService, audit } = setup();
+      const actor = randomUUID();
+      userService.findById.mockResolvedValue({ isActive: false });
+      const updated = { user: { _id: userId, isActive: false } };
+      userService.adminUpdateUser.mockResolvedValue(updated);
+
+      const result = await service.updateUser(
+        userId,
+        { isActive: false } as never,
+        actor,
+      );
+
+      // Only the active -> inactive switch needs an explanation; repeating a
+      // deactivation is not a new decision.
+      expect(result).toBe(updated);
+      expect(userService.adminUpdateUser).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith({
+        actorId: actor,
+        action: 'audit.user_updated',
+        targetType: 'user',
+        targetId: userId,
+        details: { isActive: false },
+      });
+    });
+
+    it('records only the active flag on reactivation', async () => {
+      const { service, userService, audit } = setup();
+      const actor = randomUUID();
+      userService.findById.mockResolvedValue({ isActive: false });
+      userService.adminUpdateUser.mockResolvedValue({ user: {} });
+
+      await service.updateUser(userId, { isActive: true } as never, actor);
+
+      // No `reason` key at all: the admin never sent one, so the audit row
+      // must not invent it.
+      expect(audit.record).toHaveBeenCalledWith({
+        actorId: actor,
+        action: 'audit.user_updated',
+        targetType: 'user',
+        targetId: userId,
+        details: { isActive: true },
+      });
+    });
+
+    it('leaves fields the admin did not send out of the audit details', async () => {
+      const { service, userService, audit } = setup();
+      const actor = randomUUID();
+      userService.findById.mockResolvedValue({ isActive: false });
+      userService.adminUpdateUser.mockResolvedValue({ user: {} });
+
+      await service.updateUser(
+        userId,
+        { isActive: false, name: undefined } as never,
+        actor,
+      );
+
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      // `toStrictEqual`: `toEqual` would forgive an explicit `name: undefined`
+      // key, and the audit row must not carry one.
+      const entry = (
+        audit.record.mock.calls as unknown as [Record<string, unknown>][]
+      )[0][0];
+      expect(entry).toStrictEqual({
+        actorId: actor,
+        action: 'audit.user_updated',
+        targetType: 'user',
+        targetId: userId,
+        details: { isActive: false },
+      });
+    });
+
+    it('does not demand a reason when the account is already absent', async () => {
+      const { service, userService } = setup();
+      userService.findById.mockResolvedValue(null);
+      userService.adminUpdateUser.mockRejectedValue(
+        new NotFoundException('user.user_not_found'),
+      );
+
+      const failure = service.updateUser(userId, { isActive: false } as never);
+
+      // A missing row is the write's own 404, not a deactivation to explain.
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('user.user_not_found');
+      expect(userService.adminUpdateUser).toHaveBeenCalledTimes(1);
     });
   });
 
