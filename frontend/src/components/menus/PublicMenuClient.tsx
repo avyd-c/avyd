@@ -251,9 +251,15 @@ export default function PublicMenuClient({
         mount: this block shares nothing with the ItemRating mount from slice
         2 of #155 except the file, so landing order decides rebase conflicts.
         The strip fetches itself after its dwell timer and renders null until
-        its answer arrives, so the painted menu never waits on it.
+        its answer arrives, so the painted menu never waits on it. It gets the
+        same `themeCart` as the themes (#221), so an add from a card lands in
+        the one cart the bar below renders; a free-plan menu passes null and
+        the strip offers no add.
       */}
-      <RecommendationStrip menu={displayMenu} />
+      <RecommendationStrip
+        menu={displayMenu}
+        cart={orderingEnabled ? themeCart : null}
+      />
 
       {/*
         One fixed dock for everything that floats at the bottom. The language

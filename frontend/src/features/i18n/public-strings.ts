@@ -228,6 +228,14 @@ export interface PublicStrings {
   reco_reason_evening_drink: string;
   /** Strip badge for `history_repeat` picks. */
   reco_reason_history_repeat: string;
+  /** Add button `aria-label` on a plain pick; `{name}` is the item. */
+  reco_add_aria: string;
+  /** Inline confirmation after an add; `{name}` is the item. */
+  reco_added_notice: string;
+  /** Button that opens the option picker for a pick with option groups. */
+  reco_choose_options: string;
+  /** `aria-label` of that button; `{name}` is the item (visible label first). */
+  reco_choose_options_aria: string;
 
   // ── complaint (public form) ───────────────────────────────────────────
   complaint_title: string;
@@ -439,6 +447,10 @@ export const PUBLIC_STRINGS: Record<
     reco_reason_morning_combo: "ترکیب پیشنهادی صبحانه",
     reco_reason_evening_drink: "نوشیدنی پیشنهادی عصر",
     reco_reason_history_repeat: "بر اساس بازدید قبلی شما",
+    reco_add_aria: "افزودن {name} به سبد خرید",
+    reco_added_notice: "«{name}» به سبد خرید اضافه شد",
+    reco_choose_options: "انتخاب گزینه‌ها",
+    reco_choose_options_aria: "انتخاب گزینه‌ها — {name}",
 
     complaint_title: "ثبت شکایت",
     complaint_subtitle:
@@ -640,6 +652,10 @@ export const PUBLIC_STRINGS: Record<
     reco_reason_morning_combo: "Morning combo pick",
     reco_reason_evening_drink: "Evening drink pick",
     reco_reason_history_repeat: "Based on what you viewed",
+    reco_add_aria: "Add {name} to cart",
+    reco_added_notice: "“{name}” added to cart",
+    reco_choose_options: "Choose options",
+    reco_choose_options_aria: "Choose options — {name}",
 
     complaint_title: "Submit a complaint",
     complaint_subtitle:
@@ -836,6 +852,10 @@ export const PUBLIC_STRINGS: Record<
     reco_reason_morning_combo: "تركيبة الصباح المقترحة",
     reco_reason_evening_drink: "مشروب المساء المقترح",
     reco_reason_history_repeat: "بناءً على ما شاهدته",
+    reco_add_aria: "أضف {name} إلى السلة",
+    reco_added_notice: "تمت إضافة «{name}» إلى السلة",
+    reco_choose_options: "اختر الخيارات",
+    reco_choose_options_aria: "اختر الخيارات — {name}",
 
     complaint_title: "تقديم شكوى",
     complaint_subtitle:
@@ -1033,6 +1053,10 @@ export const PUBLIC_STRINGS: Record<
     reco_reason_morning_combo: "Sabah kombosu önerisi",
     reco_reason_evening_drink: "Akşam içeceği önerisi",
     reco_reason_history_repeat: "Görüntülediklerinize göre",
+    reco_add_aria: "{name} ürününü sepete ekle",
+    reco_added_notice: "«{name}» sepete eklendi",
+    reco_choose_options: "Seçenekleri seç",
+    reco_choose_options_aria: "Seçenekleri seç — {name}",
 
     complaint_title: "Şikayet oluştur",
     complaint_subtitle:

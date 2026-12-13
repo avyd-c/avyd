@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-13**: 25 controllers / 148 routes / 19 feature
 modules plus `common/` on the backend, 47 `page.tsx` files and 20 store slices on the frontend,
-153 backend specs, 96 frontend specs, 25 admin specs, 28 mobile test files.
+153 backend specs, 97 frontend specs, 25 admin specs, 28 mobile test files.
 
 ---
 
@@ -176,7 +176,7 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
   Add every new reducer to `src/store/index.ts`; the persist whitelist is
   `["ui", "auth", "menu", "push"]` (menu = offline last-good cache transform, push = Web Push
   subscription controls; logout resets push).
-- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 96 files). There
+- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 97 files). There
   is no DOM/component test setup. Don't add one unless asked; the gate is
   `npm run lint && npm run test && npm run build`.
 - UI is Persian RTL: `<html lang="fa" dir="rtl">`, Vazirmatn, toast `rtl`. Keep new UI RTL-aware,
