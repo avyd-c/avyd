@@ -9,6 +9,7 @@
 | [`deployment.md`](./deployment.md) | runbook، deploy.sh، rollback.sh، پروفایل‌ها |
 | [`ci-cd.md`](./ci-cd.md) | GitHub Actions: CI، deploy با SSH، secretها، rollback خودکار |
 | [`quality.md`](./quality.md) | gatesهای lint/test/build و CI |
+| [`observability.md`](./observability.md) | لاگ ساختاریافته، متریک‌های Prometheus داخلی، error tracking و قواعد هشدار (#210) |
 
 ---
 

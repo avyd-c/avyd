@@ -1,8 +1,8 @@
 import {
   BadRequestException,
   HttpException,
-  Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
@@ -14,7 +14,8 @@ import type { ServiceResponse } from '../response/types';
 function setup() {
   // Identity translation: assertions stay on keys, never on sentences.
   const i18n = { t: jest.fn((key: string) => key) };
-  const filter = new AllExceptionsFilter(i18n as never);
+  const errorTracker = { capture: jest.fn() };
+  const filter = new AllExceptionsFilter(i18n as never, errorTracker as never);
   const sent: { status?: number; body?: ServiceResponse }[] = [];
   const host = {
     switchToHttp: () => ({
@@ -24,6 +25,7 @@ function setup() {
         id: 'req-1',
       }),
       getResponse: () => ({
+        elapsedTime: 12,
         status: jest.fn((code: number) => {
           sent.push({ status: code });
           return {
@@ -35,7 +37,7 @@ function setup() {
       }),
     }),
   } as never;
-  return { filter, host, sent, i18n };
+  return { filter, host, sent, i18n, errorTracker };
 }
 
 function bodyOf(sent: { body?: ServiceResponse }[]): ServiceResponse {
@@ -45,19 +47,7 @@ function bodyOf(sent: { body?: ServiceResponse }[]): ServiceResponse {
 }
 
 describe('AllExceptionsFilter', () => {
-  let error: jest.SpyInstance;
-
-  beforeEach(() => {
-    error = jest
-      .spyOn(Logger.prototype, 'error')
-      .mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('translates a domain key on an HttpException with a string response', () => {
+  it('translates a domain key on a string HttpException', () => {
     const { filter, host, sent, i18n } = setup();
 
     filter.catch(new NotFoundException('menu.menu_not_found'), host);
@@ -98,7 +88,7 @@ describe('AllExceptionsFilter', () => {
     });
   });
 
-  it('translates a Prisma foreign-key violation to a 400 invalid_reference', () => {
+  it('translates a Prisma foreign-key violation to 400', () => {
     const { filter, host, sent, i18n } = setup();
     const err = Object.assign(new Error('prisma failure'), { code: 'P2003' });
 
@@ -132,7 +122,7 @@ describe('AllExceptionsFilter', () => {
     });
   });
 
-  it('answers a plan denial with 403 and the upgrade target on the envelope', () => {
+  it('answers a plan denial with 403 and the upgrade target', () => {
     const { filter, host, sent, i18n } = setup();
 
     filter.catch(new PlanLimitExceededException('pro'), host);
@@ -203,7 +193,7 @@ describe('AllExceptionsFilter', () => {
     expect(sent.filter((s) => s.body !== undefined)).toHaveLength(1);
   });
 
-  it('answers a Fastify multipart limit rejection with the translated 413 key', () => {
+  it('answers a multipart limit rejection with 413', () => {
     // `@fastify/multipart` rejects oversized parts with a raw driver error
     // (`code: FST_REQ_FILE_TOO_LARGE`), never an HttpException. Without this
     // branch it falls through to the generic 500 key.
@@ -225,28 +215,39 @@ describe('AllExceptionsFilter', () => {
     });
   });
 
-  it('logs a non-HTTP exception once with its stack, method and pathname', () => {
-    const { filter, host } = setup();
+  it('reports a non-HTTP exception with the request id', () => {
+    const { filter, host, errorTracker } = setup();
+    const exception = new TypeError('cannot read property');
 
-    filter.catch(new TypeError('cannot read property'), host);
+    filter.catch(exception, host);
 
-    expect(error).toHaveBeenCalledTimes(1);
-    const [message, detail, meta] = error.mock.calls[0] as [
-      string,
-      string,
-      { method: string; path: string; requestId: string },
-    ];
-    expect(message).toContain('GET');
-    expect(message).toContain('/orders');
-    expect(detail).toContain('TypeError');
-    expect(meta).toEqual({
+    expect(errorTracker.capture).toHaveBeenCalledTimes(1);
+    expect(errorTracker.capture).toHaveBeenCalledWith(exception, {
+      requestId: 'req-1',
       method: 'GET',
       path: '/orders',
-      requestId: 'req-1',
+      status: 500,
+      durationMs: 12,
     });
   });
 
-  it('keeps the generic 500 envelope without leaking the internal detail', () => {
+  it('reports a 5xx HttpException through the tracker too', () => {
+    const { filter, host, errorTracker } = setup();
+
+    filter.catch(
+      new ServiceUnavailableException('common.operation_unsuccessful'),
+      host,
+    );
+
+    expect(errorTracker.capture).toHaveBeenCalledTimes(1);
+    const call = errorTracker.capture.mock.calls[0] as [unknown, object];
+    expect(call[1]).toMatchObject({
+      requestId: 'req-1',
+      status: 503,
+    });
+  });
+
+  it('keeps the 500 envelope without leaking detail', () => {
     const { filter, host, sent } = setup();
 
     filter.catch(new TypeError('cannot read property'), host);
@@ -266,23 +267,20 @@ describe('AllExceptionsFilter', () => {
     ['401', () => new UnauthorizedException('auth.unauthorized')],
     ['404', () => new NotFoundException('menu.menu_not_found')],
     ['429', () => new ThrottlerException()],
-  ])('does not log a normal %s', (_label, make) => {
-    const { filter, host } = setup();
+  ])('does not report a normal %s to the tracker', (_label, make) => {
+    const { filter, host, errorTracker } = setup();
 
     filter.catch(make(), host);
 
-    expect(error).not.toHaveBeenCalled();
+    expect(errorTracker.capture).not.toHaveBeenCalled();
   });
 
-  it('never logs the query string carrying a phone number or token', () => {
-    const { filter, host } = setup();
+  it('never passes the query string with its phone number or token', () => {
+    const { filter, host, errorTracker } = setup();
 
     filter.catch(new TypeError('cannot read property'), host);
 
-    expect(error).toHaveBeenCalledTimes(1);
-    const text = (error.mock.calls[0] as unknown[])
-      .map((arg) => String(arg))
-      .join(' ');
+    const text = JSON.stringify(errorTracker.capture.mock.calls);
     expect(text).not.toContain('09121234567');
     expect(text).not.toContain('secret');
   });
