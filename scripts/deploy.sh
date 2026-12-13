@@ -48,13 +48,16 @@ usage: deploy.sh [prod|dev]
 Options:
   -h, --help       print this text and exit
 
-Deploys the current commit in four steps, all asserted:
+Deploys the current commit in five steps, all asserted:
   1. preflight   — required secrets (prod only), a valid compose config, the
                    baked NEXT_PUBLIC_API_URL, exactly one running stack, and a
                    clean tree (prod only)
   2. up -d --build
   3. a health wait bounded by DEPLOY_TIMEOUT, failing at the deadline
-  4. six smoke checks through the published Nginx port, with the port resolved
+  4. nginx -t inside the running Nginx, then nginx -s reload, so a deploy that
+                   only changed bind-mounted Nginx files actually takes effect
+                   (#251); skipped when Nginx is not running yet
+  5. six smoke checks through the published Nginx port, with the port resolved
                    from Docker and never from a shell variable
 
 Then it prints the report block: profile, stack, commit, per-service health,
@@ -481,6 +484,41 @@ if [ "$pending" -ne 0 ]; then
   fail "health deadline reached after ${DEPLOY_TIMEOUT}s with $pending service(s) pending" \
     'The budget is a failure, not a longer wait, and there is deliberately no retry loop: on a crash-looping backend it only burns the budget again. nginx pending is usually a symptom — it depends_on backend and frontend with condition: service_healthy, so read those two logs first.'
 fi
+
+# ── nginx config reload (#251) ───────────────────────────────────────────────
+# `up -d --build` only recreates a service whose image or definition changed.
+# A deploy that edits only bind-mounted Nginx files (nginx.conf,
+# nginx-tls.conf, snippets/) leaves the running Nginx with its old in-memory
+# config (#210: /api/health/metrics stayed public until a manual reload).
+# Validate what is mounted NOW and reload only after that passes: a broken
+# config fails the deploy while the old, working config keeps serving.
+# A cold deploy may reach this point with Nginx still starting; Compose has
+# just started it from the new files, so there is nothing to reload and the
+# step is skipped quietly.
+
+printf '\n== nginx config ==\n'
+case "$(svc_state nginx)" in
+  running*)
+    nginx_test_out=''
+    if ! nginx_test_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -t 2>&1)"; then
+      printf '%s\n' "$nginx_test_out" >&2
+      LOGS_SERVICE=nginx
+      fail 'nginx -t rejected the mounted Nginx configuration' \
+        'The running Nginx was NOT reloaded and keeps serving its last good config. Read the nginx -t output above, fix the Nginx files (nginx/*.conf, nginx/snippets/, nginx/tls/), then redeploy.'
+    fi
+    nginx_reload_out=''
+    if ! nginx_reload_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -s reload 2>&1)"; then
+      printf '%s\n' "$nginx_reload_out" >&2
+      LOGS_SERVICE=nginx
+      fail 'nginx -s reload failed after a successful nginx -t' \
+        'The mounted config is valid but the running Nginx did not accept the reload; read the nginx log before retrying.'
+    fi
+    printf 'nginx: config valid, reloaded\n'
+    ;;
+  *)
+    printf 'nginx: not running yet, reload skipped (Compose started it with the new config)\n'
+    ;;
+esac
 
 # ── smoke test (skill §5) ────────────────────────────────────────────────────
 

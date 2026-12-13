@@ -47,12 +47,20 @@ case "$cmd" in
     exit 0 ;;
   up)
     printf 'up COMPOSE_PROFILES=%s\n' "${COMPOSE_PROFILES:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
+    printf 'up\n' >> "${MOCK_SEQ_LOG:-/dev/null}"
     exit 0 ;;
   ps) printf '%s\n' "${!#}"; exit 0 ;;
   port) printf '0.0.0.0:8080\n'; exit 0 ;;
   wait)
     printf '%s\n' "${1:-}" >> "${MOCK_WAIT_LOG:?}"
     exit "${MOCK_WAIT_RC:-0}" ;;
+  exec)
+    printf 'exec %s\n' "$*" >> "${MOCK_SEQ_LOG:-/dev/null}"
+    case "$*" in
+      *' nginx -t') exit "${MOCK_NGINX_T_RC:-0}" ;;
+      *' nginx -s reload') exit "${MOCK_NGINX_RELOAD_RC:-0}" ;;
+    esac
+    exit 0 ;;
   *) exit 0 ;;
 esac
 MOCK
@@ -126,6 +134,7 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   local label="$1" script="$2" want_rc="$3" want_wait="$4" cause="${5:-}" want_result="${6:-}"
   : > "$TMP/wait.log"
   : > "$TMP/up.log"
+  : > "$TMP/seq.log"
   {
     printf 'JWT_ACCESS_SECRET=x\n'
     printf 'JWT_REFRESH_SECRET=y\n'
@@ -140,8 +149,11 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" DEPLOY_TIMEOUT=2 \
     MOCK_WAIT_LOG="$TMP/wait.log" MOCK_WAIT_RC="${RUN_WAIT_RC:-0}" \
     MOCK_UP_LOG="$TMP/up.log" MOCK_PROFILE_GATE="${RUN_PROFILE_GATE:-0}" \
+    MOCK_SEQ_LOG="$TMP/seq.log" MOCK_NGINX_T_RC="${RUN_NGINX_T_RC:-0}" \
+    MOCK_NGINX_RELOAD_RC="${RUN_NGINX_RELOAD_RC:-0}" \
     MOCK_SVCS="${RUN_SVCS:-}" MOCK_STATE_minio_init="${RUN_MINIO_STATE:-exited no-healthcheck}" \
     MOCK_STATE_minio="${RUN_MINIO_SVC_STATE:-running healthy}" \
+    MOCK_STATE_nginx="${RUN_NGINX_STATE:-running healthy}" \
     MOCK_STATE_backend="${RUN_BACKEND_STATE:-running healthy}" \
     MOCK_READY="${RUN_READY:-ok}" MOCK_SMOKE_D_CODE="${RUN_SMOKE_D:-404}" \
     "${extra[@]}" "$TMP/repo/scripts/$script" prod 2>&1)" && rc=0 || rc=$?
@@ -168,6 +180,17 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     if [ "$up_storage" != "$RUN_EXPECT_UP_STORAGE" ]; then
       why="$why up-storage=$up_storage(want $RUN_EXPECT_UP_STORAGE);"
     fi
+  fi
+  if [ -n "${RUN_EXPECT_SEQ:-}" ]; then
+    local seq
+    seq="$(tr '\n' '>' < "$TMP/seq.log")"
+    case "$seq" in
+      *"$RUN_EXPECT_SEQ"*) ;;
+      *) why="$why seq[$seq]!~[$RUN_EXPECT_SEQ];" ;;
+    esac
+  fi
+  if [ -n "${RUN_FORBID_SEQ:-}" ] && grep -qF -- "$RUN_FORBID_SEQ" "$TMP/seq.log"; then
+    why="$why seq-has[$RUN_FORBID_SEQ];"
   fi
 
   if [ -z "$why" ]; then
@@ -253,6 +276,25 @@ RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
   RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
   RUN_EXPECT_UP_STORAGE=yes \
   run_case deploy-s3-enables-storage-profile deploy.sh 0 yes 'RESULT          : PASS' PASS
+
+# 18-21. Issue #251: a deploy that only changed bind-mounted Nginx files does
+# not recreate the nginx container, so deploy.sh must validate and then reload
+# the running Nginx, in that order and only after `up`.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_EXPECT_SEQ='up>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
+  run_case deploy-nginx-reload-after-up deploy.sh 0 no 'RESULT          : PASS' PASS
+# 19. A config that fails nginx -t fails the deploy and is never reloaded.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_T_RC=1 \
+  RUN_FORBID_SEQ='nginx -s reload' \
+  run_case deploy-nginx-not-reloaded-when-test-fails deploy.sh 1 no 'nginx -t rejected' FAIL
+# 20. A reload that fails after a passing nginx -t still fails the deploy.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_RELOAD_RC=1 \
+  run_case deploy-nginx-reload-failure deploy.sh 1 no 'nginx -s reload failed' FAIL
+# 21. Cold deploy: nginx not running yet -> skip the reload quietly.
+RUN_PROFILE=local RUN_SVCS=$'backend\nfrontend' RUN_NGINX_STATE='exited no-healthcheck' \
+  RUN_FORBID_SEQ='exec ' RUN_EXPECT_TEXT='nginx: not running yet, reload skipped' \
+  run_case deploy-nginx-reload-skips-cold deploy.sh 0 no 'RESULT          : PASS' PASS
 
 printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
