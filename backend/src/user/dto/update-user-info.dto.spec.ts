@@ -88,3 +88,34 @@ describe('UpdateUserInfoDto business settings (#205)', () => {
     expect(Object.keys(errors[0].constraints ?? {})).toContain('isIn');
   });
 });
+
+describe('UpdateUserInfoDto pending-order window (#215)', () => {
+  it('accepts zero, which disables expiry', async () => {
+    expect(await validateBody({ pendingOrderTtlMinutes: 0 })).toHaveLength(0);
+  });
+
+  it('accepts the one-week cap', async () => {
+    const errors = await validateBody({ pendingOrderTtlMinutes: 10080 });
+
+    expect(errors).toHaveLength(0);
+  });
+
+  it('rejects a negative, fractional or over-cap window with its own key', async () => {
+    for (const value of [-1, 1.5, 10081]) {
+      const errors = await validateBody({ pendingOrderTtlMinutes: value });
+      expect(errors).toHaveLength(1);
+      expect(errors[0].property).toBe('pendingOrderTtlMinutes');
+      expect(Object.values(errors[0].constraints ?? {})).toContain(
+        'user.pending_order_ttl_invalid',
+      );
+    }
+  });
+
+  it('coerces the multipart string to a number', () => {
+    const dto = plainToInstance(UpdateUserInfoDto, {
+      pendingOrderTtlMinutes: '60',
+    });
+
+    expect(dto.pendingOrderTtlMinutes).toBe(60);
+  });
+});

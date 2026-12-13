@@ -30,6 +30,13 @@ export interface OrderListFilter {
   limit?: number;
 }
 
+/** One tenant the pending-order sweep may process (#215). */
+export interface PendingOrderOwner {
+  id: string;
+  /** Minutes a pending order may wait; the sweep only reads positive ones. */
+  pendingOrderTtlMinutes: number;
+}
+
 /**
  * One row of the sales-trend read: the only three fields a per-day bucket can
  * possibly need.
@@ -601,6 +608,43 @@ export class OrderRepository {
     if (!uid) return { orders: [], total: 0 };
     const where = this.listWhere(filter, uid);
     return this.page(where, filter);
+  }
+
+  /**
+   * #215: tenants the pending-order sweep may touch: a positive expiry window
+   * and at least one pending order. The relation filter keeps it one query, and
+   * a tenant with nothing pending is never swept. Zero is the documented off
+   * switch, so it is excluded in SQL rather than after the read.
+   */
+  async findPendingOrderOwners(): Promise<PendingOrderOwner[]> {
+    return this.prisma.user.findMany({
+      where: {
+        pendingOrderTtlMinutes: { gt: 0 },
+        orders: { some: { status: 'pending' } },
+      },
+      select: { id: true, pendingOrderTtlMinutes: true },
+    });
+  }
+
+  /**
+   * #215: one tenant's pending orders older than `cutoff`, oldest first and
+   * bounded, so a backlog drains across sweep ticks instead of one long run.
+   * `status: 'pending'` is part of the filter: a confirmed order can never be
+   * selected for expiry.
+   */
+  async findExpiredPendingOrders(
+    userId: string,
+    cutoff: Date,
+    take: number,
+  ): Promise<{ id: string; userId: string }[]> {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return [];
+    return this.prisma.order.findMany({
+      where: { userId: uid, status: 'pending', createdAt: { lt: cutoff } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take,
+      select: { id: true, userId: true },
+    });
   }
 
   async findAll(
