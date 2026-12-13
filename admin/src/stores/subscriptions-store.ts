@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { api, unwrap, type ApiEnvelope } from "@/libs/api";
 import { statusMessage } from "@/libs/status-message";
-import type { AdminSubscription } from "@/schemas/subscription";
+import {
+  buildSubscriptionUpdatePayload,
+  mergeSubscriptionRow,
+} from "@/libs/subscription-form";
+import type {
+  AdminSubscription,
+  UpdateSubscriptionValues,
+} from "@/schemas/subscription";
 
 interface SubscriptionsState {
   subscriptions: AdminSubscription[];
@@ -11,7 +18,13 @@ interface SubscriptionsState {
   requestId: number;
   fetchSubscriptions: (page: number, limit: number) => Promise<boolean>;
   deleteSubscription: (id: string) => Promise<string | null>;
-  updateSubscription: (id: string, status: "pending" | "completed" | "failed") => Promise<string | null>;
+  /**
+   * POST /admin/subscription/update with exactly the fields the admin changed.
+   * Resolves with the server's Persian success message, or `null` on failure
+   * (the reason is in `error`). The row is only replaced after a successful
+   * response — a failed update leaves the list untouched.
+   */
+  updateSubscription: (values: UpdateSubscriptionValues) => Promise<string | null>;
 }
 
 export const useSubscriptionsStore = create<SubscriptionsState>((set, get) => ({
@@ -44,17 +57,20 @@ export const useSubscriptionsStore = create<SubscriptionsState>((set, get) => ({
     }
   },
 
-  async updateSubscription(id, status) {
+  async updateSubscription(values) {
     set({ pending: true, error: null });
     try {
-      const res = await api.post<ApiEnvelope<AdminSubscription>>("/admin/subscription/update", {
-        id,
-        status,
-      });
+      // Exactly AdminUpdateSubscriptionDto: unknown keys are stripped before
+      // the request leaves the panel (the backend pipe forbids them).
+      const body = buildSubscriptionUpdatePayload(values);
+      const res = await api.post<ApiEnvelope<AdminSubscription>>(
+        "/admin/subscription/update",
+        body,
+      );
       const updated = unwrap(res.data);
       set((state) => ({
         subscriptions: state.subscriptions.map((row) =>
-          row.id === id ? { ...row, status: updated.status ?? status } : row,
+          row.id === values.id ? mergeSubscriptionRow(row, updated) : row,
         ),
       }));
       return res.data?.message ?? "به‌روزرسانی شد";

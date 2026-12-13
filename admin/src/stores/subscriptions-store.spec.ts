@@ -19,10 +19,13 @@ vi.mock("@/libs/api", () => ({
 
 import { useSubscriptionsStore } from "./subscriptions-store";
 
+const ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const PLAN_ID = "7d444840-9dc0-11d1-b245-5ffdce74fad2";
+
 const row = {
-  id: "s1",
+  id: ID,
   user: { id: "u1", name: "سارا", phonenumber: "09120000000", role: "user" },
-  plan: { id: "p1", key: "plus", name: "پلاس", price: 129000 },
+  plan: { id: PLAN_ID, key: "plus", name: "پلاس", price: 129000 },
   planKey: "plus",
   durationInMonths: 1,
   pricePaid: 129000,
@@ -81,17 +84,70 @@ describe("subscriptions-store", () => {
     expect(useSubscriptionsStore.getState().error).toBe("مورد یافت نشد.");
   });
 
-  it("updates the row status in place", async () => {
+  it("updates the row in place and merges the server response", async () => {
     useSubscriptionsStore.setState({ subscriptions: [row as never] });
     vi.mocked(api.post).mockResolvedValue(
-      envelope({ ...row, status: "completed" }, "به‌روزرسانی شد"),
+      envelope(
+        { ...row, status: "completed", pricePaid: 1000 },
+        "به‌روزرسانی شد",
+      ),
     );
     const msg = await useSubscriptionsStore
       .getState()
-      .updateSubscription("s1", "completed");
+      .updateSubscription({ id: ID, status: "completed", pricePaid: 1000 });
     expect(msg).toBe("به‌روزرسانی شد");
+    expect(vi.mocked(api.post)).toHaveBeenCalledWith(
+      "/admin/subscription/update",
+      { id: ID, status: "completed", pricePaid: 1000 },
+    );
     expect(useSubscriptionsStore.getState().subscriptions[0].status).toBe(
       "completed",
+    );
+    expect(useSubscriptionsStore.getState().subscriptions[0].pricePaid).toBe(
+      1000,
+    );
+  });
+
+  it("sends only the supported fields and drops empty ones", async () => {
+    useSubscriptionsStore.setState({ subscriptions: [row as never] });
+    vi.mocked(api.post).mockResolvedValue(
+      envelope({ ...row, plan: { ...row.plan, id: PLAN_ID } }, "ذخیره شد"),
+    );
+    await useSubscriptionsStore.getState().updateSubscription({
+      id: ID,
+      planId: PLAN_ID,
+      durationInMonths: 6,
+      pricePaid: 0,
+      startDate: "2026-01-01T12:00:00.000Z",
+      endDate: "2026-07-01T12:00:00.000Z",
+    });
+    expect(vi.mocked(api.post)).toHaveBeenCalledWith(
+      "/admin/subscription/update",
+      {
+        id: ID,
+        planId: PLAN_ID,
+        durationInMonths: 6,
+        pricePaid: 0,
+        startDate: "2026-01-01T12:00:00.000Z",
+        endDate: "2026-07-01T12:00:00.000Z",
+      },
+    );
+  });
+
+  it("leaves the row unchanged when the update fails", async () => {
+    useSubscriptionsStore.setState({ subscriptions: [row as never] });
+    vi.mocked(api.post).mockRejectedValue({
+      response: { status: 429, data: {} },
+    });
+    const msg = await useSubscriptionsStore
+      .getState()
+      .updateSubscription({ id: ID, status: "completed" });
+    expect(msg).toBeNull();
+    const [stored] = useSubscriptionsStore.getState().subscriptions;
+    expect(stored.status).toBe("pending");
+    expect(stored.pricePaid).toBe(129000);
+    expect(useSubscriptionsStore.getState().error).toBe(
+      "درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.",
     );
   });
 });
