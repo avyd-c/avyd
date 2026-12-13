@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۲۵ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۵۳ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۲۷ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۳** — **۱۵۴ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۵۳).
+> (خروجی امروز: ۱۵۴).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -41,6 +41,7 @@
 | --- | --- | --- | --- |
 | `/` | GET | عمومی | healthcheck استک؛ پاسخ پوشیده، بدون گارد و بدون throttle (`app.controller.ts:8`) |
 | `/health/ready` | GET | عمومی | آمادگی واقعی: Prisma (`SELECT 1`) و Redis (write/read/delete)؛ ۲۰۰ یا ۵۰۳ (`app.controller.ts:19`) |
+| `/health/metrics` | GET | عمومی (فقط داخلی) | رجیستری Prometheus (#210)؛ از لبهٔ عمومی با ۴۰۴ بسته است (`nginx/snippets/proxy-locations.conf`) |
 
 ## `auth` — `/auth`
 
@@ -409,8 +410,8 @@
 | `recommendations` | ۱ |
 | `messaging` | ۵ |
 | `reports` | ۱ |
-| healthcheck (`/` و `/health/ready`) | ۲ |
-| **جمع** | **۱۵۳** |
+| healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
+| **جمع** | **۱۵۴** |
 
 ## به‌روزرسانی
 

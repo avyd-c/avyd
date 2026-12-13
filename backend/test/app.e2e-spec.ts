@@ -7,6 +7,19 @@ import { AppModule } from './../src/app.module';
 import { applyHttpGlobals } from './../src/common/apply-http-globals';
 import { buildFastifyAdapter } from './../src/fastify-options';
 
+/** The slice of a supertest response the assertions below read. */
+interface HttpResponse {
+  status: number;
+  text: string;
+}
+
+type HttpExpectation =
+  | number
+  | string
+  | RegExp
+  | object
+  | ((res: HttpResponse) => void);
+
 /**
  * The slice of the supertest chain this e2e exercises. `app.getHttpServer()`
  * is typed `any`, so without a concrete target type the whole chain degrades
@@ -15,7 +28,10 @@ import { buildFastifyAdapter } from './../src/fastify-options';
  */
 interface HttpCheck extends PromiseLike<void> {
   get: (url: string) => HttpCheck;
-  expect: (expected: number | string | object) => HttpCheck;
+  expect: (
+    expected: HttpExpectation,
+    value?: string | RegExp | object,
+  ) => HttpCheck;
 }
 
 describe('AppController (e2e)', () => {
@@ -55,5 +71,29 @@ describe('AppController (e2e)', () => {
       message: 'Hello World!',
       data: null,
     });
+  });
+
+  it('/health/metrics (GET)', async () => {
+    const check = request(app.getHttpServer()) as unknown as HttpCheck;
+
+    await check
+      .get('/health/metrics')
+      .expect(200)
+      .expect('content-type', /text\/plain/)
+      .expect((res) => {
+        // The raw Prometheus exposition, never the JSON envelope.
+        expect(res.text.startsWith('#')).toBe(true);
+        expect(res.text).not.toContain('"success"');
+        expect(res.text).not.toContain('"statusCode"');
+      });
+  });
+
+  it('/health/metrics/ (GET) ignores the trailing slash', async () => {
+    const check = request(app.getHttpServer()) as unknown as HttpCheck;
+
+    await check
+      .get('/health/metrics/')
+      .expect(200)
+      .expect('content-type', /text\/plain/);
   });
 });

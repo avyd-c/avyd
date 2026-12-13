@@ -4,7 +4,7 @@ import {
   ExceptionFilter,
   HttpException,
   HttpStatus,
-  Logger,
+  Inject,
 } from '@nestjs/common';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { I18nService } from 'nestjs-i18n';
@@ -14,6 +14,7 @@ import { AppValidationException } from '../response/app-validation.exception';
 import { PlanLimitExceededException } from 'src/subscription/exceptions/plan-limit-exceeded.exception';
 import { isForeignKeyViolation } from '../prisma/prisma-errors';
 import { ThrottlerException } from '@nestjs/throttler';
+import { ERROR_TRACKER, ErrorTracker } from '../observability/error-tracker';
 
 /**
  * The catch-all filter. It receives every thrown value, including the
@@ -27,16 +28,21 @@ import { ThrottlerException } from '@nestjs/throttler';
  * 4. `HttpException` with a string response — try i18n translation (legacy throws)
  * 5. `HttpException` with an object response — read `message`, join if array
  * 6. Everything else — 500 with the generic failure key
+ *
+ * Every 5xx is also handed to the `ErrorTracker` adapter, which owns the one
+ * structured error log line (correlation id, method, path, status, duration).
  */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
-  private readonly logger = new Logger(AllExceptionsFilter.name);
-
-  constructor(private readonly i18n: I18nService) {}
+  constructor(
+    private readonly i18n: I18nService,
+    @Inject(ERROR_TRACKER) private readonly errorTracker: ErrorTracker,
+  ) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<FastifyReply>();
+    const request = ctx.getRequest<FastifyRequest>();
 
     // `@fastify/multipart` rejects oversized parts with a raw driver error
     // (`code: FST_REQ_FILE_TOO_LARGE`, statusCode 413) that never passes
@@ -106,6 +112,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const res = exception.getResponse();
+      this.track(exception, request, response, status);
 
       // Legacy throw: `throw new NotFoundException(i18n.t('menu.menu_not_found'))`.
       // If we translate the string again, `I18nService` returns it verbatim
@@ -148,20 +155,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     // Non-HTTP error (programming bug, DB driver exception, etc.).
-    const request = ctx.getRequest<FastifyRequest>();
-    const method = request?.method ?? 'UNKNOWN';
-    // Drop the query string: track/cancel tokens and phone numbers live there.
-    const path = (request?.url ?? '/').split('?')[0];
-    const requestId = request?.id;
-    const detail =
-      exception instanceof Error
-        ? (exception.stack ?? `${exception.name}: ${exception.message}`)
-        : String(exception);
-    this.logger.error(`Unhandled exception: ${method} ${path}`, detail, {
-      method,
-      path,
-      requestId,
-    });
+    this.track(exception, request, response, HttpStatus.INTERNAL_SERVER_ERROR);
 
     const body: ServiceResponse<never> = {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -170,5 +164,29 @@ export class AllExceptionsFilter implements ExceptionFilter {
       data: null,
     };
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).send(body);
+  }
+
+  /**
+   * Hand one 5xx to the tracker adapter. 4xx are normal client outcomes and
+   * are already visible in the request log, so they are not tracked.
+   *
+   * The query string is dropped before it reaches the tracker: track/cancel
+   * tokens and phone numbers live there. `reply.elapsedTime` is Fastify's own
+   * request timer, so the duration matches the request log line.
+   */
+  private track(
+    exception: unknown,
+    request: FastifyRequest | undefined,
+    reply: FastifyReply,
+    status: number,
+  ): void {
+    if (status < 500) return;
+    this.errorTracker.capture(exception, {
+      requestId: request?.id,
+      method: request?.method,
+      path: (request?.url ?? '/').split('?')[0],
+      status,
+      durationMs: Math.round(reply.elapsedTime ?? 0),
+    });
   }
 }
