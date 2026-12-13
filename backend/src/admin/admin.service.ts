@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -108,6 +109,17 @@ export class AdminService {
   }
 
   async updateUser(userId: string, dto: AdminUpdateUserDto, actorId?: string) {
+    // Deactivating an account that is still active is the one destructive
+    // switch an admin can flip by accident, so it needs an explanation. The
+    // raw row is read first: an already-inactive account (or an absent one,
+    // whose 404 belongs to the write below) has nothing new to explain. The
+    // reason is audit metadata only and is never copied onto the user row.
+    if (dto.isActive === false) {
+      const current = await this.userService.findById(userId);
+      if (current && current.isActive !== false && !dto.reason) {
+        throw new BadRequestException('admin.deactivation_reason_required');
+      }
+    }
     const updated = await this.userService.adminUpdateUser(userId, dto);
     // A tenancy suspension and a role change both invalidate access that was
     // granted under the old state: the former closes every employee of the
@@ -122,12 +134,20 @@ export class AdminService {
       await this.authService.restoreTenant(userId);
     }
     if (actorId !== undefined) {
+      // `undefined` means "the admin did not send this field": JSON has no
+      // undefined, so writing one into the audit row would record a decision
+      // that was never made. Only the fields actually sent are kept.
+      const details = Object.fromEntries(
+        Object.entries(dto as unknown as Record<string, unknown>).filter(
+          ([, value]) => value !== undefined,
+        ),
+      );
       await this.audit.record({
         actorId,
         action: 'audit.user_updated',
         targetType: 'user',
         targetId: userId,
-        details: { ...(dto as unknown as Record<string, unknown>) },
+        details,
       });
     }
     return updated;

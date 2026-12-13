@@ -1,4 +1,6 @@
 {
   "user_cannot_delete_self": "شما نمی‌توانید حساب کاربری خودتان را حذف کنید.",
-  "user_deleted": "کاربر حذف شد."
+  "user_deleted": "کاربر حذف شد.",
+  "deactivation_reason_required": "برای غیرفعال‌سازی حساب، وارد کردن دلیل الزامی است.",
+  "deactivation_reason_too_long": "دلیل غیرفعال‌سازی نباید بیشتر از ۵۰۰ کاراکتر باشد."
 }

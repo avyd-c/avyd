@@ -25,15 +25,21 @@ function isUnsafeField(fieldname: string): boolean {
 }
 
 /**
- * Identifier fields whose canonical type is a string in UpdateUserInfoDto
- * (`@IsString()`). The multipart interceptor has no access to the DTO, so its
- * content-based coercion cannot know that "14012345678" is a licence number
- * rather than a quantity: Number() round-trips it exactly, it became a
- * number, and the DTO rejected every save with a 400 (#37). Only these two
- * fields are exempt; real numeric fields (seatingCapacity, location, ...)
- * keep their existing conversion.
+ * Fields whose canonical type is a string in the DTO (`@IsString()`): the two
+ * identifier columns of UpdateUserInfoDto and the admin's free-text
+ * deactivation reason. The multipart interceptor has no access to the DTO, so
+ * its content-based coercion cannot know that "14012345678" is a licence
+ * number rather than a quantity, or that "12345" is a reason rather than an
+ * id: Number() round-trips them exactly, they became numbers, and the DTO
+ * rejected every save with a 400 (#37). These fields keep the raw text
+ * untouched; real numeric fields (seatingCapacity, location, ...) keep their
+ * existing conversion.
  */
-const STRING_ONLY_FIELDS = new Set(['business_license_number', 'tax_id']);
+const STRING_ONLY_FIELDS = new Set([
+  'business_license_number',
+  'tax_id',
+  'reason',
+]);
 
 /** Leaf name of a possibly bracketed key: `user[tax_id]` -> `tax_id`. */
 function leafFieldName(fieldname: string): string {
@@ -102,34 +108,38 @@ export class UploadFormInterceptor implements NestInterceptor {
         } else if (part.type === 'field') {
           if (isUnsafeField(part.fieldname)) continue;
           let value: any = part.value;
+          const stringOnly = STRING_ONLY_FIELDS.has(
+            leafFieldName(part.fieldname),
+          );
 
           // 👇 تبدیل نوع بر اساس محتوا
-          if (value === 'true') {
-            value = true;
-          } else if (value === 'false') {
-            value = false;
-          } else if (
-            typeof value === 'string' &&
-            value.trim() !== '' &&
-            !STRING_ONLY_FIELDS.has(leafFieldName(part.fieldname))
-          ) {
-            const num = Number(value);
-            // Canonical roundtrip only: '50' becomes 50, but '09123456789' (a
-            // phone number, not a quantity), '1e3' and 'Infinity' stay strings.
-            // A bare `!isNaN` check turned every phone-number update into a
-            // number, which `@Matches(/^09\d{9}$/)` then refused with a 400.
-            if (Number.isFinite(num) && String(num) === value.trim()) {
-              value = num;
-            }
-          }
-          if (typeof value === 'string') {
-            try {
-              const arr: unknown = JSON.parse(value);
-              if (Array.isArray(arr)) {
-                value = arr;
+          // A string-only field keeps the raw multipart text: no boolean,
+          // numeric or JSON-array coercion can apply to it.
+          if (!stringOnly) {
+            if (value === 'true') {
+              value = true;
+            } else if (value === 'false') {
+              value = false;
+            } else if (typeof value === 'string' && value.trim() !== '') {
+              const num = Number(value);
+              // Canonical roundtrip only: '50' becomes 50, but '09123456789'
+              // (a phone number, not a quantity), '1e3' and 'Infinity' stay
+              // strings. A bare `!isNaN` check turned every phone-number
+              // update into a number, which `@Matches(/^09\d{9}$/)` then
+              // refused with a 400.
+              if (Number.isFinite(num) && String(num) === value.trim()) {
+                value = num;
               }
-            } catch {
-              /* empty */
+            }
+            if (typeof value === 'string') {
+              try {
+                const arr: unknown = JSON.parse(value);
+                if (Array.isArray(arr)) {
+                  value = arr;
+                }
+              } catch {
+                /* empty */
+              }
             }
           }
 
