@@ -26,8 +26,8 @@ A new vertical slice touches, in order:
 2. `src/store/<domain>/action.ts` — `createAsyncThunk("<domain>/<verb>", ...)`. **The only place an
    endpoint is called.**
 3. `src/store/<domain>/<domain>Slice.ts` — exported domain types + state + `createSlice`.
-4. `src/store/index.ts` — add the reducer to `combineReducers` (and to the persist `whitelist` only if
-   the slice must survive a reload).
+4. `src/store/rootReducer.ts` — add the reducer to `combineReducers` (and to the persist
+   `whitelist` in `src/store/index.ts` only if the slice must survive a reload).
 5. `src/features/<domain>/forms/*.tsx` — react-hook-form components.
 6. `src/app/dashboard/<segment>/page.tsx` — `"use client"` list/detail page.
 7. `src/app/dashboard/layout.tsx` — add the nav entry to the `links` array (`role: ["admin"]` if

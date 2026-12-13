@@ -1,0 +1,402 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowRight,
+  CalendarDays,
+  CreditCard,
+  MessageSquare,
+  Pencil,
+  Phone,
+  ShoppingCart,
+  StickyNote,
+  Trash2,
+  type LucideProps,
+} from "lucide-react";
+import type { ForwardRefExoticComponent, RefAttributes } from "react";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { deleteCustomer, getCustomer } from "@/store/customer/action";
+import { clearCurrent } from "@/store/customer/customerSlice";
+import {
+  CUSTOMER_TABS,
+  classifyCustomerDetailResult,
+  customerDetailErrorMessage,
+  customerTabLabel,
+  customerTabLink,
+  toCustomerTab,
+  type CustomerDetailState,
+  type CustomerTab,
+} from "@/features/customer/detail";
+import { preferenceEntries } from "@/features/customer/preferences";
+import { CustomerForm } from "@/features/customer/forms/CustomerForm";
+import { CustomerNotesForm } from "@/features/customer/forms/CustomerNotesForm";
+import { notifySuccess, notifyError } from "@/libs/toast";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import Modal from "@/components/Modal";
+import { Button } from "@/components/Button";
+import { Card } from "@/components/Card";
+import { ErrorState } from "@/components/ErrorState";
+
+/** Membership date only (no time) in Persian digits. */
+const faDate = (iso: string) =>
+  !iso
+    ? "—"
+    : new Date(iso).toLocaleDateString("fa-IR", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+
+type TabIcon = ForwardRefExoticComponent<
+  Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>
+>;
+
+const TAB_ICONS: Record<CustomerTab, TabIcon> = {
+  orders: ShoppingCart,
+  debts: CreditCard,
+  notes: StickyNote,
+  complaints: MessageSquare,
+};
+
+export default function CustomerDetailPage() {
+  const params = useParams();
+  const id = Array.isArray(params.id) ? params.id[0] : (params.id as string);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  // The tab lives in the URL so a refresh or a shared link keeps it.
+  const tab = toCustomerTab(searchParams.get("tab"));
+
+  const dispatch = useAppDispatch();
+  const { current, pending } = useAppSelector((state) => state.customer);
+  const role = useAppSelector((state) => state.user.user?.role);
+  const canManage = role === "user" || role === "admin";
+
+  // Local page machine (mirrors cash-registers/[id]/report): it starts at
+  // `loading` because nothing has been requested yet. The shared slice's
+  // `error` may still hold the list page's failure, so it is never consulted
+  // here; only the outcome of the request this page dispatched decides.
+  const [pageState, setPageState] = useState<CustomerDetailState>("loading");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Only the latest request may paint the page: switching customers or
+  // retrying bumps the sequence and an older answer is ignored.
+  const requestSeq = useRef(0);
+
+  const load = useCallback(() => {
+    const seq = ++requestSeq.current;
+    if (!id) {
+      setPageState("not-found");
+      return;
+    }
+    setPageState("loading");
+    dispatch(getCustomer(id))
+      .unwrap()
+      .then(() => {
+        if (requestSeq.current === seq) setPageState("ready");
+      })
+      .catch((err) => {
+        if (requestSeq.current !== seq) return;
+        setPageState(classifyCustomerDetailResult({ ok: false, error: err }));
+        setErrorMessage(customerDetailErrorMessage(err));
+      });
+  }, [dispatch, id]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      // Invalidate the in-flight answer and drop the row on the way out.
+      requestSeq.current += 1;
+      dispatch(clearCurrent());
+    };
+  }, [load, dispatch]);
+
+  const selectTab = (next: CustomerTab) => {
+    router.replace(`/dashboard/customers/${id}?tab=${next}`);
+  };
+
+  const removeCustomer = () => {
+    if (!current) return;
+    dispatch(deleteCustomer(current._id))
+      .unwrap()
+      .then((res) => {
+        notifySuccess(res.message, "مشتری حذف شد");
+        router.push("/dashboard/customers");
+      })
+      .catch((err) => notifyError(err, "حذف مشتری انجام نشد"))
+      .finally(() => setConfirmDelete(false));
+  };
+
+  const preferences = preferenceEntries(current?.preferences);
+
+  return (
+    <>
+      <Modal
+        isOpen={editOpen}
+        onClose={() => setEditOpen(false)}
+        title="ویرایش مشتری"
+        maxWidth="max-w-md"
+        mobileSheet
+      >
+        {current && (
+          <CustomerForm
+            customer={current}
+            onDone={() => {
+              setEditOpen(false);
+              load();
+            }}
+          />
+        )}
+      </Modal>
+      <ConfirmDialog
+        isOpen={confirmDelete}
+        title="حذف مشتری"
+        description={`«${current?.name ?? ""}» حذف شود؟ حذف نرم است و سفارش‌ها و بدهی‌های قبلی حفظ می‌شوند.`}
+        confirmText="بله، حذف کن"
+        cancelText="لغو"
+        pending={pending}
+        onConfirm={removeCustomer}
+        onCancel={() => setConfirmDelete(false)}
+      />
+
+      <div className="space-y-6">
+        <Link
+          href="/dashboard/customers"
+          className="inline-flex items-center gap-2 text-sm text-stone-500 dark:text-stone-400 hover:text-ember-600 dark:hover:text-ember-200 transition motion-reduce:transition-none"
+        >
+          <ArrowRight size={16} />
+          بازگشت به مشتریان
+        </Link>
+
+        {pageState === "loading" && (
+          <Card>
+            <p className="text-center text-stone-500 dark:text-stone-400">
+              در حال دریافت...
+            </p>
+          </Card>
+        )}
+
+        {pageState === "error" && (
+          <Card>
+            <ErrorState message={errorMessage} onRetry={load} />
+          </Card>
+        )}
+
+        {pageState === "not-found" && (
+          <Card>
+            <div className="text-center space-y-3 py-4">
+              <p className="text-stone-600 dark:text-stone-300">
+                مشتری پیدا نشد یا حذف شده است.
+              </p>
+              <Link
+                href="/dashboard/customers"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-800 dark:text-stone-100 hover:border-ember-500 transition motion-reduce:transition-none"
+              >
+                بازگشت به فهرست مشتریان
+              </Link>
+            </div>
+          </Card>
+        )}
+
+        {pageState === "ready" && current && (
+          <>
+            {/* Profile */}
+            <Card>
+              <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                <div className="min-w-0 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="w-10 h-10 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center font-bold shrink-0"
+                    >
+                      {current.name.slice(0, 1) || "؟"}
+                    </span>
+                    <h1 className="min-w-0 truncate text-xl font-bold text-stone-900 dark:text-stone-100">
+                      {current.name || "بدون نام"}
+                    </h1>
+                  </div>
+
+                  <p className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-300">
+                    <Phone
+                      size={16}
+                      className="shrink-0 text-stone-400 dark:text-stone-500"
+                    />
+                    <span dir="ltr" className="font-mono">
+                      {current.phone || "—"}
+                    </span>
+                  </p>
+
+                  <p className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                    <CalendarDays
+                      size={14}
+                      className="shrink-0 text-stone-400 dark:text-stone-500"
+                    />
+                    عضویت از {faDate(current.createdAt)}
+                  </p>
+
+                  <div className="min-w-0">
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      یادداشت
+                    </p>
+                    <p className="mt-1 whitespace-pre-line break-words text-sm text-stone-600 dark:text-stone-300">
+                      {current.notes || "یادداشتی ثبت نشده"}
+                    </p>
+                  </div>
+
+                  {preferences.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {preferences.map((entry) => (
+                        <span
+                          key={entry.key}
+                          className="inline-flex max-w-full items-center gap-1 rounded-full bg-stone-100 dark:bg-white/10 px-3 py-1 text-xs text-stone-700 dark:text-stone-200"
+                        >
+                          <span className="font-medium">{entry.key}:</span>
+                          <span dir="auto" className="truncate">
+                            {entry.value}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {canManage && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-2"
+                      onClick={() => setEditOpen(true)}
+                    >
+                      <Pencil size={16} />
+                      ویرایش
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      className="gap-2"
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      <Trash2 size={16} />
+                      حذف
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+
+            {/* Tabs */}
+            <div
+              role="tablist"
+              aria-label="بخش‌های مشتری"
+              className="flex flex-wrap gap-2"
+            >
+              {CUSTOMER_TABS.map((t) => {
+                const Icon = TAB_ICONS[t];
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => selectTab(t)}
+                    className={`inline-flex items-center gap-2 px-4 py-2 text-sm rounded-xl transition motion-reduce:transition-none cursor-pointer ${
+                      tab === t
+                        ? "bg-ember-500 text-white"
+                        : "border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                    }`}
+                  >
+                    <Icon size={16} />
+                    {customerTabLabel(t)}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Panel */}
+            <div role="tabpanel">
+              {tab === "notes" ? (
+                <Card>
+                  <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
+                    یادداشت و تنظیمات مشتری
+                  </h2>
+                  <p className="mt-1 mb-4 text-sm text-stone-500 dark:text-stone-400">
+                    این بخش روی پروفایل همین مشتری ذخیره می‌شود.
+                  </p>
+                  {canManage ? (
+                    <CustomerNotesForm customer={current} onSaved={load} />
+                  ) : (
+                    <p className="text-sm text-stone-500 dark:text-stone-400">
+                      دسترسی شما فقط مشاهده است؛ ویرایش مشتری فقط برای مدیر
+                      کسب‌وکار فعال است.
+                    </p>
+                  )}
+                </Card>
+              ) : (
+                <RelatedTabCard tab={tab} phone={current.phone} />
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * The orders / debts / complaints tab.
+ *
+ * There is no order-by-customer or complaint-by-customer endpoint, and the
+ * three dashboard pages keep their filters in local state (they read no
+ * query params from the URL), so this is a link to the existing page plus the
+ * exact reason a phone filter cannot be pre-applied.
+ */
+function RelatedTabCard({
+  tab,
+  phone,
+}: {
+  tab: Exclude<CustomerTab, "notes">;
+  phone: string;
+}) {
+  const link = customerTabLink(tab);
+  const Icon = TAB_ICONS[tab];
+
+  return (
+    <Card>
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className="w-10 h-10 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center shrink-0"
+        >
+          <Icon size={20} />
+        </span>
+        <div className="min-w-0 flex-1 space-y-2">
+          <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
+            {link.title}
+          </h2>
+          <p className="text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+            {link.description}
+          </p>
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            شماره مشتری برای جستجو:{" "}
+            <span dir="ltr" className="font-mono">
+              {phone || "—"}
+            </span>
+          </p>
+          <Link
+            href={link.href}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-800 dark:text-stone-100 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+          >
+            <Icon size={16} />
+            باز کردن صفحه
+          </Link>
+        </div>
+      </div>
+    </Card>
+  );
+}

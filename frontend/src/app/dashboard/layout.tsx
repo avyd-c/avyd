@@ -5,6 +5,7 @@ import MobileTabBar from "../../components/dashboard/MobileTabBar";
 import {
   Bell,
   ChefHat,
+  Contact,
   CreditCard,
   FileText,
   Home,
@@ -118,6 +119,13 @@ const links: {
     icon: <CreditCard />,
     label: "بدهی مشتریان",
     description: "مانده بدهی و تسویه نسیه",
+    section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/customers",
+    icon: <Contact />,
+    label: "مشتریان",
+    description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
   },
   {
