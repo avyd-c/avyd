@@ -19,6 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import StatCard from "@/components/dashboard/StatCard";
+import { ProfitLossSection } from "@/components/dashboard/ProfitLossSection";
 import HourlyBarChart from "@/components/dashboard/charts/HourlyBarChart";
 import TrendChart from "@/components/dashboard/charts/TrendChart";
 import DoughnutChart from "@/components/dashboard/charts/DoughnutChart";
@@ -1004,6 +1005,10 @@ export default function ReportsPage() {
           </section>
         </>
       )}
+
+      {/* The P&L has its own range (both ends are required) and its own
+          slice, so it stays usable even when the overview above failed. */}
+      <ProfitLossSection planReady={planReady} ordersAllowed={ordersAllowed} />
     </div>
   );
 }
