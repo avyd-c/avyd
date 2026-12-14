@@ -1,4 +1,5 @@
 import {
+  activeOrderStatuses,
   allowedNext,
   isFinalStatus,
   isOrderPaymentMethodAllowed,
@@ -65,6 +66,23 @@ describe('order status machine', () => {
     expect(isFinalStatus('cancelled')).toBe(true);
     expect(isFinalStatus('served')).toBe(false);
     expect(isFinalStatus('pending')).toBe(false);
+  });
+
+  it('derives the open statuses as the exact complement of final', () => {
+    // Table occupancy reads this list: a status that is final must never keep
+    // a table occupied, and a non-final one must never release it.
+    expect(activeOrderStatuses()).toEqual([
+      'pending',
+      'confirmed',
+      'preparing',
+      'ready',
+      'served',
+    ]);
+    for (const status of ORDER_STATUSES) {
+      expect(activeOrderStatuses().includes(status)).toBe(
+        !isFinalStatus(status),
+      );
+    }
   });
 
   it('guards unknown status strings', () => {

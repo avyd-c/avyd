@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-14**: 28 controllers / 162 routes / 20 feature
+Verified against the working tree on **2026-12-14**: 30 controllers / 172 routes / 21 feature
 modules plus `common/` on the backend, 50 `page.tsx` files and 22 store slices on the frontend,
-189 backend specs, 112 frontend specs, 29 admin specs, 38 mobile test files.
+194 backend specs, 112 frontend specs, 29 admin specs, 38 mobile test files.
 
 ---
 
@@ -35,11 +35,11 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 
 `auth`, `user`, `subscription`, `upload`, `admin`, `messaging`, `menu`, `inventory`, `order`,
 `media`, `assistant`, `employee`, `push`, `audit`, `complaint`, `customer`, `ratings`,
-`recommendations`, `reports`, `expense` — plus the cross-cutting `common/`.
+`recommendations`, `reports`, `expense`, `table` — plus the cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (162 routes).
-[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 28
+prefix — Nginx strips `/api`. The authoritative source is the controllers (172 routes).
+[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 30
 of them) — regenerate it there when a route changes before relying on the table.
 
 Deepest references: `src/order/` (most layered and best tested), `src/menu/`, and

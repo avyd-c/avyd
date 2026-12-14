@@ -189,6 +189,14 @@ function setupOrderInvalidation() {
     prisma as never,
     customerService as never,
     { record: jest.fn() } as never,
+    // #277: table validation is another module's contract; pass the value
+    // through so these order-write tests see the submitted table unchanged.
+    {
+      resolveOrderTable: jest.fn((...args: [string, string?]) => {
+        const raw = args[1];
+        return Promise.resolve(typeof raw === 'string' ? raw.trim() : '');
+      }),
+    } as never,
     cache as never,
   );
   return {

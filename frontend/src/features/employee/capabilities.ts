@@ -32,6 +32,9 @@ export const EMPLOYEE_CAPABILITIES = [
   "media:write",
   // customer reads.
   "customers:read",
+  // dining-room map: table and floor-section reads/writes (#277).
+  "tables:read",
+  "tables:write",
   // employee, cash-register and shift administration.
   "employees:manage",
   // the shift reads and the clock-in/clock-out writes.
@@ -52,6 +55,7 @@ export const CAPABILITY_RESOURCES = [
   "reports",
   "media",
   "customers",
+  "tables",
   "employees",
   "shifts",
   "registers",
@@ -68,6 +72,7 @@ export const RESOURCE_LABELS: Record<CapabilityResource, string> = {
   reports: "گزارش‌ها",
   media: "رسانه",
   customers: "مشتریان",
+  tables: "میزها و سالن",
   employees: "کارمندان",
   shifts: "شیفت‌ها",
   registers: "صندوق‌ها",
@@ -154,6 +159,18 @@ export const CAPABILITY_META: readonly CapabilityMeta[] = [
     description: "دیدن پروفایل و سابقهٔ مشتریان.",
   },
   {
+    code: "tables:read",
+    resource: "tables",
+    label: "مشاهده میزها",
+    description: "دیدن میزها و بخش‌های سالن.",
+  },
+  {
+    code: "tables:write",
+    resource: "tables",
+    label: "تغییر میزها",
+    description: "افزودن، جابه‌جایی و ویرایش میزها و بخش‌های سالن.",
+  },
+  {
     code: "employees:manage",
     resource: "employees",
     label: "مدیریت کارمندان",
@@ -211,7 +228,7 @@ export function groupCapabilitiesByResource(
   return groups;
 }
 
-/** The picker's groups: all 15 codes under their 10 resources. */
+/** The picker's groups: all 17 codes under their 11 resources. */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] =
   groupCapabilitiesByResource();
 

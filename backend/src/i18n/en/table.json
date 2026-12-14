@@ -1,0 +1,17 @@
+{
+  "not_found": "Table not found.",
+  "floor_section_not_found": "Floor section not found.",
+  "label_required": "Table label is required.",
+  "floor_section_name_required": "Floor section name is required.",
+  "capacity_invalid": "Table capacity must be a positive integer.",
+  "label_already_exists": "A table with this label already exists in this business.",
+  "in_use": "This table has an open order. Close or cancel it first.",
+  "table_not_available": "The selected table is not active for this business.",
+  "nothing_to_update": "Nothing to update.",
+  "created": "Table created successfully.",
+  "updated": "Table updated successfully.",
+  "deleted": "Table deleted.",
+  "floor_section_created": "Floor section created successfully.",
+  "floor_section_updated": "Floor section updated.",
+  "floor_section_deleted": "Floor section deleted."
+}

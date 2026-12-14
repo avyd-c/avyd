@@ -153,6 +153,8 @@ function setup() {
       linkDebtsByPhone: jest.fn(),
     } as never,
     auditService as never,
+    // #277: expiry never resolves a table.
+    { resolveOrderTable: jest.fn() } as never,
     cache as never,
   );
   return {

@@ -262,6 +262,15 @@ function setup(cache?: unknown) {
   const auditService = {
     record: jest.fn().mockResolvedValue({ id: randomUUID() }),
   };
+  // #277: dining-room validation is the table module's own contract. These
+  // tests are not about it, so the default passes the submitted value through;
+  // the cases that care override it.
+  const tableService = {
+    resolveOrderTable: jest.fn((...args: [string, string?]) => {
+      const raw = args[1];
+      return Promise.resolve(typeof raw === 'string' ? raw.trim() : '');
+    }),
+  };
   const prisma = {
     $transaction: jest.fn(),
     // #205: the owner's business settings. Null is the unconfigured owner,
@@ -298,6 +307,7 @@ function setup(cache?: unknown) {
     prisma as never,
     customerService as never,
     auditService as never,
+    tableService as never,
     cache as never,
   );
   return {
@@ -315,6 +325,7 @@ function setup(cache?: unknown) {
     shiftService,
     customerService,
     auditService,
+    tableService,
   };
 }
 
@@ -659,6 +670,40 @@ describe('OrderService', () => {
           message: 'order.table_required',
         });
       }
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('stores the canonical table label the table service resolved', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.tableService.resolveOrderTable.mockResolvedValue('T-4');
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ table: ' t4 ' }),
+      );
+
+      expect(ctx.tableService.resolveOrderTable).toHaveBeenCalledWith(
+        ownerId,
+        ' t4 ',
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ table: 'T-4' }),
+        expect.anything(),
+      );
+    });
+
+    it('rejects an unknown table once the tenant has tables (no order written)', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.tableService.resolveOrderTable.mockRejectedValue(
+        new BadRequestException('table.table_not_available'),
+      );
+
+      await expect(
+        ctx.service.createPublicOrder('my-menu', createDto()),
+      ).rejects.toMatchObject({ message: 'table.table_not_available' });
       expect(ctx.orderRepository.create).not.toHaveBeenCalled();
     });
 

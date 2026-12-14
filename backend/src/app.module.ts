@@ -30,6 +30,8 @@ import { AssistantModule } from './assistant/assistant.module';
 import { EmployeeModule } from './employee/employee.module';
 import { AuditModule } from './audit/audit.module';
 import { ExpenseModule } from './expense/expense.module';
+// #277: the dining-room map (floor sections + tables) and its occupancy reads.
+import { TableModule } from './table/table.module';
 import { ComplaintModule } from './complaint/complaint.module';
 import { RatingsModule } from './ratings/ratings.module';
 import { RecommendationsModule } from './recommendations/recommendations.module';
@@ -87,6 +89,8 @@ import { PrismaModule } from './prisma/prisma.module';
     AuditModule,
     // #271: tenant expense ledger (`/expense` CRUD, audited writes).
     ExpenseModule,
+    // #277: dining-room map (`/table` + `/table/floor-section`).
+    TableModule,
     ComplaintModule,
     RatingsModule,
     RecommendationsModule,

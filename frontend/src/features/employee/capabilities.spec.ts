@@ -14,13 +14,13 @@ import {
 } from "./capabilities";
 
 /**
- * The 15 codes are the backend vocabulary
+ * The 17 codes are the backend vocabulary
  * (`backend/src/employee/employee-capabilities.ts`). If the backend renames
  * or adds one, the picker must follow instead of silently dropping it on the
  * floor via `normalizeCapabilities`.
  */
 describe("capability vocabulary", () => {
-  it("mirrors the backend's 15 codes exactly", () => {
+  it("mirrors the backend's 17 codes exactly", () => {
     // Pinned literally on purpose: a rename on either side must fail here
     // instead of silently dropping the code through `normalizeCapabilities`.
     expect(EMPLOYEE_CAPABILITIES).toEqual([
@@ -35,6 +35,8 @@ describe("capability vocabulary", () => {
       "reports:read",
       "media:write",
       "customers:read",
+      "tables:read",
+      "tables:write",
       "employees:manage",
       "shifts:read",
       "shifts:write",
@@ -58,7 +60,7 @@ describe("capability vocabulary", () => {
       group.capabilities.map((capability) => capability.code),
     );
     expect(grouped.sort()).toEqual([...EMPLOYEE_CAPABILITIES].sort());
-    expect(CAPABILITY_GROUPS).toHaveLength(10);
+    expect(CAPABILITY_GROUPS).toHaveLength(11);
     expect(CAPABILITY_GROUPS.map((group) => group.resource)).toEqual([
       ...CAPABILITY_RESOURCES,
     ]);
@@ -95,10 +97,15 @@ describe("normalizeCapabilities", () => {
     expect(normalizeCapabilities(null)).toEqual([]);
   });
 
-  it("keeps an expense grant instead of revoking it on save", () => {
+  it("keeps a grant the picker offers instead of revoking it on save", () => {
     // The edit form normalises before submitting, so a code missing from the
     // mirror is dropped from the payload and silently revoked.
-    const granted = ["expenses:read", "expenses:write"];
+    const granted = [
+      "expenses:read",
+      "expenses:write",
+      "tables:read",
+      "tables:write",
+    ];
     expect(normalizeCapabilities(granted)).toEqual(granted);
     expect(selectionToCapabilities(capabilitiesToSelection(granted))).toEqual(
       granted,

@@ -13,6 +13,8 @@ import { OrderController } from './controllers/order.controller';
 import { OrdersController } from './controllers/orders.controller';
 import { CustomerModule } from '../customer/customer.module';
 import { AuditModule } from '../audit/audit.module';
+// #277: validates a submitted table against the tenant's dining-room map.
+import { TableModule } from '../table/table.module';
 
 @Module({
   // `PrismaModule` is global, so `OrderRepository` injects `PrismaService`
@@ -33,6 +35,9 @@ import { AuditModule } from '../audit/audit.module';
     CustomerModule,
     // #201: supplies `AuditService` for the settlement audit trail.
     AuditModule,
+    // #277: supplies `TableService` so a dine-in table can be validated
+    // against the tenant's active tables.
+    TableModule,
   ],
   providers: [OrderService, OrderRepository, PendingOrderExpiryService],
   controllers: [OrderController, OrdersController],

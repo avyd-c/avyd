@@ -30,6 +30,8 @@ function setup() {
       linkDebtsByPhone: jest.fn(),
     } as never,
     { record: jest.fn() } as never,
+    // #277: these tests read debts, never create an order.
+    { resolveOrderTable: jest.fn() } as never,
   );
   return { service, orderRepository };
 }

@@ -37,6 +37,9 @@ export const EMPLOYEE_CAPABILITIES = [
   'media:write',
   // customer reads.
   'customers:read',
+  // dining-room map: table and floor-section reads/writes (#277).
+  'tables:read',
+  'tables:write',
   // employee, cash-register and shift administration.
   'employees:manage',
   // the shift reads and the clock-in/clock-out writes.
