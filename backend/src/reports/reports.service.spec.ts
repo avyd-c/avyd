@@ -54,6 +54,9 @@ function setup() {
       [string, readonly string[]]
     >(),
     findOwnerItems: jest.fn<Promise<unknown>, [string]>(),
+    findOwnerItemsWithPrice: jest.fn<Promise<unknown>, [string]>(),
+    findSoldItemTotals: jest.fn<Promise<unknown>, [string, Date, Date]>(),
+    findActiveRecipeCosts: jest.fn<Promise<unknown>, [string]>(),
     findProfitLossOrders: jest.fn<Promise<unknown>, [string, Date, Date]>(),
     findProfitLossRefunds: jest.fn<Promise<unknown>, [string, Date, Date]>(),
     findProfitLossStockDebits: jest.fn<
@@ -79,6 +82,9 @@ function setup() {
   reportsRepository.findItemLinesInWindow.mockResolvedValue([]);
   reportsRepository.findInventoryItemNames.mockResolvedValue([]);
   reportsRepository.findOwnerItems.mockResolvedValue([]);
+  reportsRepository.findOwnerItemsWithPrice.mockResolvedValue([]);
+  reportsRepository.findSoldItemTotals.mockResolvedValue([]);
+  reportsRepository.findActiveRecipeCosts.mockResolvedValue(new Map());
   reportsRepository.findProfitLossOrders.mockResolvedValue([]);
   reportsRepository.findProfitLossRefunds.mockResolvedValue([]);
   reportsRepository.findProfitLossStockDebits.mockResolvedValue([]);
@@ -1490,6 +1496,184 @@ describe('ReportsService', () => {
         ctx.service.getCustomerInsight(ownerId, { to: 'not-a-date' }),
       ).rejects.toThrow('reports.invalid_range');
       expect(ctx.reportsRepository.findOrdersInWindow).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getMenuEngineering', () => {
+    it('builds the matrix from the owner items, the window sales and the recorded recipe costs', async () => {
+      const ctx = setup();
+      const burger = randomUUID();
+      const tea = randomUUID();
+      ctx.reportsRepository.findOwnerItemsWithPrice.mockResolvedValue([
+        { id: burger, name: 'برگر', price: 100_000 },
+        { id: tea, name: 'چای', price: 20_000 },
+      ]);
+      ctx.reportsRepository.findSoldItemTotals.mockResolvedValue([
+        { menuItemId: burger, unitsSold: 10, revenue: 1_000_000 },
+      ]);
+      ctx.reportsRepository.findActiveRecipeCosts.mockResolvedValue(
+        new Map([[burger, 40_000]]),
+      );
+
+      const result = await ctx.service.getMenuEngineering(ownerId, {
+        from: localIso(10, 1),
+        to: localIso(12, 1),
+      });
+
+      expect(result.range).toEqual({
+        from: '2026-01-10',
+        to: '2026-01-12',
+        days: 3,
+      });
+      const soldRow = result.rows.find((row) => row.menuItemId === burger)!;
+      expect(soldRow).toMatchObject({
+        name: 'برگر',
+        sellingPrice: 100_000,
+        unitCost: 40_000,
+        costKnown: true,
+        margin: 60_000,
+        marginPercent: 60,
+        unitsSold: 10,
+        revenue: 1_000_000,
+      });
+      // No recipe: zero cost explicitly flagged, never a guessed margin.
+      const unknownRow = result.rows.find((row) => row.menuItemId === tea)!;
+      expect(unknownRow).toMatchObject({
+        sellingPrice: 20_000,
+        unitCost: 0,
+        costKnown: false,
+        margin: 20_000,
+        marginPercent: 100,
+        unitsSold: 0,
+        revenue: 0,
+      });
+    });
+
+    it('reads every source over the same half-open local-day window, scoped to the owner', async () => {
+      const ctx = setup();
+
+      await ctx.service.getMenuEngineering(ownerId, {
+        // A noon instant still means the whole local day.
+        from: localIso(10, 1, 18),
+        to: localIso(10, 1, 6),
+      });
+
+      expect(
+        ctx.reportsRepository.findOwnerItemsWithPrice,
+      ).toHaveBeenCalledWith(ownerId);
+      expect(ctx.reportsRepository.findSoldItemTotals).toHaveBeenCalledWith(
+        ownerId,
+        new Date(2026, 0, 10),
+        new Date(2026, 0, 11),
+      );
+      expect(ctx.reportsRepository.findActiveRecipeCosts).toHaveBeenCalledWith(
+        ownerId,
+      );
+    });
+
+    it('clamps a range longer than thirty days to the last thirty', async () => {
+      const ctx = setup();
+
+      const result = await ctx.service.getMenuEngineering(ownerId, {
+        from: localIso(1, 1),
+        to: localIso(15, 3),
+      });
+
+      // Jan 1 .. Mar 15 is 74 requested days; the effective window is the
+      // last 30: Feb 14 .. Mar 15, closing at Mar 16 local midnight.
+      expect(result.range).toEqual({
+        from: '2026-02-14',
+        to: '2026-03-15',
+        days: 30,
+      });
+      expect(ctx.reportsRepository.findSoldItemTotals).toHaveBeenCalledWith(
+        ownerId,
+        new Date(2026, 1, 14),
+        new Date(2026, 2, 16),
+      );
+    });
+
+    it('returns an empty matrix for a tenant with no menu items', async () => {
+      const ctx = setup();
+
+      const result = await ctx.service.getMenuEngineering(ownerId, {});
+
+      expect(result.rows).toEqual([]);
+      expect(result.totalRows).toBe(0);
+      expect(result.truncated).toBe(false);
+      expect(result.medianUnitsSold).toBe(0);
+      expect(result.medianMargin).toBe(0);
+    });
+
+    it('caps the rows at two hundred while totalRows counts the whole menu', async () => {
+      const ctx = setup();
+      ctx.reportsRepository.findOwnerItemsWithPrice.mockResolvedValue(
+        Array.from({ length: 205 }, (_, index) => ({
+          id: randomUUID(),
+          name: `آیتم ${index}`,
+          price: 100,
+        })),
+      );
+
+      const result = await ctx.service.getMenuEngineering(ownerId, {});
+
+      expect(result.rows).toHaveLength(200);
+      expect(result.totalRows).toBe(205);
+      expect(result.truncated).toBe(true);
+    });
+
+    it('enforces the orders feature before reading anything', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new Error('orders disabled'),
+      );
+
+      await expect(ctx.service.getMenuEngineering(ownerId, {})).rejects.toThrow(
+        'orders disabled',
+      );
+
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+      expect(
+        ctx.reportsRepository.findOwnerItemsWithPrice,
+      ).not.toHaveBeenCalled();
+      expect(ctx.reportsRepository.findSoldItemTotals).not.toHaveBeenCalled();
+      expect(
+        ctx.reportsRepository.findActiveRecipeCosts,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('rejects an inverted range with reports.invalid_range and reads nothing', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.getMenuEngineering(ownerId, {
+          from: '2026-02-01',
+          to: '2026-01-01',
+        }),
+      ).rejects.toThrow('reports.invalid_range');
+
+      expect(
+        ctx.reportsRepository.findOwnerItemsWithPrice,
+      ).not.toHaveBeenCalled();
+      expect(ctx.reportsRepository.findSoldItemTotals).not.toHaveBeenCalled();
+      expect(
+        ctx.reportsRepository.findActiveRecipeCosts,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unparsable date with reports.invalid_range and reads nothing', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.getMenuEngineering(ownerId, { from: 'not-a-date' }),
+      ).rejects.toThrow('reports.invalid_range');
+
+      expect(
+        ctx.reportsRepository.findOwnerItemsWithPrice,
+      ).not.toHaveBeenCalled();
     });
   });
 

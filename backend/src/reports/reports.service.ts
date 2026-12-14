@@ -35,6 +35,10 @@ import {
   CustomerInsightTopRow,
 } from './customer-insight';
 import {
+  analyzeMenuEngineering,
+  MenuEngineeringReport,
+} from './menu-engineering';
+import {
   PROFIT_LOSS_MAX_RANGE_DAYS,
   ProfitLossReport,
   ProfitLossWindow,
@@ -269,6 +273,62 @@ export class ReportsService {
       from: localDayKey(window.windowStart),
       to: localDayKey(window.windowEnd),
       ...aggregateCustomerInsight(recent, previous),
+    };
+  }
+
+  /**
+   * Menu-engineering matrix for one window (#283, slice A of #213).
+   *
+   * Every figure is per menu item: the current price against the recorded
+   * recipe cost (a missing recipe is `costKnown: false`, never a guessed
+   * cost), the window's units sold and revenue, and the classic four-way
+   * class against the median popularity and the median known-cost margin. The
+   * window is the same clamped local-day window as the overview, and the row
+   * list is capped - `truncated`/`totalRows` say so explicitly instead of
+   * silently dropping rows.
+   *
+   * The read is owner-scoped end to end (the repository filters by tenant),
+   * and the result is aggregate item data only - no order, customer or
+   * employee field ever leaves this method.
+   */
+  async getMenuEngineering(
+    ownerId: string,
+    query: { from?: string; to?: string },
+  ): Promise<MenuEngineeringReport> {
+    this.assertValidRange(query.from, query.to);
+    const window = resolveReportWindow(query.from, query.to);
+    // The matrix is built from sales: a plan without the orders feature has
+    // nothing to classify, and this direct window read must enforce the same
+    // gate as `breakdowns`.
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+
+    const [items, sold, costs] = await Promise.all([
+      this.reportsRepository.findOwnerItemsWithPrice(ownerId),
+      this.reportsRepository.findSoldItemTotals(
+        ownerId,
+        window.windowStart,
+        window.endExclusive,
+      ),
+      this.reportsRepository.findActiveRecipeCosts(ownerId),
+    ]);
+
+    const analysis = analyzeMenuEngineering(
+      items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        unitCost: costs.get(item.id) ?? null,
+      })),
+      sold,
+    );
+
+    return {
+      range: {
+        from: localDayKey(window.windowStart),
+        to: localDayKey(window.windowEnd),
+        days: window.range.trendDays,
+      },
+      ...analysis,
     };
   }
 

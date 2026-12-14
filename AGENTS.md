@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-14**: 32 controllers / 181 routes / 21 feature
 modules plus `common/` on the backend, 52 `page.tsx` files and 23 store slices on the frontend,
-202 backend specs, 118 frontend specs, 29 admin specs, 38 mobile test files.
+203 backend specs, 118 frontend specs, 29 admin specs, 38 mobile test files.
 
 ---
 

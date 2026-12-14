@@ -21,6 +21,20 @@ export interface OwnerMenuItem {
   name: string;
 }
 
+/** One owner menu item with the price the menu currently charges. */
+export interface OwnerMenuItemPrice {
+  id: string;
+  name: string;
+  price: number;
+}
+
+/** One menu item's sold totals in a window, already grouped. */
+export interface SoldItemTotal {
+  menuItemId: string;
+  unitsSold: number;
+  revenue: number;
+}
+
 /**
  * An order row that also carries the customer identity the pure insight
  * aggregator keys on. Declared here so `BreakdownOrder` stays owned by the
@@ -128,6 +142,95 @@ export class ReportsRepository {
       select: { id: true, name: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
+  }
+
+  /**
+   * Every item under the owner's menus with its current price.
+   *
+   * Same tenant chain as `findOwnerItems`; the price is the live menu price
+   * the menu-engineering matrix compares against the recorded recipe cost.
+   * Kept as its own read so the ratings sections never load a field they do
+   * not use.
+   */
+  async findOwnerItemsWithPrice(
+    ownerId: string,
+  ): Promise<OwnerMenuItemPrice[]> {
+    return this.prisma.item.findMany({
+      where: { category: { menu: { userId: ownerId } } },
+      select: { id: true, name: true, price: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /**
+   * Sold quantity and revenue per menu item in the window.
+   *
+   * One GROUP BY instead of one read per item. Cancelled orders are excluded
+   * - a cancelled line is not a sale - and the tenant is a predicate on the
+   * order relation, so another business's lines can never be grouped in. A
+   * line whose item was deleted (`menuItemId === null`) has no menu row left
+   * to price or classify and is dropped.
+   */
+  async findSoldItemTotals(
+    ownerId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<SoldItemTotal[]> {
+    const rows = await this.prisma.orderItem.groupBy({
+      by: ['menuItemId'],
+      where: {
+        menuItemId: { not: null },
+        order: {
+          userId: ownerId,
+          status: { not: 'cancelled' },
+          createdAt: { gte: start, lt: endExclusive },
+        },
+      },
+      _sum: { qty: true, lineTotal: true },
+    });
+    return rows.flatMap((row) =>
+      row.menuItemId === null
+        ? []
+        : [
+            {
+              menuItemId: row.menuItemId,
+              unitsSold: row._sum.qty ?? 0,
+              revenue: row._sum.lineTotal ?? 0,
+            },
+          ],
+    );
+  }
+
+  /**
+   * Recorded unit cost per menu item for the owner's ACTIVE recipes.
+   *
+   * Reads the current, non-superseded `RecipeVersion` snapshot
+   * (`totalCostAtSave`) in one query instead of re-pricing every ingredient's
+   * FIFO batches per item: this report is bounded, and a per-item fan-out
+   * would turn one menu into hundreds of reads. The snapshot is immutable
+   * history - a stale purchase price shows as a stale cost, never as a
+   * rewritten one. An item without an active recipe is simply absent from the
+   * map, which the analysis reads as `costKnown: false`.
+   */
+  async findActiveRecipeCosts(ownerId: string): Promise<Map<string, number>> {
+    const recipes = await this.prisma.recipe.findMany({
+      where: { userId: ownerId, isActive: true },
+      select: {
+        menuItemId: true,
+        versions: {
+          where: { superseded: false },
+          orderBy: { version: 'desc' },
+          take: 1,
+          select: { totalCostAtSave: true },
+        },
+      },
+    });
+    const costs = new Map<string, number>();
+    for (const recipe of recipes) {
+      const version = recipe.versions[0];
+      if (version) costs.set(recipe.menuItemId, version.totalCostAtSave);
+    }
+    return costs;
   }
 
   /**
