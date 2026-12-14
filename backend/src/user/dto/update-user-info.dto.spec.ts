@@ -89,6 +89,23 @@ describe('UpdateUserInfoDto business settings (#205)', () => {
   });
 });
 
+describe('UpdateUserInfoDto seating capacity (#277)', () => {
+  it('accepts zero and a positive capacity', async () => {
+    expect(await validateBody({ seatingCapacity: 0 })).toHaveLength(0);
+    expect(await validateBody({ seatingCapacity: 120 })).toHaveLength(0);
+  });
+
+  it('rejects a negative capacity with its own key', async () => {
+    const errors = await validateBody({ seatingCapacity: -1 });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('seatingCapacity');
+    expect(Object.values(errors[0].constraints ?? {})).toContain(
+      'user.seating_capacity_invalid',
+    );
+  });
+});
+
 describe('UpdateUserInfoDto pending-order window (#215)', () => {
   it('accepts zero, which disables expiry', async () => {
     expect(await validateBody({ pendingOrderTtlMinutes: 0 })).toHaveLength(0);

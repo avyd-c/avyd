@@ -139,6 +139,7 @@ export class UpdateUserInfoDto {
 
   @IsOptional()
   @IsNumber()
+  @Min(0, { message: 'user.seating_capacity_invalid' })
   @Type(() => Number)
   seatingCapacity?: number;
 

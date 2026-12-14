@@ -48,6 +48,7 @@ import type {
 } from './order.repository';
 import { CustomerService } from '../../customer/services/customer.service';
 import { AuditService } from '../../audit/services/audit.service';
+import { TableService } from '../../table/services/table.service';
 import { isUniqueViolation } from '../../common/prisma/prisma-errors';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -434,6 +435,9 @@ export class OrderService {
     // #201: the settlement audit trail shares the settlement transaction.
     // `AuditModule` is imported by `OrderModule`.
     private readonly auditService: AuditService,
+    // #277: canonicalises a submitted table against the tenant's dining-room
+    // map. `TableModule` is imported by `OrderModule`.
+    private readonly tableService: TableService,
     // Appended last. Clears the assistant context snapshot on creates and
     // status changes; CacheModule is global. Optional keeps older manual
     // constructions working; the helper no-ops without it.
@@ -1347,6 +1351,13 @@ export class OrderService {
     if (dto.type === 'dine_in' && !dto.table?.trim()) {
       throw new BadRequestException('order.table_required');
     }
+    // #277: once the business has mapped its dining room, a submitted table
+    // must be one of its ACTIVE tables and is stored under the canonical
+    // label; a business with no tables keeps the legacy free text.
+    const tableLabel = await this.tableService.resolveOrderTable(
+      ownerId,
+      dto.table,
+    );
 
     const catalog = new Map<
       string,
@@ -1539,7 +1550,7 @@ export class OrderService {
               menuId: menu.id ?? null,
               orderNumber,
               type: dto.type as OrderType,
-              table: dto.table?.trim() ?? '',
+              table: tableLabel,
               customerName: dto.customerName.trim(),
               customerPhone: dto.customerPhone?.trim() ?? '',
               lang,

@@ -83,6 +83,16 @@ export function isFinalStatus(status: OrderStatus): boolean {
   return status === 'completed' || status === 'cancelled';
 }
 
+/**
+ * Every status an order can still leave: the exact complement of
+ * `isFinalStatus`. Table occupancy reads this instead of restating the list, so
+ * a cancelled or completed order releases its table automatically and a new
+ * status can never silently keep a table occupied.
+ */
+export function activeOrderStatuses(): OrderStatus[] {
+  return ORDER_STATUSES.filter((status) => !isFinalStatus(status));
+}
+
 /** Raw machine check, actor-agnostic. */
 export function isValidTransition(from: OrderStatus, to: OrderStatus): boolean {
   return TRANSITIONS[from].includes(to);

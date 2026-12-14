@@ -52,6 +52,14 @@ export const AUDIT_ACTIONS = [
   'expense.created',
   'expense.updated',
   'expense.deleted',
+  // #277: dining-room map writes. Same rule: each code is the message key its
+  // route answers with, so both locales resolve it.
+  'table.created',
+  'table.updated',
+  'table.deleted',
+  'table.floor_section_created',
+  'table.floor_section_updated',
+  'table.floor_section_deleted',
   'inventory.adjust_done',
   'employee.updated',
   'employee.deleted',
@@ -93,6 +101,9 @@ export const AUDIT_TARGETS = [
   'customer',
   // #271: the tenant expense ledger.
   'expense',
+  // #277: the dining-room map.
+  'table',
+  'floor_section',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 

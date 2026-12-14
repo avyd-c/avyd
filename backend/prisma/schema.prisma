@@ -224,6 +224,9 @@ enum AuditTarget {
   customer
   // #271: the tenant expense ledger.
   expense
+  // #277: the dining-room map (floor sections and their tables).
+  table
+  floor_section
 }
 
 // #229: the data-retention categories an owner can configure. One PostgreSQL
@@ -281,6 +284,8 @@ model User {
   employees                    Employee[]
   shifts                       Shift[]
   orders                       Order[]
+  tables                       Table[]
+  floorSections                FloorSection[]
   orderCounter                 OrderCounter?
   expenses                     Expense[]
   customerDebts                CustomerDebt[]
@@ -573,6 +578,60 @@ model Shift {
   @@index([employeeId])
   @@index([cashRegisterId])
   @@map("shifts")
+}
+
+// ─── Dining room: floor sections and tables (#277) ──────────────────────────
+
+// A named area of the dining room ("تراس", "سالن اصلی"). Purely a grouping
+// label: deleting one never deletes its tables, the FK turns null instead.
+model FloorSection {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name      String
+  sortOrder Int    @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tables Table[]
+
+  @@index([userId, sortOrder])
+  @@map("floor_sections")
+}
+
+// One physical table of the business (#277).
+//
+// `label` is the human table number and the value an order stores in its free
+// `Order.table` string; occupancy is derived by matching the two. `labelKey` is
+// that label normalised (trimmed, lower-cased) and carries the unique index:
+// "T-4" and "t-4" are the same physical table, so the database enforces exactly
+// what the service's duplicate check looks for. `isActive` retires a table
+// without deleting it: older orders keep naming it and its history stays
+// readable.
+model Table {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  floorSectionId String?       @db.Uuid
+  floorSection   FloorSection? @relation(fields: [floorSectionId], references: [id], onDelete: SetNull)
+
+  label    String
+  labelKey String
+  capacity Int
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, labelKey])
+  @@index([userId, isActive])
+  @@index([floorSectionId])
+  @@map("tables")
 }
 
 // ─── Orders ─────────────────────────────────────────────────────────────────
