@@ -1,5 +1,14 @@
+/*
+ * Route handlers are read as values below so their decorator metadata can be
+ * inspected. They are never invoked unbound.
+ */
+/* eslint-disable @typescript-eslint/unbound-method */
 import { NotFoundException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { ComplaintController } from './complaint.controller';
 import { ResponseFactory } from 'src/common/response/response.factory';
 import {
@@ -28,9 +37,11 @@ function complaintView(overrides: Record<string, unknown> = {}) {
 function setup() {
   const complaintService = {
     createPublicComplaint: jest.fn(),
+    getPublicComplaint: jest.fn(),
     listComplaints: jest.fn(),
     getComplaintDetail: jest.fn(),
     updateComplaint: jest.fn(),
+    notifyComplaint: jest.fn(),
   };
   const results = new ResponseFactory();
   const controller = new ComplaintController(
@@ -55,6 +66,88 @@ describe('ComplaintController', () => {
     expect(complaintService.createPublicComplaint).toHaveBeenCalledWith(dto);
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('complaint.complaint_created');
+  });
+
+  it('reads a public complaint by token as plain data', async () => {
+    const { controller, complaintService } = setup();
+    const publicView = {
+      status: 'in_review',
+      reply: 'پاسخ',
+      repliedAt: '2026-02-01T08:30:00.000Z',
+      createdAt: '2026-01-10T10:00:00.000Z',
+    };
+    complaintService.getPublicComplaint.mockResolvedValue(publicView);
+    const token = 'a'.repeat(64);
+
+    const result = await controller.getPublicComplaint({ token } as never);
+
+    expect(complaintService.getPublicComplaint).toHaveBeenCalledWith(token);
+    expect(result).toBeInstanceOf(DataResult);
+    expect(result.data).toEqual(publicView);
+  });
+
+  it('notifies the customer with the sent message key', async () => {
+    const { controller, complaintService } = setup();
+    const notifyView = { complaintId, channel: 'sms', notified: true };
+    complaintService.notifyComplaint.mockResolvedValue(notifyView);
+    const dto = { complaintId } as never;
+
+    const result = await controller.notifyComplaint(dto, {
+      userId: ownerId,
+    } as never);
+
+    expect(complaintService.notifyComplaint).toHaveBeenCalledWith(ownerId, dto);
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('complaint.complaint_notification_sent');
+    expect(result.data).toEqual(notifyView);
+  });
+
+  it('answers a failed delivery with the failure key, not an exception', async () => {
+    const { controller, complaintService } = setup();
+    complaintService.notifyComplaint.mockResolvedValue({
+      complaintId,
+      channel: 'email',
+      notified: false,
+    });
+
+    const result = await controller.notifyComplaint(
+      { complaintId } as never,
+      { userId: ownerId } as never,
+    );
+
+    // The reply is already saved: a failed send is a warning, never a 500.
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('complaint.complaint_notification_failed');
+    expect(result.data).toMatchObject({ notified: false });
+  });
+
+  it('answers the notify action with 200, never the POST default 201', () => {
+    // The contract pins the soft-failure response at 200; Nest would answer
+    // 201 for a POST without this metadata.
+    const httpCode: unknown = Reflect.getMetadata(
+      '__httpCode__',
+      ComplaintController.prototype.notifyComplaint,
+    );
+    expect(httpCode).toBe(200);
+  });
+
+  it('derives the owner from an employee caller for notify', async () => {
+    const { controller, complaintService } = setup();
+    complaintService.notifyComplaint.mockResolvedValue({
+      complaintId,
+      channel: 'sms',
+      notified: true,
+    });
+    const employeeId = randomUUID();
+    const dto = { complaintId } as never;
+
+    await controller.notifyComplaint(dto, {
+      userId: employeeId,
+      ownerId,
+      role: 'employee',
+    } as never);
+
+    expect(complaintService.notifyComplaint).toHaveBeenCalledWith(ownerId, dto);
   });
 
   it('lists the owner complaints as a page with pagination meta', async () => {
@@ -156,5 +249,50 @@ describe('ComplaintController', () => {
 
     await expect(failure).rejects.toBeInstanceOf(NotFoundException);
     await expect(failure).rejects.toThrow('complaint.complaint_not_found');
+  });
+});
+
+describe('ComplaintController route metadata (#295)', () => {
+  const LIMIT_METADATA = 'THROTTLER:LIMITdefault';
+  const TTL_METADATA = 'THROTTLER:TTLdefault';
+
+  function guardsOf(handler: (...args: never[]) => unknown) {
+    return (Reflect.getMetadata(GUARDS_METADATA, handler) ?? []) as unknown[];
+  }
+
+  it('keeps both public routes unauthenticated but throttled at 60/min', () => {
+    const handlers = [
+      ComplaintController.prototype.createPublicComplaint,
+      ComplaintController.prototype.getPublicComplaint,
+    ];
+
+    for (const handler of handlers) {
+      // ThrottlerGuard is what applies the limit; @Throttle alone is inert
+      // under the global ThrottlerSkipGuard.
+      expect(guardsOf(handler)).toEqual([ThrottlerGuard]);
+      expect(Reflect.getMetadata(LIMIT_METADATA, handler)).toBe(60);
+      expect(Reflect.getMetadata(TTL_METADATA, handler)).toBe(60000);
+    }
+  });
+
+  it('guards the notify action for user and admin with a 10/min bucket', () => {
+    const handler = ComplaintController.prototype.notifyComplaint;
+
+    expect(guardsOf(handler)).toEqual([
+      JwtAuthGuard,
+      RolesGuard,
+      ThrottlerGuard,
+    ]);
+    expect(Reflect.getMetadata('roles', handler)).toEqual(['user', 'admin']);
+    expect(Reflect.getMetadata(LIMIT_METADATA, handler)).toBe(10);
+    expect(Reflect.getMetadata(TTL_METADATA, handler)).toBe(60000);
+  });
+
+  it('declares the public read before the id route', () => {
+    const methods = Object.getOwnPropertyNames(ComplaintController.prototype);
+    // Fastify/Nest must never read `public` as an `:id`.
+    expect(methods.indexOf('getPublicComplaint')).toBeLessThan(
+      methods.indexOf('getComplaintById'),
+    );
   });
 });

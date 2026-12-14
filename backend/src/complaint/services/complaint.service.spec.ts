@@ -3,16 +3,24 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { ComplaintService } from './complaint.service';
 
 const ownerId = randomUUID();
 const otherOwnerId = randomUUID();
 
+/** What the service must store instead of the raw token. */
+const sha256 = (value: string) =>
+  createHash('sha256').update(value).digest('hex');
+
+/** `expect.any` is `any`; this keeps it assignable without an unsafe cast. */
+const anyValue = (type: unknown): unknown => expect.any(type);
+
 function setup() {
   const complaintRepository = {
     create: jest.fn(),
     findOwnedById: jest.fn(),
+    findByLookupTokenHash: jest.fn(),
     findByUser: jest.fn(),
     updateOwned: jest.fn(),
     findOwnedOrderId: jest.fn(),
@@ -20,11 +28,15 @@ function setup() {
   const menuRepository = {
     findMenuBySlug: jest.fn(),
   };
+  const messaging = { send: jest.fn() };
+  const i18n = { t: jest.fn((key: string) => key) };
   const service = new ComplaintService(
     complaintRepository as never,
     menuRepository as never,
+    messaging as never,
+    i18n as never,
   );
-  return { service, complaintRepository, menuRepository };
+  return { service, complaintRepository, menuRepository, messaging, i18n };
 }
 
 function publicMenu() {
@@ -47,6 +59,8 @@ function complaintRow(overrides: Record<string, unknown> = {}) {
     contact: '',
     reply: '',
     orderId: null,
+    lookupTokenHash: null,
+    repliedAt: null,
     createdAt: new Date('2026-01-10T10:00:00Z'),
     updatedAt: new Date('2026-01-10T10:00:00Z'),
     ...overrides,
@@ -157,6 +171,167 @@ describe('ComplaintService', () => {
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('menu.menu_not_found');
       expect(ctx.complaintRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('returns a 256-bit token once and stores only its sha256 hash', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.complaintRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => complaintRow(doc),
+      );
+
+      const result = await ctx.service.createPublicComplaint(publicDto());
+
+      // 32 random bytes as lowercase hex: 64 chars, never a UUID or a slug.
+      expect(result.lookupToken).toMatch(/^[0-9a-f]{64}$/);
+      expect(ctx.complaintRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lookupTokenHash: sha256(result.lookupToken),
+        }),
+      );
+      const stored = (
+        ctx.complaintRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      // The raw token is returned, never persisted.
+      expect(stored).not.toHaveProperty('lookupToken');
+      expect(stored.lookupTokenHash).not.toBe(result.lookupToken);
+    });
+
+    it('generates a different token for every submission', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.complaintRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => complaintRow(doc),
+      );
+
+      const first = await ctx.service.createPublicComplaint(publicDto());
+      const second = await ctx.service.createPublicComplaint(publicDto());
+
+      expect(first.lookupToken).not.toBe(second.lookupToken);
+    });
+
+    it('never trusts a client-supplied token or hash', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.complaintRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => complaintRow(doc),
+      );
+      const forged = 'a'.repeat(64);
+
+      // The global pipe rejects these fields on the real route; the service
+      // must also never read them if a direct caller slips them in.
+      const result = await ctx.service.createPublicComplaint(
+        publicDto({ lookupToken: forged, lookupTokenHash: forged }),
+      );
+
+      const stored = (
+        ctx.complaintRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      expect(result.lookupToken).not.toBe(forged);
+      expect(stored.lookupTokenHash).toBe(sha256(result.lookupToken));
+      expect(stored.lookupTokenHash).not.toBe(forged);
+    });
+  });
+
+  describe('getPublicComplaint', () => {
+    it('hashes the presented token and looks it up as the unique key, never by id', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(
+        complaintRow({ status: 'in_review' }),
+      );
+      const lookup = ctx.complaintRepository.findByLookupTokenHash;
+
+      const result = await ctx.service.getPublicComplaint('abc123');
+
+      expect(lookup).toHaveBeenCalledWith(sha256('abc123'));
+      // The route carries no id, so no id-shaped read may happen at all.
+      expect(ctx.complaintRepository.findOwnedById).not.toHaveBeenCalled();
+      expect(result.status).toBe('in_review');
+    });
+
+    it('answers 200 with an empty reply before the owner answers', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(
+        complaintRow({ status: 'new', reply: '', repliedAt: null }),
+      );
+
+      const result = await ctx.service.getPublicComplaint('abc123');
+
+      expect(result).toMatchObject({
+        status: 'new',
+        reply: '',
+        repliedAt: null,
+      });
+      expect(typeof result.createdAt).toBe('string');
+    });
+
+    it('returns only the public fields (no tenant, contact, text or token)', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(
+        complaintRow({
+          contact: 'customer@example.com',
+          lookupTokenHash: 'b'.repeat(64),
+        }),
+      );
+
+      const result = await ctx.service.getPublicComplaint('abc123');
+
+      expect(Object.keys(result).sort()).toEqual([
+        'createdAt',
+        'repliedAt',
+        'reply',
+        'status',
+      ]);
+      for (const hidden of [
+        'id',
+        'userId',
+        'contact',
+        'slug',
+        'orderId',
+        'text',
+        'lookupToken',
+        'lookupTokenHash',
+      ]) {
+        expect(result).not.toHaveProperty(hidden);
+      }
+    });
+
+    it('serialises the reply time as ISO UTC', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(
+        complaintRow({
+          reply: 'پاسخ',
+          repliedAt: new Date('2026-02-01T08:30:00.000Z'),
+        }),
+      );
+
+      const result = await ctx.service.getPublicComplaint('abc123');
+
+      expect(result.repliedAt).toBe('2026-02-01T08:30:00.000Z');
+    });
+
+    it('keeps a legacy reply visible when repliedAt is null', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(
+        complaintRow({ reply: 'پاسخ قدیمی', repliedAt: null }),
+      );
+
+      const result = await ctx.service.getPublicComplaint('abc123');
+
+      // `reply` is the has-reply source of truth; no timestamp is invented.
+      expect(result.reply).toBe('پاسخ قدیمی');
+      expect(result.repliedAt).toBeNull();
+    });
+
+    it('reports an unknown, malformed or foreign token as the same 404', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findByLookupTokenHash.mockResolvedValue(null);
+
+      const failure = ctx.service.getPublicComplaint('not-a-real-token');
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('complaint.complaint_not_found');
+      await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
     });
   });
 
@@ -296,7 +471,11 @@ describe('ComplaintService', () => {
       expect(ctx.complaintRepository.updateOwned).toHaveBeenCalledWith(
         ownerId,
         row.id,
-        { status: 'in_review', reply: 'در حال بررسی است' },
+        {
+          status: 'in_review',
+          reply: 'در حال بررسی است',
+          repliedAt: anyValue(Date),
+        },
       );
       expect(result).toMatchObject({
         status: 'in_review',
@@ -361,11 +540,12 @@ describe('ComplaintService', () => {
         reply: 'پاسخ نهایی',
       } as never);
 
-      // The exact patch: an echoed status is left out, not written back.
+      // The exact patch: an echoed status is left out, not written back, and
+      // the reply carries its answer timestamp in the same write.
       expect(ctx.complaintRepository.updateOwned).toHaveBeenCalledWith(
         ownerId,
         row.id,
-        { reply: 'پاسخ نهایی' },
+        { reply: 'پاسخ نهایی', repliedAt: anyValue(Date) },
       );
       expect(result.reply).toBe('پاسخ نهایی');
     });
@@ -388,7 +568,7 @@ describe('ComplaintService', () => {
       expect(ctx.complaintRepository.updateOwned).toHaveBeenCalledWith(
         ownerId,
         row.id,
-        { reply: 'ثبت شد' },
+        { reply: 'ثبت شد', repliedAt: anyValue(Date) },
       );
     });
 
@@ -505,6 +685,208 @@ describe('ComplaintService', () => {
       await expect(failure).rejects.toThrow('complaint.complaint_not_found');
       await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
       expect(ctx.complaintRepository.updateOwned).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('notifyComplaint', () => {
+    it('sends the stored reply to an email contact and reports success', async () => {
+      const ctx = setup();
+      const row = complaintRow({
+        contact: 'customer@example.com',
+        reply: 'سفارش شما اصلاح شد',
+      });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockResolvedValue({ success: true });
+
+      const result = await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      expect(ctx.complaintRepository.findOwnedById).toHaveBeenCalledWith(
+        ownerId,
+        row.id,
+      );
+      expect(ctx.messaging.send).toHaveBeenCalledWith({
+        // The only generic title/body strategy; no new provider or strategy.
+        kind: 'promotion',
+        channel: 'email',
+        address: { to: 'customer@example.com' },
+        payload: {
+          title: 'complaint.complaint_notification_title',
+          body: 'سفارش شما اصلاح شد',
+        },
+        idempotencyKey: `complaint-reply:${row.id}`,
+      });
+      expect(result).toEqual({
+        complaintId: row.id,
+        channel: 'email',
+        notified: true,
+      });
+      // The notify route is a send, never a write.
+      expect(ctx.complaintRepository.updateOwned).not.toHaveBeenCalled();
+      expect(ctx.complaintRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('normalises a Persian-digit phone contact to sms digits', async () => {
+      const ctx = setup();
+      const row = complaintRow({ contact: '۰۹۱۲ ۳۴۵ ۶۷۸۹', reply: 'پاسخ' });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockResolvedValue({ success: true });
+
+      const result = await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      expect(ctx.messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'sms',
+          address: { to: '09123456789' },
+        }),
+      );
+      expect(result.channel).toBe('sms');
+    });
+
+    it('keeps an international prefix and strips typed separators', async () => {
+      const ctx = setup();
+      const row = complaintRow({
+        contact: '+98 (912) 345-6789',
+        reply: 'پاسخ',
+      });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockResolvedValue({ success: true });
+
+      await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      expect(ctx.messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'sms',
+          address: { to: '+989123456789' },
+        }),
+      );
+    });
+
+    it('notifies a legacy reply whose repliedAt is null', async () => {
+      const ctx = setup();
+      const row = complaintRow({
+        contact: '09123456789',
+        reply: 'پاسخ قدیمی',
+        repliedAt: null,
+      });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockResolvedValue({ success: true });
+
+      const result = await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      // `reply`, not repliedAt, decides "has an answer".
+      expect(result.notified).toBe(true);
+    });
+
+    it('reports a rejected send as notified:false without throwing', async () => {
+      const ctx = setup();
+      const row = complaintRow({ contact: '09123456789', reply: 'پاسخ' });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockResolvedValue({
+        success: false,
+        error: { code: 'provider_down', message: 'down' },
+      });
+
+      const result = await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      // The reply is already saved: a delivery failure is a retry hint, not
+      // an exception that would make the saved answer look lost.
+      expect(result).toEqual({
+        complaintId: row.id,
+        channel: 'sms',
+        notified: false,
+      });
+      expect(ctx.complaintRepository.updateOwned).not.toHaveBeenCalled();
+    });
+
+    it('reports a thrown strategy or adapter error as notified:false', async () => {
+      const ctx = setup();
+      const row = complaintRow({ contact: '09123456789', reply: 'پاسخ' });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+      ctx.messaging.send.mockRejectedValue(
+        new Error("No message strategy registered for kind 'promotion'"),
+      );
+
+      const result = await ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      expect(result.notified).toBe(false);
+      expect(ctx.complaintRepository.updateOwned).not.toHaveBeenCalled();
+    });
+
+    it('refuses to notify without a stored reply', async () => {
+      const ctx = setup();
+      const row = complaintRow({ contact: '09123456789', reply: '   ' });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+
+      const failure = ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'complaint.complaint_no_reply_to_notify',
+      );
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('treats an empty contact as opt-out and sends nothing', async () => {
+      const ctx = setup();
+      const row = complaintRow({ contact: '', reply: 'پاسخ' });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+
+      const failure = ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'complaint.complaint_no_contact_channel',
+      );
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('refuses a contact that is neither an email nor a phone', async () => {
+      const ctx = setup();
+      const row = complaintRow({
+        contact: 'telegram: @customer',
+        reply: 'پاسخ',
+      });
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(row);
+
+      const failure = ctx.service.notifyComplaint(ownerId, {
+        complaintId: row.id,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'complaint.complaint_no_contact_channel',
+      );
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing or foreign complaint as 404 before any send', async () => {
+      const ctx = setup();
+      ctx.complaintRepository.findOwnedById.mockResolvedValue(null);
+
+      const failure = ctx.service.notifyComplaint(otherOwnerId, {
+        complaintId: 'c-id',
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('complaint.complaint_not_found');
+      await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
     });
   });
 });

@@ -1503,6 +1503,14 @@ model Complaint {
   contact String          @default("")
   reply   String          @default("")
 
+  // #295: `lookupTokenHash` is sha256 hex of the customer lookup token (the
+  // raw token is returned once at submission, never stored, logged or returned
+  // again; NULL for pre-migration rows, and PostgreSQL allows many NULLs under
+  // a unique index). `repliedAt` is set with a non-empty reply; legacy replies
+  // keep NULL, so `reply` stays the source of truth for "the owner answered".
+  lookupTokenHash String?   @unique
+  repliedAt       DateTime? @db.Timestamptz(3)
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
