@@ -10,6 +10,7 @@ import { logoutAPI } from "./auth/action";
 
 import menuSlice from "./menu/menuSlice";
 import inventorySlice from "./inventory/inventorySlice";
+import tablesSlice from "./tables/tablesSlice";
 import expenseSlice from "./expense/expenseSlice";
 import mediaSlice from "./media/mediaSlice";
 import orderSlice from "./order/orderSlice";
@@ -41,6 +42,7 @@ export const rootReducer = combineReducers({
   auth: authSlice,
   menu: menuSlice,
   inventory: inventorySlice,
+  tables: tablesSlice,
   expense: expenseSlice,
   media: mediaSlice,
   order: orderSlice,

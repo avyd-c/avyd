@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Armchair,
   Bell,
+  CalendarDays,
   ChefHat,
   ChevronLeft,
   Clock,
@@ -97,6 +99,20 @@ const MORE_LINKS: MoreLink[] = [
     label: "مشتریان",
     description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/tables",
+    icon: <Armchair />,
+    label: "میزها و سالن",
+    description: "نقشه میزها، بخش‌های سالن و وضعیت اشغال",
+    section: "عملیات",
+  },
+  {
+    href: "/dashboard/reservations",
+    icon: <CalendarDays />,
+    label: "رزرو و لیست انتظار",
+    description: "رزرو میز، تقویم رزروها و صف انتظار",
+    section: "عملیات",
   },
   {
     href: "/dashboard/stock-proposals",
