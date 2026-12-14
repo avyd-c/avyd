@@ -14,13 +14,13 @@ import {
 } from "./capabilities";
 
 /**
- * The 13 codes are the backend vocabulary
+ * The 15 codes are the backend vocabulary
  * (`backend/src/employee/employee-capabilities.ts`). If the backend renames
  * or adds one, the picker must follow instead of silently dropping it on the
  * floor via `normalizeCapabilities`.
  */
 describe("capability vocabulary", () => {
-  it("mirrors the backend's 13 codes exactly", () => {
+  it("mirrors the backend's 15 codes exactly", () => {
     // Pinned literally on purpose: a rename on either side must fail here
     // instead of silently dropping the code through `normalizeCapabilities`.
     expect(EMPLOYEE_CAPABILITIES).toEqual([
@@ -28,6 +28,8 @@ describe("capability vocabulary", () => {
       "orders:write",
       "debts:read",
       "debts:write",
+      "expenses:read",
+      "expenses:write",
       "inventory:read",
       "inventory:write",
       "reports:read",
@@ -56,7 +58,7 @@ describe("capability vocabulary", () => {
       group.capabilities.map((capability) => capability.code),
     );
     expect(grouped.sort()).toEqual([...EMPLOYEE_CAPABILITIES].sort());
-    expect(CAPABILITY_GROUPS).toHaveLength(9);
+    expect(CAPABILITY_GROUPS).toHaveLength(10);
     expect(CAPABILITY_GROUPS.map((group) => group.resource)).toEqual([
       ...CAPABILITY_RESOURCES,
     ]);
@@ -91,6 +93,16 @@ describe("normalizeCapabilities", () => {
   it("returns an empty array for a missing grant", () => {
     expect(normalizeCapabilities(undefined)).toEqual([]);
     expect(normalizeCapabilities(null)).toEqual([]);
+  });
+
+  it("keeps an expense grant instead of revoking it on save", () => {
+    // The edit form normalises before submitting, so a code missing from the
+    // mirror is dropped from the payload and silently revoked.
+    const granted = ["expenses:read", "expenses:write"];
+    expect(normalizeCapabilities(granted)).toEqual(granted);
+    expect(selectionToCapabilities(capabilitiesToSelection(granted))).toEqual(
+      granted,
+    );
   });
 });
 

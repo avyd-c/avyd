@@ -20,6 +20,9 @@ export const EMPLOYEE_CAPABILITIES = [
   // order debts: reading the debt list and settling a debt.
   "debts:read",
   "debts:write",
+  // expense ledger reads and writes (#271).
+  "expenses:read",
+  "expenses:write",
   // inventory module reads and stock writes.
   "inventory:read",
   "inventory:write",
@@ -44,6 +47,7 @@ export type EmployeeCapability = (typeof EMPLOYEE_CAPABILITIES)[number];
 export const CAPABILITY_RESOURCES = [
   "orders",
   "debts",
+  "expenses",
   "inventory",
   "reports",
   "media",
@@ -59,6 +63,7 @@ export type CapabilityResource = (typeof CAPABILITY_RESOURCES)[number];
 export const RESOURCE_LABELS: Record<CapabilityResource, string> = {
   orders: "سفارش‌ها",
   debts: "بدهی مشتریان",
+  expenses: "هزینه‌ها",
   inventory: "انبار",
   reports: "گزارش‌ها",
   media: "رسانه",
@@ -105,6 +110,18 @@ export const CAPABILITY_META: readonly CapabilityMeta[] = [
     resource: "debts",
     label: "تسویه بدهی",
     description: "ثبت تسویه و پرداخت بدهی مشتریان.",
+  },
+  {
+    code: "expenses:read",
+    resource: "expenses",
+    label: "مشاهده هزینه‌ها",
+    description: "دیدن فهرست و جزئیات هزینه‌های ثبت‌شده.",
+  },
+  {
+    code: "expenses:write",
+    resource: "expenses",
+    label: "ثبت هزینه",
+    description: "افزودن و ویرایش هزینه‌ها در دفتر هزینه.",
   },
   {
     code: "inventory:read",
@@ -194,7 +211,7 @@ export function groupCapabilitiesByResource(
   return groups;
 }
 
-/** The picker's groups: all 13 codes under their 9 resources. */
+/** The picker's groups: all 15 codes under their 10 resources. */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] =
   groupCapabilitiesByResource();
 

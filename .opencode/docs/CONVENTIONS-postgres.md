@@ -49,7 +49,8 @@ detail behind the database migration; the source is still the truth.
   `$queryRaw` with template parameters. **Never** interpolate SQL.
 - `createdAt` / `updatedAt` are maintained by Prisma. Do not set them by hand
   except when copying a value that is part of the business record.
-- Money is `Int` Rial; per-base-unit costs and quantities are `Float`.
+- Money is `Int` in the app's display unit (Toman - `frontend/src/libs/price.ts` appends
+  «تومان» with no conversion anywhere); per-base-unit costs and quantities are `Float`.
   Do not round a quantity to an integer.
 
 ## 5. Models vs services

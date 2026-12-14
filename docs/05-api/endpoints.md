@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۷ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۵۵ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۶۰ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۵۵).
+> (خروجی امروز: ۱۶۰).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -340,6 +340,19 @@
 
 ---
 
+## `expense` — `/expense`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/expense` | GET | JWT (`expenses:read` برای کارمند) | — |
+| `/expense/:id` | GET | JWT (`expenses:read` برای کارمند) | — |
+| `/expense/create` | POST | JWT — `user`, `admin`, `employee` (`expenses:write`) | ۳۰/دقیقه |
+| `/expense/update` | POST | JWT — `user`, `admin`, `employee` (`expenses:write`) | ۳۰/دقیقه |
+| `/expense/:id` | DELETE | JWT — `user`, `admin`, `employee` (`expenses:write`) | ۳۰/دقیقه |
+
+> دفتر هزینهٔ per-tenant (دسته، مبلغ، تاریخ UTC، یادداشت، رسید اختیاری از کتابخانهٔ رسانه)؛
+> فیلتر بازهٔ تاریخ/دسته/جستجو و صفحه‌بندی. مالکیت در سرویس است (۴۰۴).
+
 ## `audit` — `/audit`
 
 | مسیر | متد | گارد | محدودیت |
@@ -407,6 +420,8 @@
 | شیفت | `/shift/open`، `/shift` | `shifts:read` |
 | صندوق | `GET /cash-register` | `registers:read` |
 | مشتری | `/customer`، `/customer/:id` | `customers:read` |
+| هزینه | `GET /expense`، `GET /expense/:id` | `expenses:read` |
+| هزینه | `POST /expense/create`، `POST /expense/update`، `DELETE /expense/:id` | `expenses:write` |
 
 ## شمارش
 
@@ -424,6 +439,7 @@
 | `push` | ۳ |
 | `subscription` | ۶ |
 | `admin` | ۱۷ |
+| `expense` | ۵ |
 | `audit` | ۲ |
 | `complaint` | ۴ |
 | `ratings` | ۳ |
@@ -431,7 +447,7 @@
 | `messaging` | ۵ |
 | `reports` | ۱ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۵۵** |
+| **جمع** | **۱۶۰** |
 
 ## به‌روزرسانی
 

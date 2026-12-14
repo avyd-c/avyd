@@ -222,6 +222,8 @@ enum AuditTarget {
   employee
   // #229: customer data lifecycle (erasure, retention).
   customer
+  // #271: the tenant expense ledger.
+  expense
 }
 
 // #229: the data-retention categories an owner can configure. One PostgreSQL
@@ -280,6 +282,7 @@ model User {
   shifts                       Shift[]
   orders                       Order[]
   orderCounter                 OrderCounter?
+  expenses                     Expense[]
   customerDebts                CustomerDebt[]
   customers                    Customer[]
   retentionPolicies            RetentionPolicy[]
@@ -467,6 +470,10 @@ model Media {
 
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  // #271: expenses may attach one receipt from this library. Deleting the
+  // media row clears the pointer instead of deleting the expense.
+  expenses Expense[]
 
   @@index([ownerId, createdAt(sort: Desc)])
   @@map("media")
@@ -787,6 +794,45 @@ model OrderRefund {
   @@index([orderId, createdAt])
   @@index([userId, createdAt(sort: Desc)])
   @@map("order_refunds")
+}
+
+// ─── Expense ledger (#271) ──────────────────────────────────────────────────
+
+// Tenant-scoped expense ledger: one row is one cost the business paid.
+//
+// `amount` is the app's integer money unit (Toman), never Rial, and never a
+// float. `category` is a plain String validated against EXPENSE_CATEGORIES in
+// the DTO, so adding a category never needs a migration (the same reasoning as
+// Employee.permissions and AuditLog.action).
+//
+// `date` is the business date of the expense (a UTC instant): the list filter
+// expands a bare `YYYY-MM-DD` to the local day, exactly like the order filters.
+// `receiptMediaId` is an optional pointer into the owner's media library; the
+// pointer is cleared when the media row is deleted, and the service also checks
+// that the media belongs to the same tenant before writing it.
+model Expense {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  category String
+  amount   Int
+  date     DateTime @db.Timestamptz(3)
+  note     String   @default("")
+
+  receiptMediaId String? @db.Uuid
+  receiptMedia   Media?  @relation(fields: [receiptMediaId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  // The ledger reads newest-first inside one tenant; the category variant
+  // serves the filtered list without a second scan.
+  @@index([userId, date(sort: Desc)])
+  @@index([userId, category, date(sort: Desc)])
+  @@index([receiptMediaId])
+  @@map("expenses")
 }
 
 // ─── Customers (CRM) ───────────────────────────────────────────────────────
