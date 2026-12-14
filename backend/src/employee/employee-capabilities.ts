@@ -25,6 +25,9 @@ export const EMPLOYEE_CAPABILITIES = [
   // order debts: `GET /order/debt` and `POST /order/debt/settle`.
   'debts:read',
   'debts:write',
+  // expense ledger reads and writes (#271).
+  'expenses:read',
+  'expenses:write',
   // inventory module reads and stock writes.
   'inventory:read',
   'inventory:write',

@@ -1,0 +1,11 @@
+{
+  "not_found": "Expense not found.",
+  "created": "Expense recorded successfully.",
+  "updated": "Expense updated successfully.",
+  "deleted": "Expense deleted.",
+  "receipt_media_not_found": "Receipt file not found in this business's media library.",
+  "category_invalid": "The selected expense category is not allowed.",
+  "amount_invalid": "The expense amount must be a positive whole number within the allowed range.",
+  "date_invalid": "The expense date is not a valid date.",
+  "nothing_to_update": "Send at least one field to update."
+}

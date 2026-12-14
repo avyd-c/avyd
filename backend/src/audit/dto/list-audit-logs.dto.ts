@@ -47,6 +47,11 @@ export const AUDIT_ACTIONS = [
   // #198: a refund, recorded in the refund transaction (same key as the
   // route's message).
   'order.refund_created',
+  // #271: expense ledger writes, recorded in the same transaction as the row
+  // (same keys as the route messages).
+  'expense.created',
+  'expense.updated',
+  'expense.deleted',
   'inventory.adjust_done',
   'employee.updated',
   'employee.deleted',
@@ -86,6 +91,8 @@ export const AUDIT_TARGETS = [
   'employee',
   // #229: customer personal-data erasure and retention purge.
   'customer',
+  // #271: the tenant expense ledger.
+  'expense',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 

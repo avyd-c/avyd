@@ -29,6 +29,7 @@ import { MediaModule } from './media/media.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { EmployeeModule } from './employee/employee.module';
 import { AuditModule } from './audit/audit.module';
+import { ExpenseModule } from './expense/expense.module';
 import { ComplaintModule } from './complaint/complaint.module';
 import { RatingsModule } from './ratings/ratings.module';
 import { RecommendationsModule } from './recommendations/recommendations.module';
@@ -84,6 +85,8 @@ import { PrismaModule } from './prisma/prisma.module';
     AssistantModule,
     EmployeeModule,
     AuditModule,
+    // #271: tenant expense ledger (`/expense` CRUD, audited writes).
+    ExpenseModule,
     ComplaintModule,
     RatingsModule,
     RecommendationsModule,
