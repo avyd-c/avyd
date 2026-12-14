@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۲۷ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۷۲ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۳۲ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۸۱ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۷۲).
+> (خروجی امروز: ۱۸۱).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -361,6 +361,23 @@
 > می‌شود و میز در حال استفاده قابل تغییر/حذف نیست (۴۰۹). سفارش dine_in وقتی میز تعریف شده
 > باشد فقط برچسب/شناسهٔ میز فعال را می‌پذیرد.
 
+## `reservation` / `waitlist` — `/reservation`، `/waitlist`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/reservation` | GET | JWT (`tables:read`) | — |
+| `/reservation/:id` | GET | JWT (`tables:read`) | — |
+| `/reservation/create` | POST | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+| `/reservation/update` | POST | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+| `/reservation/:id` | DELETE | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+| `/waitlist` | GET | JWT (`tables:read`) | — |
+| `/waitlist/create` | POST | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+| `/waitlist/update` | POST | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+| `/waitlist/:id` | DELETE | JWT — `user`, `admin`, `employee` (`tables:write`) | ۳۰/دقیقه |
+
+> رزرو میز با بازهٔ `[startsAt, endsAt)`؛ هم‌پوشانی همان میز ۴۰۹ و ظرفیت بیش از میز ۴۰۰ بدون نوشتن.
+> لیست انتظار ساده؛ وضعیت‌ها ماشین حالت دارند.
+
 ## `expense` — `/expense`
 
 | مسیر | متد | گارد | محدودیت |
@@ -462,6 +479,7 @@
 | `admin` | ۱۷ |
 | `expense` | ۵ |
 | `table` + `floor-section` | ۱۰ |
+| `reservation` + `waitlist` | ۹ |
 | `audit` | ۲ |
 | `complaint` | ۴ |
 | `ratings` | ۳ |
@@ -469,7 +487,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۷۲** |
+| **جمع** | **۱۸۱** |
 
 ## به‌روزرسانی
 

@@ -25,7 +25,9 @@ import type { Prisma } from '../../generated/prisma/client';
  *
  * `occupied`/`activeOrderCount` are derived on every read from the tenant's
  * non-final orders that name this table, never stored: a cancelled or
- * completed order releases the table by its status alone.
+ * completed order releases the table by its status alone. `reserved` is a
+ * separate, additive flag (#278): a non-cancelled reservation whose window
+ * contains now. It never changes what `occupied` means.
  */
 export interface TableResponse {
   id: string;
@@ -35,6 +37,7 @@ export interface TableResponse {
   floorSectionId: string | null;
   occupied: boolean;
   activeOrderCount: number;
+  reserved: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -119,6 +122,7 @@ export class TableService {
         this.toTableResponse(
           row,
           await this.activeOrderCount(ownerId, row.label),
+          await this.isReserved(ownerId, row.id),
         ),
       );
     } catch (err) {
@@ -143,12 +147,17 @@ export class TableService {
       ownerId,
       items.map((row) => row.label),
     );
+    const reserved = await this.tableRepo.reservedTableIds(
+      ownerId,
+      items.map((row) => row.id),
+    );
     return {
       items: withWireIds(
         items.map((row) =>
           this.toTableResponse(
             row,
             counts.get(normalizeTableLabel(row.label)) ?? 0,
+            reserved.has(row.id),
           ),
         ),
       ),
@@ -165,6 +174,7 @@ export class TableService {
       this.toTableResponse(
         row,
         await this.activeOrderCount(ownerId, row.label),
+        await this.isReserved(ownerId, row.id),
       ),
     );
   }
@@ -251,6 +261,7 @@ export class TableService {
         this.toTableResponse(
           row,
           await this.activeOrderCount(ownerId, row.label),
+          await this.isReserved(ownerId, row.id),
         ),
       );
     } catch (err) {
@@ -528,9 +539,16 @@ export class TableService {
     return counts.get(normalizeTableLabel(label)) ?? 0;
   }
 
+  /** Whether a confirmed/seated booking still holds this table (#278). */
+  private async isReserved(ownerId: string, tableId: string): Promise<boolean> {
+    const ids = await this.tableRepo.reservedTableIds(ownerId, [tableId]);
+    return ids.has(tableId);
+  }
+
   private toTableResponse(
     row: TableRow,
     activeOrderCount: number,
+    reserved: boolean,
   ): TableResponse {
     return {
       id: row.id,
@@ -540,6 +558,7 @@ export class TableService {
       floorSectionId: row.floorSectionId ?? null,
       activeOrderCount,
       occupied: activeOrderCount > 0,
+      reserved,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };

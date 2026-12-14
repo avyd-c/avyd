@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { activeOrderStatuses } from '../../order/order-status';
+import { blockingReservationStatuses } from '../reservation-status';
 import { normalizeTableLabel, TableRepository } from './table.repository';
 
 const ownerId = randomUUID();
@@ -28,9 +29,12 @@ function setup() {
     groupBy: jest.fn().mockResolvedValue([]),
     count: jest.fn().mockResolvedValue(0),
   };
-  const prisma = { table, floorSection, order };
+  const reservation = {
+    groupBy: jest.fn().mockResolvedValue([]),
+  };
+  const prisma = { table, floorSection, order, reservation };
   const repository = new TableRepository(prisma as never);
-  return { repository, prisma, table, floorSection, order };
+  return { repository, prisma, table, floorSection, order, reservation };
 }
 
 /** The single argument of the first call to a mock. */
@@ -272,6 +276,48 @@ describe('TableRepository', () => {
         await ctx.repository.activeOrderCountsByLabel('nope', ['T-4']),
       ).toEqual(new Map());
       expect(ctx.order.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('flags only tables whose non-cancelled booking window contains now', async () => {
+      const ctx = setup();
+      ctx.reservation.groupBy.mockResolvedValue([
+        { tableId },
+        { tableId: null },
+      ]);
+      const now = new Date('2026-12-14T18:00:00.000Z');
+
+      const reserved = await ctx.repository.reservedTableIds(
+        ownerId,
+        [tableId],
+        now,
+      );
+
+      expect(firstArg(ctx.reservation.groupBy)).toMatchObject({
+        by: ['tableId'],
+        where: {
+          userId: ownerId,
+          tableId: { in: [tableId] },
+          // Exactly the statuses the overlap guard blocks on.
+          status: { in: blockingReservationStatuses() },
+          // Half-open window contains now: a next-month booking is not
+          // "reserved today", and an ended one releases with no write.
+          startsAt: { lte: now },
+          endsAt: { gt: now },
+        },
+      });
+      expect(reserved).toEqual(new Set([tableId]));
+    });
+
+    it('reads no reservations for an empty table list or a malformed tenant', async () => {
+      const ctx = setup();
+
+      expect(await ctx.repository.reservedTableIds(ownerId, [])).toEqual(
+        new Set(),
+      );
+      expect(await ctx.repository.reservedTableIds('nope', [tableId])).toEqual(
+        new Set(),
+      );
+      expect(ctx.reservation.groupBy).not.toHaveBeenCalled();
     });
   });
 

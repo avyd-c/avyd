@@ -13,5 +13,21 @@
   "deleted": "میز حذف شد.",
   "floor_section_created": "بخش سالن با موفقیت ثبت شد.",
   "floor_section_updated": "بخش سالن به‌روزرسانی شد.",
-  "floor_section_deleted": "بخش سالن حذف شد."
+  "floor_section_deleted": "بخش سالن حذف شد.",
+  "customer_name_required": "نام مشتری الزامی است.",
+  "reservation_not_found": "رزرو پیدا نشد.",
+  "reservation_overlap": "برای این میز در این بازه زمانی رزرو دیگری ثبت شده است.",
+  "reservation_capacity_exceeded": "تعداد مهمانان بیشتر از ظرفیت میز است.",
+  "reservation_time_invalid": "زمان شروع باید پیش از زمان پایان باشد.",
+  "reservation_party_size_invalid": "تعداد مهمانان باید عددی صحیح و بزرگ‌تر از صفر باشد.",
+  "reservation_status_invalid": "تغییر وضعیت رزرو از این مرحله مجاز نیست.",
+  "reservation_nothing_to_update": "تغییری برای ذخیره ارسال نشده است.",
+  "reservation_created": "رزرو با موفقیت ثبت شد.",
+  "reservation_updated": "رزرو به‌روزرسانی شد.",
+  "reservation_deleted": "رزرو حذف شد.",
+  "waitlist_not_found": "مشتری در لیست انتظار پیدا نشد.",
+  "waitlist_status_invalid": "تغییر وضعیت لیست انتظار از این مرحله مجاز نیست.",
+  "waitlist_created": "مشتری به لیست انتظار اضافه شد.",
+  "waitlist_updated": "وضعیت لیست انتظار به‌روزرسانی شد.",
+  "waitlist_deleted": "مورد لیست انتظار حذف شد."
 }

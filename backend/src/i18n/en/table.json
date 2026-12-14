@@ -13,5 +13,21 @@
   "deleted": "Table deleted.",
   "floor_section_created": "Floor section created successfully.",
   "floor_section_updated": "Floor section updated.",
-  "floor_section_deleted": "Floor section deleted."
+  "floor_section_deleted": "Floor section deleted.",
+  "customer_name_required": "Customer name is required.",
+  "reservation_not_found": "Reservation not found.",
+  "reservation_overlap": "Another reservation already holds this table during that time.",
+  "reservation_capacity_exceeded": "The party is larger than the table's capacity.",
+  "reservation_time_invalid": "The start time must be before the end time.",
+  "reservation_party_size_invalid": "Party size must be a positive integer.",
+  "reservation_status_invalid": "The reservation cannot move to that status from its current one.",
+  "reservation_nothing_to_update": "Nothing to update.",
+  "reservation_created": "Reservation created successfully.",
+  "reservation_updated": "Reservation updated.",
+  "reservation_deleted": "Reservation deleted.",
+  "waitlist_not_found": "Waitlist entry not found.",
+  "waitlist_status_invalid": "The waitlist entry cannot move to that status from its current one.",
+  "waitlist_created": "Guest added to the waitlist.",
+  "waitlist_updated": "Waitlist status updated.",
+  "waitlist_deleted": "Waitlist entry deleted."
 }
