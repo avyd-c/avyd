@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:avyd_mobile/core/orders/manual_order_models.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 
@@ -104,6 +105,20 @@ class OrdersRepository {
     final response = await _client.get<OrderDetail>(
       Endpoints.orderOf(id),
       decode: (raw) => OrderDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
+  }
+
+  /// `POST /order/create` — ساخت سفارش دستی (#225).
+  ///
+  /// بدنه فقط از `buildManualOrderBody` بیاید: همان کلیدهای مستند
+  /// `CreateManualOrderDto` را دارد و هر کلید اضافه ۴۰۰ می‌شود. خطای سرور
+  /// مثل بقیهٔ متدها `ApiFailure` است (پیام و `fieldErrors` ترجمه‌شده).
+  Future<OrderCreated> createManualOrder(ManualOrderBody body) async {
+    final response = await _client.post<OrderCreated>(
+      Endpoints.createOrder,
+      body: body.toJson(),
+      decode: (raw) => OrderCreated.fromJson(asJsonMap(raw)),
     );
     return response.requireData();
   }

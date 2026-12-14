@@ -100,6 +100,33 @@ void main() {
       expect(() => asJsonMap(null), throwsFormatException);
     });
   });
+
+  group('unwrapApiData', () {
+    test('پوشش {success, data} را به data باز می‌کند', () {
+      expect(
+        unwrapApiData(<String, dynamic>{
+          'success': true,
+          'message': 'ok',
+          'statusCode': 200,
+          'data': <String, dynamic>{'id': 'order-1'},
+        }),
+        <String, dynamic>{'id': 'order-1'},
+      );
+    });
+
+    test('payload بدون success دست‌نخورده می‌ماند، حتی با کلید data', () {
+      final source = <String, dynamic>{
+        'id': 'menu-1',
+        'data': <String, dynamic>{'nested': true},
+      };
+      expect(identical(unwrapApiData(source), source), isTrue);
+    });
+
+    test('success بدون data map همان ورودی را برمی‌گرداند', () {
+      final source = <String, dynamic>{'success': true, 'data': null};
+      expect(identical(unwrapApiData(source), source), isTrue);
+    });
+  });
 }
 
 class Probe {

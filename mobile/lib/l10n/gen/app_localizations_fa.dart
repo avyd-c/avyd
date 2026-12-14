@@ -109,6 +109,22 @@ class AppLocalizationsFa extends AppLocalizations {
       'برای استفاده از این بخش، پلن اشتراک خود را ارتقا دهید.';
 
   @override
+  String get errorMin => 'مقدار کمتر از حد مجاز است';
+
+  @override
+  String get errorMax => 'مقدار بیشتر از حد مجاز است';
+
+  @override
+  String get errorMaxLength => 'متن بیش از حد بلند است';
+
+  @override
+  String get errorOptionGroupUnknown =>
+      'گروه گزینهٔ انتخاب‌شده در این آیتم نیست';
+
+  @override
+  String get errorOptionUnknown => 'گزینهٔ انتخاب‌شده در این گروه نیست';
+
+  @override
   String shellGreeting(String name) {
     return 'سلام، $name';
   }

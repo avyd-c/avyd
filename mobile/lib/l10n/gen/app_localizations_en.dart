@@ -110,6 +110,22 @@ class AppLocalizationsEn extends AppLocalizations {
       'Upgrade your subscription plan to use this feature.';
 
   @override
+  String get errorMin => 'The value is below the allowed minimum';
+
+  @override
+  String get errorMax => 'The value is above the allowed maximum';
+
+  @override
+  String get errorMaxLength => 'The text is too long';
+
+  @override
+  String get errorOptionGroupUnknown =>
+      'The selected option group is not on this item';
+
+  @override
+  String get errorOptionUnknown => 'The selected option is not in this group';
+
+  @override
   String shellGreeting(String name) {
     return 'Hello, $name';
   }

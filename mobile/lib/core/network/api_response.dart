@@ -137,3 +137,20 @@ Map<String, dynamic> asJsonMap(Object? raw) {
   }
   throw FormatException('expected a JSON object, got ${raw.runtimeType}');
 }
+
+/// دادهٔ درونی پوشش، یا همان map وقتی از قبل باز شده است.
+///
+/// `ApiResponse` معمولاً `{success, data, message}` را قبل از `decode` باز
+/// می‌کند؛ مدل‌ها هم همین را می‌پذیرند تا یک بدنهٔ خام (کش‌شده یا مستقیم از
+/// Dio) بدون دانستن لایهٔ فعلی قابل parse باشد. فقط وقتی `success` یک bool
+/// واقعی است پوشش فرض می‌شود، تا یک payload عادی با کلید `data` اشتباه گرفته
+/// نشود.
+Map<String, dynamic> unwrapApiData(Map<String, dynamic> json) {
+  if (json['success'] is bool) {
+    final data = json['data'];
+    if (data is Map) {
+      return asJsonMap(data);
+    }
+  }
+  return json;
+}
