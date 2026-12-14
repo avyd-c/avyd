@@ -156,7 +156,7 @@ export function addLocalDays(date: Date, days: number): Date {
 }
 
 /** Whole local calendar days between two midnights, both ends counted. */
-function inclusiveLocalDays(fromDay: Date, toDay: Date): number {
+export function inclusiveLocalDays(fromDay: Date, toDay: Date): number {
   const from = Date.UTC(
     fromDay.getFullYear(),
     fromDay.getMonth(),

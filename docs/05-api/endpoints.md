@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۲۷ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۶۰ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۶۲ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۶۰).
+> (خروجی امروز: ۱۶۲).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -332,6 +332,8 @@
 | مسیر | متد | گارد | یادداشت |
 | --- | --- | --- | --- |
 | `/reports/overview` | GET | JWT | فقط‌خواندنی؛ `from`/`to` اختیاری (ISO)، `include` اختیاری با مقادیر `sales,inventory,shifts,ratings,breakdowns,ratingsSummary` (با کاما). بدون `include` همهٔ بخش‌ها برمی‌گردند. `range` همیشه هست؛ بخش‌های انتخاب‌نشده در پاسخ **غایب‌اند**، نه `null`. `from > to` → 400 `reports.invalid_range`. |
+| `/reports/profit-loss` | GET | JWT (`reports:read` برای کارمند) | `from`/`to` الزامی (ISO، حداکثر ۳۶۶ روز)؛ سود ناخالص/خالص و گردش نقدی (#272) |
+| `/reports/profit-loss/export` | GET | JWT (`reports:read`) | CSV با BOM و هدر `section,metric,value`؛ ۳۰/دقیقه |
 
 > `breakdowns` شامل `daily` (حداکثر ۳۰ روز، صفر‌پر)، `hourly` (۲۴ ساعته)،
 > `categories`، `topItems`/`bottomItems`، `payments`، `orderTypes` و `totals` است.
@@ -445,9 +447,9 @@
 | `ratings` | ۳ |
 | `recommendations` | ۱ |
 | `messaging` | ۵ |
-| `reports` | ۱ |
+| `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۶۰** |
+| **جمع** | **۱۶۲** |
 
 ## به‌روزرسانی
 
