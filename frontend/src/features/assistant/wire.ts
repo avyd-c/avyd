@@ -126,8 +126,10 @@ export type AssistantWireAction = Omit<
 
 /**
  * `data` of `POST /assistant/message`. `AssistantReply` already covers
- * `text` / `report` / `action`; only `args` on the action and the metadata keys
- * are new, so this stays assignable to `AssistantReply`.
+ * `text` / `report` / `action` and the additive #266 fields
+ * (`clarification` / `evidence` / `grounding` / `truncated`); only `args` on the
+ * action and the metadata keys are new, so this stays assignable to
+ * `AssistantReply`.
  */
 export type MessageAssistantResponse = Omit<AssistantReply, "action"> & {
   action?: AssistantWireAction;

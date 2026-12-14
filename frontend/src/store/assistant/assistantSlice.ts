@@ -163,8 +163,17 @@ const assistantSlice = createSlice({
       const last = state.messages[state.messages.length - 1];
       if (!last || last.role !== "user" || last.text !== action.meta.arg) return;
 
-      const { text, report, action: proposed, demo, conversationId } =
-        action.payload;
+      const {
+        text,
+        report,
+        action: proposed,
+        demo,
+        conversationId,
+        clarification,
+        evidence,
+        grounding,
+        truncated,
+      } = action.payload;
 
       // The server opened a conversation because the request carried no id, so
       // this reply is the first turn of a conversation the picker has not seen
@@ -177,6 +186,13 @@ const assistantSlice = createSlice({
         text,
         ...(demo ? { demo: true } : {}),
         ...(report ? { report } : {}),
+        // Additive #266 fields: a clarification replaces the report/action of
+        // an ambiguous turn, and evidence/grounding/truncation ride along with
+        // a data answer so the bubble can explain where its numbers came from.
+        ...(clarification ? { clarification } : {}),
+        ...(evidence ? { evidence } : {}),
+        ...(grounding ? { grounding } : {}),
+        ...(truncated ? { truncated } : {}),
         ...(proposed
           ? {
               action: {

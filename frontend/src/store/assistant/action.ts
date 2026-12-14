@@ -145,13 +145,29 @@ export const askAssistant = createAsyncThunk<
         return demoReply(trimmed);
       }
 
-      const { text, report, action, demo, conversationId } = data;
+      const {
+        text,
+        report,
+        action,
+        demo,
+        conversationId,
+        clarification,
+        evidence,
+        grounding,
+        truncated,
+      } = data;
       return {
         text,
         ...(report ? { report } : {}),
         ...(action ? { action } : {}),
         ...(demo ? { demo } : {}),
         ...(conversationId ? { conversationId } : {}),
+        // Additive #266 fields, passed through only when present: an empty
+        // evidence array or a `false` flag must not widen the stored message.
+        ...(clarification ? { clarification } : {}),
+        ...(evidence && evidence.length > 0 ? { evidence } : {}),
+        ...(grounding ? { grounding } : {}),
+        ...(truncated ? { truncated } : {}),
       };
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response

@@ -82,6 +82,63 @@ export interface AssistantRecipeBlock {
   ingredients: AssistantRecipeIngredient[];
 }
 
+/**
+ * One choice offered when a name the model used matched several owned rows
+ * (#267 / backend #266). `id` is the resolved row's own UUID, but the backend
+ * is reply-only for now: a client sends the `label` text back as the next
+ * message, never the id.
+ */
+export interface AssistantClarificationOption {
+  id: string;
+  label: string;
+  /** Where the row lives (menu / category) when two options share a name. */
+  hint?: string;
+}
+
+/**
+ * The question card returned instead of a tool result when resolution was
+ * ambiguous. No tool ran and no proposal was stored: the clarification IS the
+ * answer of that turn. `question` is the bubble's own text.
+ */
+export interface AssistantClarification {
+  id: string;
+  question: string;
+  /** Two to five owned candidates, in the order the resolver found them. */
+  options: AssistantClarificationOption[];
+  /** ISO deadline (five minutes after the question); a stale choice is re-asked. */
+  expiresAt: string;
+}
+
+/** One tool output an answer was built from, as `POST /assistant/message` reports it. */
+export interface AssistantEvidence {
+  /** `e1`, `e2`, … in the order the tools ran. */
+  id: string;
+  kind: "tool" | "document" | "computed";
+  tool?: string;
+  /** The resolved arguments the tool actually received (ids, not the model's names). */
+  args?: Record<string, unknown>;
+  /** The ISO window the tool was asked for, when it named one. */
+  window?: { from: string; to: string };
+  rowCount?: number;
+  sourcePath?: string;
+  chunkId?: string;
+  /** Ids the tool output contained, so a reader can point at the rows. */
+  sourceIds?: string[];
+  generatedAt: string;
+}
+
+/**
+ * The answer's self-check. `unverified` means nothing grounded the answer,
+ * `partial` means a printed number could not be matched to a tool output, and
+ * `verified` means every number came from one.
+ */
+export interface AssistantGrounding {
+  status: "verified" | "partial" | "unverified";
+  numericCheck: "passed" | "failed" | "n/a";
+  citationCheck: "passed" | "failed" | "n/a";
+  evidenceCount: number;
+}
+
 /** Risk levels of a confirmed write, from the locked wire contract §3.3. */
 export type AssistantRisk = 1 | 2 | 3;
 
@@ -133,6 +190,17 @@ export interface AssistantMessage {
   text: string;
   report?: AssistantReport;
   action?: ProposedAction;
+  /** Present instead of a report/action when a name matched several owned rows. */
+  clarification?: AssistantClarification;
+  /** The tool outputs this answer used, one entry per read tool (#267). */
+  evidence?: AssistantEvidence[];
+  /** The numeric/citation self-check beside the evidence. */
+  grounding?: AssistantGrounding;
+  /**
+   * True when the bounded tool loop stopped at its cap or a tool result was
+   * cut. Rendered as a non-alarming Persian notice, never as an error.
+   */
+  truncated?: boolean;
   /**
    * True only when the build-time `NEXT_PUBLIC_ASSISTANT_DEMO` flag is on and
    * the offline engine answered, whose numbers are fabricated — not the
@@ -162,7 +230,15 @@ export type ProposedActionDraft = Omit<
 };
 
 /** One assistant turn: prose plus an optional report and proposed action. */
-export type AssistantReply = Pick<AssistantMessage, "text" | "report"> & {
+export type AssistantReply = Pick<
+  AssistantMessage,
+  | "text"
+  | "report"
+  | "clarification"
+  | "evidence"
+  | "grounding"
+  | "truncated"
+> & {
   action?: ProposedActionDraft;
   /** Set when the reply came from the offline fallback engine (see demo on AssistantMessage). */
   demo?: boolean;
