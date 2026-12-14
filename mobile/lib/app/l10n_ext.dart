@@ -36,5 +36,10 @@ String localizeValidationToken(
   'invalid' => field == 'phone' ? l10n.errorPhoneInvalid : l10n.errorCodeInvalid,
   'tooShort' => l10n.errorPasswordTooShort,
   'tooLong' => l10n.errorPasswordTooLong,
+  'min' => l10n.errorMin,
+  'max' => l10n.errorMax,
+  'maxLength' => l10n.errorMaxLength,
+  'unknownGroup' => l10n.errorOptionGroupUnknown,
+  'unknownOption' => l10n.errorOptionUnknown,
   _ => l10n.errorUnknown,
 };

@@ -73,6 +73,19 @@ abstract final class Endpoints {
   /// فقط گذارهای `ownerAllowedNext` دکمه می‌شوند؛ سرور دوباره چک می‌کند.
   static const String orderStatus = '/order/status';
 
+  /// `POST /order/create` — سفارش دستی مالک/کارمند (#225). سقف ۳۰ در دقیقه.
+  /// بدنه دقیقاً `CreateManualOrderDto` است و فیلد اضافه ۴۰۰ می‌شود؛ فقط
+  /// `ManualOrderBody.toJson` ساخته شود، نه map دستی.
+  static const String createOrder = '/order/create';
+
+  // ── منو ──────────────────────────────────────────────────────────────────
+  // خواندن‌های منو برای انتخابگر سفارش دستی. نوشتن منو (create/update/delete)
+  // فعلاً در اپ وجود ندارد.
+
+  /// `GET /menu/:id` — درخت منوی مالک: دسته‌ها → آیتم‌ها → گروه‌های گزینه.
+  /// بدون سقف صریح. `id` روی سیم UUID است ولی encode می‌شود (مثل بقیه).
+  static String menuOf(String id) => '/menu/${Uri.encodeComponent(id)}';
+
   // ── دفتر بدهی مشتری (#226) ───────────────────────────────────────────────
   // سه مسیر از `OrderController`: فهرست و جزئیات با قابلیت `debts:read` و
   // تسویه با `debts:write`. مالک/ادمین از دروازهٔ قابلیت رد نمی‌شوند؛ کارمند

@@ -290,6 +290,36 @@ abstract class AppLocalizations {
   /// **'برای استفاده از این بخش، پلن اشتراک خود را ارتقا دهید.'**
   String get errorPlanUpgrade;
 
+  /// No description provided for @errorMin.
+  ///
+  /// In fa, this message translates to:
+  /// **'مقدار کمتر از حد مجاز است'**
+  String get errorMin;
+
+  /// No description provided for @errorMax.
+  ///
+  /// In fa, this message translates to:
+  /// **'مقدار بیشتر از حد مجاز است'**
+  String get errorMax;
+
+  /// No description provided for @errorMaxLength.
+  ///
+  /// In fa, this message translates to:
+  /// **'متن بیش از حد بلند است'**
+  String get errorMaxLength;
+
+  /// No description provided for @errorOptionGroupUnknown.
+  ///
+  /// In fa, this message translates to:
+  /// **'گروه گزینهٔ انتخاب‌شده در این آیتم نیست'**
+  String get errorOptionGroupUnknown;
+
+  /// No description provided for @errorOptionUnknown.
+  ///
+  /// In fa, this message translates to:
+  /// **'گزینهٔ انتخاب‌شده در این گروه نیست'**
+  String get errorOptionUnknown;
+
   /// No description provided for @shellGreeting.
   ///
   /// In fa, this message translates to:
