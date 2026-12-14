@@ -62,6 +62,9 @@ case "$url" in
   */_next/static/chunks/main.js) code=${MOCK_JS_CODE:-200}; ctype=${MOCK_JS_TYPE:-application/javascript}; size=${MOCK_JS_SIZE:-1234} ;;
   */_next/static/css/app.css) code=${MOCK_CSS_CODE:-200}; ctype=${MOCK_CSS_TYPE:-text/css}; size=${MOCK_CSS_SIZE:-567} ;;
   *'/admin/') body="$admin_html"; code=${MOCK_ADMIN_HTML_CODE:-200} ;;
+  # A URL ending in a bare dot is a truncated stub, never a real file: this is
+  # what a Next.js flight-payload chunk split leaves behind (#286).
+  *.)        code=404 ;;
   */)        body="$front_html"; code=${MOCK_FRONT_HTML_CODE:-200} ;;
   *)         code=200 ;;
 esac
@@ -154,6 +157,14 @@ MOCK_FRONT_HTML='<html><body>blank</body></html>' \
 # A trailing backslash in the extracted path yields a 308, not the asset.
 MOCK_FRONT_HTML='<html><head><link rel="stylesheet" href=\"/_next/static/css/app.css\" /></head><body><script src=\"/_next/static/chunks/main.js\"></script></body></html>' \
   run_case escaped-quote-urls-deploy deploy.sh 0 '' PASS 'app.css\'
+
+# Next.js streams its hydration payload in fixed-size inline <script> chunks, so
+# a URL that lands on a chunk boundary appears as a truncated stub next to the
+# whole reference. The stub is escaped and quoted like a real URL but is never
+# requested by a browser; probing it 404s and used to fail a healthy deploy
+# (#286). The mock answers any URL ending in a bare dot with 404.
+MOCK_FRONT_HTML='<html><head><link rel="preload" href="/_next/static/media/font-s.p.woff2" as="font" type="font/woff2"/></head><body><script>self.__next_f.push([1,":HL[\"/_next/static/media/font-s."])</script><script>self.__next_f.push([1,"p.woff2\",\"font\"])</script><script src="/_next/static/chunks/main.js"></script></body></html>' \
+  run_case flight-chunk-split-url-ignored deploy.sh 0 '' PASS
 
 # The helper must survive the rollback's checkout of an older commit, which no
 # longer contains the file. Before the fix this died with "No such file".
