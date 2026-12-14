@@ -16,6 +16,10 @@ abstract final class AppRoutes {
   /// جزئیات یک سفارش — زیرمسیر `orders` برای دیپ‌لینک اعلان.
   static String orderDetail(String id) => '$orders/$id';
 
+  /// ساخت سفارش دستی (#225/#300). باید در `router.dart` **قبل از** `:id`
+  /// اعلان شود وگرنه «new» به‌عنوان شناسهٔ سفارش خوانده می‌شود.
+  static const String newOrder = '$orders/new';
+
   /// دفتر بدهی مشتریان (#226).
   static const String debts = '/debts';
 

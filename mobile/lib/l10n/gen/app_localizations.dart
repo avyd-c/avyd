@@ -1087,6 +1087,204 @@ abstract class AppLocalizations {
   /// In fa, this message translates to:
   /// **'حداکثر مبلغ هر تسویه یک میلیارد تومان است'**
   String get debtsAmountTooLarge;
+
+  /// No description provided for @manualOrderAction.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش دستی'**
+  String get manualOrderAction;
+
+  /// No description provided for @manualOrderTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش دستی'**
+  String get manualOrderTitle;
+
+  /// No description provided for @manualOrderMenu.
+  ///
+  /// In fa, this message translates to:
+  /// **'منو'**
+  String get manualOrderMenu;
+
+  /// No description provided for @manualOrderMenusEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'هنوز منویی نساخته‌اید'**
+  String get manualOrderMenusEmpty;
+
+  /// No description provided for @manualOrderMenusEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'اول از پنل وب منو بسازید؛ بعد آیتم‌ها اینجا می‌آیند.'**
+  String get manualOrderMenusEmptyBody;
+
+  /// No description provided for @manualOrderMenuEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'این منو آیتمی ندارد'**
+  String get manualOrderMenuEmpty;
+
+  /// No description provided for @manualOrderMenuEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.'**
+  String get manualOrderMenuEmptyBody;
+
+  /// No description provided for @manualOrderNoMatchingItems.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتمی با این نام پیدا نشد'**
+  String get manualOrderNoMatchingItems;
+
+  /// No description provided for @manualOrderSearchHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'جستجوی آیتم…'**
+  String get manualOrderSearchHint;
+
+  /// No description provided for @manualOrderItems.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم‌های سفارش'**
+  String get manualOrderItems;
+
+  /// No description provided for @manualOrderNoLines.
+  ///
+  /// In fa, this message translates to:
+  /// **'هنوز آیتمی انتخاب نشده است'**
+  String get manualOrderNoLines;
+
+  /// No description provided for @manualOrderOptionGroups.
+  ///
+  /// In fa, this message translates to:
+  /// **'گزینه‌دار'**
+  String get manualOrderOptionGroups;
+
+  /// No description provided for @manualOrderRequired.
+  ///
+  /// In fa, this message translates to:
+  /// **'اجباری'**
+  String get manualOrderRequired;
+
+  /// No description provided for @manualOrderAdd.
+  ///
+  /// In fa, this message translates to:
+  /// **'افزودن'**
+  String get manualOrderAdd;
+
+  /// No description provided for @manualOrderUnavailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'ناموجود'**
+  String get manualOrderUnavailable;
+
+  /// No description provided for @manualOrderUnknownItem.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم حذف‌شده'**
+  String get manualOrderUnknownItem;
+
+  /// No description provided for @manualOrderEstimatedTotal.
+  ///
+  /// In fa, this message translates to:
+  /// **'مبلغ تقریبی'**
+  String get manualOrderEstimatedTotal;
+
+  /// No description provided for @manualOrderDecrease.
+  ///
+  /// In fa, this message translates to:
+  /// **'کم کردن'**
+  String get manualOrderDecrease;
+
+  /// No description provided for @manualOrderIncrease.
+  ///
+  /// In fa, this message translates to:
+  /// **'افزایش'**
+  String get manualOrderIncrease;
+
+  /// No description provided for @manualOrderRemove.
+  ///
+  /// In fa, this message translates to:
+  /// **'حذف خط'**
+  String get manualOrderRemove;
+
+  /// No description provided for @manualOrderCustomerName.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام مشتری'**
+  String get manualOrderCustomerName;
+
+  /// No description provided for @manualOrderCustomerPhone.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ تماس (اختیاری)'**
+  String get manualOrderCustomerPhone;
+
+  /// No description provided for @manualOrderCustomerPhoneCredit.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ تماس (برای نسیه اجباری)'**
+  String get manualOrderCustomerPhoneCredit;
+
+  /// No description provided for @manualOrderType.
+  ///
+  /// In fa, this message translates to:
+  /// **'نوع سفارش'**
+  String get manualOrderType;
+
+  /// No description provided for @manualOrderTable.
+  ///
+  /// In fa, this message translates to:
+  /// **'شمارهٔ میز'**
+  String get manualOrderTable;
+
+  /// No description provided for @manualOrderNotes.
+  ///
+  /// In fa, this message translates to:
+  /// **'یادداشت (اختیاری)'**
+  String get manualOrderNotes;
+
+  /// No description provided for @manualOrderPayment.
+  ///
+  /// In fa, this message translates to:
+  /// **'روش پرداخت'**
+  String get manualOrderPayment;
+
+  /// No description provided for @manualOrderPaymentCash.
+  ///
+  /// In fa, this message translates to:
+  /// **'نقدی'**
+  String get manualOrderPaymentCash;
+
+  /// No description provided for @manualOrderPaymentCard.
+  ///
+  /// In fa, this message translates to:
+  /// **'کارت'**
+  String get manualOrderPaymentCard;
+
+  /// No description provided for @manualOrderPaymentCredit.
+  ///
+  /// In fa, this message translates to:
+  /// **'نسیه'**
+  String get manualOrderPaymentCredit;
+
+  /// No description provided for @manualOrderSubmit.
+  ///
+  /// In fa, this message translates to:
+  /// **'ثبت سفارش'**
+  String get manualOrderSubmit;
+
+  /// No description provided for @manualOrderSubmitting.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال ثبت…'**
+  String get manualOrderSubmitting;
+
+  /// No description provided for @manualOrderSuccess.
+  ///
+  /// In fa, this message translates to:
+  /// **'سفارش {number} ثبت شد'**
+  String manualOrderSuccess(String number);
 }
 
 class _AppLocalizationsDelegate

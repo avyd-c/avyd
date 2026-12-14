@@ -17,6 +17,30 @@ class MenuRepository {
 
   final ApiClient _client;
 
+  /// `GET /menu` — فهرست صفحه‌ای منوهای مالک (فقط خلاصه، نه درخت).
+  Future<({List<MenuSummary> items, int total})> list({
+    int page = 1,
+    int limit = 20,
+    String search = '',
+  }) async {
+    final trimmed = search.trim();
+    final response = await _client.get<List<Object?>>(
+      Endpoints.menus,
+      query: <String, String>{
+        'page': '$page',
+        'limit': '$limit',
+        if (trimmed.isNotEmpty) 'search': trimmed,
+      },
+      decode: (raw) => raw is List ? raw : const <Object?>[],
+    );
+    final rows = response.data ?? const <Object?>[];
+    final items = rows
+        .whereType<Map<String, dynamic>>()
+        .map(MenuSummary.fromJson)
+        .toList(growable: false);
+    return (items: items, total: response.meta?.total ?? items.length);
+  }
+
   /// `GET /menu/:id` — کل درخت منو: دسته‌ها، آیتم‌ها و گروه‌های گزینه.
   Future<MenuDetail> detail(String id) async {
     final response = await _client.get<MenuDetail>(

@@ -6,6 +6,7 @@ import 'package:avyd_mobile/features/auth/login_screen.dart';
 import 'package:avyd_mobile/features/auth/splash_page.dart';
 import 'package:avyd_mobile/features/debts/debt_detail_screen.dart';
 import 'package:avyd_mobile/features/debts/debts_screen.dart';
+import 'package:avyd_mobile/features/orders/manual_order_screen.dart';
 import 'package:avyd_mobile/features/orders/order_detail_screen.dart';
 import 'package:avyd_mobile/features/orders/orders_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,6 +69,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: AppRoutes.orders,
                 builder: (context, state) => const OrdersScreen(),
                 routes: <RouteBase>[
+                  // قبل از `:id` اعلان می‌شود؛ go_router به ترتیب تطبیق می‌دهد.
+                  GoRoute(
+                    path: 'new',
+                    builder: (context, state) => const ManualOrderScreen(),
+                  ),
                   GoRoute(
                     path: ':id',
                     builder: (context, state) => OrderDetailScreen(

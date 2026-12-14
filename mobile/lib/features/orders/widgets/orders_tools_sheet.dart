@@ -42,6 +42,14 @@ class OrdersToolsSheet extends ConsumerWidget {
             Text(l10n.ordersTools, style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: AppSpacing.md),
             ListTile(
+              leading: const Icon(Icons.add_circle_outline, size: 20),
+              title: Text(l10n.manualOrderAction),
+              onTap: () {
+                Navigator.of(context).pop();
+                context.push(AppRoutes.newOrder);
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.refresh, size: 20),
               title: Text(l10n.actionRefresh),
               onTap: () {

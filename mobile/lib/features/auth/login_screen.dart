@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:avyd_mobile/app/l10n_ext.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
+import 'package:avyd_mobile/core/validation/normalizing_digit_formatter.dart';
 import 'package:avyd_mobile/core/validation/validators.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
 
@@ -421,33 +422,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       setState(() => _resendIn -= 1);
     });
-  }
-}
-
-/// فرمت‌کنندهٔ ورودی عددی: ارقام فارسی/عربی را به لاتین نگاشت می‌کند
-/// (با `normalize`) و فقط `maxLength` رقم نگه می‌دارد؛ بقیه حذف می‌شوند.
-class NormalizingDigitFormatter extends TextInputFormatter {
-  const NormalizingDigitFormatter({
-    required this.maxLength,
-    required this.normalize,
-  });
-
-  final int maxLength;
-  final String Function(String) normalize;
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    final normalized = normalize(newValue.text);
-    final truncated = normalized.length > maxLength
-        ? normalized.substring(0, maxLength)
-        : normalized;
-    return TextEditingValue(
-      text: truncated,
-      selection: TextSelection.collapsed(offset: truncated.length),
-    );
   }
 }
 

@@ -66,6 +66,19 @@ void main() {
       );
     });
 
+    test('صفحهٔ سفارش دستی هم پشت ورود است', () {
+      expect(isBusinessLocation(AppRoutes.newOrder), isTrue);
+      expect(redirectFor(AppRoutes.newOrder, signedIn), isNull);
+      expect(
+        redirectFor(AppRoutes.newOrder, signedOut),
+        AppRoutes.login,
+      );
+      expect(
+        loginLocationFor(AppRoutes.newOrder),
+        '/login?from=%2Forders%2Fnew',
+      );
+    });
+
     test('مسیر ناشناخته به سفارش‌ها می‌رود', () {
       expect(redirectFor('/nowhere', signedIn), AppRoutes.orders);
     });

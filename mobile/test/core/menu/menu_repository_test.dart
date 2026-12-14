@@ -66,6 +66,59 @@ void main() {
     expect(adapter.requests.single.path, '/menu/a%2Fb');
   });
 
+  test('فهرست منوها با صفحه‌بندی از /menu خوانده می‌شود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(<String, dynamic>{
+        'success': true,
+        'message': 'ok',
+        'statusCode': 200,
+        'data': <Object?>[
+          <String, dynamic>{
+            'id': 'menu-1',
+            'name': 'منوی آوید',
+            'slug': 'avyd',
+            'categoriesCount': 2,
+            'itemsCount': 7,
+          },
+        ],
+        'meta': <String, dynamic>{
+          'page': 1,
+          'limit': 20,
+          'total': 1,
+          'totalPages': 1,
+        },
+      }),
+    );
+
+    final result = await _repository(adapter).list();
+
+    final request = adapter.requests.single;
+    expect(request.method, 'GET');
+    expect(request.path, '/menu');
+    expect(request.queryParameters['page'], '1');
+    expect(request.queryParameters['limit'], '20');
+    expect(request.queryParameters.containsKey('search'), isFalse);
+    expect(result.items.single.name, 'منوی آوید');
+    expect(result.items.single.itemsCount, 7);
+    expect(result.total, 1);
+  });
+
+  test('جستجو trim می‌شود و خالی فرستاده نمی‌شود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(<String, dynamic>{
+        'success': true,
+        'message': 'ok',
+        'statusCode': 200,
+        'data': <Object?>[],
+        'meta': <String, dynamic>{'page': 1, 'limit': 20, 'total': 0},
+      }),
+    );
+
+    await _repository(adapter).list(search: '  ناهار  ');
+
+    expect(adapter.requests.single.queryParameters['search'], 'ناهار');
+  });
+
   test('۴۰۴ سرور به ApiFailure با پیام و کد وضعیت نگاشت می‌شود', () async {
     final adapter = RecordingAdapter(
       (_) async => jsonResponse(<String, dynamic>{
