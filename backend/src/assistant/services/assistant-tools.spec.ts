@@ -913,6 +913,35 @@ describe('AssistantTools', () => {
       });
     });
 
+    it('exposes every tool call of a turn, with the provider ids', () => {
+      const reply = readUpstreamReply({
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                {
+                  id: 'c1',
+                  function: { name: 'sales_report', arguments: '{}' },
+                },
+                {
+                  id: 'c2',
+                  function: { name: 'stock_audit', arguments: '{}' },
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      expect(reply.toolCalls).toEqual([
+        { id: 'c1', name: 'sales_report', rawArgs: '{}' },
+        { id: 'c2', name: 'stock_audit', rawArgs: '{}' },
+      ]);
+      // The single-call field stays the first entry, so old callers do not
+      // have to learn about the array.
+      expect(reply.toolCall).toEqual(reply.toolCalls?.[0]);
+    });
+
     it('omits the usage block when the upstream did not send one', () => {
       const reply = readUpstreamReply({
         choices: [{ message: { content: 'hi' } }],

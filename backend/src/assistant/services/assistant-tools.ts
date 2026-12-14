@@ -734,9 +734,34 @@ export function validateExecuteArgs(
 export interface UpstreamMessage {
   role: string;
   content: string;
+  /**
+   * Set on a `role: 'tool'` message: the id of the call it answers (#266).
+   *
+   * The vendor protocol pairs a tool result with the exact call that produced
+   * it, so the bounded loop echoes the id it read rather than inventing one.
+   * The key stays snake_case because this object is posted verbatim.
+   */
+  tool_call_id?: string;
+  /** Set on the assistant message that asked for tools, in the same order. */
+  tool_calls?: UpstreamToolRequest[];
+}
+
+/** One `tool_calls` entry as the vendor protocol wants it echoed back. */
+export interface UpstreamToolRequest {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
 }
 
 export interface UpstreamToolCall {
+  /**
+   * The vendor's id for this call, when it sent one.
+   *
+   * Optional so a normalised call (and every old fixture without ids) keeps its
+   * exact `{ name, rawArgs }` shape; the loop synthesises a stable id for a
+   * provider that omitted it.
+   */
+  id?: string;
   name: string;
   rawArgs: string | Record<string, unknown>;
 }
@@ -751,7 +776,10 @@ export interface UpstreamReply {
   text: string;
   model?: string;
   usage?: AssistantUsage;
+  /** The first tool call, kept for the single-call callers. */
   toolCall?: UpstreamToolCall;
+  /** Every tool call of the turn, in provider order (#266 multi-call). */
+  toolCalls?: UpstreamToolCall[];
 }
 
 /**
@@ -780,16 +808,17 @@ export function buildUpstreamMessages(
  * is not a tool call at all.
  */
 function toolCallParts(call: unknown): {
+  id: unknown;
   name: unknown;
   rawArgs: unknown;
 } | null {
   if (!isPlainObject(call)) return null;
   const fn = isPlainObject(call.function) ? call.function : call;
-  return { name: fn.name, rawArgs: fn.arguments ?? fn.rawArgs };
+  return { id: call.id, name: fn.name, rawArgs: fn.arguments ?? fn.rawArgs };
 }
 
 /**
- * The first `tool_calls` entry, normalised.
+ * One `tool_calls` entry, normalised.
  *
  * Nothing is validated here: an unknown name or unparsable JSON is the caller's
  * decision (`parseToolCall`) and gets its own status code. This only normalises
@@ -803,7 +832,13 @@ function readToolCall(raw: unknown): UpstreamToolCall | undefined {
   }
   const { rawArgs } = parts;
   if (typeof rawArgs === 'string' || isPlainObject(rawArgs)) {
-    return { name: parts.name, rawArgs };
+    return {
+      ...(typeof parts.id === 'string' && parts.id !== ''
+        ? { id: parts.id }
+        : {}),
+      name: parts.name,
+      rawArgs,
+    };
   }
   return undefined;
 }
@@ -832,15 +867,21 @@ export function readUpstreamReply(body: unknown): UpstreamReply {
 
   const message = choice.message;
   const content = message.content;
-  const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
-  const toolCall =
-    toolCalls.length > 0 ? readToolCall(toolCalls[0]) : undefined;
+  const rawCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const calls = rawCalls.flatMap((raw) => {
+    const call = readToolCall(raw);
+    return call ? [call] : [];
+  });
+  const toolCall = calls[0];
 
   const reply: UpstreamReply = {
     text: typeof content === 'string' ? content.trim() : '',
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
     ...(isPlainObject(body.usage) ? { usage: readUsage(body.usage) } : {}),
     ...(toolCall ? { toolCall } : {}),
+    // Only when there is something to say: a prose answer must not grow an
+    // empty array on the wire.
+    ...(calls.length > 0 ? { toolCalls: calls } : {}),
   };
   return reply;
 }
@@ -959,6 +1000,46 @@ export interface AssistantDraftRecipe {
  */
 export const ASSISTANT_ACTION_TTL_MS = 5 * 60_000;
 export const ASSISTANT_CONFIRMATION_TEXT = 'تأیید می‌کنم';
+
+/**
+ * Bounds of the bounded agent loop (#266 / W1-02).
+ *
+ * `ASSISTANT_MAX_STEPS` (documented default 3) caps how many tool executions
+ * one question may run before the answer is returned as truncated. The ceiling
+ * is this module's own guard: an operator typo of 1000 must not turn one owner
+ * question into a thousand tool calls.
+ */
+export const ASSISTANT_MAX_STEPS_DEFAULT = 3;
+export const ASSISTANT_MAX_STEPS_CEILING = 6;
+
+/**
+ * Characters of one tool result handed back to the model.
+ *
+ * The card the owner sees is built from the full result; only the copy that
+ * goes into the next prompt is capped, so a large pantry cannot blow the
+ * context budget of a single question. A cut result is marked in the text and
+ * on the answer's `truncated` flag.
+ */
+export const ASSISTANT_TOOL_RESULT_MAX_CHARS = 6000;
+
+/**
+ * Appended to the answer when the loop stopped at its step cap.
+ *
+ * Persian by design like the card labels: it is the assistant speaking to the
+ * owner, not an application error passing through the envelope. The structured
+ * `truncated: true` is the machine-readable half.
+ */
+export const ASSISTANT_LOOP_TRUNCATED_NOTE =
+  'به سقف گام‌های ابزار رسیدم؛ پاسخ ممکن است کامل نباشد.';
+
+/**
+ * Appended when the answer's time budget ran out before the loop finished.
+ *
+ * Separate from the step-cap note on purpose: "no more steps" and "no more
+ * time" are different truths, and a clipped report is neither.
+ */
+export const ASSISTANT_LOOP_TIMEOUT_NOTE =
+  'زمان پاسخ به پایان رسید؛ پاسخ ممکن است کامل نباشد.';
 
 /** A draft before the service stamps its per-turn `actionId`. */
 export type AssistantActionProposal = Omit<AssistantActionDraft, 'actionId'>;

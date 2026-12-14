@@ -44,11 +44,28 @@ import {
   ExecuteAssistantDto,
 } from '../dto/execute-assistant.dto';
 import {
+  AssistantAmbiguousTargetError,
+  buildClarification,
+  type AssistantClarification,
+  type AssistantClarificationOption,
+} from '../clarification/assistant-clarification';
+import {
+  ASSISTANT_EVIDENCE_MAX,
+  buildEvidence,
+  buildGrounding,
+  checkNumericClaims,
+  collectSourceIds,
+  groundedFallback,
+  type AssistantEvidence,
+  type AssistantGrounding,
+} from '../grounding/assistant-grounding';
+import {
   buildMemoryContext,
   emptyMemory,
   memoryEntitiesFromArgs,
   memoryNumbersFromMetrics,
   type AssistantMemory,
+  type AssistantMemoryEntity,
   type AssistantMemoryUpdate,
 } from '../memory/assistant-memory';
 import { AssistantContextService } from './assistant-context.service';
@@ -58,8 +75,13 @@ import {
 } from './assistant-conversation.service';
 import {
   ASSISTANT_CONFIRMATION_TEXT,
+  ASSISTANT_LOOP_TIMEOUT_NOTE,
+  ASSISTANT_LOOP_TRUNCATED_NOTE,
+  ASSISTANT_MAX_STEPS_CEILING,
+  ASSISTANT_MAX_STEPS_DEFAULT,
   ASSISTANT_SYSTEM_PROMPT,
   ASSISTANT_TOOL_HANDLERS,
+  ASSISTANT_TOOL_RESULT_MAX_CHARS,
   ASSISTANT_UPSTREAM_TOOLS,
   AssistantActionDraft,
   AssistantActionProposal,
@@ -96,6 +118,9 @@ import {
   salesReportInputFromOverview,
   stockReportInputFromOverview,
   validateExecuteArgs,
+  type UpstreamMessage,
+  type UpstreamToolCall,
+  type UpstreamToolRequest,
 } from './assistant-tools';
 
 /** `data` of `POST /assistant/message`. */
@@ -110,6 +135,29 @@ export interface AssistantMessageResponse {
   text: string;
   report?: AssistantReport;
   action?: AssistantActionDraft;
+  /**
+   * Additive (#266): present instead of a report/action when a name matched
+   * several owned rows. Nothing ran and nothing was proposed; the owner picks
+   * one option and asks again with its exact name.
+   *
+   * Live reply only: the turn table has no clarification column, so a reload
+   * keeps the question text but not the options. Persisting them needs the
+   * `AssistantPendingIntent` table, which this slice does not own.
+   */
+  clarification?: AssistantClarification;
+  /**
+   * Additive (#266): the tool outputs this answer used, one entry per read
+   * tool. `sourceIds` names the rows the output contained.
+   */
+  evidence?: AssistantEvidence[];
+  /** Additive (#266): the numeric/citation self-check of the answer. */
+  grounding?: AssistantGrounding;
+  /**
+   * Additive (#266): true when the bounded loop stopped at its step cap or a
+   * tool result was cut. The text carries a Persian note for the step cap; a
+   * truncated report already says so in its footer.
+   */
+  truncated?: boolean;
   model?: string;
   usage?: AssistantUsage;
 }
@@ -381,7 +429,14 @@ export class AssistantService {
     }
   }
 
-  /** The charged half of `message`: storage, upstream, one tool. */
+  /**
+   * The charged half of `message`: storage, the bounded model/tool loop, one
+   * answer.
+   *
+   * The loop stops on the step cap, on the answer's time budget, or when the
+   * model repeats the exact call it just made. Only the first two set
+   * `truncated`: a repeat means the model is stuck, not that a bound was hit.
+   */
   private async answer(
     userId: string,
     dto: MessageAssistantDto,
@@ -404,64 +459,239 @@ export class AssistantService {
       text: dto.prompt,
     });
 
-    const reply = readUpstreamReply(
-      await this.callUpstream(settings, dto, memory),
-    );
-
+    const messages = this.initialMessages(dto, memory);
+    const maxSteps = this.maxSteps();
+    // ONE budget for the whole answer, not one per upstream call: a loop of
+    // three calls must still finish inside the proxy's read timeout. Each call
+    // gets only what is left, and no call starts once it is spent.
+    const deadline = Date.now() + settings.timeoutMs;
     const draft: AssistantMessageResponse = {
       conversationId: conversation.id,
-      text: reply.text,
-      ...(reply.model ? { model: reply.model } : {}),
-      ...(reply.usage ? { usage: reply.usage } : {}),
+      text: '',
     };
+    const evidence: AssistantEvidence[] = [];
+    const reports: AssistantReport[] = [];
+    const entities: AssistantMemoryEntity[] = [];
+    let lastIntent: AssistantToolName | undefined;
+    // The exact call already executed. A model that repeats it verbatim cannot
+    // learn anything new from running it again, so the loop stops instead of
+    // spending the rest of the budget on the same read. This is not the step
+    // cap: `truncated` stays unset when a repeat stops the loop.
+    let lastSignature: string | null = null;
+    let toolSteps = 0;
+    // Unique fallback ids for providers that send no tool-call id: the request
+    // and its result must still pair across the whole answer, not per reply.
+    let callSeq = 0;
+    // Two different reasons to stop early, kept apart because only the step cap
+    // may claim "the tool loop was capped": a clipped card or a cut tool result
+    // also sets `truncated`, but the answer is not missing steps.
+    let capReached = false;
+    let budgetSpent = false;
+    let truncated = false;
 
-    if (!reply.toolCall) {
-      // An empty answer with nothing attached is a broken upstream, not a
-      // reply: returning it would render an empty bubble the owner cannot act
-      // on, with a 200 telling the client everything went fine.
-      if (!draft.text) {
-        throw new BadGatewayException('assistant.ai_upstream_error');
+    while (true) {
+      if (toolSteps >= maxSteps) {
+        // The cap was reached on a turn that still wanted another tool: stop
+        // here and say so rather than looping or claiming a complete answer.
+        capReached = true;
+        truncated = true;
+        break;
       }
-      await this.storeAssistantTurn(userId, conversation.id, draft);
-      return draft;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        // The vendor budget is gone: another call could only be aborted by the
+        // proxy mid-flight, so the owner gets what was gathered so far.
+        budgetSpent = true;
+        truncated = true;
+        break;
+      }
+      const reply = readUpstreamReply(
+        await this.callUpstream(settings, messages, remaining),
+      );
+      if (reply.model) draft.model = reply.model;
+      if (reply.usage) draft.usage = reply.usage;
+      if (reply.text) draft.text = reply.text;
+
+      const calls: UpstreamToolCall[] = [];
+      if (reply.toolCalls?.length) calls.push(...reply.toolCalls);
+      else if (reply.toolCall) calls.push(reply.toolCall);
+      if (calls.length === 0) {
+        // An empty answer is a broken upstream only when nothing was attached
+        // either: after a read, the card itself is a renderable answer and the
+        // report title below is its text.
+        if (!draft.text && reports.length === 0) {
+          throw new BadGatewayException('assistant.ai_upstream_error');
+        }
+        break;
+      }
+
+      const executed: { call: UpstreamToolCall; content: string }[] = [];
+      let stop = false;
+      for (const call of calls) {
+        if (toolSteps >= maxSteps) {
+          capReached = true;
+          truncated = true;
+          stop = true;
+          break;
+        }
+        const { tool, args: proposedArgs } = parseToolCall(call);
+        const signature = JSON.stringify([tool, proposedArgs]);
+        if (signature === lastSignature) {
+          stop = true;
+          break;
+        }
+        lastSignature = signature;
+
+        let resolvedArgs: Record<string, unknown> = proposedArgs;
+        let outcome: Awaited<ReturnType<AssistantService['runTool']>>;
+        try {
+          // W0-11: names are resolved to this owner's ids before any tool
+          // runs, so the draft carries ids the confirmation can bind to.
+          resolvedArgs = await this.resolveNames(userId, tool, proposedArgs);
+          outcome = await this.runTool(userId, tool, resolvedArgs);
+        } catch (error) {
+          if (error instanceof AssistantAmbiguousTargetError) {
+            // #266: the clarification IS the answer. No report, no proposal,
+            // no write; the owner picks an option and asks again with it.
+            draft.report = undefined;
+            draft.action = undefined;
+            draft.text = this.i18n.t('assistant.ambiguous_target');
+            draft.clarification = buildClarification(error.matches, draft.text);
+            this.finalizeEvidence(draft, evidence, reports);
+            await this.storeAssistantTurn(userId, conversation.id, draft, {
+              lastIntent: tool,
+            });
+            return draft;
+          }
+          // W0-13: a tool the owner's plan does not enable is one unavailable
+          // capability, not a failed question. Answer in prose, keep the thread.
+          if (!(error instanceof PlanLimitExceededException)) throw error;
+          draft.report = undefined;
+          draft.text = this.i18n.t('assistant.tool_not_available_on_plan');
+          this.finalizeEvidence(draft, evidence, reports);
+          await this.storeAssistantTurn(userId, conversation.id, draft, {
+            lastIntent: tool,
+          });
+          return draft;
+        }
+
+        lastIntent = tool;
+        entities.push(...memoryEntitiesFromArgs(proposedArgs, resolvedArgs));
+
+        if (outcome.kind === 'write') {
+          // #266: a write inside the loop only ever proposes. It ends the loop:
+          // the owner has one decision to make, not a second question to ask.
+          draft.action = { ...outcome.action, actionId: randomUUID() };
+          draft.report = undefined;
+          draft.text = draft.text || outcome.action.title;
+          this.finalizeEvidence(draft, evidence, reports);
+          await this.storeAssistantTurn(userId, conversation.id, draft, {
+            lastIntent,
+            entities,
+          });
+          return draft;
+        }
+
+        reports.push(outcome.report);
+        if (outcome.report.truncated) truncated = true;
+        const result = this.toolResultContent(outcome.report);
+        if (result.truncated) truncated = true;
+        if (evidence.length < ASSISTANT_EVIDENCE_MAX) {
+          evidence.push(
+            buildEvidence({
+              index: evidence.length,
+              tool,
+              args: resolvedArgs,
+              sourceIds: outcome.sourceIds,
+              rowCount:
+                outcome.report.totalRows ?? outcome.report.rows?.length ?? 0,
+              window: this.evidenceWindow(resolvedArgs),
+            }),
+          );
+        }
+        executed.push({ call, content: result.content });
+        toolSteps++;
+      }
+
+      if (executed.length > 0) {
+        const requests = executed.map(({ call }) =>
+          this.toolRequest(call, callSeq++),
+        );
+        messages.push({
+          role: 'assistant',
+          content: '',
+          tool_calls: requests,
+        });
+        for (const [index, { content }] of executed.entries()) {
+          messages.push({
+            role: 'tool',
+            content,
+            tool_call_id: requests[index].id,
+          });
+        }
+      }
+      if (stop) break;
     }
 
-    const { tool, args: proposedArgs } = parseToolCall(reply.toolCall);
-    let outcome: Awaited<ReturnType<AssistantService['runTool']>>;
-    let resolvedArgs: Record<string, unknown> = proposedArgs;
-    try {
-      // W0-11: names are resolved to this owner's ids before any tool runs, so
-      // the draft carries ids the confirmation can bind to.
-      resolvedArgs = await this.resolveNames(userId, tool, proposedArgs);
-      outcome = await this.runTool(userId, tool, resolvedArgs);
-    } catch (error) {
-      // W0-13: a tool the owner's plan does not enable is one unavailable
-      // capability, not a failed question. Answer in prose and keep the thread.
-      if (!(error instanceof PlanLimitExceededException)) throw error;
-      draft.text = this.i18n.t('assistant.tool_not_available_on_plan');
-      await this.storeAssistantTurn(userId, conversation.id, draft, {
-        lastIntent: tool,
-      });
-      return draft;
+    if (reports.length > 0) {
+      // One card per answer: the last read is the one the owner is looking at.
+      draft.report = reports[reports.length - 1];
+      if (!draft.text) draft.text = draft.report.title;
     }
-    if (outcome.kind === 'write') {
-      draft.action = { ...outcome.action, actionId: randomUUID() };
-      draft.text = draft.text || outcome.action.title;
-    } else {
-      draft.report = outcome.report;
-      draft.text = draft.text || outcome.report.title;
+    if (truncated) {
+      draft.truncated = true;
     }
+    if (capReached) {
+      // Only the step cap may say "the tool loop was capped". A clipped card or
+      // a cut tool result already says so where it happened and must not put a
+      // false step-cap claim in the owner's mouth.
+      draft.text = draft.text
+        ? `${draft.text} ${ASSISTANT_LOOP_TRUNCATED_NOTE}`
+        : ASSISTANT_LOOP_TRUNCATED_NOTE;
+    } else if (budgetSpent) {
+      draft.text = draft.text
+        ? `${draft.text} ${ASSISTANT_LOOP_TIMEOUT_NOTE}`
+        : ASSISTANT_LOOP_TIMEOUT_NOTE;
+    }
+    this.finalizeEvidence(draft, evidence, reports);
 
     // #265: what the next follow-up may refer to without re-asking. Recorded
     // only after the answer was actually produced and stored.
     await this.storeAssistantTurn(userId, conversation.id, draft, {
-      lastIntent: tool,
-      entities: memoryEntitiesFromArgs(proposedArgs, resolvedArgs),
-      ...(outcome.kind === 'read'
-        ? { numbers: memoryNumbersFromMetrics(outcome.report.metrics) }
+      ...(lastIntent ? { lastIntent } : {}),
+      ...(entities.length > 0 ? { entities } : {}),
+      ...(draft.report
+        ? { numbers: memoryNumbersFromMetrics(draft.report.metrics) }
         : {}),
     });
     return draft;
+  }
+
+  /**
+   * Attach evidence and the grounding verdict to an answer that used tools.
+   *
+   * Called on every path that read something and returns to the owner (a final
+   * answer, a clarification, a plan-refused tool), so a card is never detached
+   * from the sources it was computed from. When the model printed a number no
+   * tool reported, its prose is replaced by the card's own fields, which are
+   * tool output by construction.
+   */
+  private finalizeEvidence(
+    draft: AssistantMessageResponse,
+    evidence: readonly AssistantEvidence[],
+    reports: readonly AssistantReport[],
+  ): void {
+    if (evidence.length === 0) return;
+    const numericCheck = checkNumericClaims(
+      draft.text,
+      this.numericCorpus(reports, evidence),
+    );
+    if (numericCheck === 'failed') {
+      const fallback = groundedFallback(reports);
+      if (fallback) draft.text = fallback;
+    }
+    draft.evidence = [...evidence];
+    draft.grounding = buildGrounding(evidence, numericCheck);
   }
 
   /**
@@ -966,14 +1196,126 @@ export class AssistantService {
     };
   }
 
-  private async callUpstream(
-    settings: ReturnType<AssistantService['readSettings']>,
+  /**
+   * The first prompt of a question: system rules, then optional memory, then
+   * the replayed history, with the owner's own words last.
+   *
+   * Kept identical to the pre-loop prompt so the single-call conversation is
+   * byte-for-byte what it was; later steps only append tool messages.
+   */
+  private initialMessages(
     dto: MessageAssistantDto,
     memory: AssistantMemory,
-  ): Promise<unknown> {
-    // #265: one extra system turn, only when memory has something to say. It
-    // goes before the replayed history so the newest owner question stays last.
+  ): UpstreamMessage[] {
     const memoryContext = buildMemoryContext(memory);
+    return [
+      { role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
+      ...(memoryContext ? [{ role: 'system', content: memoryContext }] : []),
+      ...buildUpstreamMessages(dto.history),
+      { role: 'user', content: dto.prompt },
+    ];
+  }
+
+  /**
+   * How many tool executions one question may run.
+   *
+   * `ASSISTANT_MAX_STEPS` is the documented knob (default 3); the ceiling keeps
+   * a misconfiguration from turning one question into a long loop. A value
+   * that is not a positive integer falls back to the default, never to zero.
+   */
+  private maxSteps(): number {
+    const raw = Number(this.config.get<string>('ASSISTANT_MAX_STEPS'));
+    if (!Number.isInteger(raw) || raw < 1) return ASSISTANT_MAX_STEPS_DEFAULT;
+    return Math.min(raw, ASSISTANT_MAX_STEPS_CEILING);
+  }
+
+  /** One executed call echoed back to the vendor in its own protocol shape. */
+  private toolRequest(
+    call: UpstreamToolCall,
+    index: number,
+  ): UpstreamToolRequest {
+    return {
+      // A provider that sent no id still needs the result paired with the
+      // request; the position is the one stable name both messages can share.
+      id: call.id ?? `call_${index}`,
+      type: 'function',
+      function: {
+        name: call.name,
+        arguments:
+          typeof call.rawArgs === 'string'
+            ? call.rawArgs
+            : JSON.stringify(call.rawArgs),
+      },
+    };
+  }
+
+  /**
+   * One tool result as the model reads it.
+   *
+   * The card is already built from the whole result; this is only the copy in
+   * the next prompt, so a big pantry is capped. A cut result says so and lifts
+   * the answer's truncation flag: the model must know it saw a prefix.
+   */
+  private toolResultContent(report: AssistantReport): {
+    content: string;
+    truncated: boolean;
+  } {
+    const raw = JSON.stringify(report);
+    if (raw.length <= ASSISTANT_TOOL_RESULT_MAX_CHARS) {
+      return { content: raw, truncated: false };
+    }
+    return {
+      content: `${raw.slice(0, ASSISTANT_TOOL_RESULT_MAX_CHARS)} …`,
+      truncated: true,
+    };
+  }
+
+  /** The ISO window a tool was actually asked for, when it named one. */
+  private evidenceWindow(
+    args: Record<string, unknown>,
+  ): { from: string; to: string } | undefined {
+    const from = asText(args.from);
+    const to = asText(args.to);
+    return from && to ? { from, to } : undefined;
+  }
+
+  /**
+   * The numbers an answer is allowed to print: the rendered reports and the
+   * numeric tool arguments.
+   *
+   * Deliberately not `JSON.stringify(toolOutput)`: ids are UUIDs full of digits
+   * and timestamps are dates, and matching a made-up number against a fragment
+   * of either would make the check meaningless. Only what the owner could have
+   * read on the card (plus a number the model itself passed) counts.
+   */
+  private numericCorpus(
+    reports: readonly AssistantReport[],
+    evidence: readonly AssistantEvidence[],
+  ): string {
+    const parts: string[] = [];
+    for (const report of reports) {
+      parts.push(report.title, report.period, report.footer ?? '');
+      for (const metric of report.metrics) {
+        parts.push(metric.label, metric.value, metric.delta ?? '');
+      }
+      for (const row of report.rows ?? []) {
+        parts.push(row.label, row.value, String(row.share));
+      }
+      if (report.totalRows !== undefined) parts.push(String(report.totalRows));
+    }
+    for (const entry of evidence) {
+      for (const value of Object.values(entry.args ?? {})) {
+        if (typeof value === 'number') parts.push(String(value));
+      }
+    }
+    return parts.join('\n');
+  }
+
+  private async callUpstream(
+    settings: ReturnType<AssistantService['readSettings']>,
+    messages: UpstreamMessage[],
+    timeoutMs: number,
+  ): Promise<unknown> {
     try {
       const response = await fetch(`${settings.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -983,20 +1325,14 @@ export class AssistantService {
         },
         body: JSON.stringify({
           model: settings.model,
-          messages: [
-            { role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
-            ...(memoryContext
-              ? [{ role: 'system', content: memoryContext }]
-              : []),
-            ...buildUpstreamMessages(dto.history),
-            { role: 'user', content: dto.prompt },
-          ],
+          messages,
           tools: ASSISTANT_UPSTREAM_TOOLS,
           tool_choice: 'auto',
         }),
         // `AbortSignal.timeout` is unref'd, so a hung vendor can never hold a
-        // worker (or the process) open past this budget.
-        signal: AbortSignal.timeout(settings.timeoutMs),
+        // worker (or the process) open past this budget. `timeoutMs` is what is
+        // left of the answer's ONE budget, never a fresh AI_TIMEOUT_MS.
+        signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
       });
       if (!response.ok) {
         throw new BadGatewayException('assistant.ai_upstream_error');
@@ -1031,7 +1367,7 @@ export class AssistantService {
     tool: AssistantToolName,
     args: Record<string, unknown>,
   ): Promise<
-    | { kind: 'read'; report: AssistantReport }
+    | { kind: 'read'; report: AssistantReport; sourceIds: string[] }
     | { kind: 'write'; action: AssistantActionProposal }
   > {
     if (ASSISTANT_TOOL_HANDLERS[tool].kind === 'write') {
@@ -1046,11 +1382,7 @@ export class AssistantService {
     }
     return {
       kind: 'read',
-      report: await this.runReadTool(
-        userId,
-        tool as AssistantReadToolName,
-        args,
-      ),
+      ...(await this.runReadTool(userId, tool as AssistantReadToolName, args)),
     };
   }
 
@@ -1060,6 +1392,13 @@ export class AssistantService {
    * `price_update` and `menu_item` resolve stored rows before building their
    * card; the other six are pure and echo the arguments they were handed. Every
    * branch PROPOSES — no branch writes.
+   *
+   * #266: a target is proven before its card exists. `category_create` /
+   * `theme_apply` read the menu through the menu module's owner-scoped
+   * `getMenuById`, and `stock_in` / `stock_adjust` read the pantry row through
+   * the inventory module's, so a draft can never name a row another tenant
+   * holds. A name that matched several rows never reaches this method at all:
+   * the resolver raises the clarification first.
    */
   private async proposeAction(
     userId: string,
@@ -1073,16 +1412,36 @@ export class AssistantService {
         return this.buildMenuItemDraft(userId, args);
       case 'menu_create':
         return buildMenuCreateAction({ args });
-      case 'category_create':
-        return buildCategoryCreateAction({ args });
-      case 'theme_apply':
-        return buildThemeApplyAction({ args });
+      case 'category_create': {
+        const menu = await this.requireOwnedMenu(userId, asText(args.menuId));
+        return buildCategoryCreateAction({ args, menuName: asText(menu.name) });
+      }
+      case 'theme_apply': {
+        const menu = await this.requireOwnedMenu(userId, asText(args.menuId));
+        return buildThemeApplyAction({ args, menuName: asText(menu.name) });
+      }
       case 'inventory_create':
         return buildInventoryCreateAction({ args });
-      case 'stock_in':
-        return buildStockInAction({ args });
-      case 'stock_adjust':
-        return buildStockAdjustAction({ args });
+      case 'stock_in': {
+        const item = await this.requireOwnedInventoryItem(
+          userId,
+          asText(args.itemId),
+        );
+        return buildStockInAction({
+          args,
+          itemName: asText(item?.item?.name),
+        });
+      }
+      case 'stock_adjust': {
+        const item = await this.requireOwnedInventoryItem(
+          userId,
+          asText(args.itemId),
+        );
+        return buildStockAdjustAction({
+          args,
+          itemName: asText(item?.item?.name),
+        });
+      }
     }
     // Unreachable through the registry, but a write name must never be read as
     // a report.
@@ -1091,11 +1450,18 @@ export class AssistantService {
 
   // ----------------------------------------------------------------- read tools
 
+  /**
+   * One read tool: the card plus the ids its output was computed from.
+   *
+   * The ids feed the answer's evidence, so a client can point at the same rows
+   * the card counts. Aggregates (sales, customers, theme) have none: their
+   * output is a sum or a suggestion, not a set of rows.
+   */
   private async runReadTool(
     userId: string,
     tool: AssistantReadToolName,
     args: Record<string, unknown>,
-  ): Promise<AssistantReport> {
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
     switch (tool) {
       case 'sales_report': {
         const days =
@@ -1110,23 +1476,29 @@ export class AssistantService {
         });
         // The reports clamp is authoritative: a card never claims a window the
         // overview did not actually cover.
-        return buildSalesReport(
-          salesReportInputFromOverview(
-            overview,
-            overview.range.trendDays,
-            now,
-            days,
+        return {
+          report: buildSalesReport(
+            salesReportInputFromOverview(
+              overview,
+              overview.range.trendDays,
+              now,
+              days,
+            ),
           ),
-        );
+          sourceIds: [],
+        };
       }
       case 'stock_audit': {
         const overview = await this.reportsService.getOverview(userId, {
           include: ['inventory'],
         });
-        return buildStockReport({
-          ...stockReportInputFromOverview(overview),
-          now: new Date(),
-        });
+        return {
+          report: buildStockReport({
+            ...stockReportInputFromOverview(overview),
+            now: new Date(),
+          }),
+          sourceIds: collectSourceIds(overview.inventory?.lowStock),
+        };
       }
       case 'customer_insight': {
         const days =
@@ -1136,16 +1508,19 @@ export class AssistantService {
           userId,
           this.readWindow(args, days, now),
         );
-        return buildCustomerInsight(
-          customerInsightInputFromReport(insight, now, days),
-        );
+        return {
+          report: buildCustomerInsight(
+            customerInsightInputFromReport(insight, now, days),
+          ),
+          sourceIds: [],
+        };
       }
       case 'inventory_search':
         return this.buildInventorySearch(userId, args);
       case 'recipe_lookup':
         return this.buildRecipeLookup(userId, args);
       case 'theme_suggest':
-        return this.buildThemeSuggestion(args);
+        return { report: this.buildThemeSuggestion(args), sourceIds: [] };
     }
     // Unreachable through the registry, but a read must never be executed as a
     // write.
@@ -1180,8 +1555,8 @@ export class AssistantService {
    *
    * The returned object is a copy: the model's payload stays untouched, while
    * every tool below — and the proposal the client echoes back — sees only ids.
-   * A name matching nothing is a 404, an ambiguous one is a 400, and neither
-   * leaks whether a same-named row exists in another tenant.
+   * A name matching nothing is a 404 and several are a clarification (#266);
+   * neither leaks whether a same-named row exists in another tenant.
    */
   private async resolveNames(
     userId: string,
@@ -1231,19 +1606,19 @@ export class AssistantService {
     return asText(value).trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
-  /** One match, or the caller's own i18n answer for zero / many. */
-  private oneTarget(matches: { id: string; name: string }[]): string {
+  /**
+   * One match, or the caller's own answer for zero / many.
+   *
+   * Zero is the ordinary 404. Many is not an error the owner caused: it is a
+   * question with too little information, so it carries the candidates and
+   * `AssistantService.message` turns it into a clarification card (#266).
+   */
+  private oneTarget(matches: AssistantClarificationOption[]): string {
     if (matches.length === 0) {
       throw new NotFoundException('assistant.target_not_found');
     }
     if (matches.length > 1) {
-      const names = matches
-        .slice(0, 5)
-        .map((row) => row.name)
-        .join('، ');
-      throw new BadRequestException(
-        `${this.i18n.t('assistant.ambiguous_target')} ${names}`,
-      );
+      throw new AssistantAmbiguousTargetError(matches);
     }
     return matches[0].id;
   }
@@ -1268,7 +1643,7 @@ export class AssistantService {
   ): Promise<string> {
     const wanted = this.normalizeName(name);
     const trees = await this.ownedTrees(userId);
-    const matches: { id: string; name: string }[] = [];
+    const matches: AssistantClarificationOption[] = [];
     for (const tree of trees) {
       for (const category of tree.categories ?? []) {
         for (const item of category.items ?? []) {
@@ -1277,7 +1652,13 @@ export class AssistantService {
             ...(item.translations ?? []).map((row) => row.name ?? ''),
           ];
           if (names.some((row) => this.normalizeName(row) === wanted)) {
-            matches.push({ id: item.id, name: item.name });
+            matches.push({
+              id: item.id,
+              label: item.name,
+              // Two «چای» differ only by where they live; the hint is what
+              // makes the card a choice instead of a riddle.
+              hint: [tree.name, category.name].filter(Boolean).join(' / '),
+            });
           }
         }
       }
@@ -1291,7 +1672,7 @@ export class AssistantService {
   ): Promise<string> {
     const wanted = this.normalizeName(name);
     const trees = await this.ownedTrees(userId);
-    const matches: { id: string; name: string }[] = [];
+    const matches: AssistantClarificationOption[] = [];
     for (const tree of trees) {
       for (const category of tree.categories ?? []) {
         const names = [
@@ -1299,7 +1680,11 @@ export class AssistantService {
           ...(category.translations ?? []).map((row) => row.name ?? ''),
         ];
         if (names.some((row) => this.normalizeName(row) === wanted)) {
-          matches.push({ id: category.id, name: category.name });
+          matches.push({
+            id: category.id,
+            label: category.name,
+            hint: tree.name,
+          });
         }
       }
     }
@@ -1312,7 +1697,7 @@ export class AssistantService {
     return this.oneTarget(
       trees
         .filter((tree) => this.normalizeName(tree.name) === wanted)
-        .map((tree) => ({ id: tree.id, name: tree.name })),
+        .map((tree) => ({ id: tree.id, label: tree.name })),
     );
   }
 
@@ -1326,7 +1711,12 @@ export class AssistantService {
     const { rows } = await this.readWholePantry(userId, { search: name });
     const matches = rows
       .filter((row) => this.normalizeName(row.name) === wanted)
-      .map((row) => ({ id: asId(row._id), name: asText(row.name) }));
+      .map((row) => ({
+        id: asId(row._id),
+        label: asText(row.name),
+        hint: asText(row.baseUnit),
+      }))
+      .filter((row) => row.id !== '');
     return this.oneTarget(matches);
   }
 
@@ -1346,7 +1736,7 @@ export class AssistantService {
   private async buildInventorySearch(
     userId: string,
     args: Record<string, unknown>,
-  ): Promise<AssistantReport> {
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
     const search = asText(args.search).trim();
     const lowStock = args.lowStock === true;
     const { rows, seen, total, lowCount, truncated } =
@@ -1358,20 +1748,25 @@ export class AssistantService {
     if (rows.length === 0 && !search && !lowStock) {
       throw new NotFoundException('assistant.no_items_yet');
     }
-    return buildInventorySearchReport({
-      ...(truncated ? { truncated, totalRows: total } : {}),
-      itemCount: seen,
-      lowCount,
-      items: rows.map((row) => ({
-        label: asText(row.name),
-        qty: asNumber(row.currentStock),
-        baseUnit: asText(row.baseUnit),
-        // The service already filtered by `$expr` when `lowStock` was asked
-        // for; comparing the stored numbers keeps one rule for the card whether
-        // or not the read was narrowed.
-        low: asNumber(row.currentStock) <= asNumber(row.minStock),
-      })),
-    });
+    return {
+      report: buildInventorySearchReport({
+        ...(truncated ? { truncated, totalRows: total } : {}),
+        itemCount: seen,
+        lowCount,
+        items: rows.map((row) => ({
+          label: asText(row.name),
+          qty: asNumber(row.currentStock),
+          baseUnit: asText(row.baseUnit),
+          // The service already filtered by `$expr` when `lowStock` was asked
+          // for; comparing the stored numbers keeps one rule for the card whether
+          // or not the read was narrowed.
+          low: asNumber(row.currentStock) <= asNumber(row.minStock),
+        })),
+      }),
+      // The rows the card printed, not the whole pantry: evidence must describe
+      // what was actually handed to the owner.
+      sourceIds: collectSourceIds(rows),
+    };
   }
 
   /**
@@ -1439,7 +1834,7 @@ export class AssistantService {
   private async buildRecipeLookup(
     userId: string,
     args: Record<string, unknown>,
-  ): Promise<AssistantReport> {
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
     const menuItemId = asText(args.menuItemId);
     const item = await this.itemRepository.findOwnedItemById(
       userId,
@@ -1467,12 +1862,20 @@ export class AssistantService {
       unit: asText(line.unit),
       cost: costOf.get(line.inventoryItemId) ?? 0,
     }));
-    return buildRecipeLookupReport({
-      itemName: asText(item.name),
-      hasRecipe: ingredients.length > 0,
-      ingredients,
-      totalCost: asNumber(cost.totalCost),
-    });
+    return {
+      report: buildRecipeLookupReport({
+        itemName: asText(item.name),
+        hasRecipe: ingredients.length > 0,
+        ingredients,
+        totalCost: asNumber(cost.totalCost),
+      }),
+      // The item and the pantry rows its recipe consumed: both are ids the
+      // answer's cost was computed from.
+      sourceIds: collectSourceIds({
+        menuItemId,
+        ingredients: stored.recipe?.ingredients,
+      }),
+    };
   }
 
   /**
@@ -2234,7 +2637,7 @@ export class AssistantService {
   private async requireOwnedMenu(
     userId: string,
     menuId: string,
-  ): Promise<void> {
+  ): Promise<MenuResponse> {
     const { items } = await this.menuService.getMenusByUserId(userId, {
       pageNumber: 1,
       pageSize: 1,
@@ -2244,7 +2647,7 @@ export class AssistantService {
     }
     // `MenuService.getMenuById` re-checks `userId` on the tree and throws
     // `menu.menu_not_found`, so a foreign id is absent and never forbidden.
-    await this.menuService.getMenuById(userId, menuId);
+    return await this.menuService.getMenuById(userId, menuId);
   }
 
   /**
@@ -2257,14 +2660,16 @@ export class AssistantService {
    * untouched — a database error must not be dressed up as a 404.
    *
    * This re-reads what `stockIn` / `adjust` will read again: it is the price of
-   * proving the id before the write rather than after it.
+   * proving the id before the write rather than after it. The detail is
+   * returned so a proposal can label the row with its stored name instead of
+   * its UUID.
    */
   private async requireOwnedInventoryItem(
     userId: string,
     itemId: string,
-  ): Promise<void> {
+  ): Promise<Awaited<ReturnType<InventoryService['getItemDetail']>>> {
     try {
-      await this.inventoryService.getItemDetail(userId, itemId);
+      return await this.inventoryService.getItemDetail(userId, itemId);
     } catch (err) {
       if (err instanceof NotFoundException) {
         throw new NotFoundException('assistant.inventory_item_not_found');

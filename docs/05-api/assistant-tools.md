@@ -58,7 +58,7 @@ is returned, and removed from the echoed `args`:
 | condition | result |
 | --- | --- |
 | no owned row with that name | `404 assistant.target_not_found` |
-| several owned rows with that name | `400 assistant.ambiguous_target`, with up to five names appended |
+| several owned rows with that name | `200` with a `clarification` block (`assistant.ambiguous_target` text, up to five `{ id, label, hint? }` options, ۵ دقیقه اعتبار) and **no** proposal/write |
 | more than 20 resolved targets | `400 assistant.too_many_targets` |
 
 An id that belongs to another tenant is still `404` (`menu.item_not_found` /
@@ -365,7 +365,7 @@ Both **responses** always carry one top-level field (the *request* field of the 
 
 | route | field |
 | --- | --- |
-| `POST /assistant/message` | `conversationId: string` alongside `text` / `report?` / `action?` / `model?` / `usage?` |
+| `POST /assistant/message` | `conversationId: string` alongside `text` / `report?` / `action?` / `model?` / `usage?` / `clarification?` / `evidence?` / `grounding?` / `truncated?` |
 | `POST /assistant/execute` | `conversationId: string` alongside `ok` / `message` |
 
 On the response it is always a string, never null and never absent: when the request omits
@@ -396,7 +396,7 @@ source of truth and uses a full Persian sentence with a trailing `.`.
 | `post_verify_failed` | `InternalServerErrorException` (post-write re-read mismatch) |
 | `tool_not_available_on_plan` | prose in `/message` for one blocked tool, not an exception (W0-13) |
 | `too_many_targets` | `BadRequestException` (W0-11) |
-| `ambiguous_target` | `BadRequestException` with up to five names (W0-11) |
+| `ambiguous_target` | `200` clarification block with up to five options; no write (W0-11، #266) |
 | `target_not_found` | `NotFoundException` (W0-11) |
 
 Throw sites use the **namespaced** string and never translate at the throw:

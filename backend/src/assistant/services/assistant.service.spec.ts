@@ -12,6 +12,8 @@ import { AssistantService, ExecuteAssistantResult } from './assistant.service';
 import {
   ASSISTANT_ACTION_TTL_MS,
   ASSISTANT_CONFIRMATION_TEXT,
+  ASSISTANT_LOOP_TIMEOUT_NOTE,
+  ASSISTANT_LOOP_TRUNCATED_NOTE,
   ASSISTANT_READ_TOOLS,
   buildSalesReport,
   canonicalArgsHash,
@@ -47,7 +49,7 @@ const ENV = {
 } as Record<string, string>;
 
 /** One upstream `tool_calls` answer. */
-function toolReply(name: string, args: unknown, content = '') {
+function toolReply(name: string, args: unknown, content = '', id = 'c1') {
   return {
     model: 'gapgpt-agent',
     choices: [
@@ -57,11 +59,42 @@ function toolReply(name: string, args: unknown, content = '') {
           content,
           tool_calls: [
             {
-              id: 'c1',
+              id,
               type: 'function',
               function: { name, arguments: JSON.stringify(args) },
             },
           ],
+        },
+      },
+    ],
+    usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 },
+  };
+}
+
+/** One `tool_calls` entry a multi-call reply fixture wants to send. */
+interface ToolCallFixture {
+  id: string;
+  name: string;
+  args: unknown;
+}
+
+/** One upstream answer carrying several tool calls at once. */
+function multiToolReply(calls: ToolCallFixture[]) {
+  return {
+    model: 'gapgpt-agent',
+    choices: [
+      {
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: calls.map((call) => ({
+            id: call.id,
+            type: 'function',
+            function: {
+              name: call.name,
+              arguments: JSON.stringify(call.args),
+            },
+          })),
         },
       },
     ],
@@ -2475,7 +2508,7 @@ describe('AssistantService', () => {
       expect(reply.action?.tool).toBe('price_update');
     });
 
-    it('refuses an ambiguous name with the candidate names and no draft', async () => {
+    it('asks which candidate an ambiguous name means, with no draft and no write', async () => {
       const t = setup();
       restoreAll = t.restore;
       t.fetch.mockResolvedValue(
@@ -2495,11 +2528,39 @@ describe('AssistantService', () => {
         total: 2,
       });
 
-      await expect(
-        t.service.message(ownerId, { prompt: 'چای' } as never),
-      ).rejects.toThrow(t.i18n.t('assistant.ambiguous_target'));
+      const reply = await t.service.message(ownerId, {
+        prompt: 'چای',
+      } as never);
+
+      // The clarification is the answer: both owned candidates, by id and
+      // label, and the translated question the owner already knows.
+      expect(reply.text).toBe(t.i18n.t('assistant.ambiguous_target'));
+      expect(reply.clarification?.options).toEqual([
+        { id: itemA, label: 'چای' },
+        { id: itemB, label: 'چای' },
+      ]);
+      expect(reply.clarification?.expiresAt).toEqual(expect.any(String));
+      // No proposal and no write: the ambiguous name never reached a builder.
+      expect(reply.action).toBeUndefined();
+      expect(reply.report).toBeUndefined();
       expect(t.inventoryService.adjust).not.toHaveBeenCalled();
-      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(1);
+      expect(t.conversationService.markAction).not.toHaveBeenCalled();
+      expect(t.conversationService.claimAction).not.toHaveBeenCalled();
+      // One question turn and one clarification turn, neither carrying an
+      // action the owner could confirm by mistake.
+      const turns = t.conversationService.appendTurn.mock.calls.map(
+        (call) => (call as unknown[])[2] as Record<string, unknown>,
+      );
+      expect(turns).toHaveLength(2);
+      expect(turns[1]).toEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          text: t.i18n.t('assistant.ambiguous_target'),
+        }),
+      );
+      expect(turns[1].action).toBeUndefined();
+      // The model was asked once; no tool ran, so no second round trip.
+      expect(t.fetch).toHaveBeenCalledTimes(1);
     });
 
     it('reports a name with no owned match as not found', async () => {
@@ -2681,6 +2742,10 @@ describe('AssistantService', () => {
       expect(result.report?.rows).toHaveLength(INVENTORY_SEARCH_ROW_LIMIT);
       expect(result.report?.truncated).toBe(true);
       expect(result.report?.totalRows).toBe(5000);
+      // The flag is exposed, but this is a clipped card, not the step cap, so
+      // the answer must not claim the tool loop was capped.
+      expect(result.truncated).toBe(true);
+      expect(result.text).not.toContain(ASSISTANT_LOOP_TRUNCATED_NOTE);
       // The footer prints raw counts (no thousands separator) and the slice.
       expect(result.report?.footer).toContain('5000 قلم');
       expect(result.report?.footer).toContain('500 مورد');
@@ -4079,6 +4144,368 @@ describe('AssistantService', () => {
       expect(t.warn).toHaveBeenCalledWith('Assistant memory update failed');
       // Memory is an optimisation of the next prompt, never a precondition.
       expect(reply.text).toBe('سلام!');
+    });
+  });
+
+  describe('bounded tool loop and grounding (#266)', () => {
+    it('runs two read tools and cites both tool outputs', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(
+            toolReply('recipe_lookup', { menuItemId: itemA }, '', 'c1'),
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('inventory_search', {}, '', 'c2')),
+        )
+        .mockResolvedValueOnce(
+          jsonReply(proseReply('رسپی و انبار آماده است.')),
+        );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.recipeService.getRecipeByMenuItem.mockResolvedValue({
+        recipe: {
+          ingredients: [{ inventoryItemId, qty: 150, unit: 'g' }],
+        },
+        ingredients: [
+          { inventoryItemId, name: 'گوشت', qtyBase: 150, totalCost: 0 },
+        ],
+      });
+      t.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ inventoryItemId, totalCost: 45000 }],
+        totalCost: 45000,
+      });
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            name: 'گوشت',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+        ],
+        total: 1,
+      });
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'رسپی برگر و انبار',
+      } as never);
+
+      expect(reply.text).toBe('رسپی و انبار آماده است.');
+      expect(reply.evidence?.map((entry) => entry.id)).toEqual(['e1', 'e2']);
+      expect(reply.evidence?.map((entry) => entry.tool)).toEqual([
+        'recipe_lookup',
+        'inventory_search',
+      ]);
+      expect(reply.evidence?.[0]?.sourceIds).toEqual(
+        expect.arrayContaining([itemA, inventoryItemId]),
+      );
+      expect(reply.evidence?.[1]?.sourceIds).toEqual([inventoryItemId]);
+      expect(reply.grounding).toEqual({
+        status: 'verified',
+        numericCheck: 'passed',
+        citationCheck: 'passed',
+        evidenceCount: 2,
+      });
+      // The second upstream call carries the first tool result back as a
+      // `role: 'tool'` message paired with the call it answers.
+      const second = posted(t.fetch, 1).messages as unknown as {
+        role: string;
+        tool_call_id?: string;
+      }[];
+      expect(second[second.length - 1]).toEqual(
+        expect.objectContaining({ role: 'tool', tool_call_id: 'c1' }),
+      );
+      // Two tools are still one AI request against the monthly quota.
+      expect(t.planLimits.consumeAiQuota).toHaveBeenCalledTimes(1);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('stops at the step cap and says the answer is truncated', async () => {
+      const t = setup({ ...ENV, ASSISTANT_MAX_STEPS: '2' });
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 1 }, '', 'c1')),
+        )
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 2 }, '', 'c2')),
+        )
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 3 }, '', 'c3')),
+        );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      expect(reply.truncated).toBe(true);
+      expect(reply.text).toContain(ASSISTANT_LOOP_TRUNCATED_NOTE);
+      // Exactly the cap ran: the third tool call was never executed.
+      expect(t.reportsService.getOverview).toHaveBeenCalledTimes(2);
+      expect(reply.evidence).toHaveLength(2);
+      expect(t.conversationService.appendTurn).toHaveBeenCalledTimes(2);
+      expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+    });
+
+    it('stops on a repeated call instead of executing it twice', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('sales_report', { days: 7 })),
+      );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      // The second identical answer cannot teach the model anything new.
+      expect(t.reportsService.getOverview).toHaveBeenCalledTimes(1);
+      expect(reply.evidence).toHaveLength(1);
+      // A repeat is a stuck model, not the step cap: no truncation is claimed.
+      expect(reply.truncated).toBeUndefined();
+      expect(reply.text).not.toContain(ASSISTANT_LOOP_TRUNCATED_NOTE);
+    });
+
+    it('runs every tool call of one reply and answers each with its own id', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(
+            multiToolReply([
+              { id: 'c1', name: 'recipe_lookup', args: { menuItemId: itemA } },
+              { id: 'c2', name: 'inventory_search', args: {} },
+            ]),
+          ),
+        )
+        .mockResolvedValueOnce(jsonReply(proseReply('تمام شد.')));
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.recipeService.getRecipeByMenuItem.mockResolvedValue({
+        recipe: {
+          ingredients: [{ inventoryItemId, qty: 150, unit: 'g' }],
+        },
+        ingredients: [
+          { inventoryItemId, name: 'گوشت', qtyBase: 150, totalCost: 0 },
+        ],
+      });
+      t.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [{ inventoryItemId, totalCost: 45000 }],
+        totalCost: 45000,
+      });
+      t.inventoryService.listItems.mockResolvedValue({
+        items: [
+          {
+            _id: inventoryItemId,
+            name: 'گوشت',
+            currentStock: 4000,
+            minStock: 500,
+            baseUnit: 'g',
+          },
+        ],
+        total: 1,
+      });
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'رسپی و انبار',
+      } as never);
+
+      expect(reply.evidence?.map((entry) => entry.tool)).toEqual([
+        'recipe_lookup',
+        'inventory_search',
+      ]);
+      const second = posted(t.fetch, 1).messages as unknown as {
+        role: string;
+        tool_call_id?: string;
+        tool_calls?: { id: string }[];
+      }[];
+      const assistantMessage = second.find(
+        (message) => message.role === 'assistant' && message.tool_calls,
+      );
+      expect(assistantMessage?.tool_calls?.map((call) => call.id)).toEqual([
+        'c1',
+        'c2',
+      ]);
+      expect(
+        second
+          .filter((message) => message.role === 'tool')
+          .map((message) => message.tool_call_id),
+      ).toEqual(['c1', 'c2']);
+    });
+
+    it('flags a cut tool result while keeping the full card', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('inventory_search', {})));
+      const longName = 'م'.repeat(200);
+      t.inventoryService.listItems.mockResolvedValue({
+        items: Array.from(
+          { length: INVENTORY_SEARCH_ROW_LIMIT },
+          (_, index) => ({
+            _id: randomUUID(),
+            name: `${longName} ${index}`,
+            currentStock: 10,
+            minStock: 1,
+            baseUnit: 'g',
+          }),
+        ),
+        total: INVENTORY_SEARCH_ROW_LIMIT,
+      });
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'انبار',
+      } as never);
+
+      // Only the copy in the next prompt was cut; the stored card is complete.
+      expect(reply.truncated).toBe(true);
+      expect(reply.report?.rows).toHaveLength(INVENTORY_SEARCH_ROW_LIMIT);
+      // A cut tool result is not the step cap, so it must not claim one.
+      expect(reply.text).not.toContain(ASSISTANT_LOOP_TRUNCATED_NOTE);
+    });
+
+    it('keeps the card when the final model message is empty after a tool', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 7 })),
+        )
+        .mockResolvedValueOnce(
+          jsonReply({
+            choices: [{ message: { role: 'assistant', content: '   ' } }],
+          }),
+        );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      // Nothing to say is not a failure once a card exists: the card is the
+      // answer, and its title is the text.
+      expect(reply.report).toBeDefined();
+      expect(reply.text).toBe(reply.report?.title);
+      expect(reply.evidence).toHaveLength(1);
+    });
+
+    it('stops the loop when the answer time budget is spent', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      let clock = 0;
+      const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      t.fetch.mockImplementation(() => {
+        // The first upstream call uses up the whole 30s budget.
+        clock = 30_000;
+        return Promise.resolve(
+          jsonReply(toolReply('sales_report', { days: 7 })),
+        );
+      });
+      try {
+        const reply = await t.service.message(ownerId, {
+          prompt: 'فروش',
+        } as never);
+
+        // No second call is started against an already-spent budget.
+        expect(t.fetch).toHaveBeenCalledTimes(1);
+        expect(reply.truncated).toBe(true);
+        expect(reply.text).toContain(ASSISTANT_LOOP_TIMEOUT_NOTE);
+        expect(reply.evidence).toHaveLength(1);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('replaces a number no tool reported and marks the grounding partial', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 7 })),
+        )
+        .mockResolvedValueOnce(jsonReply(proseReply('فروش ۹۹۹ تومان بود.')));
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'فروش',
+      } as never);
+
+      expect(reply.grounding?.numericCheck).toBe('failed');
+      expect(reply.grounding?.status).toBe('partial');
+      // The invented number is gone from the answer, in either digit script.
+      expect(reply.text).not.toContain('۹۹۹');
+      expect(reply.text).not.toContain('999');
+      // What is left is the card itself, which is tool output.
+      expect(reply.text).toContain(reply.report?.title ?? '');
+      expect(reply.text).toContain(reply.report?.metrics[0]?.value ?? '');
+    });
+
+    it('keeps the earlier evidence when a later tool is refused by the plan', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch
+        .mockResolvedValueOnce(
+          jsonReply(toolReply('sales_report', { days: 7 })),
+        )
+        .mockResolvedValueOnce(jsonReply(toolReply('stock_audit', {})));
+      t.reportsService.getOverview
+        .mockResolvedValueOnce(reportsOverview())
+        .mockRejectedValueOnce(new PlanLimitExceededException('plus'));
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'فروش و انبار',
+      } as never);
+
+      expect(reply.text).toBe(t.i18n.t('assistant.tool_not_available_on_plan'));
+      expect(reply.report).toBeUndefined();
+      expect(reply.action).toBeUndefined();
+      // The sales read did happen and stays cited; the refused tool added none.
+      expect(reply.evidence).toHaveLength(1);
+      expect(reply.evidence?.[0]?.tool).toBe('sales_report');
+    });
+
+    it('refuses to propose a category inside a menu the owner does not hold', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('category_create', { menuId, name: 'نوشیدنی' })),
+      );
+      t.menuService.getMenuById.mockRejectedValue(
+        new NotFoundException('menu.menu_not_found'),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'دسته بساز' } as never),
+      ).rejects.toThrow('menu.menu_not_found');
+      // The target was proven before any builder ran, so nothing was written.
+      expect(t.menuService.createCategory).not.toHaveBeenCalled();
+      expect(t.menuService.createMenu).not.toHaveBeenCalled();
+    });
+
+    it('refuses to propose a stock change on an item the owner does not hold', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('stock_in', {
+            itemId: inventoryItemId,
+            qty: 2,
+            unit: 'kg',
+            unitPrice: 1000,
+          }),
+        ),
+      );
+      t.inventoryService.getItemDetail.mockRejectedValue(
+        new NotFoundException('inventory.item_not_found'),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'دو کیلو خریدم' } as never),
+      ).rejects.toThrow('assistant.inventory_item_not_found');
+      expect(t.inventoryService.stockIn).not.toHaveBeenCalled();
     });
   });
 });
