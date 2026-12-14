@@ -7,6 +7,7 @@ import {
 import * as crypto from 'crypto';
 import { randomUUID } from 'crypto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
+import { orderIdempotencyFingerprint } from '../order-idempotency';
 import { OrderTrendRow } from './order.repository';
 import { OrderService } from './order.service';
 
@@ -149,6 +150,8 @@ function setup(cache?: unknown) {
       .mockResolvedValue({ total: 0, today: 0, active: 0 }),
     topItems: jest.fn().mockResolvedValue([]),
     nextOrderNumber: jest.fn().mockResolvedValue('A-1001'),
+    // #290: the (owner, key) replay read. Null is the first submission.
+    findByIdempotencyKey: jest.fn().mockResolvedValue(null),
     // #198: the refund ledger. Defaults describe a first refund on an order
     // with nothing refunded yet; each test overrides what it is about.
     lockOrder: jest.fn().mockResolvedValue(true),
@@ -771,6 +774,9 @@ describe('OrderService', () => {
         .mockResolvedValueOnce('A-1002');
       const collision = Object.assign(new Error('unique'), {
         code: 'P2002',
+        // #290: only the order-number sequence retries; a key collision
+        // replays instead.
+        meta: { target: ['userId', 'orderNumber'] },
       });
       ctx.orderRepository.create
         .mockRejectedValueOnce(collision)
@@ -1102,6 +1108,9 @@ describe('OrderService', () => {
         .mockResolvedValueOnce('A-1002');
       const collision = Object.assign(new Error('unique'), {
         code: 'P2002',
+        // #290: only the order-number sequence retries; a key collision
+        // replays instead.
+        meta: { target: ['userId', 'orderNumber'] },
       });
       ctx.orderRepository.create
         .mockRejectedValueOnce(collision)
@@ -5911,6 +5920,374 @@ describe('OrderService', () => {
         expect.objectContaining({ customerId }),
         expect.anything(),
       );
+    });
+  });
+
+  describe('order idempotency (#290)', () => {
+    const key = 'submit-7f3a';
+
+    function ownerDto(overrides: Record<string, unknown> = {}) {
+      return createDto({ menuId, idempotencyKey: key, ...overrides });
+    }
+
+    function wireOwnerCreate(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+    }
+
+    it('first create persists the key and its fingerprint and notifies once', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      let written: Record<string, unknown> | undefined;
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => {
+          written = doc;
+          return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+        },
+      );
+      const dto = ownerDto();
+
+      await ctx.service.createManualOrder(ownerId, dto);
+
+      expect(ctx.orderRepository.findByIdempotencyKey).toHaveBeenCalledWith(
+        ownerId,
+        key,
+      );
+      expect(written).toMatchObject({ idempotencyKey: key });
+      // Computed from the validated DTO only, before any resolution.
+      expect(written?.idempotencyFingerprint).toBe(
+        orderIdempotencyFingerprint(dto),
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+      expect(ctx.pushService.notifyOrderCreated).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps today’s behaviour when no key is sent: no lookup at all', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+
+      await ctx.service.createManualOrder(ownerId, createDto({ menuId }));
+
+      expect(ctx.orderRepository.findByIdempotencyKey).not.toHaveBeenCalled();
+      const written = (
+        ctx.orderRepository.create.mock.calls[0] as unknown as unknown[]
+      )[0] as Record<string, unknown>;
+      expect(written).not.toHaveProperty('idempotencyKey');
+      expect(written).not.toHaveProperty('idempotencyFingerprint');
+    });
+
+    it('replays the prior order with the same mapper and no side effects', async () => {
+      const cache = memoryCache();
+      const ctx = setup(cache);
+      const dto = ownerDto();
+      const prior = orderRow({
+        id: randomUUID(),
+        // The status moved since the first call: a replay answers the order
+        // as stored now.
+        status: 'confirmed',
+        cancelToken: 'original-token',
+        idempotencyKey: key,
+        idempotencyFingerprint: orderIdempotencyFingerprint(dto),
+      });
+      ctx.orderRepository.findByIdempotencyKey.mockResolvedValue(prior);
+
+      const result = await ctx.service.createManualOrder(ownerId, dto);
+
+      expect(result.id).toBe(prior.id);
+      expect(result.status).toBe('confirmed');
+      // The original tracking credential, never a fresh one.
+      expect(result.cancelToken).toBe('original-token');
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.nextOrderNumber).not.toHaveBeenCalled();
+      // Nothing resolved either: no menu, no customer, no promo.
+      expect(ctx.menuRepository.findMenuById).not.toHaveBeenCalled();
+      expect(ctx.customerService.resolveOrCreateByPhone).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebt).not.toHaveBeenCalled();
+      // No notification and no cache invalidation on a replay.
+      expect(ctx.pushService.notifyOrderCreated).not.toHaveBeenCalled();
+      expect(ctx.messaging.send).not.toHaveBeenCalled();
+      expect(cache.del).not.toHaveBeenCalled();
+    });
+
+    it('rejects the same key with a different payload as 409 and writes nothing', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findByIdempotencyKey.mockResolvedValue(
+        orderRow({
+          idempotencyKey: key,
+          idempotencyFingerprint: 'b'.repeat(64),
+        }),
+      );
+
+      const failure = ctx.service.createManualOrder(ownerId, ownerDto());
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toMatchObject({
+        message: 'order.create_idempotency_conflict',
+      });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.nextOrderNumber).not.toHaveBeenCalled();
+    });
+
+    it('scopes the key per business: another owner with the same key creates its own order', async () => {
+      const ctx = setup();
+      const otherOwner = randomUUID();
+      ctx.menuRepository.findMenuById.mockResolvedValue({
+        ...publicMenu(),
+        userId: otherOwner,
+      });
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const foreign = orderRow({
+        userId: ownerId,
+        idempotencyKey: key,
+        idempotencyFingerprint: orderIdempotencyFingerprint(ownerDto()),
+      });
+      // The stored row exists, but the lookup is tenant-scoped: business B
+      // never sees business A's key.
+      ctx.orderRepository.findByIdempotencyKey.mockImplementation(
+        (userId: string) =>
+          Promise.resolve(userId === ownerId ? foreign : null),
+      );
+
+      await ctx.service.createManualOrder(otherOwner, ownerDto());
+
+      expect(ctx.orderRepository.findByIdempotencyKey).toHaveBeenCalledWith(
+        otherOwner,
+        key,
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: otherOwner, idempotencyKey: key }),
+        expect.anything(),
+      );
+      expect(ctx.pushService.notifyOrderCreated).toHaveBeenCalledTimes(1);
+    });
+
+    it('turns a raced unique collision on the key into the winner replay, never a retry', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      const dto = ownerDto();
+      const winner = orderRow({
+        id: randomUUID(),
+        idempotencyKey: key,
+        idempotencyFingerprint: orderIdempotencyFingerprint(dto),
+      });
+      ctx.orderRepository.findByIdempotencyKey
+        // Pre-check: the winner has not committed yet.
+        .mockResolvedValueOnce(null)
+        // After the collision its transaction is committed.
+        .mockResolvedValueOnce(winner);
+      ctx.orderRepository.create.mockRejectedValue(
+        Object.assign(new Error('unique'), {
+          code: 'P2002',
+          meta: { target: ['userId', 'idempotencyKey'] },
+        }),
+      );
+
+      const result = await ctx.service.createManualOrder(ownerId, dto);
+
+      expect(result.id).toBe(winner.id);
+      // One number minted: an idempotency collision is never retried.
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+      expect(ctx.pushService.notifyOrderCreated).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the raced winner carries a different payload', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      const dto = ownerDto();
+      ctx.orderRepository.findByIdempotencyKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          orderRow({
+            idempotencyKey: key,
+            idempotencyFingerprint: 'c'.repeat(64),
+          }),
+        );
+      ctx.orderRepository.create.mockRejectedValue(
+        Object.assign(new Error('unique'), {
+          code: 'P2002',
+          meta: { target: ['userId', 'idempotencyKey'] },
+        }),
+      );
+
+      const failure = ctx.service.createManualOrder(ownerId, dto);
+
+      await expect(failure).rejects.toMatchObject({
+        message: 'order.create_idempotency_conflict',
+      });
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads the winner on a targetless P2002 when a key was sent', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      const dto = ownerDto();
+      const winner = orderRow({
+        id: randomUUID(),
+        idempotencyKey: key,
+        idempotencyFingerprint: orderIdempotencyFingerprint(dto),
+      });
+      ctx.orderRepository.findByIdempotencyKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(winner);
+      // The driver reported no meta.target: the key is still the constraint a
+      // retry could never fix, so it is resolved before any retry.
+      ctx.orderRepository.create.mockRejectedValue(
+        Object.assign(new Error('unique'), { code: 'P2002' }),
+      );
+
+      const result = await ctx.service.createManualOrder(ownerId, dto);
+
+      expect(result.id).toBe(winner.id);
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+      expect(ctx.pushService.notifyOrderCreated).not.toHaveBeenCalled();
+    });
+
+    it('answers 409, never the raw P2002, when a targetless collision has no readable winner', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      // Both the pre-check and the post-collision re-read miss.
+      ctx.orderRepository.findByIdempotencyKey.mockResolvedValue(null);
+      ctx.orderRepository.create.mockRejectedValue(
+        Object.assign(new Error('unique'), { code: 'P2002' }),
+      );
+
+      const failure = ctx.service.createManualOrder(ownerId, ownerDto());
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toMatchObject({
+        message: 'order.create_idempotency_conflict',
+      });
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the order-number retry for a targetless P2002 when no key was sent', async () => {
+      const ctx = setup();
+      wireOwnerCreate(ctx);
+      ctx.orderRepository.nextOrderNumber
+        .mockResolvedValueOnce('A-1001')
+        .mockResolvedValueOnce('A-1002');
+      ctx.orderRepository.create
+        .mockRejectedValueOnce(
+          Object.assign(new Error('unique'), { code: 'P2002' }),
+        )
+        .mockImplementation((doc: Record<string, unknown>) =>
+          Promise.resolve(orderRow({ ...doc, id: randomUUID() })),
+        );
+
+      const result = await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId }),
+      );
+
+      expect(result.orderNumber).toBe('A-1002');
+      // The second attempt wrote the only order.
+      expect(ctx.orderRepository.nextOrderNumber).toHaveBeenCalledTimes(2);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(2);
+      // No key was sent: the replay lookup never runs.
+      expect(ctx.orderRepository.findByIdempotencyKey).not.toHaveBeenCalled();
+    });
+
+    describe('cashier replay', () => {
+      const employeeId = randomUUID();
+      const registerA = randomUUID();
+      const registerB = randomUUID();
+
+      function cashierDto(overrides: Record<string, unknown> = {}) {
+        return createDto({
+          menuId,
+          paymentMethod: 'cash',
+          idempotencyKey: key,
+          ...overrides,
+        });
+      }
+
+      it('answers 404 for a replay outside the assigned registers, before the fingerprint', async () => {
+        const ctx = setup();
+        const dto = cashierDto();
+        ctx.orderRepository.findByIdempotencyKey.mockResolvedValue(
+          orderRow({
+            cashRegisterId: registerA,
+            idempotencyKey: key,
+            // Deliberately mismatched: the register scope runs first, so the
+            // key can never confirm an order the employee may not see.
+            idempotencyFingerprint: 'd'.repeat(64),
+          }),
+        );
+        ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+          { cashRegisterId: registerB },
+        ]);
+
+        const failure = ctx.service.createCashierOrder(
+          ownerId,
+          employeeId,
+          dto,
+        );
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.order_not_found',
+        });
+        // The open-shift check is not re-run on a replay.
+        expect(ctx.shiftService.getOpenShift).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('replays an order on the employee’s own register', async () => {
+        const ctx = setup();
+        const dto = cashierDto();
+        const prior = orderRow({
+          id: randomUUID(),
+          cashRegisterId: registerA,
+          idempotencyKey: key,
+          idempotencyFingerprint: orderIdempotencyFingerprint(dto),
+        });
+        ctx.orderRepository.findByIdempotencyKey.mockResolvedValue(prior);
+        ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+          { cashRegisterId: registerA },
+        ]);
+
+        const result = await ctx.service.createCashierOrder(
+          ownerId,
+          employeeId,
+          dto,
+        );
+
+        expect(result.id).toBe(prior.id);
+        expect(ctx.shiftService.getOpenShift).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('persists key and fingerprint on a first cashier create', async () => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+        ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+        ctx.shiftService.getOpenShift.mockResolvedValue({
+          shift: {
+            id: randomUUID(),
+            ownerId,
+            employeeId,
+            cashRegisterId: registerA,
+            status: 'open',
+          },
+        });
+        const dto = cashierDto();
+
+        await ctx.service.createCashierOrder(ownerId, employeeId, dto);
+
+        expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            userId: ownerId,
+            employeeId,
+            cashRegisterId: registerA,
+            idempotencyKey: key,
+            idempotencyFingerprint: orderIdempotencyFingerprint(dto),
+          }),
+          expect.anything(),
+        );
+      });
     });
   });
 });

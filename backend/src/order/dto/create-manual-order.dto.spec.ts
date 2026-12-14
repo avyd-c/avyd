@@ -64,6 +64,50 @@ describe('CreateManualOrderDto (#143)', () => {
   });
 });
 
+describe('idempotencyKey (#290)', () => {
+  it('accepts an absent key: every call keeps creating a new order', async () => {
+    expect(await validateDto(manualDto())).toHaveLength(0);
+  });
+
+  it('trims the key before it is used', async () => {
+    const dto = manualDto({ idempotencyKey: ' k-1 ' });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+    expect(dto.idempotencyKey).toBe('k-1');
+  });
+
+  it('accepts exactly 100 characters after trim', async () => {
+    expect(
+      await validateDto(manualDto({ idempotencyKey: 'k'.repeat(100) })),
+    ).toHaveLength(0);
+  });
+
+  it('rejects a blank key instead of treating it as absent', async () => {
+    const errors = await validateDto(manualDto({ idempotencyKey: '   ' }));
+
+    expect(errors.some((e) => e.property === 'idempotencyKey')).toBe(true);
+  });
+
+  it('rejects an empty string and a key over 100 characters', async () => {
+    for (const idempotencyKey of ['', 'k'.repeat(101)]) {
+      const errors = await validateDto(manualDto({ idempotencyKey }));
+      expect(errors.some((e) => e.property === 'idempotencyKey')).toBe(true);
+    }
+  });
+
+  it('is not on the public wire: CreatePublicOrderDto rejects it', async () => {
+    const dto = plainToInstance(CreatePublicOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+      customerName: 'علی',
+      idempotencyKey: 'k-1',
+    });
+
+    const errors = await validateDto(dto);
+    expect(errors.some((e) => e.property === 'idempotencyKey')).toBe(true);
+  });
+});
+
 describe('discountCode (#197)', () => {
   it('accepts an optional code on the public wire and normalises it to upper-case', async () => {
     const dto = plainToInstance(CreatePublicOrderDto, {
