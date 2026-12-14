@@ -35,6 +35,13 @@
 
 set -euo pipefail
 
+# Never read the caller's stdin (#287). Compose attaches stdin to the container
+# for `up` and `exec`, and the Deploy workflow runs this script from a
+# `bash -s` heredoc: a child that drains stdin swallows the rest of that script,
+# so the step's own /admin/ smoke and the .git/avyd-last-good-sha write silently
+# stopped running. This script needs no input, so detach once for every child.
+exec </dev/null
+
 usage() {
   cat <<'EOF'
 usage: deploy.sh [prod|dev]
