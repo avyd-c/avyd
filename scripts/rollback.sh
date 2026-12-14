@@ -52,6 +52,12 @@
 
 set -euo pipefail
 
+# Never read the caller's stdin (#287). Compose attaches stdin to the container
+# for `up` and `exec`, and the Deploy workflow calls this script from a
+# `bash -s` heredoc: a child that drains stdin swallows the rest of that script.
+# The rollback needs no input, so detach once for every child.
+exec </dev/null
+
 usage() {
   cat <<'EOF'
 usage: rollback.sh [prod|dev] [<good-sha>]
