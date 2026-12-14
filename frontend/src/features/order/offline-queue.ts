@@ -9,12 +9,10 @@ import type {
  * The queue keeps orders that could not reach the server in `localStorage`,
  * behind a versioned envelope, so a reload or a browser restart never loses a
  * cashier's order. Every entry carries a client-generated idempotency key: a
- * replay after a crash may reach the server twice, and the key is what will let
- * the server answer the first attempt instead of writing a second order once
- * slice B (#290) puts it on the wire. Until then the key is local bookkeeping
- * only: the order DTOs do not accept it (`forbidNonWhitelisted` would 400), so
- * slice C must keep it out of the request body and use it just to identify an
- * entry.
+ * replay after a crash may reach the server twice, and `POST /order/create`
+ * answers the second one with the first order (#290). The key stays on the
+ * entry, never inside the stored body; the replay adds it to the manual
+ * request at send time (the public route does not accept it).
  *
  * Both halves are PURE OR STORAGE-INJECTED: no React, no Redux, no axios and no
  * `window` at module scope. Every entry point takes an optional `Storage`-like
@@ -206,8 +204,9 @@ export type OrderQueueStatus = "queued" | "synced" | "failed";
 /** Fields every queued entry carries, whatever order body it holds. */
 export interface OrderQueueEntryBase {
   /**
-   * Client-generated replay key. Local identity only for now: the server does
-   * not dedupe on it yet (#290), and it is never sent inside the order body.
+   * Client-generated replay key. It identifies one logical order across
+   * retries and is sent in the body of a manual replay only - the public route
+   * does not accept it. Never stored inside `body`.
    */
   idempotencyKey: string;
   /** ISO 8601. Anchors the retention window. */
