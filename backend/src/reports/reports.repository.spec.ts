@@ -5,12 +5,13 @@ const ownerId = randomUUID();
 
 function setup() {
   const order = { findMany: jest.fn() };
-  const orderItem = { findMany: jest.fn() };
+  const orderItem = { findMany: jest.fn(), groupBy: jest.fn() };
   const orderRefund = { findMany: jest.fn() };
   const orderStockDebit = { findMany: jest.fn() };
   const expense = { findMany: jest.fn() };
   const inventoryItem = { findMany: jest.fn() };
   const item = { findMany: jest.fn() };
+  const recipe = { findMany: jest.fn() };
   const prisma = {
     order,
     orderItem,
@@ -19,14 +20,17 @@ function setup() {
     expense,
     inventoryItem,
     item,
+    recipe,
   };
   order.findMany.mockResolvedValue([]);
   orderItem.findMany.mockResolvedValue([]);
+  orderItem.groupBy.mockResolvedValue([]);
   orderRefund.findMany.mockResolvedValue([]);
   orderStockDebit.findMany.mockResolvedValue([]);
   expense.findMany.mockResolvedValue([]);
   inventoryItem.findMany.mockResolvedValue([]);
   item.findMany.mockResolvedValue([]);
+  recipe.findMany.mockResolvedValue([]);
 
   const repository = new ReportsRepository(prisma as never);
   return {
@@ -39,6 +43,7 @@ function setup() {
     expense,
     inventoryItem,
     item,
+    recipe,
   };
 }
 
@@ -312,6 +317,139 @@ describe('ReportsRepository', () => {
 
       expect(result).toEqual([]);
       expect(ctx.inventoryItem.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findOwnerItemsWithPrice', () => {
+    it('reads every owner item with its live price', async () => {
+      const ctx = setup();
+      const rows = [{ id: randomUUID(), name: 'برگر', price: 120_000 }];
+      ctx.item.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findOwnerItemsWithPrice(ownerId);
+
+      expect(ctx.item.findMany).toHaveBeenCalledWith({
+        // Ownership is the relation chain, never a read-then-compare.
+        where: { category: { menu: { userId: ownerId } } },
+        select: { id: true, name: true, price: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('returns an empty list for an owner with no items', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findOwnerItemsWithPrice(ownerId);
+
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('findSoldItemTotals', () => {
+    it('groups the owner non-cancelled sold lines in the half-open window', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      const menuItemId = randomUUID();
+      ctx.orderItem.groupBy.mockResolvedValue([
+        { menuItemId, _sum: { qty: 7, lineTotal: 700 } },
+      ]);
+
+      const result = await ctx.repository.findSoldItemTotals(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.orderItem.groupBy).toHaveBeenCalledWith({
+        by: ['menuItemId'],
+        where: {
+          menuItemId: { not: null },
+          // Tenant and window come through the order relation; a cancelled
+          // line is not a sale.
+          order: {
+            userId: ownerId,
+            status: { not: 'cancelled' },
+            createdAt: { gte: start, lt: endExclusive },
+          },
+        },
+        _sum: { qty: true, lineTotal: true },
+      });
+      expect(result).toEqual([{ menuItemId, unitsSold: 7, revenue: 700 }]);
+    });
+
+    it('drops a deleted item line and defaults a null sum to zero', async () => {
+      const ctx = setup();
+      const menuItemId = randomUUID();
+      ctx.orderItem.groupBy.mockResolvedValue([
+        // `onDelete: SetNull` leaves the sale behind with no menu row.
+        { menuItemId: null, _sum: { qty: 2, lineTotal: 20 } },
+        { menuItemId, _sum: { qty: null, lineTotal: null } },
+      ]);
+
+      const result = await ctx.repository.findSoldItemTotals(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([{ menuItemId, unitsSold: 0, revenue: 0 }]);
+    });
+
+    it('returns an empty list for a window with no sold lines', async () => {
+      const ctx = setup();
+
+      expect(
+        await ctx.repository.findSoldItemTotals(
+          ownerId,
+          new Date('2026-01-10T00:00:00Z'),
+          new Date('2026-01-11T00:00:00Z'),
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  describe('findActiveRecipeCosts', () => {
+    it('reads the active recipes and maps the current version cost', async () => {
+      const ctx = setup();
+      const burger = randomUUID();
+      const tea = randomUUID();
+      const versionless = randomUUID();
+      ctx.recipe.findMany.mockResolvedValue([
+        { menuItemId: burger, versions: [{ totalCostAtSave: 45_000 }] },
+        // A real zero cost stays zero - it is known, not missing.
+        { menuItemId: tea, versions: [{ totalCostAtSave: 0 }] },
+        { menuItemId: versionless, versions: [] },
+      ]);
+
+      const costs = await ctx.repository.findActiveRecipeCosts(ownerId);
+
+      expect(ctx.recipe.findMany).toHaveBeenCalledWith({
+        where: { userId: ownerId, isActive: true },
+        select: {
+          menuItemId: true,
+          versions: {
+            // The immutable current snapshot, never a rewritten old one.
+            where: { superseded: false },
+            orderBy: { version: 'desc' },
+            take: 1,
+            select: { totalCostAtSave: true },
+          },
+        },
+      });
+      expect(costs.get(burger)).toBe(45_000);
+      expect(costs.get(tea)).toBe(0);
+      expect(costs.has(versionless)).toBe(false);
+      expect(costs.size).toBe(2);
+    });
+
+    it('returns an empty map for an owner with no active recipe', async () => {
+      const ctx = setup();
+
+      const costs = await ctx.repository.findActiveRecipeCosts(ownerId);
+
+      expect(costs.size).toBe(0);
     });
   });
 
