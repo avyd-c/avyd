@@ -28,6 +28,7 @@ import { ReportsModule } from '../../reports/reports.module';
 import { OrderModule } from '../../order/order.module';
 import { AssistantModule } from '../assistant.module';
 import { PlanLimitExceededException } from '../../subscription/exceptions/plan-limit-exceeded.exception';
+import type { MenuEngineeringReport } from '../../reports/menu-engineering';
 
 const ownerId = randomUUID();
 const categoryId = randomUUID();
@@ -227,6 +228,47 @@ function reportsInsight() {
   };
 }
 
+/**
+ * The slice-A matrix `getMenuEngineering` answers with.
+ *
+ * Empty by default so a price proposal carries no margin row unless a test
+ * primes one; a read test passes the rows it wants the card to show.
+ */
+function menuMatrix(
+  overrides: Partial<MenuEngineeringReport> = {},
+): MenuEngineeringReport {
+  const rows = overrides.rows ?? [];
+  return {
+    range: { from: '2026-10-01', to: '2026-10-30', days: 30 },
+    rows,
+    totalRows: rows.length,
+    truncated: false,
+    medianUnitsSold: 0,
+    medianMargin: 0,
+    ...overrides,
+  };
+}
+
+/** One slice-A matrix row with only the fields a test varies spelled out. */
+function menuMatrixRow(
+  overrides: Partial<MenuEngineeringReport['rows'][number]> = {},
+): MenuEngineeringReport['rows'][number] {
+  return {
+    menuItemId: itemA,
+    name: 'برگر',
+    sellingPrice: 100000,
+    unitCost: 40000,
+    costKnown: true,
+    margin: 60000,
+    marginPercent: 60,
+    unitsSold: 10,
+    revenue: 1000000,
+    classification: 'star',
+    explanation: 'ستاره: هم پرفروش است و هم حاشیه سود خوبی دارد.',
+    ...overrides,
+  };
+}
+
 function setup(env: Record<string, string> = ENV) {
   const config = { get: jest.fn((key: string) => env[key]) };
   const i18n = { t: jest.fn((key: string) => key.replace(/_/g, ' ')) };
@@ -237,6 +279,7 @@ function setup(env: Record<string, string> = ENV) {
   const reportsService = {
     getOverview: jest.fn(),
     getCustomerInsight: jest.fn(),
+    getMenuEngineering: jest.fn(),
   };
   const inventoryService = {
     getLowStock: jest.fn(),
@@ -290,6 +333,9 @@ function setup(env: Record<string, string> = ENV) {
   orderService.listOrders.mockResolvedValue({ items: [], total: 0 });
   reportsService.getOverview.mockResolvedValue(reportsOverview());
   reportsService.getCustomerInsight.mockResolvedValue(reportsInsight());
+  // Empty by default: a price proposal then carries no margin row, and a test
+  // that wants one primes the matrix it needs.
+  reportsService.getMenuEngineering.mockResolvedValue(menuMatrix());
   inventoryService.getLowStock.mockResolvedValue([]);
   inventoryService.getExpiring.mockResolvedValue([]);
   inventoryService.getValuation.mockResolvedValue({
@@ -556,7 +602,7 @@ describe('AssistantService', () => {
       expect(result.action).toBeUndefined();
     });
 
-    it('posts to the OpenAI chat completions path with all fourteen tools attached', async () => {
+    it('posts to the OpenAI chat completions path with all fifteen tools attached', async () => {
       const t = setup();
       restoreAll = t.restore;
       t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
@@ -566,7 +612,7 @@ describe('AssistantService', () => {
       const request = posted(t.fetch);
       expect(request.url).toBe('https://api.example.test/v1/chat/completions');
       expect(request.model).toBe('gapgpt-agent');
-      expect(request.tools).toHaveLength(14);
+      expect(request.tools).toHaveLength(15);
       expect(request.tools[0].type).toBe('function');
       const [, init] = t.fetch.mock.calls[0] as [string, RequestInit];
       expect(init.method).toBe('POST');
@@ -975,6 +1021,130 @@ describe('AssistantService', () => {
       expect(result.action?.changes[0].to).toBe('100,000');
     });
 
+    it('shows the margin impact of a proposed price from the slice-A cost', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 15,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.reportsService.getMenuEngineering.mockResolvedValue(
+        menuMatrix({ rows: [menuMatrixRow({ unitCost: 40000 })] }),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '115,000' },
+        // 60,000 / 100,000 = 60%; 75,000 / 115,000 = 65.2%.
+        { label: 'حاشیه سود برگر', from: '60%', to: '65.2%' },
+      ]);
+      // A preview is still a proposal: nothing is repriced or audited.
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('keeps the price proposal when the margin preview is refused by the plan', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.reportsService.getMenuEngineering.mockRejectedValue(
+        new PlanLimitExceededException('plus'),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      // The preview needs the orders feature; the proposal is a menu
+      // capability and still stands, without a margin row.
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '110,000' },
+      ]);
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+    });
+
+    it('omits the margin row for an item whose recipe cost is unknown', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      // No active recipe: the matrix flags the cost as unknown, and the card
+      // must not print a 100% margin it did not compute.
+      t.reportsService.getMenuEngineering.mockResolvedValue(
+        menuMatrix({
+          rows: [menuMatrixRow({ costKnown: false, unitCost: 0 })],
+        }),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'قیمت برگر',
+      } as never);
+
+      expect(result.action?.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '110,000' },
+      ]);
+    });
+
+    it('surfaces a margin-preview failure instead of a proposal without its margin', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      // Only a plan refusal degrades to no margin rows; a real read failure
+      // is not hidden behind a proposal.
+      t.reportsService.getMenuEngineering.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'قیمت برگر' } as never),
+      ).rejects.toThrow('db down');
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
+    });
+
     it('returns a menu_item action naming the category the owner owns', async () => {
       const t = setup();
       restoreAll = t.restore;
@@ -1041,6 +1211,8 @@ describe('AssistantService', () => {
         t.service.message(ownerId, { prompt: '...' } as never),
       ).rejects.toThrow(NotFoundException);
       expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      // The target is proven before the margin preview reads anything.
+      expect(t.reportsService.getMenuEngineering).not.toHaveBeenCalled();
     });
   });
 
@@ -1175,6 +1347,7 @@ describe('AssistantService', () => {
       { tool: 'inventory_search', args: {} },
       { tool: 'recipe_lookup', args: { menuItemId: itemA } },
       { tool: 'theme_suggest', args: {} },
+      { tool: 'menu_engineering', args: {} },
     ];
 
     /** The reads each report needs; a read tool never touches a write mock. */
@@ -1192,6 +1365,11 @@ describe('AssistantService', () => {
           ],
           total: 1,
         });
+      }
+      if (tool === 'menu_engineering') {
+        t.reportsService.getMenuEngineering.mockResolvedValue(
+          menuMatrix({ rows: [menuMatrixRow()] }),
+        );
       }
       if (tool === 'recipe_lookup') {
         t.itemRepository.findOwnedItemById.mockResolvedValue(
@@ -1255,6 +1433,176 @@ describe('AssistantService', () => {
     });
   });
 
+  describe('menu_engineering', () => {
+    it('returns the slice-A matrix as a report card and never an action', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('menu_engineering', {})));
+      t.reportsService.getMenuEngineering.mockResolvedValue(
+        menuMatrix({
+          rows: [
+            menuMatrixRow(),
+            menuMatrixRow({ menuItemId: itemB, name: 'چای', unitsSold: 2 }),
+          ],
+          medianUnitsSold: 6,
+          medianMargin: 30000,
+        }),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'مهندسی منو',
+      } as never);
+
+      expect(result.action).toBeUndefined();
+      expect(result.report?.title).toBe('مهندسی منو');
+      expect(result.report?.rows).toHaveLength(2);
+      expect(result.report?.metrics[0].value).toBe('2');
+      // The card's rows are the analysed items, and they feed the evidence.
+      expect(result.evidence?.[0]?.tool).toBe('menu_engineering');
+      expect(result.evidence?.[0]?.sourceIds).toEqual([itemA, itemB]);
+      // A read never writes.
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('reads the asking owner matrix over the local-day window', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(2026, 9, 16, 12, 0, 0, 0));
+      try {
+        const t = setup();
+        restoreAll = t.restore;
+        t.fetch.mockResolvedValue(
+          jsonReply(toolReply('menu_engineering', { days: 7 })),
+        );
+        t.reportsService.getMenuEngineering.mockResolvedValue(
+          menuMatrix({ rows: [menuMatrixRow()] }),
+        );
+
+        await t.service.message(ownerId, { prompt: 'مهندسی منو' } as never);
+
+        // Seven LOCAL calendar days ending today, both ends inclusive, read
+        // for the asking owner (the tenant predicate is slice A's).
+        expect(t.reportsService.getMenuEngineering).toHaveBeenCalledWith(
+          ownerId,
+          { from: '2026-10-10', to: '2026-10-16' },
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('defaults the window to the last 30 local days', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(2026, 9, 16, 12, 0, 0, 0));
+      try {
+        const t = setup();
+        restoreAll = t.restore;
+        t.fetch.mockResolvedValue(jsonReply(toolReply('menu_engineering', {})));
+        t.reportsService.getMenuEngineering.mockResolvedValue(
+          menuMatrix({ rows: [menuMatrixRow()] }),
+        );
+
+        await t.service.message(ownerId, { prompt: 'مهندسی منو' } as never);
+
+        // No days argument: a month of LOCAL calendar days ending today.
+        expect(t.reportsService.getMenuEngineering).toHaveBeenCalledWith(
+          ownerId,
+          { from: '2026-09-17', to: '2026-10-16' },
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('marks the card truncated when the reports clamp shortened the window', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('menu_engineering', { days: 90 })),
+      );
+      t.reportsService.getMenuEngineering.mockResolvedValue(
+        menuMatrix({
+          rows: [menuMatrixRow()],
+          range: { from: '2026-09-17', to: '2026-10-16', days: 30 },
+        }),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'مهندسی منو',
+      } as never);
+
+      expect(result.report?.truncated).toBe(true);
+      expect(result.report?.totalRows).toBe(90);
+      expect(result.report?.footer).toContain(
+        'فقط 30 روز از 90 روز نمایش داده شد.',
+      );
+    });
+
+    it('says how many rows a truncated matrix left out', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('menu_engineering', {})));
+      const rows = Array.from({ length: 25 }, (_, index) =>
+        menuMatrixRow({ name: `آیتم ${index}` }),
+      );
+      t.reportsService.getMenuEngineering.mockResolvedValue(
+        menuMatrix({ rows, totalRows: 25, truncated: true }),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'مهندسی منو',
+      } as never);
+
+      expect(result.report?.truncated).toBe(true);
+      expect(result.report?.totalRows).toBe(25);
+      expect(result.report?.footer).toContain(
+        'فقط 20 ردیف از 25 نمایش داده شد.',
+      );
+    });
+
+    it('answers an item-less menu with its own 404 key', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('menu_engineering', {})));
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'مهندسی منو' } as never),
+      ).rejects.toThrow('assistant.menu_engineering_no_items');
+    });
+
+    it('answers a plan without the orders feature in prose, not a 403', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(jsonReply(toolReply('menu_engineering', {})));
+      t.reportsService.getMenuEngineering.mockRejectedValue(
+        new PlanLimitExceededException('plus'),
+      );
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'مهندسی منو',
+      } as never);
+
+      expect(reply.text).toBe(t.i18n.t('assistant.tool_not_available_on_plan'));
+      expect(reply.report).toBeUndefined();
+    });
+
+    it('runs no tool and reads nothing when the AI quota is already spent', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.planLimits.consumeAiQuota.mockRejectedValue(
+        new PlanLimitExceededException('plus'),
+      );
+
+      await expect(
+        t.service.message(ownerId, { prompt: 'مهندسی منو' } as never),
+      ).rejects.toThrow(PlanLimitExceededException);
+
+      // The monthly AI limit is the first gate: no vendor call, no tool read.
+      expect(t.fetch).not.toHaveBeenCalled();
+      expect(t.reportsService.getMenuEngineering).not.toHaveBeenCalled();
+    });
+  });
+
   describe('execute', () => {
     it('refuses to run anything without an explicit confirmation', async () => {
       const t = setup();
@@ -1269,6 +1617,9 @@ describe('AssistantService', () => {
       ).rejects.toThrow('assistant.confirmation_required');
       expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
       expect(t.itemRepository.updateItem).not.toHaveBeenCalled();
+      // No confirmation, no write and no audit trail to leave behind.
+      expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+      expect(t.auditService.record).not.toHaveBeenCalled();
     });
 
     it('refuses a read-only tool on the confirmation channel', async () => {

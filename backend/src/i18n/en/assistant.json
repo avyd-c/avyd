@@ -14,6 +14,7 @@
   "conversation_quota_exceeded": "You have reached the maximum number of conversations.",
   "no_menus_yet": "You have not created any menu yet.",
   "no_items_yet": "You have not added any inventory item yet.",
+  "menu_engineering_no_items": "You have not added any menu item to analyze yet.",
   "inventory_item_not_found": "The inventory item was not found.",
   "recipe_not_found": "This menu item has no recipe.",
   "recipe_ingredient_missing": "Some proposed ingredients are neither in your inventory nor approved for creation.",

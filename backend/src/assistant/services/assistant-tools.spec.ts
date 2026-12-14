@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { BadGatewayException, BadRequestException } from '@nestjs/common';
 import {
   ASSISTANT_ACTION_TTL_MS,
@@ -16,6 +17,7 @@ import {
   buildInventorySearchReport,
   INVENTORY_SEARCH_ROW_LIMIT,
   buildMenuCreateAction,
+  buildMenuEngineeringReport,
   buildMenuItemAction,
   buildPriceAction,
   buildRecipeLookupReport,
@@ -24,6 +26,8 @@ import {
   buildStockInAction,
   buildStockReport,
   customerInsightInputFromReport,
+  marginPercentOf,
+  MENU_ENGINEERING_CARD_ROW_LIMIT,
   salesReportInputFromOverview,
   stockReportInputFromOverview,
   buildThemeApplyAction,
@@ -43,6 +47,10 @@ import {
 import { AssistantHistoryEntryDto } from '../dto/message-assistant.dto';
 import { MENU_THEMES } from '../../menu/menu-themes';
 import type { ReportsCustomerInsight } from '../../reports/reports.service';
+import type {
+  MenuEngineeringReport,
+  MenuEngineeringRow,
+} from '../../reports/menu-engineering';
 
 /** One published JSON Schema node, however deeply nested. */
 type SchemaNode = Record<string, unknown>;
@@ -138,6 +146,42 @@ function executeRecipe(overrides: SchemaNode = {}): SchemaNode {
   };
 }
 
+/** One slice-A matrix row, with only the fields a test varies spelled out. */
+function matrixRow(
+  overrides: Partial<MenuEngineeringRow> = {},
+): MenuEngineeringRow {
+  return {
+    menuItemId: randomUUID(),
+    name: 'برگر',
+    sellingPrice: 100000,
+    unitCost: 40000,
+    costKnown: true,
+    margin: 60000,
+    marginPercent: 60,
+    unitsSold: 10,
+    revenue: 1000000,
+    classification: 'star',
+    explanation: 'ستاره: هم پرفروش است و هم حاشیه سود خوبی دارد.',
+    ...overrides,
+  };
+}
+
+/** The matrix envelope `ReportsService.getMenuEngineering` returns. */
+function matrix(
+  overrides: Partial<MenuEngineeringReport> = {},
+): MenuEngineeringReport {
+  const rows = overrides.rows ?? [matrixRow()];
+  return {
+    range: { from: '2026-10-01', to: '2026-10-30', days: 30 },
+    rows,
+    totalRows: rows.length,
+    truncated: false,
+    medianUnitsSold: 5,
+    medianMargin: 30000,
+    ...overrides,
+  };
+}
+
 /** A resolved §3 block: matched ids, stock and price filled in. */
 const RESOLVED_INGREDIENT = {
   name: 'شیر',
@@ -152,7 +196,7 @@ const RESOLVED_INGREDIENT = {
 
 describe('AssistantTools', () => {
   describe('tool registry', () => {
-    it('advertises exactly the fourteen DTO tools to the upstream model', () => {
+    it('advertises exactly the fifteen DTO tools to the upstream model', () => {
       expect(ASSISTANT_UPSTREAM_TOOLS.map((t) => t.function.name)).toEqual([
         ...ASSISTANT_TOOLS,
       ]);
@@ -190,6 +234,23 @@ describe('AssistantTools', () => {
         itemName: 'لاته',
       });
       expect(() => validateToolArgs('recipe_lookup', {})).toThrow(
+        'assistant.invalid_tool_args',
+      );
+    });
+
+    it('gives menu_engineering only the optional window arguments', () => {
+      expect(schemaOf('menu_engineering').required).toBeUndefined();
+      expect(Object.keys(propertiesOf('menu_engineering'))).toEqual([
+        'days',
+        'from',
+        'to',
+      ]);
+      expect(validateToolArgs('menu_engineering', {})).toEqual({});
+      expect(
+        validateToolArgs('menu_engineering', { days: 7, from: '2026-10-01' }),
+      ).toEqual({ days: 7, from: '2026-10-01' });
+      // The same window bounds every dated read enforces.
+      expect(() => validateToolArgs('menu_engineering', { days: 0 })).toThrow(
         'assistant.invalid_tool_args',
       );
     });
@@ -276,14 +337,14 @@ describe('AssistantTools', () => {
       }
     });
 
-    it('separates the six read-only tools from the eight that may be executed', () => {
+    it('separates the seven read-only tools from the eight that may be executed', () => {
       for (const tool of ASSISTANT_EXECUTABLE_TOOLS) {
         expect(isExecutableAssistantTool(tool)).toBe(true);
       }
       const reads = ASSISTANT_TOOLS.filter(
         (name) => !isExecutableAssistantTool(name),
       );
-      expect(reads).toHaveLength(6);
+      expect(reads).toHaveLength(7);
       for (const tool of reads) {
         expect(isExecutableAssistantTool(tool)).toBe(false);
       }
@@ -298,14 +359,14 @@ describe('AssistantTools', () => {
       );
     });
 
-    it('declares exactly six reads and eight writes, each with its risk', () => {
+    it('declares exactly seven reads and eight writes, each with its risk', () => {
       const reads = ASSISTANT_TOOLS.filter(
         (tool) => ASSISTANT_TOOL_HANDLERS[tool].kind === 'read',
       );
       const writes = ASSISTANT_TOOLS.filter(
         (tool) => ASSISTANT_TOOL_HANDLERS[tool].kind === 'write',
       );
-      expect(reads).toHaveLength(6);
+      expect(reads).toHaveLength(7);
       expect(writes).toHaveLength(8);
       expect([...ASSISTANT_READ_TOOLS]).toEqual(reads);
       for (const tool of reads) {
@@ -321,7 +382,7 @@ describe('AssistantTools', () => {
         expect(ASSISTANT_TOOL_HANDLERS[tool].kind).toBe('read');
         expect(ASSISTANT_EXECUTABLE_TOOLS).not.toContain(tool);
       }
-      expect(ASSISTANT_READ_TOOLS).toHaveLength(6);
+      expect(ASSISTANT_READ_TOOLS).toHaveLength(7);
     });
 
     it('sets stock_adjust apart as the only risk-3 write', () => {
@@ -338,7 +399,7 @@ describe('AssistantTools', () => {
   });
 
   describe('ASSISTANT_SYSTEM_PROMPT', () => {
-    it('names all fourteen tools, so no tool is invisible to the model', () => {
+    it('names all fifteen tools, so no tool is invisible to the model', () => {
       for (const tool of ASSISTANT_TOOLS) {
         expect(ASSISTANT_SYSTEM_PROMPT).toContain(tool);
       }
@@ -1289,6 +1350,108 @@ describe('AssistantTools', () => {
     });
   });
 
+  describe('buildMenuEngineeringReport', () => {
+    const now = new Date('2026-10-16T12:00:00.000Z');
+
+    it('writes each class, price, cost, margin and unit count as text', () => {
+      const report = buildMenuEngineeringReport({
+        matrix: matrix({
+          rows: [
+            matrixRow({
+              name: 'برگر',
+              classification: 'star',
+              sellingPrice: 100000,
+              unitCost: 40000,
+              marginPercent: 60,
+              unitsSold: 10,
+            }),
+            matrixRow({
+              name: 'چای',
+              classification: 'dog',
+              costKnown: false,
+              unitCost: 0,
+              sellingPrice: 20000,
+              marginPercent: 100,
+              unitsSold: 1,
+            }),
+            matrixRow({ name: 'پیتزا', classification: 'plowhorse' }),
+            matrixRow({ name: 'سالاد', classification: 'puzzle' }),
+          ],
+        }),
+        now,
+      });
+
+      expect(report.title).toBe('مهندسی منو');
+      expect(report.period).toBe('2026-10-01 تا 2026-10-30');
+      // The first row is the text alternative of the chart: class, price,
+      // cost, margin and units, all in the owner's language.
+      expect(report.rows?.[0].label).toBe('برگر');
+      expect(report.rows?.[0].value).toContain('ستاره');
+      expect(report.rows?.[0].value).toContain('100,000');
+      expect(report.rows?.[0].value).toContain('40,000');
+      expect(report.rows?.[0].value).toContain('60%');
+      expect(report.rows?.[0].value).toContain('10 فروش');
+      // No recipe: the cost is said to be unknown, never printed as zero.
+      expect(report.rows?.[1].value).toContain('نامشخص');
+      expect(report.rows?.[1].value).toContain('سگ');
+      // All four classes have their owner-facing label, not just the two ends.
+      expect(report.rows?.map((row) => row.value.split(' · ')[0])).toEqual([
+        'ستاره',
+        'سگ',
+        'اسب کار',
+        'معما',
+      ]);
+      // The median margin is Toman while a row margin is a percent: the unit
+      // is printed rather than leaving a bare number.
+      expect(report.footer).toContain('میانه حاشیه سود 30,000 تومان');
+      expect(report.generatedAt).toBe(now.toISOString());
+      expect(undefinedKeys(report)).toEqual([]);
+    });
+
+    it('caps the card rows and says how many were left out', () => {
+      const rows = Array.from(
+        { length: MENU_ENGINEERING_CARD_ROW_LIMIT + 5 },
+        (_, index) => matrixRow({ name: `آیتم ${index}`, unitsSold: index }),
+      );
+
+      const report = buildMenuEngineeringReport({
+        matrix: matrix({ rows, totalRows: rows.length }),
+      });
+
+      expect(report.rows).toHaveLength(MENU_ENGINEERING_CARD_ROW_LIMIT);
+      expect(report.truncated).toBe(true);
+      expect(report.totalRows).toBe(MENU_ENGINEERING_CARD_ROW_LIMIT + 5);
+      const shown = MENU_ENGINEERING_CARD_ROW_LIMIT;
+      const all = shown + 5;
+      expect(report.footer).toContain(
+        `فقط ${shown} ردیف از ${all} نمایش داده شد.`,
+      );
+    });
+
+    it('discloses a window the reports clamp shortened', () => {
+      const report = buildMenuEngineeringReport({
+        matrix: matrix({
+          range: { from: '2026-09-17', to: '2026-10-16', days: 30 },
+        }),
+        requestedDays: 90,
+      });
+
+      // 90 days were asked for, 30 were covered: the card says both instead of
+      // presenting the clamp as the requested period.
+      expect(report.truncated).toBe(true);
+      expect(report.totalRows).toBe(90);
+      expect(report.footer).toContain('فقط 30 روز از 90 روز نمایش داده شد.');
+    });
+
+    it('leaves truncated unset when the whole matrix fits', () => {
+      const report = buildMenuEngineeringReport({ matrix: matrix() });
+
+      expect(report.truncated).toBeUndefined();
+      expect(report.totalRows).toBeUndefined();
+      expect(report.rows).toHaveLength(1);
+    });
+  });
+
   describe('buildPriceAction', () => {
     it('echoes the validated arguments and lists every item from its stored price', () => {
       const args = { categoryId: 'c1', percent: 15, direction: 'increase' };
@@ -1315,6 +1478,35 @@ describe('AssistantTools', () => {
         rows: [{ label: 'برگر', from: 100000, to: 110000 }],
       });
       expect(action.changes[0].from).toBe('100,000');
+    });
+
+    it('shows the margin impact of the proposed price from the slice-A cost', () => {
+      const action = buildPriceAction({
+        args: { itemIds: ['i1'], percent: 15, direction: 'increase' },
+        rows: [{ label: 'برگر', from: 100000, to: 115000, unitCost: 40000 }],
+      });
+
+      expect(action.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '115,000' },
+        // 60,000 / 100,000 = 60%; 75,000 / 115,000 = 65.2%.
+        { label: 'حاشیه سود برگر', from: '60%', to: '65.2%' },
+      ]);
+    });
+
+    it('omits the margin row when the cost was not previewed', () => {
+      const action = buildPriceAction({
+        args: { itemIds: ['i1'], percent: 10, direction: 'increase' },
+        rows: [{ label: 'برگر', from: 100000, to: 110000 }],
+      });
+
+      expect(action.changes).toEqual([
+        { label: 'برگر', from: '100,000', to: '110,000' },
+      ]);
+    });
+
+    it('rounds the margin percent to one decimal and floors a free item at zero', () => {
+      expect(marginPercentOf(115000, 40000)).toBe(65.2);
+      expect(marginPercentOf(0, 40000)).toBe(0);
     });
   });
 
@@ -1737,6 +1929,7 @@ describe('AssistantTools', () => {
           now,
         }),
         buildThemeSuggestionReport({ recommended: 'garden', now }),
+        buildMenuEngineeringReport({ matrix: matrix(), now }),
       ];
 
       for (const card of cards) {

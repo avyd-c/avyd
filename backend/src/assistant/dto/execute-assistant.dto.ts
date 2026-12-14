@@ -12,12 +12,12 @@ import {
  * Every tool the assistant can answer with, in the order the tools rail shows
  * them (`frontend/src/features/assistant/catalog.ts`). The tool registry builds
  * both the upstream OpenAI tool definitions and `args` validation from this
- * array, so the fourteen names are declared once.
+ * array, so the fifteen names are declared once.
  *
- * Six are read-only (`sales_report`, `stock_audit`, `customer_insight`,
- * `inventory_search`, `recipe_lookup`, `theme_suggest`) and answer inside
- * `POST /assistant/message` as a `report`. Eight write (`price_update`,
- * `menu_item`, `menu_create`, `category_create`, `theme_apply`,
+ * Seven are read-only (`sales_report`, `stock_audit`, `customer_insight`,
+ * `inventory_search`, `recipe_lookup`, `theme_suggest`, `menu_engineering`) and
+ * answer inside `POST /assistant/message` as a `report`. Eight write
+ * (`price_update`, `menu_item`, `menu_create`, `category_create`, `theme_apply`,
  * `inventory_create`, `stock_in`, `stock_adjust`) and only ever return a draft.
  * {@link ASSISTANT_EXECUTABLE_TOOLS} is the second group.
  */
@@ -28,6 +28,7 @@ export const ASSISTANT_TOOLS = [
   'inventory_search',
   'recipe_lookup',
   'theme_suggest',
+  'menu_engineering',
   'price_update',
   'menu_item',
   'menu_create',
@@ -64,7 +65,7 @@ export const ASSISTANT_RECIPE_NAME_MAX_LENGTH = 120;
 /**
  * The subset `POST /assistant/execute` accepts — the eight tools that write.
  *
- * The six read-only tools answer inside `POST /assistant/message` (as a
+ * The seven read-only tools answer inside `POST /assistant/message` (as a
  * `report`) and never reach the confirmation channel, so naming one here is a
  * 400 with `assistant.invalid_tool` rather than a silent no-op.
  *
@@ -121,6 +122,25 @@ export const ASSISTANT_RECIPE_NAME_MAX_LENGTH = 120;
  * ```
  * Read-only: it returns palette, font and radius suggestions and writes
  * nothing. `theme_apply` is the tool that changes a menu.
+ *
+ * `menu_engineering`
+ * ```json
+ * {
+ *   "type": "object",
+ *   "additionalProperties": false,
+ *   "properties": {
+ *     "days": { "type": "integer", "minimum": 1, "maximum": 365 },
+ *     "from": { "type": "string", "maxLength": 64 },
+ *     "to": { "type": "string", "maxLength": 64 }
+ *   }
+ * }
+ * ```
+ * The per-item profitability matrix over a clamped local-day window (default
+ * 30 days, at most 30). Each row carries the live price, the recorded recipe
+ * cost (or `costKnown: false`), the margin, units sold, revenue and the
+ * star/plowhorse/puzzle/dog class against the median popularity and margin.
+ * It reads `ReportsService.getMenuEngineering`, so a plan without the orders
+ * feature answers `assistant.tool_not_available_on_plan` rather than a 403.
  *
  * `price_update`
  * ```json
