@@ -23,7 +23,7 @@ api.interceptors.request.use((config) => {
 // never a stale session. Retrying those through `POST /auth/refresh` burns
 // the 20/min refresh budget and masks the real error behind a refresh
 // failure (#76).
-const PUBLIC_PREFIXES = ["/order/public/", "/menu/public/"];
+const PUBLIC_PREFIXES = ["/order/public/", "/menu/public/", "/complaint/public/"];
 
 export function isPublicRequest(url: unknown): boolean {
   return (

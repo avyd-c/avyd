@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CheckCircle2, MessageSquareWarning } from "lucide-react";
+import { CheckCircle2, Copy, MessageSquareWarning } from "lucide-react";
 import {
   COMPLAINT_TYPES,
   type CreatePublicComplaintInput,
@@ -24,6 +24,9 @@ export function ComplaintForm({ slug }: { slug: string }) {
   const pending = useAppSelector((state) => state.complaint.pending);
   const { strings: s, lang } = usePublicStrings();
   const [sent, setSent] = useState(false);
+  // Returned exactly once by POST /complaint/public/create (#296): there is no
+  // recovery, so it is kept in local state only until the visitor starts over.
+  const [lookupToken, setLookupToken] = useState<string | null>(null);
 
   // Rebuild when the menu language changes so validation errors follow the
   // labels (#122) instead of staying Persian on an English menu.
@@ -59,11 +62,31 @@ export function ComplaintForm({ slug }: { slug: string }) {
         }),
       ).unwrap();
       notifySuccess(res.message, s.complaint_success_title);
+      setLookupToken(res.data?.lookupToken ?? null);
       setSent(true);
       form.reset();
     } catch (err) {
       applyFieldErrors(err, form);
       notifyError(err);
+    }
+  };
+
+  const lookupUrl =
+    lookupToken === null
+      ? ""
+      : typeof window !== "undefined"
+        ? `${window.location.origin}/complaint/${lookupToken}?lang=${encodeURIComponent(lang)}`
+        : `/complaint/${lookupToken}?lang=${encodeURIComponent(lang)}`;
+
+  const copyLookupLink = async () => {
+    if (!lookupUrl) return;
+    try {
+      await navigator.clipboard.writeText(lookupUrl);
+      notifySuccess(s.complaint_lookup_link_copied);
+    } catch {
+      // Clipboard access needs a secure context; the URL is printed above so
+      // the visitor can always select it by hand.
+      notifyError(undefined, s.complaint_lookup_copy_failed);
     }
   };
 
@@ -79,9 +102,49 @@ export function ComplaintForm({ slug }: { slug: string }) {
         <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">
           {s.complaint_success_body}
         </p>
+
+        {lookupToken && (
+          <div className="text-start rounded-xl border border-ember-200 dark:border-ember-500/30 bg-ember-50 dark:bg-ember-500/10 p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-gray-800 dark:text-white">
+              {s.complaint_lookup_token_title}
+            </h3>
+            <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+              {s.complaint_lookup_token_body}
+            </p>
+            <p
+              dir="ltr"
+              className="text-xs break-all rounded-lg bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 px-3 py-2 font-mono text-stone-800 dark:text-stone-100"
+            >
+              {lookupUrl}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={copyLookupLink}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-ember-500 text-white text-xs font-medium hover:bg-ember-600 transition motion-reduce:transition-none cursor-pointer"
+              >
+                <Copy size={14} />
+                {s.complaint_copy_lookup_link}
+              </button>
+              <Link
+                href={`/complaint/${lookupToken}?lang=${encodeURIComponent(lang)}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-xs font-medium text-stone-700 dark:text-stone-200 hover:border-ember-500 transition motion-reduce:transition-none"
+              >
+                {s.complaint_open_lookup}
+              </Link>
+            </div>
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              {s.complaint_lookup_token_warning}
+            </p>
+          </div>
+        )}
+
         <button
           type="button"
-          onClick={() => setSent(false)}
+          onClick={() => {
+            setSent(false);
+            setLookupToken(null);
+          }}
           className="inline-flex items-center gap-2 px-5 py-2 rounded-xl border border-gray-200 dark:border-neutral-700 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800 transition cursor-pointer"
         >
           {s.complaint_success_again}

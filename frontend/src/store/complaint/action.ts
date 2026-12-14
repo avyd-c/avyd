@@ -3,6 +3,7 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import { ErrorResponse, handleError } from "../handleError";
 import type {
   CreatePublicComplaintValues,
+  NotifyComplaintValues,
   UpdateComplaintInput,
 } from "@/features/complaint/schemas";
 
@@ -50,6 +51,36 @@ export const getComplaints = createAsyncThunk(
   async (params: ComplaintListParams, ThunkAPI) => {
     try {
       const response = await api.get("/complaint/", { params });
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  },
+);
+
+// Public read page (#296): the token is the whole credential, so it goes into
+// the path encoded and a failure rejects locally (see `rejectPublic`).
+export const getPublicComplaint = createAsyncThunk(
+  "complaint/getPublicComplaint",
+  async (token: string, ThunkAPI) => {
+    try {
+      const response = await api.get(
+        `/complaint/public/${encodeURIComponent(token)}`,
+      );
+      return response.data;
+    } catch (error) {
+      return rejectPublic(error, ThunkAPI);
+    }
+  },
+);
+
+// Owner-initiated notification of an already-saved reply (#296). A delivery
+// failure is a 200 with `notified: false`, so only a real 400/404 rejects.
+export const notifyComplaint = createAsyncThunk(
+  "complaint/notifyComplaint",
+  async (body: NotifyComplaintValues, ThunkAPI) => {
+    try {
+      const response = await api.post("/complaint/notify", body);
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

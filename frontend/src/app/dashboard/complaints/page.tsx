@@ -1,11 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, MessageSquareWarning, RefreshCw, Search } from "lucide-react";
+import {
+  Eye,
+  MessageSquareWarning,
+  RefreshCw,
+  Search,
+  Send,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   getComplaint,
   getComplaints,
+  notifyComplaint,
   updateComplaint,
 } from "@/store/complaint/action";
 import { clearCurrent } from "@/store/complaint/complaintSlice";
@@ -16,8 +23,10 @@ import {
   complaintStatusActionLabel,
   complaintStatusLabel,
   complaintTypeLabel,
+  type ComplaintNotification,
 } from "@/features/complaint/schemas";
-import { notifySuccess, notifyError } from "@/libs/toast";
+import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
+import { notifyOutcome } from "@/features/complaint/notify-outcome";
 import { getApiMessage } from "@/libs/api-errors";
 import Modal from "@/components/Modal";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -74,6 +83,7 @@ export default function ComplaintsPage() {
   const [reply, setReply] = useState("");
   const [savingReply, setSavingReply] = useState(false);
   const [changingStatus, setChangingStatus] = useState<string | null>(null);
+  const [notifying, setNotifying] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
 
   useEffect(() => {
@@ -177,11 +187,50 @@ export default function ComplaintsPage() {
       });
   };
 
+  const notifyCustomer = () => {
+    if (!current || notifying) return;
+    if (!current.reply?.trim()) {
+      notifyWarning("برای اطلاع‌رسانی ابتدا پاسخ را ثبت کنید.");
+      return;
+    }
+    setNotifying(true);
+    dispatch(notifyComplaint({ complaintId: current.id }))
+      .unwrap()
+      .then((res) => {
+        const outcome = notifyOutcome(
+          res.data as ComplaintNotification | null,
+        );
+        if (outcome.kind === "sent") {
+          const channel = outcome.channel === "email" ? "ایمیل" : "پیامک";
+          notifySuccess(
+            res.message
+              ? `${res.message} (${channel})`
+              : `اطلاع‌رسانی از طریق ${channel} انجام شد`,
+          );
+        } else if (outcome.kind === "not-notified") {
+          // Delivery failed but the reply is already saved: this is a
+          // warning with a retry, never an error that implies data loss.
+          notifyWarning(
+            res.message ||
+              "ارسال اطلاع‌رسانی انجام نشد؛ پاسخ شما ذخیره شده است.",
+          );
+        } else {
+          notifyError(undefined, "ارسال اطلاع‌رسانی انجام نشد");
+        }
+      })
+      .catch((err) => notifyError(err, "ارسال اطلاع‌رسانی انجام نشد"))
+      .finally(() => setNotifying(false));
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const next = current ? complaintAllowedNext[current.status] ?? [] : [];
   const replyDirty =
     !!current && reply.trim() !== "" && reply.trim() !== (current.reply ?? "");
-  const detailBusy = savingReply || changingStatus !== null;
+  // Notifying sends the *saved* reply, not the draft: a dirty box would send
+  // an older answer than the one on screen.
+  const savedReply = current?.reply?.trim() ?? "";
+  const canNotify = savedReply !== "" && !replyDirty;
+  const detailBusy = savingReply || changingStatus !== null || notifying;
 
   const closeDetail = () => {
     setSelectedId(null);
@@ -271,6 +320,23 @@ export default function ComplaintsPage() {
             </div>
 
             <div className="flex flex-wrap gap-2 justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={notifyCustomer}
+                disabled={!canNotify || detailBusy}
+                title={
+                  !savedReply
+                    ? "ابتدا پاسخ را ثبت کنید"
+                    : replyDirty
+                      ? "ابتدا پاسخ را ذخیره کنید"
+                      : undefined
+                }
+              >
+                <Send size={14} className="me-1" />
+                {notifying ? "لطفا صبر کنید..." : "اطلاع به مشتری"}
+              </Button>
               <Button
                 type="button"
                 size="sm"

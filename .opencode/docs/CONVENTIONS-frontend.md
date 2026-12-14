@@ -171,7 +171,7 @@ Every string a *visitor* sees lives in `src/features/i18n/public-strings.ts`
 reached through `usePublicStrings()` (`public-strings-context.tsx`, which also
 carries `lang` + `dir`). The affected surfaces are `/menu/[slug]` and the three
 themes, `components/orders/CartBar.tsx`, `/menu/[slug]/checkout`, `/orders`,
-`/order/track/[id]`.
+`/order/track/[id]`, and `/complaint/[token]` (the public complaint reply view).
 
 - Money, dates, numbers, order status and type labels go through the language-aware
   helpers — `formatNumberFor` / `formatPriceFor` (`src/libs/price.ts`) and

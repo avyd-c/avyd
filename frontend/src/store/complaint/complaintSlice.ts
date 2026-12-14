@@ -1,9 +1,14 @@
 import { createSlice, SerializedError } from "@reduxjs/toolkit";
-import type { ComplaintType } from "@/features/complaint/schemas";
+import type {
+  ComplaintType,
+  PublicComplaint,
+} from "@/features/complaint/schemas";
 import {
   createPublicComplaint,
   getComplaint,
   getComplaints,
+  getPublicComplaint,
+  notifyComplaint,
   updateComplaint,
 } from "./action";
 
@@ -14,6 +19,8 @@ export interface ComplaintState {
   limit: number;
   current: ComplaintType | null;
   lastCreated: ComplaintType | null;
+  /** Public lookup page (#296) — token-scoped, cleared when the page unmounts. */
+  publicComplaint: PublicComplaint | null;
   pending: boolean;
   error: SerializedError | null;
 }
@@ -25,6 +32,7 @@ const initialState: ComplaintState = {
   limit: 20,
   current: null,
   lastCreated: null,
+  publicComplaint: null,
   pending: false,
   error: null,
 };
@@ -61,12 +69,17 @@ const complaintSlice = createSlice({
     clearLastCreated(state) {
       state.lastCreated = null;
     },
+    clearPublicComplaint(state) {
+      state.publicComplaint = null;
+    },
   },
   extraReducers(builder) {
     const all = [
       createPublicComplaint,
       getComplaints,
       getComplaint,
+      getPublicComplaint,
+      notifyComplaint,
       updateComplaint,
     ];
     for (const thunk of all) {
@@ -97,6 +110,15 @@ const complaintSlice = createSlice({
       state.current = dataOf<ComplaintType>(action.payload);
     });
 
+    builder.addCase(getPublicComplaint.fulfilled, (state, action) => {
+      setDone(state);
+      state.publicComplaint = dataOf<PublicComplaint>(action.payload) ?? null;
+    });
+
+    // A successful notify (including `notified: false`, which is still a 200)
+    // must clear the shared pending flag.
+    builder.addCase(notifyComplaint.fulfilled, setDone);
+
     builder.addCase(updateComplaint.fulfilled, (state, action) => {
       setDone(state);
       const updated = dataOf<ComplaintType>(action.payload);
@@ -110,5 +132,6 @@ const complaintSlice = createSlice({
   },
 });
 
-export const { clearCurrent, clearLastCreated } = complaintSlice.actions;
+export const { clearCurrent, clearLastCreated, clearPublicComplaint } =
+  complaintSlice.actions;
 export default complaintSlice.reducer;
