@@ -78,6 +78,14 @@ export interface CreateManualOrderBody {
   paymentMethod?: "cash" | "card" | "credit";
   /** Optional promo code (#197); omitted when empty. */
   discountCode?: string;
+  /**
+   * Optional client-generated replay key (#290). A retried submit with the
+   * same key answers the order the first call created instead of a duplicate;
+   * the same key with a different payload is a 409. Manual orders only - the
+   * public route does not accept it. The offline queue keeps it on the entry
+   * and injects it here at replay time.
+   */
+  idempotencyKey?: string;
 }
 
 export const MANUAL_ORDER_PAYMENT_METHODS = ["cash", "card", "credit"] as const;

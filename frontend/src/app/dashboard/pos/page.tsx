@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Minus, Plus, Search, ShoppingCart, Trash2 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -26,9 +26,19 @@ import {
   selectionsLabel,
   validateLineSelections,
 } from "@/features/order/line-options";
-import { formatPrice } from "@/libs/price";
-import { notifySuccess, notifyError } from "@/libs/toast";
+import {
+  classifyReplayError,
+  enqueueOrder,
+  newIdempotencyKey,
+} from "@/features/order/offline-queue";
+import {
+  replayErrorInput,
+  shouldEnqueueOnCreateFailure,
+} from "@/features/order/offline-replay";
+import { formatNumber, formatPrice } from "@/libs/price";
+import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
+import OfflineQueueBanner from "@/components/orders/OfflineQueueBanner";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
 import { ErrorState, StaleNotice } from "@/components/ErrorState";
@@ -113,6 +123,13 @@ export default function StaffPosPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [openShiftReady, setOpenShiftReady] = useState(false);
   const [planChecked, setPlanChecked] = useState(currentPlan !== null);
+  // Bumped after an enqueue so the offline banner re-reads the queue.
+  const [queueVersion, setQueueVersion] = useState(0);
+  // Key of the last failed submit. A retry of the same body reuses it, so an
+  // order the server may already have created is replayed, never duplicated.
+  const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
+    null
+  );
 
   /*
     The plan is the gate for the whole page: `POST /order/create` asserts the
@@ -293,6 +310,21 @@ export default function StaffPosPage() {
     changeQty(item.id, selections, 1);
   };
 
+  /** Back to an empty ticket; the order is either created or safely queued. */
+  const resetForm = () => {
+    pendingSubmitRef.current = null;
+    setCart({});
+    setPicks({});
+    setPickerNotice(null);
+    setCustomerName("");
+    setCustomerPhone("");
+    setPaymentMethod("");
+    setDiscountCode("");
+    setOrderType("");
+    setTable("");
+    setFormError(null);
+  };
+
   const handleSubmit = async () => {
     if (orderType === "dine_in" && !table.trim()) {
       setFormError("برای سفارش سالن شماره میز الزامی است.");
@@ -333,23 +365,60 @@ export default function StaffPosPage() {
       setFormError("شیفت بازی نداری — اول از صفحهٔ «شیفت من» صندوق را باز کن.");
       return;
     }
+    const body = built.body;
     setFormError(null);
+
+    // One key per logical submit, reused while the built body is unchanged
+    // (#290): a retry after a lost response is answered by the server with the
+    // original order instead of creating a second one.
+    const fingerprint = JSON.stringify(body);
+    const previous = pendingSubmitRef.current;
+    const idempotencyKey =
+      previous && previous.fingerprint === fingerprint
+        ? previous.key
+        : newIdempotencyKey();
+
     try {
-      const res = await dispatch(createManualOrder(built.body)).unwrap();
+      const res = await dispatch(
+        createManualOrder({ ...body, idempotencyKey })
+      ).unwrap();
       const envelope = res as { message?: string };
       notifySuccess(envelope?.message, "سفارش ثبت شد");
-      setCart({});
-      setPicks({});
-      setPickerNotice(null);
-      setCustomerName("");
-      setCustomerPhone("");
-      setPaymentMethod("");
-      setDiscountCode("");
-      setOrderType("");
-      setTable("");
-      setFormError(null);
+      resetForm();
     } catch (err) {
-      notifyError(err);
+      // The server may have created the order even though this attempt
+      // failed: keep the key so the next submit of the same body is a replay.
+      pendingSubmitRef.current = { key: idempotencyKey, fingerprint };
+      const kind = classifyReplayError(replayErrorInput(err));
+      if (!shouldEnqueueOnCreateFailure(kind)) {
+        notifyError(err);
+        return;
+      }
+      /*
+        The server never answered (offline, timeout, 5xx) or throttled us.
+        Keep the order: park the exact body under the same key the request
+        used, so the replay is a server-side no-op if the first attempt did
+        land. The cart is only cleared once the queue is durably written.
+      */
+      const queued = enqueueOrder({
+        kind: "manual",
+        body,
+        idempotencyKey,
+      });
+      setQueueVersion((version) => version + 1);
+      if (queued.persisted) {
+        resetForm();
+        notifyWarning(
+          "اتصال برقرار نشد؛ سفارش در صف ارسال ذخیره شد و خودکار ارسال می‌شود."
+        );
+        if (queued.dropped?.length) {
+          notifyWarning(
+            `${formatNumber(queued.dropped.length)} سفارش قدیمی‌تر از صف حذف شد؛ ظرفیت صف پر شده بود.`
+          );
+        }
+      } else {
+        notifyError("ذخیرهٔ سفارش در صف ممکن نشد؛ سبد را دوباره بررسی کنید.");
+      }
     }
   };
 
@@ -454,6 +523,8 @@ export default function StaffPosPage() {
   return (
     <div className="space-y-6">
       {pageTitle}
+
+      <OfflineQueueBanner refreshToken={queueVersion} />
 
       <Card className="flex flex-wrap items-center gap-3 text-sm">
         {isEmployee ? (

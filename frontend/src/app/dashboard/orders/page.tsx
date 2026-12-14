@@ -5,6 +5,7 @@ import { Bell, BellOff, Eye, RefreshCw, Search } from "lucide-react";
 import Pagination from "@/components/dashboard/Pagination";
 import OrderDetailModal from "@/components/orders/OrderDetailModal";
 import ManualOrderModal from "@/components/orders/ManualOrderModal";
+import OfflineQueueBanner from "@/components/orders/OfflineQueueBanner";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -272,6 +273,8 @@ export default function OrdersPage() {
       />
 
       <div className="space-y-6">
+        <OfflineQueueBanner onReplayed={handleChanged} />
+
         <Card>
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             {summaryCards.map((card) => (
