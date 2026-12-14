@@ -48,7 +48,7 @@
 | اشتراک | `DiscountCode` | `discount_codes` | کد تخفیف |
 | اشتراک | `UserSubscription` | `user_subscriptions` | خرید/وضعیت |
 | اشتراک | `AiUsage` | `ai_usages` | شمارندهٔ ماهانه |
-| دستیار | `AssistantConversation` / `AssistantConversationTurn` | `assistant_conversations` / `assistant_conversation_turns` | گفتگو و turnها؛ ستون پیشنهاد: `argsHash`، `recipeHash`، `riskLevel`، `expiresAt` (Migration `20261209000000_assistant_proposal_fields`)؛ `(conversationId, sortOrder)` یکتا (Migration `20261211000000_assistant_turn_order_unique`) |
+| دستیار | `AssistantConversation` / `AssistantConversationTurn` | `assistant_conversations` / `assistant_conversation_turns` | گفتگو و turnها؛ ستون پیشنهاد: `argsHash`، `recipeHash`، `riskLevel`، `expiresAt` (Migration `20261209000000_assistant_proposal_fields`)؛ `(conversationId, sortOrder)` یکتا (Migration `20261211000000_assistant_turn_order_unique`)؛ `AssistantConversation.memory Json?` (حافظهٔ محدود گفتگو، Migration `20261214120000_assistant_memory`، #265) |
 | اعلان | `Message` | `messages` | صندوق in-app |
 | اعلان | `PushSubscription` | `push_subscriptions` | Web Push |
 | نظرسنجی | `Rating` | `ratings` | یک رأی per (item, device) |

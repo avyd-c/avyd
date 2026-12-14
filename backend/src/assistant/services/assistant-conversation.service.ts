@@ -7,6 +7,12 @@ import type { Prisma } from '../../generated/prisma/client';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  type AssistantMemory,
+  type AssistantMemoryUpdate,
+  mergeMemory,
+  readMemoryValue,
+} from '../memory/assistant-memory';
+import {
   ListConversationsQueryDto,
   type AssistantActionStatus,
   type AssistantConversationResponse,
@@ -117,6 +123,8 @@ interface StoredConversation {
   title: string;
   createdAt: Date;
   updatedAt: Date;
+  /** #265: opaque, bounded memory; absent on a thread from before the column. */
+  memory?: Prisma.JsonValue;
   messages?: StoredTurn[];
   _count?: { messages: number };
 }
@@ -446,6 +454,69 @@ export class AssistantConversationService {
     }
   }
 
+  // ------------------------------------------------------------------- memory
+
+  /**
+   * The bounded memory of one thread, or an empty memory for a legacy row.
+   *
+   * Read by `{ id, userId }`: a thread that is not this owner's is a 404, never
+   * an empty answer, because "no memory" and "not your thread" must not look
+   * the same to the caller. The select keeps it to the one JSON column.
+   */
+  async readMemory(
+    userId: string,
+    conversationId: string,
+  ): Promise<AssistantMemory> {
+    const ids = this.ownedIds(userId, conversationId);
+    const row = await this.prisma.assistantConversation.findFirst({
+      where: ids,
+      select: { memory: true },
+    });
+    if (!row) {
+      throw new NotFoundException('assistant.conversation_not_found');
+    }
+    return readMemoryValue(row.memory);
+  }
+
+  /**
+   * Merge one successful turn into the stored memory and write it back.
+   *
+   * The merge happens here, not in the caller, so the budget is applied on
+   * every write. The update keeps `{ id, userId }` in its own predicate too:
+   * even a thread deleted between the read and the write matches no row, and
+   * the answer is the same 404 rather than a silent success.
+   *
+   * The read-merge-write is deliberately unlocked: two turns of one thread
+   * recorded at the same moment may lose one merge (last writer wins). That is
+   * accepted because memory is bounded, best-effort derived state, not a
+   * ledger: the next successful turn re-reads the row, and anything a lost
+   * merge dropped is rediscovered from the conversation. A lock would
+   * serialise every chat turn to protect a hint.
+   */
+  async recordMemory(
+    userId: string,
+    conversationId: string,
+    update: AssistantMemoryUpdate,
+  ): Promise<AssistantMemory> {
+    const ids = this.ownedIds(userId, conversationId);
+    const row = await this.prisma.assistantConversation.findFirst({
+      where: ids,
+      select: { memory: true },
+    });
+    if (!row) {
+      throw new NotFoundException('assistant.conversation_not_found');
+    }
+    const memory = mergeMemory(readMemoryValue(row.memory), update);
+    const { count } = await this.prisma.assistantConversation.updateMany({
+      where: ids,
+      data: { memory: memory as unknown as Prisma.InputJsonValue },
+    });
+    if (count === 0) {
+      throw new NotFoundException('assistant.conversation_not_found');
+    }
+    return memory;
+  }
+
   // --------------------------------------------------------------------- reads
 
   /** One page of the owner's threads, most recently touched first. */
@@ -484,24 +555,38 @@ export class AssistantConversationService {
   // ------------------------------------------------------------------ private
 
   /**
-   * The stored thread, or a 404.
+   * The stored ids, or the same 404 for malformed and foreign values.
    *
-   * Both branches throw the same key on purpose: whether a conversation does
-   * not exist or belongs to somebody else is exactly the same answer, and a
-   * 403 would confirm the id exists. A malformed UUID never reaches the
-   * database — PostgreSQL would raise `22P02` and surface as a 500.
+   * A malformed UUID never reaches PostgreSQL (it would raise `22P02` and
+   * surface as a 500), and a foreign id is indistinguishable from an absent one
+   * on purpose. Every read and write goes through this one rule.
    */
-  private async ownedConversation(
+  private ownedIds(
     userId: string,
     conversationId: string,
-  ): Promise<StoredConversation & { messages: StoredTurn[] }> {
+  ): { id: string; userId: string } {
     const id = toUuidOrNull(conversationId);
     const uid = toUuidOrNull(userId);
     if (!id || !uid) {
       throw new NotFoundException('assistant.conversation_not_found');
     }
+    return { id, userId: uid };
+  }
+
+  /**
+   * The stored thread, or a 404.
+   *
+   * Both branches throw the same key on purpose: whether a conversation does
+   * not exist or belongs to somebody else is exactly the same answer, and a
+   * 403 would confirm the id exists.
+   */
+  private async ownedConversation(
+    userId: string,
+    conversationId: string,
+  ): Promise<StoredConversation & { messages: StoredTurn[] }> {
+    const ids = this.ownedIds(userId, conversationId);
     const row = await this.prisma.assistantConversation.findFirst({
-      where: { id, userId: uid },
+      where: ids,
       include: TURN_INCLUDE,
     });
     if (!row) {

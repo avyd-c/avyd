@@ -774,6 +774,14 @@ describe('assistant message read-through', () => {
           updatedAt: '',
         })),
       markAction: jest.fn(),
+      // #265: no memory in this fixture; the message path reads and updates it.
+      readMemory: jest.fn().mockResolvedValue({
+        turns: 0,
+        entities: [],
+        numbers: [],
+        truncated: false,
+      }),
+      recordMemory: jest.fn().mockResolvedValue(undefined),
     };
     const service = new AssistantService(
       config as never,

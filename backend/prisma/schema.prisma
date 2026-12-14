@@ -1215,6 +1215,11 @@ model AssistantConversation {
 
   title String @default("")
 
+  // #265 / W1-01: compact, bounded memory of earlier turns (resolved ids, last
+  // intent, a few numbers). Nullable: threads from before this column have
+  // none, and it is always read/written together with `{ id, userId }`.
+  memory Json?
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
