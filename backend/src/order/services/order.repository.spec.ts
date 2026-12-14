@@ -1501,4 +1501,86 @@ describe('OrderRepository', () => {
       expect(ctx.orderRefund.aggregate).not.toHaveBeenCalled();
     });
   });
+
+  describe('order idempotency (#290)', () => {
+    it('reads the prior order by tenant AND key', async () => {
+      const ctx = setup();
+      const row = storedOrder({
+        idempotencyKey: 'k-1',
+        idempotencyFingerprint: 'f'.repeat(64),
+      });
+      ctx.order.findFirst.mockResolvedValue(row);
+
+      await expect(
+        ctx.repository.findByIdempotencyKey(ownerId, 'k-1'),
+      ).resolves.toBe(row);
+
+      const args = (
+        ctx.order.findFirst.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+        include: Record<string, unknown>;
+      };
+      // The tenant is part of the filter: another business's key is invisible,
+      // never read-then-compared.
+      expect(args.where).toEqual({ userId: ownerId, idempotencyKey: 'k-1' });
+      // The replay answers with the full aggregate, the same shape a create
+      // returns, so one response mapper serves both.
+      expect(args.include).toMatchObject({
+        items: { orderBy: { sortOrder: 'asc' } },
+        statusHistory: { orderBy: anyValue(Array) },
+        stockDebit: { orderBy: { id: 'asc' } },
+      });
+    });
+
+    it('never queries for a malformed owner or an empty key', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findByIdempotencyKey('nope', 'k-1'),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findByIdempotencyKey(ownerId, ''),
+      ).resolves.toBeNull();
+      expect(ctx.order.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('writes key and fingerprint together on create', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+      const fingerprint = 'a'.repeat(64);
+
+      await ctx.repository.create(
+        createInput({
+          idempotencyKey: 'k-1',
+          idempotencyFingerprint: fingerprint,
+        }),
+      );
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      expect(data.idempotencyKey).toBe('k-1');
+      expect(data.idempotencyFingerprint).toBe(fingerprint);
+    });
+
+    it('leaves both columns out of a keyless create', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+
+      await ctx.repository.create(createInput());
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      // NULLS DISTINCT: unlimited keyless orders per owner, so no key is
+      // ever invented for a caller that sent none.
+      expect(data).not.toHaveProperty('idempotencyKey');
+      expect(data).not.toHaveProperty('idempotencyFingerprint');
+    });
+  });
 });

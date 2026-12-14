@@ -1,4 +1,12 @@
-import { IsUUID, IsIn, IsOptional, IsString } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  IsUUID,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { CreatePublicOrderDto } from './create-public-order.dto';
 import { ORDER_PAYMENT_METHODS } from '../order-status';
 
@@ -40,4 +48,22 @@ export class CreateManualOrderDto extends CreatePublicOrderDto {
   @IsOptional()
   @IsUUID('all')
   customerId?: string;
+
+  /**
+   * Optional client-generated replay key (#290). A retried
+   * `POST /order/create` with the same key returns the order the first call
+   * created instead of a duplicate; the same key with a different payload is
+   * a 409 (`order.create_idempotency_conflict`). Scoped to the business (the
+   * owner id), so two businesses may use the same key independently. Absent
+   * keeps today's behaviour: every call creates a new order. Trimmed; 1–100
+   * characters.
+   */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  idempotencyKey?: string;
 }

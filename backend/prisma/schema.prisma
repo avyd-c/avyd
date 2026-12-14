@@ -759,6 +759,13 @@ model Order {
   cancelReason  String              @default("")
   cancelToken   String
 
+  // #290: client-generated replay key, scoped per business, with the
+  // fingerprint of the payload that first used it. Both columns are written
+  // together at creation and never updated; NULLS DISTINCT (the PostgreSQL
+  // default) keeps keyless orders unlimited.
+  idempotencyKey         String?
+  idempotencyFingerprint String?
+
   // #198: how much of the paid base has been refunded so far. Only a guarded
   // UPDATE raises it (`refundedTotal + amount <= paid base`), so concurrent
   // refunds can never pass the cap together. Ledger rows are in OrderRefund.
@@ -775,6 +782,8 @@ model Order {
   refunds       OrderRefund[]
 
   @@unique([userId, orderNumber])
+  // #290: one order per (owner, client key); NULL keys stay unlimited.
+  @@unique([userId, idempotencyKey])
   @@index([userId, status, createdAt(sort: Desc)])
   @@index([userId, updatedAt(sort: Desc)])
   @@index([cashRegisterId, createdAt(sort: Desc)])

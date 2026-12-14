@@ -16,6 +16,7 @@
   "credit_phone_required": "Customer phone is required for a credit order.",
   "order_not_created": "Could not place the order. Please try again.",
   "order_created": "Order placed successfully.",
+  "create_idempotency_conflict": "This order key was already used with a different payload.",
   "order_cancelled": "Order cancelled.",
   "status_changed": "Order status updated.",
   "feed_checked": "Latest order status checked.",

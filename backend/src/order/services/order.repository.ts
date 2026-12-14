@@ -102,6 +102,13 @@ export interface OrderCreateInput {
   discountCode?: string;
   /** #197: the code row the use was reserved on, released by a cancellation. */
   discountCodeId?: string;
+  /**
+   * #290: the client replay key and the fingerprint of the payload that first
+   * used it. Written together at creation, never updated; absent means the
+   * caller sent no key and today's behaviour is unchanged.
+   */
+  idempotencyKey?: string;
+  idempotencyFingerprint?: string;
 }
 
 /** One internally-recorded batch deduction, safe to append to an order. */
@@ -307,6 +314,14 @@ export class OrderRepository {
       ...(input.customerId ? { customerId: input.customerId } : {}),
       ...(input.discountCode ? { discountCode: input.discountCode } : {}),
       ...(input.discountCodeId ? { discountCodeId: input.discountCodeId } : {}),
+      // #290: both columns or neither. A keyless caller writes no key, so the
+      // nullable compound unique keeps every order distinct.
+      ...(input.idempotencyKey
+        ? {
+            idempotencyKey: input.idempotencyKey,
+            idempotencyFingerprint: input.idempotencyFingerprint ?? null,
+          }
+        : {}),
       items: {
         create: input.items.map((line, sortOrder) => ({
           menuItemId: line.menuItemId || null,
@@ -364,6 +379,29 @@ export class OrderRepository {
     const db = tx ?? this.prisma;
     return db.order.findFirst({
       where: { id: oid, userId: uid },
+      include: ORDER_INCLUDE,
+    });
+  }
+
+  /**
+   * #290: the order a client-generated replay key already created for this
+   * owner, if any.
+   *
+   * `findFirst`, not `findUnique`: the compound unique is nullable in
+   * PostgreSQL, so a keyless row is not addressable by it. The tenant is part
+   * of the filter, so another business's key is invisible (never a 409 and
+   * never a read across tenants).
+   */
+  async findByIdempotencyKey(
+    userId: string,
+    idempotencyKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderRow | null> {
+    const uid = toUuidOrNull(userId);
+    if (!uid || !idempotencyKey) return null;
+    const db = tx ?? this.prisma;
+    return db.order.findFirst({
+      where: { userId: uid, idempotencyKey },
       include: ORDER_INCLUDE,
     });
   }

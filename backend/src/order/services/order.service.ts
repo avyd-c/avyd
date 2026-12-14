@@ -46,10 +46,14 @@ import type {
   OrderRefundRow,
   OrderRow,
 } from './order.repository';
+import { orderIdempotencyFingerprint } from '../order-idempotency';
 import { CustomerService } from '../../customer/services/customer.service';
 import { AuditService } from '../../audit/services/audit.service';
 import { TableService } from '../../table/services/table.service';
-import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+import {
+  isUniqueViolation,
+  uniqueViolationTargets,
+} from '../../common/prisma/prisma-errors';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { Prisma } from '../../generated/prisma/client';
@@ -653,11 +657,75 @@ export class OrderService {
     return this.createManualOrder(userId, dto);
   }
 
+  /**
+   * #290: the replay key of a create request, with the fingerprint of the
+   * validated body. Null when the caller sent no key: no lookup, no column.
+   */
+  private idempotencyFor(
+    dto: CreateManualOrderDto,
+  ): { key: string; fingerprint: string } | null {
+    const key = dto.idempotencyKey;
+    if (!key) return null;
+    return { key, fingerprint: orderIdempotencyFingerprint(dto) };
+  }
+
+  /**
+   * #290: answers a create that already ran with this key.
+   *
+   * Returns null on a first submission and the caller continues the normal
+   * create. A prior order is replayed through the same response mapper as a
+   * fresh create with NO side effects: no order number, no discount
+   * reservation, no customer resolution, no debt row, no notification, no
+   * cache invalidation. The tenant is part of the lookup, so business B never
+   * sees business A's key. An employee only replays an order on their own
+   * registers (404 first, never 409: a key must not confirm an order they may
+   * not see), and the open-shift check is not re-run. The same key with a
+   * different payload is a 409.
+   */
+  private async replayOrConflict(
+    ownerId: string,
+    dto: CreateManualOrderDto,
+    employeeId?: string,
+  ): Promise<OrderCreateResponse | null> {
+    const idempotency = this.idempotencyFor(dto);
+    if (!idempotency) return null;
+    const prior = await this.orderRepo.findByIdempotencyKey(
+      ownerId,
+      idempotency.key,
+    );
+    if (!prior) return null;
+    return this.replayOf(prior, idempotency.fingerprint, employeeId);
+  }
+
+  /** The shared replay rules: register scope first, then the payload check. */
+  private async replayOf(
+    prior: OrderRow,
+    fingerprint: string,
+    employeeId?: string,
+  ): Promise<OrderCreateResponse> {
+    if (employeeId) {
+      this.assertEmployeeRegisterAccess(
+        prior,
+        await this.employeeRegisterIds(employeeId),
+      );
+    }
+    if (str(prior.idempotencyFingerprint) !== fingerprint) {
+      throw new ConflictException('order.create_idempotency_conflict');
+    }
+    // The order AS STORED NOW (its status may have moved) and its original
+    // tracking token: the same mapper a first create uses.
+    return this.toCreateResponse(prior);
+  }
+
   async createManualOrder(
     userId: string,
     dto: CreateManualOrderDto,
   ): Promise<OrderCreateResponse> {
     await this.planLimits.assertFeatureAllowed(userId, 'orders');
+
+    // #290: a retried submit answers the order its key already created.
+    const replay = await this.replayOrConflict(userId, dto);
+    if (replay) return replay;
 
     const menu = await this.resolveOwnerMenu(userId, dto);
 
@@ -745,6 +813,11 @@ export class OrderService {
     dto: CreateManualOrderDto,
   ): Promise<OrderCreateResponse> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+
+    // #290: a retried cashier submit replays the order its key created,
+    // scoped to the employee's registers, before any payment/shift check.
+    const replay = await this.replayOrConflict(ownerId, dto, employeeId);
+    if (replay) return replay;
 
     const paymentMethod = dto.paymentMethod;
     if (
@@ -1526,6 +1599,9 @@ export class OrderService {
     const cancelToken = randomBytes(32).toString('hex');
     const lang =
       (menu as { lang?: string }).lang ?? menu.defaultLanguage ?? 'fa';
+    // #290: the key and its fingerprint are computed from the DTO only, so
+    // they are stable no matter what the resolution above produced.
+    const idempotency = this.idempotencyFor(dto);
 
     // Backstop for the (already atomic) counter: on a unique collision for
     // {userId, orderNumber}, mint a fresh number and retry instead of 500ing.
@@ -1576,6 +1652,12 @@ export class OrderService {
               ...(applied
                 ? { discountCode: applied.code, discountCodeId: applied.id }
                 : {}),
+              ...(idempotency
+                ? {
+                    idempotencyKey: idempotency.key,
+                    idempotencyFingerprint: idempotency.fingerprint,
+                  }
+                : {}),
             },
             tx,
           );
@@ -1612,7 +1694,44 @@ export class OrderService {
         this.notifyOrderCreated(idStr(ownerId), created);
         return this.toCreateResponse(created);
       } catch (err) {
-        if (isUniqueViolation(err) && attempt < 2) continue;
+        if (isUniqueViolation(err)) {
+          const targets = uniqueViolationTargets(err);
+          // #290: a lost (owner, key) race is a replay, never a retry. The
+          // winner's transaction committed and this one rolled back entirely,
+          // so re-reading it and applying the replay rules answers the
+          // request; retrying would burn another order number and collide
+          // again. An unknown target (the driver reported no meta.target) may
+          // be either unique constraint: with a key sent, the key is the one a
+          // retry could never fix, so it is resolved first.
+          if (
+            idempotency &&
+            (targets === '' || targets.includes('idempotencyKey'))
+          ) {
+            const winner = await this.orderRepo.findByIdempotencyKey(
+              ownerId,
+              idempotency.key,
+            );
+            if (!winner) {
+              // The collision proves a keyed row exists (or the target is
+              // unreadable): never surface the raw P2002 as a 500.
+              throw new ConflictException('order.create_idempotency_conflict');
+            }
+            return await this.replayOf(
+              winner,
+              idempotency.fingerprint,
+              extra?.employeeId,
+            );
+          }
+          // Only the order-number sequence keeps the 3-attempt retry. A
+          // targetless collision with no key is that sequence: it is the only
+          // unique constraint a keyless create can hit.
+          if (
+            (targets === '' || targets.includes('orderNumber')) &&
+            attempt < 2
+          ) {
+            continue;
+          }
+        }
         throw err;
       }
     }
