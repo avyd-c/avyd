@@ -37,6 +37,7 @@ import {
   localDayKey,
   startOfLocalDay,
 } from 'src/reports/reports.breakdowns';
+import type { MenuEngineeringRow } from 'src/reports/menu-engineering';
 import { MessageAssistantDto } from '../dto/message-assistant.dto';
 import {
   AssistantExecutableToolName,
@@ -97,6 +98,7 @@ import {
   buildInventoryCreateAction,
   buildInventorySearchReport,
   buildMenuCreateAction,
+  buildMenuEngineeringReport,
   buildMenuItemAction,
   buildPriceAction,
   buildRecipeLookupReport,
@@ -310,6 +312,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 
 const DEFAULT_SALES_DAYS = 7;
 const DEFAULT_CUSTOMER_DAYS = 30;
+/** Menu engineering is a monthly read: the reports clamp caps it at 30. */
+const DEFAULT_MENU_ENGINEERING_DAYS = 30;
 
 /**
  * Targets one confirmation resolves, previews and applies.
@@ -1521,6 +1525,33 @@ export class AssistantService {
         return this.buildRecipeLookup(userId, args);
       case 'theme_suggest':
         return { report: this.buildThemeSuggestion(args), sourceIds: [] };
+      case 'menu_engineering': {
+        const days =
+          typeof args.days === 'number'
+            ? args.days
+            : DEFAULT_MENU_ENGINEERING_DAYS;
+        // ONE clock per read, like sales_report: the default window and the
+        // card's stamp agree.
+        const now = new Date();
+        const matrix = await this.reportsService.getMenuEngineering(
+          userId,
+          this.readWindow(args, days, now),
+        );
+        // An owner with no menu item has no matrix to read: the same
+        // "nothing to show yet" answer the pantry gives, never an empty card.
+        if (matrix.totalRows === 0) {
+          throw new NotFoundException('assistant.menu_engineering_no_items');
+        }
+        return {
+          report: buildMenuEngineeringReport({
+            matrix,
+            now,
+            requestedDays: days,
+          }),
+          // The analysed items are the rows the card was computed from.
+          sourceIds: matrix.rows.map((row) => row.menuItemId),
+        };
+      }
     }
     // Unreachable through the registry, but a read must never be executed as a
     // write.
@@ -1912,10 +1943,41 @@ export class AssistantService {
     args: Record<string, unknown>,
   ): Promise<AssistantActionProposal> {
     const items = await this.targetItems(userId, args);
+    const rows = this.priceRows(items, args).slice(0, MAX_ACTION_CHANGES);
+    // The margin preview is slice A's own analysis, read once for the card:
+    // the owner sees the impact of the proposed price, not just the new number.
+    const margins = await this.readMarginPreview(userId);
     return buildPriceAction({
       args,
-      rows: this.priceRows(items, args).slice(0, MAX_ACTION_CHANGES),
+      rows: rows.map((row, index) => {
+        const margin = margins.get(asId(items[index]._id));
+        return {
+          ...row,
+          ...(margin?.costKnown ? { unitCost: margin.unitCost } : {}),
+        };
+      }),
     });
+  }
+
+  /**
+   * Unit cost per item for the price proposal's margin preview.
+   *
+   * Slice A's numbers, so the card and the `menu_engineering` report can never
+   * disagree about one item's margin. The preview additionally needs the
+   * orders feature; a price proposal is a menu capability and still stands on
+   * a plan without it, so the read degrades to no margin rows instead of
+   * failing the proposal.
+   */
+  private async readMarginPreview(
+    userId: string,
+  ): Promise<Map<string, MenuEngineeringRow>> {
+    try {
+      const matrix = await this.reportsService.getMenuEngineering(userId, {});
+      return new Map(matrix.rows.map((row) => [row.menuItemId, row]));
+    } catch (error) {
+      if (error instanceof PlanLimitExceededException) return new Map();
+      throw error;
+    }
   }
 
   /** The owner's snapshot, or `undefined` when it cannot be served (fail-open). */

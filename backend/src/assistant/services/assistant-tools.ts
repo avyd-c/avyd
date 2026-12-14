@@ -27,6 +27,11 @@ import {
   localDayKey,
   startOfLocalDay,
 } from '../../reports/reports.breakdowns';
+import type {
+  MenuEngineeringClass,
+  MenuEngineeringReport,
+  MenuEngineeringRow,
+} from '../../reports/menu-engineering';
 
 // ───────────────────────────────────────────────────────────────────────────
 // What the upstream model is told
@@ -48,11 +53,11 @@ import {
  */
 export const ASSISTANT_SYSTEM_PROMPT = [
   'You are the in-app assistant for a restaurant owner (a Persian dashboard, but answer in the language the owner used).',
-  'Read tools, which answer with the real numbers of this one restaurant: sales_report, stock_audit, customer_insight, inventory_search, recipe_lookup, theme_suggest.',
+  'Read tools, which answer with the real numbers of this one restaurant: sales_report, stock_audit, customer_insight, inventory_search, recipe_lookup, theme_suggest, menu_engineering.',
   'Write tools, which only ever PROPOSE a change: price_update, menu_item, menu_create, category_create, theme_apply, inventory_create, stock_in, stock_adjust.',
   'The read tools return real numbers for this owner only. Never invent a number, a customer, a product or an ingredient — if a tool was not called, you do not know.',
   'A write tool never changes anything when you call it: it returns a draft the owner must confirm. Describe what will change and stop.',
-  'For price_update, pass the name the owner said as `query` (or an id you already have) — never ask the owner for ids.',
+  'For price_update, pass the name the owner said as `query` (or an id you already have) — never ask the owner for ids. Call menu_engineering first when the owner asks which price to fix: it shows the margin and class of each item.',
   'menu_item MAY carry a recipe (its ingredients and one sentence of reason), but you MUST NOT set create, inventoryItemId or createIfMissing: those are the owner answers after your proposal, and a payload that sets them is rejected.',
   'Units are free text: write the unit the owner used (kg, g, lit, عدد) and never guess the base unit. unitPrice on stock_in is the price of ONE unit, and delta on stock_adjust is signed — positive adds stock, negative removes it.',
   'Keep the answer short: a few plain sentences, or one sentence when a report card is attached.',
@@ -263,6 +268,16 @@ const TOOL_SPECS: Record<AssistantToolName, ToolSpec> = {
       style: { type: 'string', maxLength: ASSISTANT_STYLE_MAX_LENGTH },
     },
   },
+  menu_engineering: {
+    description:
+      'The menu-engineering matrix: for every menu item, the live price, the recorded recipe cost (or an explicit unknown), the margin, units sold and revenue in the window, and the four-way class (star, plowhorse, puzzle, dog) against the median popularity and margin. Read-only. Use `days` (default 30) or ISO local dates `from`/`to`; the reports clamp keeps at most the last 30 days.',
+    required: [],
+    properties: {
+      days: DAYS(ASSISTANT_DAYS_MAX),
+      from: DATE_ARG,
+      to: DATE_ARG,
+    },
+  },
   price_update: {
     description:
       'PROPOSE a percentage price change on specific menu items or on one whole category. Changes nothing — it returns a draft for the owner to confirm. Requires `percent` (1-90) and `direction`, plus at least one of `itemIds`, `categoryId` or `query`. Never ask the owner for ids: pass the name they said as `query`.',
@@ -375,7 +390,7 @@ const TOOL_SPECS: Record<AssistantToolName, ToolSpec> = {
   },
 };
 
-/** The six tools that answer with a report and never write. */
+/** The seven tools that answer with a report and never write. */
 export type AssistantReadToolName = Exclude<
   AssistantToolName,
   AssistantExecutableToolName
@@ -415,6 +430,7 @@ export const ASSISTANT_TOOL_HANDLERS = {
   inventory_search: { kind: 'read', risk: 0 },
   recipe_lookup: { kind: 'read', risk: 0 },
   theme_suggest: { kind: 'read', risk: 0 },
+  menu_engineering: { kind: 'read', risk: 0 },
   price_update: { kind: 'write', risk: 2 },
   menu_item: { kind: 'write', risk: 2 },
   menu_create: { kind: 'write', risk: 1 },
@@ -1165,6 +1181,14 @@ const LABEL = {
   stockInBody: 'پس از تأیید شما، این مقدار به موجودی انبار اضافه می‌شود.',
   stockAdjust: 'اصلاح موجودی',
   stockAdjustBody: 'پس از تأیید شما، موجودی این ماده اولیه اصلاح می‌شود.',
+  menuEngineering: 'مهندسی منو',
+  analyzedItems: 'آیتم‌های تحلیل‌شده',
+  medianUnits: 'میانه فروش هر آیتم',
+  medianMargin: 'میانه حاشیه سود',
+  margin: 'حاشیه سود',
+  cost: 'هزینه',
+  costUnknown: 'نامشخص',
+  unitsSold: 'فروش',
 } as const;
 
 /**
@@ -1660,6 +1684,119 @@ export function buildThemeSuggestionReport(
 }
 
 /**
+ * Short class names for the matrix card.
+ *
+ * The long, explanatory sentences stay in `reports/menu-engineering.ts`: this
+ * is the owner-facing label on a card, so it lives beside the other card labels
+ * and never in the i18n error catalogue.
+ */
+const MENU_CLASS_LABEL: Record<MenuEngineeringClass, string> = {
+  star: 'ستاره',
+  plowhorse: 'اسب کار',
+  puzzle: 'معما',
+  dog: 'سگ',
+};
+
+/**
+ * Rows a stored menu_engineering card keeps.
+ *
+ * The analysis itself is capped at `MENU_ENGINEERING_ROW_CAP` (200, in
+ * `reports/menu-engineering.ts`), but the card is stored as JSON on the turn
+ * and re-read with the whole thread: twenty rows keep that payload small while
+ * `totalRows` and the footer still describe the whole menu.
+ */
+export const MENU_ENGINEERING_CARD_ROW_LIMIT = 20;
+
+export interface MenuEngineeringReportInput {
+  /** The analysis returned by `ReportsService.getMenuEngineering`. */
+  matrix: MenuEngineeringReport;
+  /**
+   * What the model asked for; larger than `matrix.range.days` means the
+   * reports clamp shortened the window (the sales_report disclosure).
+   */
+  requestedDays?: number;
+  now?: Date;
+}
+
+/** One item's line: class, live price, recipe cost, margin percent, units. */
+function menuEngineeringRowText(row: MenuEngineeringRow): string {
+  const cost = row.costKnown ? formatAmount(row.unitCost) : LABEL.costUnknown;
+  return [
+    MENU_CLASS_LABEL[row.classification],
+    `${LABEL.price} ${formatAmount(row.sellingPrice)}`,
+    `${LABEL.cost} ${cost}`,
+    `${LABEL.margin} ${row.marginPercent}%`,
+    `${row.unitsSold} ${LABEL.unitsSold}`,
+  ].join(' · ');
+}
+
+/**
+ * The `menu_engineering` card: metrics, per-item text rows and the class
+ * legend.
+ *
+ * This is the text alternative of the matrix - every class, cost and margin is
+ * written out per row, and the footer states the medians the classes are
+ * relative to, so the model (and the owner) never reads a class as absolute.
+ * The bar of a row is its units sold against the best-selling item.
+ */
+export function buildMenuEngineeringReport(
+  input: MenuEngineeringReportInput,
+): AssistantReport {
+  const { matrix } = input;
+  const rows = matrix.rows.slice(0, MENU_ENGINEERING_CARD_ROW_LIMIT);
+  const maxUnits = matrix.rows.reduce(
+    (max, row) => Math.max(max, row.unitsSold),
+    0,
+  );
+  const medianUnits = formatAmount(matrix.medianUnitsSold);
+  const medianMargin = formatAmount(matrix.medianMargin);
+  const report: AssistantReport = {
+    title: LABEL.menuEngineering,
+    period: `${matrix.range.from} تا ${matrix.range.to}`,
+    metrics: [
+      { label: LABEL.analyzedItems, value: formatAmount(matrix.totalRows) },
+      { label: LABEL.medianUnits, value: medianUnits },
+      { label: LABEL.medianMargin, value: medianMargin },
+    ],
+    generatedAt: (input.now ?? new Date()).toISOString(),
+  };
+  if (rows.length > 0) {
+    report.rows = rows.map((row) => ({
+      label: row.name,
+      value: menuEngineeringRowText(row),
+      share: shareOf(row.unitsSold, maxUnits),
+    }));
+  }
+  const footer = [
+    // The unit margin is Toman while a row prints its margin as a percent:
+    // say the unit rather than leaving one bare number next to the other.
+    `میانه فروش ${medianUnits} و میانه حاشیه سود ${medianMargin} تومان است.`,
+    'ستاره: پرفروش و پرسود · اسب کار: پرفروش و کم‌سود · معما: کم‌فروش و پرسود · سگ: کم‌فروش و کم‌سود.',
+  ];
+  if (rows.length < matrix.totalRows) {
+    report.truncated = true;
+    report.totalRows = matrix.totalRows;
+    footer.push(
+      `فقط ${rows.length} ردیف از ${matrix.totalRows} نمایش داده شد.`,
+    );
+  }
+  // The reports clamp is authoritative: a request it shortened says so, the
+  // same way sales_report does, instead of presenting 30 days as the asked range.
+  if (
+    input.requestedDays !== undefined &&
+    input.requestedDays > matrix.range.days
+  ) {
+    report.truncated = true;
+    report.totalRows = input.requestedDays;
+    footer.push(
+      `فقط ${matrix.range.days} روز از ${input.requestedDays} روز نمایش داده شد.`,
+    );
+  }
+  report.footer = footer.join(' ');
+  return report;
+}
+
+/**
  * `sales_report`: the card's money comes from the trend's daily buckets.
  *
  * `summary.revenue.total` is all-time and is deliberately never read here —
@@ -1733,11 +1870,31 @@ export function stockReportInputFromOverview(
   };
 }
 
+export interface PriceActionRow {
+  label: string;
+  from: number;
+  to: number;
+  /**
+   * Recipe unit cost of one unit, when the caller priced it.
+   *
+   * `undefined` means the cost is unknown (no recipe) or was not previewed
+   * (the plan cannot serve the analysis): the card then omits the margin row
+   * instead of inventing a 100% margin from a zero cost.
+   */
+  unitCost?: number;
+}
+
 export interface PriceActionInput {
   args: Record<string, unknown>;
   /** One row per target item, priced by the caller from the STORED row. */
-  rows: { label: string; from: number; to: number }[];
+  rows: PriceActionRow[];
   now?: Date;
+}
+
+/** Percent margin of one unit at `price`, one decimal (the reports rounding). */
+export function marginPercentOf(price: number, unitCost: number): number {
+  if (price <= 0) return 0;
+  return Math.round(((price - unitCost) / price) * 1000) / 10;
 }
 
 export function buildPriceAction(
@@ -1747,11 +1904,24 @@ export function buildPriceAction(
     tool: 'price_update',
     title: LABEL.priceChange,
     description: LABEL.priceChangeBody,
-    changes: input.rows.map((row) => ({
-      label: row.label,
-      from: formatAmount(row.from),
-      to: formatAmount(row.to),
-    })),
+    changes: input.rows.flatMap((row) => [
+      {
+        label: row.label,
+        from: formatAmount(row.from),
+        to: formatAmount(row.to),
+      },
+      // Margin impact from the slice-A unit cost: the same percent the
+      // reports card prints, before and after this change.
+      ...(row.unitCost === undefined
+        ? []
+        : [
+            {
+              label: `${LABEL.margin} ${row.label}`,
+              from: `${marginPercentOf(row.from, row.unitCost)}%`,
+              to: `${marginPercentOf(row.to, row.unitCost)}%`,
+            },
+          ]),
+    ]),
     args: input.args,
     ...draftMeta(ASSISTANT_TOOL_HANDLERS.price_update.risk, input.now),
   };

@@ -9,7 +9,7 @@ its TSDoc, `conversation-assistant.dto.ts` carries the conversation shapes, and
 `i18n/{fa,en}/assistant.json` carry the assistant keys. This document is the prose that
 those files do not state.
 
-## 1. The 14 tools
+## 1. The 15 tools
 
 `ASSISTANT_TOOLS` in `execute-assistant.dto.ts` is the single source of truth, in this order:
 
@@ -21,21 +21,22 @@ those files do not state.
 | 4 | `inventory_search` | read |
 | 5 | `recipe_lookup` | read |
 | 6 | `theme_suggest` | read |
-| 7 | `price_update` | write |
-| 8 | `menu_item` | write |
-| 9 | `menu_create` | write |
-| 10 | `category_create` | write |
-| 11 | `theme_apply` | write |
-| 12 | `inventory_create` | write |
-| 13 | `stock_in` | write |
-| 14 | `stock_adjust` | write |
+| 7 | `menu_engineering` | read |
+| 8 | `price_update` | write |
+| 9 | `menu_item` | write |
+| 10 | `menu_create` | write |
+| 11 | `category_create` | write |
+| 12 | `theme_apply` | write |
+| 13 | `inventory_create` | write |
+| 14 | `stock_in` | write |
+| 15 | `stock_adjust` | write |
 
 `ASSISTANT_EXECUTABLE_TOOLS` is the eight writing tools, same relative order. A read tool named
 on `POST /assistant/execute` is `400 assistant.invalid_tool`.
 
 Every upstream schema sets `additionalProperties: false`. A tool with no required key omits
 `required` entirely. Defaults the model is not asked for: `days` = 7 for `sales_report`,
-30 for `customer_insight`. Since W0-05 both tools also accept optional string `from` / `to`
+30 for `customer_insight`, 30 for `menu_engineering`. Since W0-05 both tools also accept optional string `from` / `to`
 (local dates, `YYYY-MM-DD`); when either is present it wins over `days`, and an inverted or
 unparsable range is `400 reports.invalid_range`. `theme` is `MENU_THEMES` (`classic`,
 `midnight`, `garden`) — imported from `src/menu/menu-themes.ts`, never redeclared.
@@ -176,6 +177,17 @@ price / category rows:
 
 `from` is absent on that row — there is no "before" for a recipe. Label strings live in the
 assistant's own `LABEL` table in `assistant-tools.ts`, never in i18n.
+
+`price_update`'s `changes` array may carry ONE extra row per item, right after its price row:
+
+| label | `from` | `to` |
+| --- | --- | --- |
+| «حاشیه سود <item name>» | margin percent at the current price | margin percent at the proposed price |
+
+Both values are percentages (`"65.2%"`) computed from the item's recorded recipe cost, while the
+price row's `from` / `to` stay Toman amounts. An item with no recipe (unknown cost) has no margin
+row, and a plan without the orders feature degrades to no margin rows rather than failing the
+proposal.
 
 ## 4. Propose-time resolution (tool `menu_item`)
 
