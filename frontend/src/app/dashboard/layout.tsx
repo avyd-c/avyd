@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Package,
   PlusCircle,
+  Receipt,
   Settings,
   ShoppingCart,
   Sparkles,
@@ -133,6 +134,13 @@ const links: {
     icon: <Package />,
     label: "انبارداری",
     description: "موجودی اقلام و کنترل ورود و خروج",
+    section: "عملیات",
+  },
+  {
+    href: "/dashboard/expenses",
+    icon: <Receipt />,
+    label: "هزینه‌ها",
+    description: "ثبت و پیگیری هزینه‌های کسب‌وکار",
     section: "عملیات",
   },
   {

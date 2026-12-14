@@ -10,6 +10,7 @@ import { logoutAPI } from "./auth/action";
 
 import menuSlice from "./menu/menuSlice";
 import inventorySlice from "./inventory/inventorySlice";
+import expenseSlice from "./expense/expenseSlice";
 import mediaSlice from "./media/mediaSlice";
 import orderSlice from "./order/orderSlice";
 import assistantSlice from "./assistant/assistantSlice";
@@ -26,6 +27,7 @@ import customerSlice from "./customer/customerSlice";
 import ratingSlice from "./rating/ratingSlice";
 import recommendationsSlice from "./recommendations/recommendationsSlice";
 import reportsSlice from "./reports/reportsSlice";
+import profitLossSlice from "./reports/profitLossSlice";
 
 /**
  * Global reset, dispatched by anything that ends a session. Reducers cannot
@@ -39,6 +41,7 @@ export const rootReducer = combineReducers({
   auth: authSlice,
   menu: menuSlice,
   inventory: inventorySlice,
+  expense: expenseSlice,
   media: mediaSlice,
   order: orderSlice,
   assistant: assistantSlice,
@@ -55,6 +58,7 @@ export const rootReducer = combineReducers({
   rating: ratingSlice,
   recommendations: recommendationsSlice,
   reports: reportsSlice,
+  profitLoss: profitLossSlice,
 });
 
 export type RootReducerState = ReturnType<typeof rootReducer>;
