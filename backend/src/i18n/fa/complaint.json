@@ -5,5 +5,10 @@
   "complaint_invalid_status_transition": "تغییر وضعیت درخواستی مجاز نیست.",
   "complaint_nothing_to_update": "برای به‌روزرسانی، وضعیت یا پاسخ را مشخص کنید.",
   "invalid_status_transition": "تغییر وضعیت درخواستی مجاز نیست.",
-  "nothing_to_update": "برای به‌روزرسانی، وضعیت یا پاسخ را مشخص کنید."
+  "nothing_to_update": "برای به‌روزرسانی، وضعیت یا پاسخ را مشخص کنید.",
+  "complaint_notification_sent": "اطلاع‌رسانی به مشتری انجام شد.",
+  "complaint_notification_failed": "پاسخ ذخیره شده است، اما اطلاع‌رسانی به مشتری انجام نشد.",
+  "complaint_no_contact_channel": "راه ارتباطی معتبری برای مشتری ثبت نشده است.",
+  "complaint_no_reply_to_notify": "پیش از اطلاع‌رسانی، پاسخ خود را برای شکایت ثبت کنید.",
+  "complaint_notification_title": "پاسخ به شکایت شما"
 }

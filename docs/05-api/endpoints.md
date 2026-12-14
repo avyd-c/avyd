@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۳۲ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۸۱ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۴** — **۱۸۳ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۸۱).
+> (خروجی امروز: ۱۸۳).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -410,9 +410,13 @@
 | مسیر | متد | گارد | محدودیت |
 | --- | --- | --- | --- |
 | `/complaint/public/create` | POST | عمومی | ۶۰/دقیقه |
+| `/complaint/public/:token` | GET | عمومی | ۶۰/دقیقه |
 | `/complaint` | GET | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/complaint/:id` | GET | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/complaint/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/complaint/notify` | POST | JWT — `user`, `admin` | ۱۰/دقیقه |
+
+> `POST /complaint/public/create` یک `lookupToken` یک‌بارمصرف برمی‌گرداند (فقط همان یک بار؛ در پایگاه داده فقط sha256 آن ذخیره می‌شود) و `GET /complaint/public/:token` با همان توکن، وضعیت و پاسخ شکایت را عمومی نشان می‌دهد؛ توکن نامعتبر یا متعلق به کسب‌وکار دیگر ۴۰۴ است. `POST /complaint/notify` پاسخ ذخیره‌شده را از کانال مخاطب ثبت‌شده (ایمیل یا پیامک) به مشتری اطلاع می‌دهد؛ شکست ارسال هم ۲۰۰ با `notified: false` است و پاسخ ذخیره‌شده را از بین نمی‌برد.
 
 ## `ratings` — `/ratings`
 
@@ -485,13 +489,13 @@
 | `table` + `floor-section` | ۱۰ |
 | `reservation` + `waitlist` | ۹ |
 | `audit` | ۲ |
-| `complaint` | ۴ |
+| `complaint` | ۶ |
 | `ratings` | ۳ |
 | `recommendations` | ۱ |
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۸۱** |
+| **جمع** | **۱۸۳** |
 
 ## به‌روزرسانی
 

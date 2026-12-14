@@ -5,5 +5,10 @@
   "complaint_invalid_status_transition": "The requested status transition is not allowed.",
   "complaint_nothing_to_update": "Specify a status or a reply to update.",
   "invalid_status_transition": "The requested status transition is not allowed.",
-  "nothing_to_update": "Specify a status or a reply to update."
+  "nothing_to_update": "Specify a status or a reply to update.",
+  "complaint_notification_sent": "The customer was notified.",
+  "complaint_notification_failed": "The reply was saved, but the customer could not be notified.",
+  "complaint_no_contact_channel": "No valid contact channel is stored for this customer.",
+  "complaint_no_reply_to_notify": "Save a reply on the complaint before notifying the customer.",
+  "complaint_notification_title": "Reply to your complaint"
 }

@@ -7,6 +7,7 @@ function setup() {
   const complaint = {
     create: jest.fn(),
     findFirst: jest.fn(),
+    findUnique: jest.fn(),
     findMany: jest.fn(),
     count: jest.fn(),
     updateMany: jest.fn(),
@@ -20,6 +21,7 @@ function setup() {
   };
   complaint.findMany.mockResolvedValue([]);
   complaint.findFirst.mockResolvedValue(null);
+  complaint.findUnique.mockResolvedValue(null);
   complaint.count.mockResolvedValue(0);
   complaint.updateMany.mockResolvedValue({ count: 1 });
 
@@ -37,6 +39,7 @@ function newComplaint(overrides: Record<string, unknown> = {}) {
     contact: '09123456789',
     reply: '',
     orderId: null,
+    lookupTokenHash: 'a'.repeat(64),
     ...overrides,
   } as never;
 }
@@ -60,6 +63,7 @@ describe('ComplaintRepository', () => {
           text: 'غذای من سرد بود و قابل خوردن نبود',
           contact: '09123456789',
           reply: '',
+          lookupTokenHash: 'a'.repeat(64),
         },
       });
     });
@@ -132,6 +136,41 @@ describe('ComplaintRepository', () => {
         randomUUID(),
         randomUUID(),
       );
+
+      expect(result).toBeNull();
+    });
+  });
+
+  describe('findByLookupTokenHash', () => {
+    it('reads the unique row by the hashed token', async () => {
+      const ctx = setup();
+      const row = { id: randomUUID() };
+      ctx.complaint.findUnique.mockResolvedValue(row);
+      const hash = 'c'.repeat(64);
+
+      const result = await ctx.repository.findByLookupTokenHash(hash);
+
+      expect(ctx.complaint.findUnique).toHaveBeenCalledWith({
+        where: { lookupTokenHash: hash },
+        select: { status: true, reply: true, repliedAt: true, createdAt: true },
+      });
+      expect(result).toBe(row);
+    });
+
+    it('returns null for an empty hash without querying', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findByLookupTokenHash('');
+
+      expect(result).toBeNull();
+      expect(ctx.complaint.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('returns null for an unknown token hash', async () => {
+      const ctx = setup();
+      ctx.complaint.findUnique.mockResolvedValue(null);
+
+      const result = await ctx.repository.findByLookupTokenHash('d'.repeat(64));
 
       expect(result).toBeNull();
     });
@@ -246,15 +285,34 @@ describe('ComplaintRepository', () => {
     it('writes the reply alone when the status did not move', async () => {
       const ctx = setup();
       const id = randomUUID();
+      const repliedAt = new Date('2026-02-01T08:30:00.000Z');
 
-      await ctx.repository.updateOwned(ownerId, id, { reply: 'ثبت شد' });
+      await ctx.repository.updateOwned(ownerId, id, {
+        reply: 'ثبت شد',
+        repliedAt,
+      });
 
       const args = (
         ctx.complaint.updateMany.mock.calls[0] as unknown as unknown[]
       )[0] as {
         data: Record<string, unknown>;
       };
-      expect(args.data).toEqual({ reply: 'ثبت شد' });
+      expect(args.data).toEqual({ reply: 'ثبت شد', repliedAt });
+    });
+
+    it('leaves repliedAt untouched on a status-only write', async () => {
+      const ctx = setup();
+      const id = randomUUID();
+
+      await ctx.repository.updateOwned(ownerId, id, { status: 'in_review' });
+
+      const args = (
+        ctx.complaint.updateMany.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        data: Record<string, unknown>;
+      };
+      expect(args.data).toEqual({ status: 'in_review' });
+      expect(args.data).not.toHaveProperty('repliedAt');
     });
 
     it('returns null when the owner-scoped update matched nothing', async () => {

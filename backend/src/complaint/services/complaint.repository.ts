@@ -25,12 +25,34 @@ export interface NewComplaint {
   contact?: string;
   reply?: string;
   orderId?: string | null;
+  /**
+   * sha256 hex of the one-time lookup token. The repository only ever sees the
+   * hash: the raw token lives in the service's return value for exactly one
+   * response and is never persisted.
+   */
+  lookupTokenHash: string;
 }
 
 /** The moderation fields an owner may move. */
 export interface ComplaintPatch {
   status?: string;
   reply?: string;
+  /** Written in the same update as a non-empty reply. */
+  repliedAt?: Date;
+}
+
+/**
+ * The public status page's row.
+ *
+ * Narrow on purpose: the page may only expose the status, the reply and its
+ * timestamps, so this type itself keeps the tenant, contact, text and token
+ * out of reach of the mapper.
+ */
+export interface ComplaintPublicRow {
+  status: string;
+  reply: string;
+  repliedAt: Date | null;
+  createdAt: Date;
 }
 
 /**
@@ -51,6 +73,7 @@ export class ComplaintRepository {
       text: doc.text,
       contact: doc.contact ?? '',
       reply: doc.reply ?? '',
+      lookupTokenHash: doc.lookupTokenHash,
       // `orderId` is a real foreign key: an absent reference is no key at
       // all, never a dangling id PostgreSQL would reject.
       ...(doc.orderId ? { orderId: doc.orderId } : {}),
@@ -65,6 +88,25 @@ export class ComplaintRepository {
     if (!complaintId || !uid) return null;
     return this.prisma.complaint.findFirst({
       where: { id: complaintId, userId: uid },
+    });
+  }
+
+  /**
+   * Public read by the hashed one-time token.
+   *
+   * The raw token never reaches the database, and the public route carries no
+   * client-supplied id at all: the hash is the only key, so one token cannot
+   * address another tenant's complaint even if a caller tries.
+   */
+  async findByLookupTokenHash(
+    hash: string,
+  ): Promise<ComplaintPublicRow | null> {
+    if (!hash) return null;
+    return this.prisma.complaint.findUnique({
+      where: { lookupTokenHash: hash },
+      // The public page may only ever read these four columns: the tenant,
+      // contact, text and token hash never leave the database on this path.
+      select: { status: true, reply: true, repliedAt: true, createdAt: true },
     });
   }
 
@@ -119,6 +161,11 @@ export class ComplaintRepository {
     }
     if (patch.reply !== undefined) {
       data.reply = patch.reply;
+    }
+    // The caller pairs this with a non-empty reply; a status-only write leaves
+    // the original answer timestamp untouched.
+    if (patch.repliedAt !== undefined) {
+      data.repliedAt = patch.repliedAt;
     }
 
     // An echoed status is a no-op and the reply may still be absent: reading
