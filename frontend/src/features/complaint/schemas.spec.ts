@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPublicComplaintSchema } from "./public-schema";
+import { notifyComplaintSchema, updateComplaintSchema } from "./schemas";
 import {
   COMPLAINT_MESSAGES_FA,
   COMPLAINT_MESSAGE_KEYS,
@@ -108,6 +109,38 @@ describe("createPublicComplaintSchema (#122)", () => {
         orderId: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("complaint owner schemas", () => {
+  const ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+  it("accepts a UUID complaint id for update and notify", () => {
+    expect(updateComplaintSchema.safeParse({ complaintId: ID }).success).toBe(
+      true,
+    );
+    expect(notifyComplaintSchema.safeParse({ complaintId: ID }).success).toBe(
+      true,
+    );
+  });
+
+  it("rejects a malformed or missing complaint id", () => {
+    for (const bad of [{ complaintId: "not-a-uuid" }, { complaintId: "" }, {}]) {
+      expect(updateComplaintSchema.safeParse(bad).success).toBe(false);
+      expect(notifyComplaintSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("keeps reply/status optional on update", () => {
+    const parsed = updateComplaintSchema.safeParse({
+      complaintId: ID,
+      reply: "پاسخ",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.status).toBeUndefined();
+      expect(parsed.data.reply).toBe("پاسخ");
+    }
   });
 });
 

@@ -277,6 +277,29 @@ export interface PublicStrings {
   complaint_success_body: string;
   complaint_success_again: string;
   complaint_menu_link: string;
+  /** The public lookup page (`/complaint/[token]`) and the one-time link. */
+  complaint_lookup_title: string;
+  complaint_lookup_loading: string;
+  complaint_lookup_not_found_title: string;
+  complaint_lookup_not_found_body: string;
+  complaint_lookup_error_title: string;
+  complaint_lookup_error_body: string;
+  complaint_lookup_status: string;
+  complaint_lookup_created_at: string;
+  complaint_lookup_reply_title: string;
+  complaint_lookup_no_reply: string;
+  complaint_lookup_replied_at: string;
+  complaint_lookup_token_title: string;
+  complaint_lookup_token_body: string;
+  complaint_lookup_token_warning: string;
+  complaint_copy_lookup_link: string;
+  complaint_lookup_link_copied: string;
+  complaint_lookup_copy_failed: string;
+  complaint_open_lookup: string;
+  complaint_status_new: string;
+  complaint_status_in_review: string;
+  complaint_status_resolved: string;
+  complaint_status_rejected: string;
 
   // ── common ─────────────────────────────────────────────────────────────
   common_optional: string;
@@ -507,6 +530,33 @@ export const PUBLIC_STRINGS: Record<
       "از اینکه نظرتان را با ما در میان گذاشتید سپاسگزاریم. نتیجه بررسی از همین‌جا به اطلاع شما می‌رسد.",
     complaint_success_again: "ثبت شکایت دیگر",
     complaint_menu_link: "ثبت شکایت",
+    complaint_lookup_title: "پیگیری شکایت",
+    complaint_lookup_loading: "در حال دریافت وضعیت شکایت...",
+    complaint_lookup_not_found_title: "شکایت پیدا نشد",
+    complaint_lookup_not_found_body:
+      "این لینک معتبر نیست یا شکایت حذف شده است. لطفاً لینک را بررسی کنید.",
+    complaint_lookup_error_title: "خطا در دریافت شکایت",
+    complaint_lookup_error_body:
+      "اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
+    complaint_lookup_status: "وضعیت شکایت",
+    complaint_lookup_created_at: "ثبت شده در {date}",
+    complaint_lookup_reply_title: "پاسخ تیم پشتیبانی",
+    complaint_lookup_no_reply: "هنوز پاسخی ثبت نشده است",
+    complaint_lookup_replied_at: "پاسخ در {date}",
+    complaint_lookup_token_title: "لینک پیگیری شکایت شما",
+    complaint_lookup_token_body:
+      "با این لینک می‌توانید وضعیت شکایت و پاسخ آن را ببینید. لینک را جایی امن ذخیره کنید.",
+    complaint_lookup_token_warning:
+      "این لینک فقط یک بار نمایش داده می‌شود و قابل بازیابی نیست.",
+    complaint_copy_lookup_link: "کپی لینک",
+    complaint_lookup_link_copied: "لینک پیگیری کپی شد",
+    complaint_lookup_copy_failed:
+      "کپی لینک انجام نشد؛ لینک را دستی انتخاب کنید",
+    complaint_open_lookup: "مشاهده صفحه پیگیری",
+    complaint_status_new: "جدید",
+    complaint_status_in_review: "در حال بررسی",
+    complaint_status_resolved: "رسیدگی شد",
+    complaint_status_rejected: "رد شد",
 
     common_optional: "(اختیاری)",
     common_back_home: "بازگشت به خانه",
@@ -725,6 +775,33 @@ export const PUBLIC_STRINGS: Record<
       "Thank you for sharing your feedback. We will let you know the outcome here.",
     complaint_success_again: "Submit another complaint",
     complaint_menu_link: "Submit a complaint",
+    complaint_lookup_title: "Track your complaint",
+    complaint_lookup_loading: "Loading the complaint status...",
+    complaint_lookup_not_found_title: "Complaint not found",
+    complaint_lookup_not_found_body:
+      "This link is not valid, or the complaint has been removed. Please check the link.",
+    complaint_lookup_error_title: "Error loading the complaint",
+    complaint_lookup_error_body:
+      "Check your internet connection and try again.",
+    complaint_lookup_status: "Complaint status",
+    complaint_lookup_created_at: "Submitted on {date}",
+    complaint_lookup_reply_title: "Reply from the support team",
+    complaint_lookup_no_reply: "No reply has been recorded yet",
+    complaint_lookup_replied_at: "Replied on {date}",
+    complaint_lookup_token_title: "Your complaint tracking link",
+    complaint_lookup_token_body:
+      "Use this link to see the complaint's status and reply. Keep it somewhere safe.",
+    complaint_lookup_token_warning:
+      "This link is shown only once and cannot be recovered.",
+    complaint_copy_lookup_link: "Copy link",
+    complaint_lookup_link_copied: "Tracking link copied",
+    complaint_lookup_copy_failed:
+      "Could not copy the link; please select it manually",
+    complaint_open_lookup: "Open the tracking page",
+    complaint_status_new: "New",
+    complaint_status_in_review: "Under review",
+    complaint_status_resolved: "Resolved",
+    complaint_status_rejected: "Rejected",
 
     common_optional: "(optional)",
     common_back_home: "Back to home",
@@ -936,6 +1013,31 @@ export const PUBLIC_STRINGS: Record<
     complaint_success_body: "شكراً لمشاركة ملاحظاتك. سنُعلمك بالنتيجة هنا.",
     complaint_success_again: "تقديم شكوى أخرى",
     complaint_menu_link: "تقديم شكوى",
+    complaint_lookup_title: "متابعة الشكوى",
+    complaint_lookup_loading: "جارٍ تحميل حالة الشكوى...",
+    complaint_lookup_not_found_title: "الشكوى غير موجودة",
+    complaint_lookup_not_found_body:
+      "هذا الرابط غير صالح أو تم حذف الشكوى. يرجى التحقق من الرابط.",
+    complaint_lookup_error_title: "خطأ في تحميل الشكوى",
+    complaint_lookup_error_body: "تحقق من اتصالك بالإنترنت وحاول مرة أخرى.",
+    complaint_lookup_status: "حالة الشكوى",
+    complaint_lookup_created_at: "أُرسلت في {date}",
+    complaint_lookup_reply_title: "رد فريق الدعم",
+    complaint_lookup_no_reply: "لم يتم تسجيل أي رد بعد",
+    complaint_lookup_replied_at: "تم الرد في {date}",
+    complaint_lookup_token_title: "رابط متابعة شكواك",
+    complaint_lookup_token_body:
+      "استخدم هذا الرابط لمعرفة حالة الشكوى والرد عليها. احفظه في مكان آمن.",
+    complaint_lookup_token_warning:
+      "يُعرض هذا الرابط مرة واحدة فقط ولا يمكن استعادته.",
+    complaint_copy_lookup_link: "نسخ الرابط",
+    complaint_lookup_link_copied: "تم نسخ رابط المتابعة",
+    complaint_lookup_copy_failed: "تعذر نسخ الرابط؛ يرجى تحديده يدويًا",
+    complaint_open_lookup: "فتح صفحة المتابعة",
+    complaint_status_new: "جديدة",
+    complaint_status_in_review: "قيد المراجعة",
+    complaint_status_resolved: "تمت المعالجة",
+    complaint_status_rejected: "مرفوضة",
 
     common_optional: "(اختياري)",
     common_back_home: "العودة إلى الرئيسية",
@@ -1151,6 +1253,32 @@ export const PUBLIC_STRINGS: Record<
       "Geri bildiriminizi paylaştığınız için teşekkürler. Sonucu buradan bildireceğiz.",
     complaint_success_again: "Başka bir şikayet gönder",
     complaint_menu_link: "Şikayet oluştur",
+    complaint_lookup_title: "Şikayet takibi",
+    complaint_lookup_loading: "Şikayet durumu yükleniyor...",
+    complaint_lookup_not_found_title: "Şikayet bulunamadı",
+    complaint_lookup_not_found_body:
+      "Bu bağlantı geçerli değil veya şikayet kaldırılmış. Lütfen bağlantıyı kontrol edin.",
+    complaint_lookup_error_title: "Şikayet yüklenirken hata",
+    complaint_lookup_error_body:
+      "İnternet bağlantınızı kontrol edip tekrar deneyin.",
+    complaint_lookup_status: "Şikayet durumu",
+    complaint_lookup_created_at: "{date} tarihinde gönderildi",
+    complaint_lookup_reply_title: "Destek ekibinden yanıt",
+    complaint_lookup_no_reply: "Henüz bir yanıt kaydedilmedi",
+    complaint_lookup_replied_at: "{date} tarihinde yanıtlandı",
+    complaint_lookup_token_title: "Şikayet takip bağlantınız",
+    complaint_lookup_token_body:
+      "Bu bağlantıyla şikayetin durumunu ve yanıtını görebilirsiniz. Güvenli bir yerde saklayın.",
+    complaint_lookup_token_warning:
+      "Bu bağlantı yalnızca bir kez gösterilir ve geri alınamaz.",
+    complaint_copy_lookup_link: "Bağlantıyı kopyala",
+    complaint_lookup_link_copied: "Takip bağlantısı kopyalandı",
+    complaint_lookup_copy_failed: "Bağlantı kopyalanamadı; lütfen elle seçin",
+    complaint_open_lookup: "Takip sayfasını aç",
+    complaint_status_new: "Yeni",
+    complaint_status_in_review: "İnceleniyor",
+    complaint_status_resolved: "Çözüldü",
+    complaint_status_rejected: "Reddedildi",
 
     common_optional: "(isteğe bağlı)",
     common_back_home: "Ana sayfaya dön",

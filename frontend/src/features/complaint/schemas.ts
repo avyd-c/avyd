@@ -80,13 +80,14 @@ export type {
 
 // ------------------------------------------------------- owner update
 
+/** UUID of a complaint/order id, shared by every complaint body schema. */
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const updateComplaintSchema = z.object({
   complaintId: z
     .string()
-    .regex(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-        "شناسه شکایت معتبر نیست"
-      ),
+    .regex(UUID_PATTERN, "شناسه شکایت معتبر نیست"),
   status: z
     .enum(COMPLAINT_STATUSES, { message: "وضعیت معتبر انتخاب کنید" })
     .optional(),
@@ -108,6 +109,16 @@ export const complaintReplySchema = updateComplaintSchema.omit({
 export type ComplaintReplyValues = z.infer<typeof complaintReplySchema>;
 export type ComplaintReplyInput = z.input<typeof complaintReplySchema>;
 
+/** Owner-side "notify customer" body (`POST /complaint/notify`). */
+export const notifyComplaintSchema = z.object({
+  complaintId: z
+    .string()
+    .regex(UUID_PATTERN, "شناسه شکایت معتبر نیست"),
+});
+
+export type NotifyComplaintValues = z.infer<typeof notifyComplaintSchema>;
+export type NotifyComplaintInput = z.input<typeof notifyComplaintSchema>;
+
 // ------------------------------------------------------- wire type
 
 export type ComplaintType = {
@@ -121,4 +132,22 @@ export type ComplaintType = {
   slug: string;
   createdAt?: string;
   updatedAt?: string;
+};
+
+/**
+ * The public lookup page's payload (`GET /complaint/public/:token`).
+ * Deliberately narrow: no id, owner, contact, slug, order or original text.
+ */
+export type PublicComplaint = {
+  status: ComplaintStatusValue;
+  reply: string;
+  repliedAt: string | null;
+  createdAt: string;
+};
+
+/** `POST /complaint/notify` outcome: a delivery failure is still a 200. */
+export type ComplaintNotification = {
+  complaintId: string;
+  channel: "sms" | "email";
+  notified: boolean;
 };
