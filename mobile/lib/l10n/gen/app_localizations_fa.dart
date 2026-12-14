@@ -536,4 +536,107 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get debtsAmountTooLarge => 'حداکثر مبلغ هر تسویه یک میلیارد تومان است';
+
+  @override
+  String get manualOrderAction => 'سفارش دستی';
+
+  @override
+  String get manualOrderTitle => 'سفارش دستی';
+
+  @override
+  String get manualOrderMenu => 'منو';
+
+  @override
+  String get manualOrderMenusEmpty => 'هنوز منویی نساخته‌اید';
+
+  @override
+  String get manualOrderMenusEmptyBody =>
+      'اول از پنل وب منو بسازید؛ بعد آیتم‌ها اینجا می‌آیند.';
+
+  @override
+  String get manualOrderMenuEmpty => 'این منو آیتمی ندارد';
+
+  @override
+  String get manualOrderMenuEmptyBody =>
+      'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.';
+
+  @override
+  String get manualOrderNoMatchingItems => 'آیتمی با این نام پیدا نشد';
+
+  @override
+  String get manualOrderSearchHint => 'جستجوی آیتم…';
+
+  @override
+  String get manualOrderItems => 'آیتم‌های سفارش';
+
+  @override
+  String get manualOrderNoLines => 'هنوز آیتمی انتخاب نشده است';
+
+  @override
+  String get manualOrderOptionGroups => 'گزینه‌دار';
+
+  @override
+  String get manualOrderRequired => 'اجباری';
+
+  @override
+  String get manualOrderAdd => 'افزودن';
+
+  @override
+  String get manualOrderUnavailable => 'ناموجود';
+
+  @override
+  String get manualOrderUnknownItem => 'آیتم حذف‌شده';
+
+  @override
+  String get manualOrderEstimatedTotal => 'مبلغ تقریبی';
+
+  @override
+  String get manualOrderDecrease => 'کم کردن';
+
+  @override
+  String get manualOrderIncrease => 'افزایش';
+
+  @override
+  String get manualOrderRemove => 'حذف خط';
+
+  @override
+  String get manualOrderCustomerName => 'نام مشتری';
+
+  @override
+  String get manualOrderCustomerPhone => 'شمارهٔ تماس (اختیاری)';
+
+  @override
+  String get manualOrderCustomerPhoneCredit => 'شمارهٔ تماس (برای نسیه اجباری)';
+
+  @override
+  String get manualOrderType => 'نوع سفارش';
+
+  @override
+  String get manualOrderTable => 'شمارهٔ میز';
+
+  @override
+  String get manualOrderNotes => 'یادداشت (اختیاری)';
+
+  @override
+  String get manualOrderPayment => 'روش پرداخت';
+
+  @override
+  String get manualOrderPaymentCash => 'نقدی';
+
+  @override
+  String get manualOrderPaymentCard => 'کارت';
+
+  @override
+  String get manualOrderPaymentCredit => 'نسیه';
+
+  @override
+  String get manualOrderSubmit => 'ثبت سفارش';
+
+  @override
+  String get manualOrderSubmitting => 'در حال ثبت…';
+
+  @override
+  String manualOrderSuccess(String number) {
+    return 'سفارش $number ثبت شد';
+  }
 }

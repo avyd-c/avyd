@@ -82,6 +82,9 @@ abstract final class Endpoints {
   // خواندن‌های منو برای انتخابگر سفارش دستی. نوشتن منو (create/update/delete)
   // فعلاً در اپ وجود ندارد.
 
+  /// `GET /menu?page=&limit=&search=` — فهرست صفحه‌ای منوهای مالک. بدون سقف.
+  static const String menus = '/menu';
+
   /// `GET /menu/:id` — درخت منوی مالک: دسته‌ها → آیتم‌ها → گروه‌های گزینه.
   /// بدون سقف صریح. `id` روی سیم UUID است ولی encode می‌شود (مثل بقیه).
   static String menuOf(String id) => '/menu/${Uri.encodeComponent(id)}';

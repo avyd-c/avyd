@@ -108,4 +108,38 @@ void main() {
       expect(menu.id, 'legacy-menu');
     });
   });
+
+  group('MenuSummary.fromJson', () {
+    test('ردیف فهرست منوها را با شمارنده‌ها می‌خواند', () {
+      final menu = MenuSummary.fromJson(<String, dynamic>{
+        'id': 'menu-1',
+        'name': 'منوی آوید',
+        'slug': 'avyd',
+        'categoriesCount': 2,
+        'itemsCount': 7,
+      });
+
+      expect(menu.id, 'menu-1');
+      expect(menu.name, 'منوی آوید');
+      expect(menu.slug, 'avyd');
+      expect(menu.categoriesCount, 2);
+      expect(menu.itemsCount, 7);
+    });
+
+    test('فیلد گمشده با پیش‌فرض امن خوانده می‌شود', () {
+      final menu = MenuSummary.fromJson(<String, dynamic>{});
+
+      expect(menu.id, '');
+      expect(menu.name, '');
+      expect(menu.slug, '');
+      expect(menu.categoriesCount, 0);
+      expect(menu.itemsCount, 0);
+    });
+
+    test('id قدیمی _id هم خوانده می‌شود', () {
+      final menu = MenuSummary.fromJson(<String, dynamic>{'_id': 'legacy'});
+
+      expect(menu.id, 'legacy');
+    });
+  });
 }

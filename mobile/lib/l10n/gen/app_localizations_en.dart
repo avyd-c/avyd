@@ -541,4 +541,107 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get debtsAmountTooLarge =>
       'One settlement is at most one billion tomans';
+
+  @override
+  String get manualOrderAction => 'Manual order';
+
+  @override
+  String get manualOrderTitle => 'Manual order';
+
+  @override
+  String get manualOrderMenu => 'Menu';
+
+  @override
+  String get manualOrderMenusEmpty => 'No menu yet';
+
+  @override
+  String get manualOrderMenusEmptyBody =>
+      'Create a menu in the web panel first; its items show up here.';
+
+  @override
+  String get manualOrderMenuEmpty => 'This menu has no items';
+
+  @override
+  String get manualOrderMenuEmptyBody =>
+      'Add items from the web panel and try again.';
+
+  @override
+  String get manualOrderNoMatchingItems => 'No item matches that name';
+
+  @override
+  String get manualOrderSearchHint => 'Search items…';
+
+  @override
+  String get manualOrderItems => 'Order items';
+
+  @override
+  String get manualOrderNoLines => 'No item picked yet';
+
+  @override
+  String get manualOrderOptionGroups => 'has options';
+
+  @override
+  String get manualOrderRequired => 'Required';
+
+  @override
+  String get manualOrderAdd => 'Add';
+
+  @override
+  String get manualOrderUnavailable => 'Unavailable';
+
+  @override
+  String get manualOrderUnknownItem => 'Removed item';
+
+  @override
+  String get manualOrderEstimatedTotal => 'Estimated total';
+
+  @override
+  String get manualOrderDecrease => 'Decrease';
+
+  @override
+  String get manualOrderIncrease => 'Increase';
+
+  @override
+  String get manualOrderRemove => 'Remove line';
+
+  @override
+  String get manualOrderCustomerName => 'Customer name';
+
+  @override
+  String get manualOrderCustomerPhone => 'Phone (optional)';
+
+  @override
+  String get manualOrderCustomerPhoneCredit => 'Phone (required for credit)';
+
+  @override
+  String get manualOrderType => 'Order type';
+
+  @override
+  String get manualOrderTable => 'Table number';
+
+  @override
+  String get manualOrderNotes => 'Note (optional)';
+
+  @override
+  String get manualOrderPayment => 'Payment method';
+
+  @override
+  String get manualOrderPaymentCash => 'Cash';
+
+  @override
+  String get manualOrderPaymentCard => 'Card';
+
+  @override
+  String get manualOrderPaymentCredit => 'Credit';
+
+  @override
+  String get manualOrderSubmit => 'Place order';
+
+  @override
+  String get manualOrderSubmitting => 'Placing…';
+
+  @override
+  String manualOrderSuccess(String number) {
+    return 'Order $number placed';
+  }
 }

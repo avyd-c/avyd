@@ -237,5 +237,45 @@
   "debtsAmountInvalid": "مبلغ معتبر نیست",
   "debtsAmountPositive": "مبلغ باید بیشتر از صفر باشد",
   "debtsAmountExceeds": "مبلغ بیشتر از مانده بدهی است",
-  "debtsAmountTooLarge": "حداکثر مبلغ هر تسویه یک میلیارد تومان است"
+  "debtsAmountTooLarge": "حداکثر مبلغ هر تسویه یک میلیارد تومان است",
+  "manualOrderAction": "سفارش دستی",
+  "manualOrderTitle": "سفارش دستی",
+  "manualOrderMenu": "منو",
+  "manualOrderMenusEmpty": "هنوز منویی نساخته‌اید",
+  "manualOrderMenusEmptyBody": "اول از پنل وب منو بسازید؛ بعد آیتم‌ها اینجا می‌آیند.",
+  "manualOrderMenuEmpty": "این منو آیتمی ندارد",
+  "manualOrderMenuEmptyBody": "آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.",
+  "manualOrderNoMatchingItems": "آیتمی با این نام پیدا نشد",
+  "manualOrderSearchHint": "جستجوی آیتم…",
+  "manualOrderItems": "آیتم‌های سفارش",
+  "manualOrderNoLines": "هنوز آیتمی انتخاب نشده است",
+  "manualOrderOptionGroups": "گزینه‌دار",
+  "manualOrderRequired": "اجباری",
+  "manualOrderAdd": "افزودن",
+  "manualOrderUnavailable": "ناموجود",
+  "manualOrderUnknownItem": "آیتم حذف‌شده",
+  "manualOrderEstimatedTotal": "مبلغ تقریبی",
+  "manualOrderDecrease": "کم کردن",
+  "manualOrderIncrease": "افزایش",
+  "manualOrderRemove": "حذف خط",
+  "manualOrderCustomerName": "نام مشتری",
+  "manualOrderCustomerPhone": "شمارهٔ تماس (اختیاری)",
+  "manualOrderCustomerPhoneCredit": "شمارهٔ تماس (برای نسیه اجباری)",
+  "manualOrderType": "نوع سفارش",
+  "manualOrderTable": "شمارهٔ میز",
+  "manualOrderNotes": "یادداشت (اختیاری)",
+  "manualOrderPayment": "روش پرداخت",
+  "manualOrderPaymentCash": "نقدی",
+  "manualOrderPaymentCard": "کارت",
+  "manualOrderPaymentCredit": "نسیه",
+  "manualOrderSubmit": "ثبت سفارش",
+  "manualOrderSubmitting": "در حال ثبت…",
+  "manualOrderSuccess": "سفارش {number} ثبت شد",
+  "@manualOrderSuccess": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  }
 }

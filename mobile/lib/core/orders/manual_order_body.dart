@@ -154,6 +154,30 @@ class ManualOrderInput {
   final String paymentMethod;
   final String customerId;
   final String idempotencyKey;
+
+  /// همان ورودی با کلید تکرارپذیری داده‌شده — بقیهٔ فیلدها دست‌نخورده.
+  ///
+  /// برای `manual_order_key.dart` که کلید را از بدنهٔ نهایی مشتق می‌کند و
+  /// باید آن را روی ورودی بگذارد.
+  ManualOrderInput withIdempotencyKey(String idempotencyKey) =>
+      ManualOrderInput(
+        items: items,
+        type: type,
+        customerName: customerName,
+        isEmployee: isEmployee,
+        table: table,
+        customerPhone: customerPhone,
+        notes: notes,
+        discountCode: discountCode,
+        lang: lang,
+        source: source,
+        menuId: menuId,
+        slug: slug,
+        cashRegisterId: cashRegisterId,
+        paymentMethod: paymentMethod,
+        customerId: customerId,
+        idempotencyKey: idempotencyKey,
+      );
 }
 
 /// یک خطای بدنه با مسیر نقطه‌دار فیلد (مثل `items.0.qty`) و کد ماشین.

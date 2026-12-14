@@ -155,6 +155,41 @@ class MenuCategory extends Equatable {
   List<Object?> get props => <Object?>[id, name, items];
 }
 
+/// یک ردیف فهرست منوها (`GET /menu`) — فقط چیزی که انتخابگر سفارش دستی
+/// لازم دارد: شناسه برای گرفتن درخت کامل و نام برای نشان دادن.
+class MenuSummary extends Equatable {
+  const MenuSummary({
+    required this.id,
+    required this.name,
+    this.slug = '',
+    this.categoriesCount = 0,
+    this.itemsCount = 0,
+  });
+
+  factory MenuSummary.fromJson(Map<String, dynamic> json) => MenuSummary(
+    id: (json['id'] ?? json['_id'])?.toString() ?? '',
+    name: json['name'] as String? ?? '',
+    slug: json['slug'] as String? ?? '',
+    categoriesCount: (json['categoriesCount'] as num?)?.toInt() ?? 0,
+    itemsCount: (json['itemsCount'] as num?)?.toInt() ?? 0,
+  );
+
+  final String id;
+  final String name;
+  final String slug;
+  final int categoriesCount;
+  final int itemsCount;
+
+  @override
+  List<Object?> get props => <Object?>[
+    id,
+    name,
+    slug,
+    categoriesCount,
+    itemsCount,
+  ];
+}
+
 /// یک منوی کامل (`GET /menu/:id`).
 class MenuDetail extends Equatable {
   const MenuDetail({

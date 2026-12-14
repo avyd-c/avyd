@@ -237,5 +237,45 @@
   "debtsAmountInvalid": "That amount is not valid",
   "debtsAmountPositive": "The amount must be greater than zero",
   "debtsAmountExceeds": "The amount is more than the outstanding balance",
-  "debtsAmountTooLarge": "One settlement is at most one billion tomans"
+  "debtsAmountTooLarge": "One settlement is at most one billion tomans",
+  "manualOrderAction": "Manual order",
+  "manualOrderTitle": "Manual order",
+  "manualOrderMenu": "Menu",
+  "manualOrderMenusEmpty": "No menu yet",
+  "manualOrderMenusEmptyBody": "Create a menu in the web panel first; its items show up here.",
+  "manualOrderMenuEmpty": "This menu has no items",
+  "manualOrderMenuEmptyBody": "Add items from the web panel and try again.",
+  "manualOrderNoMatchingItems": "No item matches that name",
+  "manualOrderSearchHint": "Search items…",
+  "manualOrderItems": "Order items",
+  "manualOrderNoLines": "No item picked yet",
+  "manualOrderOptionGroups": "has options",
+  "manualOrderRequired": "Required",
+  "manualOrderAdd": "Add",
+  "manualOrderUnavailable": "Unavailable",
+  "manualOrderUnknownItem": "Removed item",
+  "manualOrderEstimatedTotal": "Estimated total",
+  "manualOrderDecrease": "Decrease",
+  "manualOrderIncrease": "Increase",
+  "manualOrderRemove": "Remove line",
+  "manualOrderCustomerName": "Customer name",
+  "manualOrderCustomerPhone": "Phone (optional)",
+  "manualOrderCustomerPhoneCredit": "Phone (required for credit)",
+  "manualOrderType": "Order type",
+  "manualOrderTable": "Table number",
+  "manualOrderNotes": "Note (optional)",
+  "manualOrderPayment": "Payment method",
+  "manualOrderPaymentCash": "Cash",
+  "manualOrderPaymentCard": "Card",
+  "manualOrderPaymentCredit": "Credit",
+  "manualOrderSubmit": "Place order",
+  "manualOrderSubmitting": "Placing…",
+  "manualOrderSuccess": "Order {number} placed",
+  "@manualOrderSuccess": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  }
 }
