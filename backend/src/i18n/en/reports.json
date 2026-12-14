@@ -1,4 +1,6 @@
 {
   "overview_fetched": "Overview report fetched.",
-  "invalid_range": "Invalid date range; the start date must be before the end date."
+  "invalid_range": "Invalid date range; the start date must be before the end date.",
+  "profit_loss_fetched": "Profit-and-loss report fetched.",
+  "range_too_long": "The date range is too long; at most 366 days are allowed."
 }

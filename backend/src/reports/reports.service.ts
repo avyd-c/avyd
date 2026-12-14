@@ -34,6 +34,14 @@ import {
   aggregateCustomerInsight,
   CustomerInsightTopRow,
 } from './customer-insight';
+import {
+  PROFIT_LOSS_MAX_RANGE_DAYS,
+  ProfitLossReport,
+  ProfitLossWindow,
+  resolveProfitLossWindow,
+  summarizeProfitLoss,
+} from './profit-loss';
+import { buildProfitLossCsv } from './profit-loss-csv';
 
 /** Menus walked by the legacy per-item `ratings` section. */
 const MAX_MENUS_SCANNED = 25;
@@ -265,6 +273,69 @@ export class ReportsService {
   }
 
   /**
+   * The profit-and-loss statement for one window (#272).
+   *
+   * Reads the four owner-scoped ledgers in parallel and reduces them in one
+   * pure pass. A tenant with no rows gets zeroed figures, never a 404: an
+   * empty period is a real statement. Ownership is a query predicate in the
+   * repository, so another business's rows can never reach this arithmetic.
+   */
+  async getProfitLoss(
+    ownerId: string,
+    query: { from?: string; to?: string },
+  ): Promise<ProfitLossReport> {
+    const window = this.parseProfitLossRange(query.from, query.to);
+    // The same feature gate as `breakdowns`: the statement reads orders
+    // directly, so it must not be a side door around a plan without them.
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+
+    const [orders, refunds, stockDebits, expenses] = await Promise.all([
+      this.reportsRepository.findProfitLossOrders(
+        ownerId,
+        window.start,
+        window.endExclusive,
+      ),
+      this.reportsRepository.findProfitLossRefunds(
+        ownerId,
+        window.start,
+        window.endExclusive,
+      ),
+      this.reportsRepository.findProfitLossStockDebits(
+        ownerId,
+        window.start,
+        window.endExclusive,
+      ),
+      this.reportsRepository.findProfitLossExpenses(
+        ownerId,
+        window.start,
+        window.endExclusive,
+      ),
+    ]);
+
+    return {
+      range: { from: window.fromDay, to: window.toDay, days: window.days },
+      ...summarizeProfitLoss({ orders, refunds, stockDebits, expenses }),
+    };
+  }
+
+  /**
+   * The same statement as a CSV download (#272).
+   *
+   * The filename is day-keyed from the EFFECTIVE window, never the raw query
+   * strings: a noon instant carries `:` characters a header value cannot.
+   */
+  async exportProfitLossCsv(
+    ownerId: string,
+    query: { from?: string; to?: string },
+  ): Promise<{ csv: string; filename: string }> {
+    const report = await this.getProfitLoss(ownerId, query);
+    return {
+      csv: buildProfitLossCsv(report),
+      filename: `profit-loss-${report.range.from}_${report.range.to}.csv`,
+    };
+  }
+
+  /**
    * Range validation shared by every report reader.
    *
    * The assistant calls these methods directly, so the DTO's `@IsDateString`
@@ -286,6 +357,36 @@ export class ReportsService {
         throw new BadRequestException('reports.invalid_range');
       }
     }
+  }
+
+  /**
+   * Validates and resolves a P&L range before any read.
+   *
+   * Both ends are required, must parse, must not be inverted and must span at
+   * most `PROFIT_LOSS_MAX_RANGE_DAYS`. Days are compared as LOCAL calendar
+   * days, exactly like `assertValidRange`, so a noon `from` on the same day as
+   * `to` is a one-day statement rather than an inverted range. The assistant
+   * calls the service directly, so this check cannot live in the DTO alone.
+   */
+  private parseProfitLossRange(from?: string, to?: string): ProfitLossWindow {
+    if (!from || !to) {
+      throw new BadRequestException('reports.invalid_range');
+    }
+    if (
+      Number.isNaN(new Date(from).getTime()) ||
+      Number.isNaN(new Date(to).getTime())
+    ) {
+      throw new BadRequestException('reports.invalid_range');
+    }
+    const window = resolveProfitLossWindow(from, to);
+    // A day count below one means `from` is after `to`: the window is empty.
+    if (window.days < 1) {
+      throw new BadRequestException('reports.invalid_range');
+    }
+    if (window.days > PROFIT_LOSS_MAX_RANGE_DAYS) {
+      throw new BadRequestException('reports.range_too_long');
+    }
+    return window;
   }
 
   /** `sales`: the range-less summary plus the day-per-point trend. */

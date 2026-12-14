@@ -6,16 +6,40 @@ const ownerId = randomUUID();
 function setup() {
   const order = { findMany: jest.fn() };
   const orderItem = { findMany: jest.fn() };
+  const orderRefund = { findMany: jest.fn() };
+  const orderStockDebit = { findMany: jest.fn() };
+  const expense = { findMany: jest.fn() };
   const inventoryItem = { findMany: jest.fn() };
   const item = { findMany: jest.fn() };
-  const prisma = { order, orderItem, inventoryItem, item };
+  const prisma = {
+    order,
+    orderItem,
+    orderRefund,
+    orderStockDebit,
+    expense,
+    inventoryItem,
+    item,
+  };
   order.findMany.mockResolvedValue([]);
   orderItem.findMany.mockResolvedValue([]);
+  orderRefund.findMany.mockResolvedValue([]);
+  orderStockDebit.findMany.mockResolvedValue([]);
+  expense.findMany.mockResolvedValue([]);
   inventoryItem.findMany.mockResolvedValue([]);
   item.findMany.mockResolvedValue([]);
 
   const repository = new ReportsRepository(prisma as never);
-  return { repository, prisma, order, orderItem, inventoryItem, item };
+  return {
+    repository,
+    prisma,
+    order,
+    orderItem,
+    orderRefund,
+    orderStockDebit,
+    expense,
+    inventoryItem,
+    item,
+  };
 }
 
 /** The arguments a mocked delegate was first called with. */
@@ -288,6 +312,154 @@ describe('ReportsRepository', () => {
 
       expect(result).toEqual([]);
       expect(ctx.inventoryItem.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findProfitLossOrders', () => {
+    it('reads the owner orders in the half-open window, cancelled rows included', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      const rows = [{ total: 100, discount: 10, status: 'completed' }];
+      ctx.order.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findProfitLossOrders(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.order.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          createdAt: { gte: start, lt: endExclusive },
+        },
+        select: { total: true, discount: true, status: true },
+      });
+      // The pure reducer owns the cancelled rule; the query must not hide
+      // rows from it (and must not read another tenant's).
+      expect(firstArg(ctx.order.findMany)).not.toHaveProperty('where.status');
+      expect(result).toBe(rows);
+    });
+
+    it('returns an empty list for a window with no orders', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findProfitLossOrders(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('findProfitLossRefunds', () => {
+    it('reads the tenant refunds in the window with their order status', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      ctx.orderRefund.findMany.mockResolvedValue([
+        { amount: 100, order: { status: 'completed' } },
+        { amount: 50, order: { status: 'cancelled' } },
+      ]);
+
+      const result = await ctx.repository.findProfitLossRefunds(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.orderRefund.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          createdAt: { gte: start, lt: endExclusive },
+        },
+        select: { amount: true, order: { select: { status: true } } },
+      });
+      // Flattened so the pure reducer never walks a relation.
+      expect(result).toEqual([
+        { amount: 100, orderStatus: 'completed' },
+        { amount: 50, orderStatus: 'cancelled' },
+      ]);
+    });
+
+    it('returns an empty list for a window with no refunds', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findProfitLossRefunds(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('findProfitLossStockDebits', () => {
+    it('reads the debits of the owner non-cancelled orders in the window', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      const rows = [{ qtyBase: 200, unitCost: 0.1 }];
+      ctx.orderStockDebit.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findProfitLossStockDebits(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.orderStockDebit.findMany).toHaveBeenCalledWith({
+        // Tenant and window both come through the order relation; a
+        // cancelled order's debits are already gone, the status filter is
+        // the second line of defence.
+        where: {
+          order: {
+            userId: ownerId,
+            status: { not: 'cancelled' },
+            createdAt: { gte: start, lt: endExclusive },
+          },
+        },
+        select: { qtyBase: true, unitCost: true },
+      });
+      expect(result).toBe(rows);
+    });
+  });
+
+  describe('findProfitLossExpenses', () => {
+    it('reads the tenant expenses by business date in the window', async () => {
+      const ctx = setup();
+      const start = new Date('2026-01-10T00:00:00Z');
+      const endExclusive = new Date('2026-01-16T00:00:00Z');
+      const rows = [{ amount: 5000 }];
+      ctx.expense.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.findProfitLossExpenses(
+        ownerId,
+        start,
+        endExclusive,
+      );
+
+      expect(ctx.expense.findMany).toHaveBeenCalledWith({
+        where: { userId: ownerId, date: { gte: start, lt: endExclusive } },
+        select: { amount: true },
+      });
+      expect(result).toBe(rows);
+    });
+
+    it('returns an empty list for a window with no expenses', async () => {
+      const ctx = setup();
+
+      const result = await ctx.repository.findProfitLossExpenses(
+        ownerId,
+        new Date('2026-01-10T00:00:00Z'),
+        new Date('2026-01-11T00:00:00Z'),
+      );
+
+      expect(result).toEqual([]);
     });
   });
 });

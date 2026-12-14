@@ -54,6 +54,13 @@ function setup() {
       [string, readonly string[]]
     >(),
     findOwnerItems: jest.fn<Promise<unknown>, [string]>(),
+    findProfitLossOrders: jest.fn<Promise<unknown>, [string, Date, Date]>(),
+    findProfitLossRefunds: jest.fn<Promise<unknown>, [string, Date, Date]>(),
+    findProfitLossStockDebits: jest.fn<
+      Promise<unknown>,
+      [string, Date, Date]
+    >(),
+    findProfitLossExpenses: jest.fn<Promise<unknown>, [string, Date, Date]>(),
   };
   const planLimits = {
     assertFeatureAllowed: jest.fn<Promise<void>, [string, string]>(),
@@ -72,6 +79,10 @@ function setup() {
   reportsRepository.findItemLinesInWindow.mockResolvedValue([]);
   reportsRepository.findInventoryItemNames.mockResolvedValue([]);
   reportsRepository.findOwnerItems.mockResolvedValue([]);
+  reportsRepository.findProfitLossOrders.mockResolvedValue([]);
+  reportsRepository.findProfitLossRefunds.mockResolvedValue([]);
+  reportsRepository.findProfitLossStockDebits.mockResolvedValue([]);
+  reportsRepository.findProfitLossExpenses.mockResolvedValue([]);
   planLimits.assertFeatureAllowed.mockResolvedValue(undefined);
   const service = new ReportsService(
     orderService as never,
@@ -1479,6 +1490,238 @@ describe('ReportsService', () => {
         ctx.service.getCustomerInsight(ownerId, { to: 'not-a-date' }),
       ).rejects.toThrow('reports.invalid_range');
       expect(ctx.reportsRepository.findOrdersInWindow).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getProfitLoss', () => {
+    it('reduces the four owner-scoped ledgers into the statement', async () => {
+      const ctx = setup();
+      ctx.reportsRepository.findProfitLossOrders.mockResolvedValue([
+        { total: 100_000, discount: 10_000, status: 'completed' },
+        // Not revenue: the discount of a cancelled sale never happened either.
+        { total: 999, discount: 50, status: 'cancelled' },
+      ]);
+      ctx.reportsRepository.findProfitLossRefunds.mockResolvedValue([
+        { amount: 5_000, orderStatus: 'completed' },
+      ]);
+      ctx.reportsRepository.findProfitLossStockDebits.mockResolvedValue([
+        { qtyBase: 200, unitCost: 0.1 },
+      ]);
+      ctx.reportsRepository.findProfitLossExpenses.mockResolvedValue([
+        { amount: 15_000 },
+      ]);
+
+      const result = await ctx.service.getProfitLoss(ownerId, {
+        from: localIso(10, 1),
+        to: localIso(12, 1),
+      });
+
+      expect(result).toEqual({
+        range: { from: '2026-01-10', to: '2026-01-12', days: 3 },
+        revenue: 100_000,
+        discounts: 10_000,
+        refunds: 5_000,
+        // 200 * 0.1
+        cogs: 20,
+        // 100000 - 5000 - 20
+        grossProfit: 94_980,
+        expenses: 15_000,
+        // 94980 - 15000
+        netProfit: 79_980,
+        // COGS is a non-cash accrual, so cash flow leaves it out.
+        cashFlow: { inflow: 100_000, outflow: 20_000, net: 80_000 },
+      });
+    });
+
+    it('reads every ledger over the same inclusive local-day window, scoped to the owner', async () => {
+      const ctx = setup();
+
+      const result = await ctx.service.getProfitLoss(ownerId, {
+        // A noon instant still means the whole local day.
+        from: localIso(10, 1, 18),
+        to: localIso(10, 1, 6),
+      });
+
+      // Equality is a one-day statement, never an empty range.
+      expect(result.range).toEqual({
+        from: '2026-01-10',
+        to: '2026-01-10',
+        days: 1,
+      });
+      const start = new Date(2026, 0, 10);
+      const endExclusive = new Date(2026, 0, 11);
+      expect(ctx.reportsRepository.findProfitLossOrders).toHaveBeenCalledWith(
+        ownerId,
+        start,
+        endExclusive,
+      );
+      expect(ctx.reportsRepository.findProfitLossRefunds).toHaveBeenCalledWith(
+        ownerId,
+        start,
+        endExclusive,
+      );
+      expect(
+        ctx.reportsRepository.findProfitLossStockDebits,
+      ).toHaveBeenCalledWith(ownerId, start, endExclusive);
+      expect(ctx.reportsRepository.findProfitLossExpenses).toHaveBeenCalledWith(
+        ownerId,
+        start,
+        endExclusive,
+      );
+    });
+
+    it('returns a zeroed statement for an empty window', async () => {
+      const ctx = setup();
+
+      const result = await ctx.service.getProfitLoss(ownerId, {
+        from: '2026-01-10',
+        to: '2026-01-12',
+      });
+
+      // An empty period is a real statement, never a 404.
+      expect(result).toEqual({
+        range: { from: '2026-01-10', to: '2026-01-12', days: 3 },
+        revenue: 0,
+        discounts: 0,
+        refunds: 0,
+        cogs: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        cashFlow: { inflow: 0, outflow: 0, net: 0 },
+      });
+    });
+
+    it('rejects a missing end with reports.invalid_range and reads nothing', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.getProfitLoss(ownerId, { from: '2026-01-10' }),
+      ).rejects.toThrow('reports.invalid_range');
+      await expect(ctx.service.getProfitLoss(ownerId, {})).rejects.toThrow(
+        'reports.invalid_range',
+      );
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
+      expect(
+        ctx.reportsRepository.findProfitLossRefunds,
+      ).not.toHaveBeenCalled();
+      expect(
+        ctx.reportsRepository.findProfitLossStockDebits,
+      ).not.toHaveBeenCalled();
+      expect(
+        ctx.reportsRepository.findProfitLossExpenses,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('rejects from>to with reports.invalid_range and reads nothing', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.getProfitLoss(ownerId, {
+          from: '2026-02-01',
+          to: '2026-01-01',
+        }),
+      ).rejects.toThrow('reports.invalid_range');
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
+      expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unparsable date with reports.invalid_range and reads nothing', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.getProfitLoss(ownerId, {
+          from: 'not-a-date',
+          to: '2026-01-01',
+        }),
+      ).rejects.toThrow('reports.invalid_range');
+      await expect(
+        ctx.service.getProfitLoss(ownerId, {
+          from: '2026-01-01',
+          to: 'not-a-date',
+        }),
+      ).rejects.toThrow('reports.invalid_range');
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
+    });
+
+    it('rejects a range longer than 366 days with reports.range_too_long', async () => {
+      const ctx = setup();
+
+      // 2025 is not a leap year: Jan 1 2025 .. Jan 2 2026 is 367 days.
+      await expect(
+        ctx.service.getProfitLoss(ownerId, {
+          from: '2025-01-01',
+          to: '2026-01-02',
+        }),
+      ).rejects.toThrow('reports.range_too_long');
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
+    });
+
+    it('allows exactly 366 days', async () => {
+      const ctx = setup();
+
+      // 2024 is a leap year: Jan 1 .. Dec 31 is exactly 366 days.
+      const result = await ctx.service.getProfitLoss(ownerId, {
+        from: '2024-01-01',
+        to: '2024-12-31',
+      });
+
+      expect(result.range.days).toBe(366);
+      expect(ctx.reportsRepository.findProfitLossOrders).toHaveBeenCalledTimes(
+        1,
+      );
+    });
+
+    it('enforces the orders feature before reading any ledger', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new Error('orders disabled'),
+      );
+
+      await expect(
+        ctx.service.getProfitLoss(ownerId, {
+          from: '2026-01-10',
+          to: '2026-01-12',
+        }),
+      ).rejects.toThrow('orders disabled');
+
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('exportProfitLossCsv', () => {
+    it('returns the statement as CSV under a day-keyed filename', async () => {
+      const ctx = setup();
+      ctx.reportsRepository.findProfitLossOrders.mockResolvedValue([
+        { total: 1_000, discount: 0, status: 'completed' },
+      ]);
+
+      const { csv, filename } = await ctx.service.exportProfitLossCsv(ownerId, {
+        // Instants, not bare dates: the filename must still be day-keyed.
+        from: localIso(10, 1, 12),
+        to: localIso(12, 1, 9),
+      });
+
+      expect(filename).toBe('profit-loss-2026-01-10_2026-01-12.csv');
+      expect(csv.startsWith('\uFEFFsection,metric,value\n')).toBe(true);
+      expect(csv).toContain('range,from,2026-01-10');
+      expect(csv).toContain('profit_loss,revenue,1000');
+    });
+
+    it('rejects an inverted range without building a file', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.service.exportProfitLossCsv(ownerId, {
+          from: '2026-02-01',
+          to: '2026-01-01',
+        }),
+      ).rejects.toThrow('reports.invalid_range');
+      expect(ctx.reportsRepository.findProfitLossOrders).not.toHaveBeenCalled();
     });
   });
 });

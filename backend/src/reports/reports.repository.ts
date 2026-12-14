@@ -2,6 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { toUuidOrNull } from '../common/utils/uuid';
 import type { BreakdownLine, BreakdownOrder } from './reports.breakdowns';
+import type {
+  ProfitLossExpenseRow,
+  ProfitLossOrderRow,
+  ProfitLossRefundRow,
+  ProfitLossStockDebitRow,
+} from './profit-loss';
 
 /** One `{ id, name }` pair for an inventory item referenced by an expiring batch. */
 export interface InventoryItemName {
@@ -149,6 +155,90 @@ export class ReportsRepository {
       // A soft-deleted item must not be named in the expiring list either.
       where: { id: { in: ids }, userId: ownerId, isDeleted: false },
       select: { id: true, name: true },
+    });
+  }
+
+  /**
+   * Orders created in the window, cancelled rows included.
+   *
+   * The status is deliberately not filtered here: `summarizeProfitLoss` owns
+   * the revenue rule (a cancelled row contributes nothing), so the rule is
+   * unit-tested once instead of being split between SQL and TypeScript.
+   */
+  async findProfitLossOrders(
+    ownerId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<ProfitLossOrderRow[]> {
+    return this.prisma.order.findMany({
+      where: { userId: ownerId, createdAt: { gte: start, lt: endExclusive } },
+      select: { total: true, discount: true, status: true },
+    });
+  }
+
+  /**
+   * Refund ledger rows of the tenant in the window, each with its order's
+   * status so the pure reducer can keep a cancelled order's refund out of the
+   * statement (that order is already excluded from revenue in full).
+   */
+  async findProfitLossRefunds(
+    ownerId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<ProfitLossRefundRow[]> {
+    const rows = await this.prisma.orderRefund.findMany({
+      where: { userId: ownerId, createdAt: { gte: start, lt: endExclusive } },
+      select: { amount: true, order: { select: { status: true } } },
+    });
+    return rows.map((row) => ({
+      amount: row.amount,
+      orderStatus: row.order.status,
+    }));
+  }
+
+  /**
+   * Stock debits of the owner's non-cancelled orders in the window.
+   *
+   * `OrderStockDebit` carries the FIFO-priced `qtyBase`/`unitCost` of every
+   * consumed batch, so COGS is their product summed per row (Prisma cannot
+   * multiply two columns in an aggregate). The order join supplies both the
+   * tenant and the window; a cancelled order's debits are already deleted by
+   * the cancellation path, and the status filter is the second line of
+   * defence.
+   */
+  async findProfitLossStockDebits(
+    ownerId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<ProfitLossStockDebitRow[]> {
+    return this.prisma.orderStockDebit.findMany({
+      where: {
+        order: {
+          userId: ownerId,
+          status: { not: 'cancelled' },
+          createdAt: { gte: start, lt: endExclusive },
+        },
+      },
+      select: { qtyBase: true, unitCost: true },
+    });
+  }
+
+  /**
+   * Expenses of the tenant whose business date falls in the window.
+   *
+   * `Expense.date` is the ledger's own column, bounded like the expense list
+   * bounds it (`resolveDateBound` local days). The half-open window is
+   * equivalent to `lte` the last millisecond at PostgreSQL's millisecond
+   * precision.
+   */
+  async findProfitLossExpenses(
+    ownerId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<ProfitLossExpenseRow[]> {
+    return this.prisma.expense.findMany({
+      where: { userId: ownerId, date: { gte: start, lt: endExclusive } },
+      select: { amount: true },
     });
   }
 }
