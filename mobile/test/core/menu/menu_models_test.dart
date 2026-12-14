@@ -107,6 +107,78 @@ void main() {
 
       expect(menu.id, 'legacy-menu');
     });
+
+    test('دستهٔ هر آیتم بدون درخواست دوم پیدا می‌شود', () {
+      final menu = MenuDetail.fromJson(_tree());
+
+      expect(menu.categoryOfItem('item-2')?.name, 'غذا');
+      expect(menu.categoryOfItem('missing'), isNull);
+    });
+  });
+
+  group('MenuCategory.fromJson', () {
+    test('پوشش {success, data} را هم می‌پذیرد', () {
+      final category = MenuCategory.fromJson(<String, dynamic>{
+        'success': true,
+        'message': 'ok',
+        'data': <String, dynamic>{
+          'id': 'cat-1',
+          'name': 'نوشیدنی',
+          'items': <Object?>[
+            <String, dynamic>{'id': 'item-1', 'name': 'چای'},
+          ],
+        },
+      });
+
+      expect(category.id, 'cat-1');
+      expect(category.name, 'نوشیدنی');
+      expect(category.items.single.name, 'چای');
+    });
+  });
+
+  group('MenuItem.fromJson', () {
+    test('بدنهٔ خام را مثل قبل می‌خواند', () {
+      final item = MenuItem.fromJson(<String, dynamic>{
+        'id': 'item-1',
+        'name': 'چای',
+        'price': 50000,
+        'available': true,
+      });
+
+      expect(item.id, 'item-1');
+      expect(item.name, 'چای');
+      expect(item.price, 50000);
+      expect(item.available, isTrue);
+    });
+
+    test('پوشش {success, data} را هم می‌پذیرد', () {
+      final item = MenuItem.fromJson(<String, dynamic>{
+        'success': true,
+        'message': 'ok',
+        'statusCode': 200,
+        'data': <String, dynamic>{
+          'id': 'item-1',
+          'name': 'چای',
+          'price': 50000,
+          'available': true,
+        },
+      });
+
+      expect(item.id, 'item-1');
+      expect(item.name, 'چای');
+      expect(item.price, 50000);
+      expect(item.available, isTrue);
+    });
+
+    test('فیلد گمشده و پرچم غایب با پیش‌فرض امن خوانده می‌شوند', () {
+      final item = MenuItem.fromJson(<String, dynamic>{});
+
+      expect(item.id, '');
+      expect(item.name, '');
+      expect(item.price, 0);
+      expect(item.available, isFalse);
+      expect(item.optionGroups, isEmpty);
+    });
   });
 
   group('MenuSummary.fromJson', () {
@@ -140,6 +212,21 @@ void main() {
       final menu = MenuSummary.fromJson(<String, dynamic>{'_id': 'legacy'});
 
       expect(menu.id, 'legacy');
+    });
+
+    test('پوشش {success, data} را هم می‌پذیرد', () {
+      final menu = MenuSummary.fromJson(<String, dynamic>{
+        'success': true,
+        'data': <String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'itemsCount': 7,
+        },
+      });
+
+      expect(menu.id, 'menu-1');
+      expect(menu.name, 'منوی آوید');
+      expect(menu.itemsCount, 7);
     });
   });
 }

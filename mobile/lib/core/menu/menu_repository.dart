@@ -49,4 +49,19 @@ class MenuRepository {
     );
     return response.requireData();
   }
+
+  /// خواندن یک آیتم: همان `GET /menu/:id` و سپس انتخاب از درخت.
+  ///
+  /// بک‌اند مسیر جدا برای خواندن یک آیتم ندارد — `/item` فقط
+  /// create/update/delete است ([docs/05-api/endpoints.md]) — پس جزئیات آیتم
+  /// هم از درخت منو می‌آید. `item` وقتی `null` است که آن آیتم در منو نباشد
+  /// (شاید حذف شده)؛ منو در هر حال برمی‌گردد تا صفحه بتواند پیام «پیدا نشد»
+  /// را با زمینه نشان دهد.
+  Future<({MenuDetail menu, MenuItem? item})> itemDetail(
+    String menuId,
+    String itemId,
+  ) async {
+    final menu = await detail(menuId);
+    return (menu: menu, item: menu.itemById(itemId));
+  }
 }

@@ -11,7 +11,7 @@ module you are about to edit.
 
 Verified against the working tree on **2026-12-14**: 32 controllers / 183 routes / 21 feature
 modules plus `common/` on the backend, 52 `page.tsx` files and 23 store slices on the frontend,
-206 backend specs, 125 frontend specs, 29 admin specs, 38 mobile test files.
+206 backend specs, 125 frontend specs, 29 admin specs, 49 mobile test files.
 
 ---
 
@@ -393,7 +393,7 @@ cd frontend && npm run lint && npm run test && npm run build
 # admin
 cd admin && npm run lint && npm run test && npm run build
 
-# mobile (Flutter at /opt/flutter on this server; 38 test files / 393 cases last verified green)
+# mobile (Flutter at /opt/flutter on this server; 49 test files / 548 cases last verified green)
 cd mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 
@@ -417,7 +417,7 @@ tracked work, not accidents.
   still breaks cookie auth unless the TLS template is active.
 - Schema changes require a Prisma migration (`prisma migrate dev --name …` locally; the container
   runs `prisma migrate deploy`). There is no schema synchronisation and no hand-run SQL on prod.
-- Mobile has orders, customer debts and assistant; menu/inventory screens and push-token registration are still missing.
+- Mobile has orders, customer debts, assistant and menu browsing; menu editing, inventory screens and push-token registration are still missing.
 - CI does not cover `mobile/`: no Flutter SDK on the runners, so `flutter analyze && flutter test`
   stays manual. The three Node packages and their Docker images do have CI.
 - `docs/08-reference/known-gaps.md` is the maintained list of open gaps and doc/code drift.

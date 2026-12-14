@@ -6,6 +6,9 @@ import 'package:avyd_mobile/features/auth/login_screen.dart';
 import 'package:avyd_mobile/features/auth/splash_page.dart';
 import 'package:avyd_mobile/features/debts/debt_detail_screen.dart';
 import 'package:avyd_mobile/features/debts/debts_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_detail_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_item_detail_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_list_screen.dart';
 import 'package:avyd_mobile/features/orders/manual_order_screen.dart';
 import 'package:avyd_mobile/features/orders/order_detail_screen.dart';
 import 'package:avyd_mobile/features/orders/orders_screen.dart';
@@ -16,8 +19,8 @@ import 'package:go_router/go_router.dart';
 ///
 /// تصمیم مسیر در `navigation.dart` (تابع خالص و تست‌شده) است؛ این فایل فقط
 /// آن را به `GoRouter` می‌دهد و با هر تغییر وضعیت نشست، دوباره ارزیابی‌اش
-/// می‌کند. فاز ۱: دو شاخهٔ `StatefulShellRoute` با نوار پایین — سفارش‌ها خانه
-/// است و دستیار کنارش.
+/// می‌کند. فاز ۱: چهار شاخهٔ `StatefulShellRoute` با نوار پایین — سفارش‌ها
+/// خانه است و منو، بدهی‌ها و دستیار کنارش.
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: AppRoutes.splash,
@@ -79,6 +82,33 @@ final routerProvider = Provider<GoRouter>((ref) {
                     builder: (context, state) => OrderDetailScreen(
                       orderId: state.pathParameters['id'] ?? '',
                     ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.menu,
+                builder: (context, state) => const MenuListScreen(),
+                routes: <RouteBase>[
+                  // `:id` بعد از هیچ قطعهٔ ثابتی نیست، ولی زیرمسیرهایش
+                  // (`item/:itemId`) ثابت‌اند و به ترتیب تطبیق داده می‌شوند.
+                  GoRoute(
+                    path: ':id',
+                    builder: (context, state) => MenuDetailScreen(
+                      menuId: state.pathParameters['id'] ?? '',
+                    ),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'item/:itemId',
+                        builder: (context, state) => MenuItemDetailScreen(
+                          menuId: state.pathParameters['id'] ?? '',
+                          itemId: state.pathParameters['itemId'] ?? '',
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

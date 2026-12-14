@@ -1,6 +1,7 @@
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
 import 'package:avyd_mobile/features/debts/debts_controller.dart';
+import 'package:avyd_mobile/features/menu/menu_controller.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -38,5 +39,8 @@ final sessionScopeProvider = Provider<void>((ref) {
     // دفتر بدهی هم مالک‌محور است: ردیف یا ماندهٔ کاربر قبلی نباید به نشست بعد
     // برسد. Notifier با invalidate از نو ساخته می‌شود (state پیش‌فرض).
     ref.invalidate(debtsControllerProvider);
+    // مرور منو هم دادهٔ مالک است (نام منوها و درخت آیتم‌ها)؛ بعد از
+    // خروج/ورود کاربر دیگر نباید چیزی از مالک قبلی روی صفحه بماند.
+    ref.invalidate(menuBrowseControllerProvider);
   });
 });

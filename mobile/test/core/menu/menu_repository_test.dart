@@ -119,6 +119,56 @@ void main() {
     expect(adapter.requests.single.queryParameters['search'], 'ناهار');
   });
 
+  test('جزئیات آیتم از همان درخت منو خوانده می‌شود، نه مسیر جدا', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[
+            <String, dynamic>{
+              'id': 'cat-1',
+              'name': 'نوشیدنی',
+              'items': <Object?>[
+                <String, dynamic>{
+                  'id': 'item-1',
+                  'name': 'چای',
+                  'price': 50000,
+                  'available': true,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    final result = await _repository(adapter).itemDetail('menu-1', 'item-1');
+
+    expect(adapter.requests, hasLength(1));
+    expect(adapter.requests.single.method, 'GET');
+    expect(adapter.requests.single.path, '/menu/menu-1');
+    expect(result.menu.id, 'menu-1');
+    expect(result.item?.name, 'چای');
+  });
+
+  test('آیتم حذف‌شده null برمی‌گرداند ولی درخت منو می‌ماند', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[],
+        }),
+      ),
+    );
+
+    final result = await _repository(adapter).itemDetail('menu-1', 'gone');
+
+    expect(result.menu.id, 'menu-1');
+    expect(result.item, isNull);
+  });
+
   test('۴۰۴ سرور به ApiFailure با پیام و کد وضعیت نگاشت می‌شود', () async {
     final adapter = RecordingAdapter(
       (_) async => jsonResponse(<String, dynamic>{

@@ -1285,6 +1285,150 @@ abstract class AppLocalizations {
   /// In fa, this message translates to:
   /// **'سفارش {number} ثبت شد'**
   String manualOrderSuccess(String number);
+
+  /// No description provided for @navMenu.
+  ///
+  /// In fa, this message translates to:
+  /// **'منو'**
+  String get navMenu;
+
+  /// No description provided for @menuTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'منوها'**
+  String get menuTitle;
+
+  /// No description provided for @menuDetailTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'جزئیات منو'**
+  String get menuDetailTitle;
+
+  /// No description provided for @menuItemDetailTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'جزئیات آیتم'**
+  String get menuItemDetailTitle;
+
+  /// No description provided for @menuDetailLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت منو…'**
+  String get menuDetailLoading;
+
+  /// No description provided for @menuItemLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت آیتم…'**
+  String get menuItemLoading;
+
+  /// No description provided for @menuLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت منوها ناموفق بود'**
+  String get menuLoadFailed;
+
+  /// No description provided for @menuDetailLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت این منو ناموفق بود'**
+  String get menuDetailLoadFailed;
+
+  /// No description provided for @menuItemLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت این آیتم ناموفق بود'**
+  String get menuItemLoadFailed;
+
+  /// No description provided for @menuEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'هنوز منویی ندارید'**
+  String get menuEmpty;
+
+  /// No description provided for @menuEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'اول از پنل وب منو بسازید؛ بعد دسته‌ها و آیتم‌ها اینجا می‌آیند.'**
+  String get menuEmptyBody;
+
+  /// No description provided for @menuDetailEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'این منو آیتمی ندارد'**
+  String get menuDetailEmpty;
+
+  /// No description provided for @menuDetailEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.'**
+  String get menuDetailEmptyBody;
+
+  /// No description provided for @menuItemNotFound.
+  ///
+  /// In fa, this message translates to:
+  /// **'این آیتم در منو پیدا نشد'**
+  String get menuItemNotFound;
+
+  /// No description provided for @menuItemNotFoundBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'ممکن است حذف شده باشد؛ با تلاش دوباره منو تازه می‌شود.'**
+  String get menuItemNotFoundBody;
+
+  /// No description provided for @menuCategoriesCount.
+  ///
+  /// In fa, this message translates to:
+  /// **'{count} دسته'**
+  String menuCategoriesCount(String count);
+
+  /// No description provided for @menuItemsCount.
+  ///
+  /// In fa, this message translates to:
+  /// **'{count} آیتم'**
+  String menuItemsCount(String count);
+
+  /// No description provided for @menuItemPrice.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت'**
+  String get menuItemPrice;
+
+  /// No description provided for @menuItemAvailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'موجود'**
+  String get menuItemAvailable;
+
+  /// No description provided for @menuItemUnavailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'ناموجود'**
+  String get menuItemUnavailable;
+
+  /// No description provided for @menuItemDescription.
+  ///
+  /// In fa, this message translates to:
+  /// **'توضیحات'**
+  String get menuItemDescription;
+
+  /// No description provided for @menuItemOptions.
+  ///
+  /// In fa, this message translates to:
+  /// **'گروه‌های گزینه'**
+  String get menuItemOptions;
+
+  /// No description provided for @menuItemNoOptions.
+  ///
+  /// In fa, this message translates to:
+  /// **'این آیتم گروه گزینه ندارد'**
+  String get menuItemNoOptions;
+
+  /// No description provided for @menuRequiredOption.
+  ///
+  /// In fa, this message translates to:
+  /// **'اجباری'**
+  String get menuRequiredOption;
 }
 
 class _AppLocalizationsDelegate
