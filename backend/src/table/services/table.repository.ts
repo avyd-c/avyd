@@ -7,6 +7,7 @@ import type {
 import { PrismaService } from '../../prisma/prisma.service';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { activeOrderStatuses } from '../../order/order-status';
+import { blockingReservationStatuses } from '../reservation-status';
 
 /** A table row exactly as PostgreSQL stores it. */
 export type TableRow = Table;
@@ -257,6 +258,46 @@ export class TableRepository {
       counts.set(key, (counts.get(key) ?? 0) + row._count._all);
     }
     return counts;
+  }
+
+  /**
+   * Tables of the tenant whose table window is held RIGHT NOW by a
+   * non-cancelled reservation (#278): `startsAt <= now < endsAt`.
+   *
+   * Additive to occupancy, never a replacement: an open order still makes a
+   * table `occupied`, and this independent flag says a booking also holds it.
+   * The status list is the same one the overlap guard blocks on, so the two
+   * can never disagree; a booking for next month does not flag the table
+   * today. One grouped query serves the whole page.
+   */
+  async reservedTableIds(
+    userId: string,
+    tableIds: readonly string[],
+    now: Date = new Date(),
+  ): Promise<Set<string>> {
+    const uid = toUuidOrNull(userId);
+    const ids = [
+      ...new Set(
+        tableIds
+          .map((id) => toUuidOrNull(id))
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (!uid || ids.length === 0) return new Set();
+    const rows = await this.prisma.reservation.groupBy({
+      by: ['tableId'],
+      where: {
+        userId: uid,
+        tableId: { in: ids },
+        status: { in: blockingReservationStatuses() },
+        // Half-open window contains `now`: started already, not ended yet.
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+      },
+    });
+    return new Set(
+      rows.map((row) => row.tableId).filter((id): id is string => id !== null),
+    );
   }
 
   // ---------------------------------------------------- order table lookup

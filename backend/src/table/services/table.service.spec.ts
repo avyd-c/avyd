@@ -61,6 +61,7 @@ function setup() {
     update: jest.fn(),
     delete: jest.fn(),
     activeOrderCountsByLabel: jest.fn().mockResolvedValue(new Map()),
+    reservedTableIds: jest.fn().mockResolvedValue(new Set()),
     countActiveForTenant: jest.fn().mockResolvedValue(0),
     countActiveOrdersByLabel: jest.fn().mockResolvedValue(0),
     findActiveByLabelOrId: jest.fn(),
@@ -232,6 +233,28 @@ describe('TableService', () => {
       });
       expect(result.total).toBe(2);
     });
+
+    it('flags a table held by a live reservation without changing occupancy', async () => {
+      const ctx = setup();
+      ctx.tableRepository.list.mockResolvedValue({
+        items: [tableRow()],
+        total: 1,
+      });
+      ctx.tableRepository.reservedTableIds.mockResolvedValue(
+        new Set([tableId]),
+      );
+
+      const result = await ctx.service.list(
+        ownerId,
+        Object.assign(new ListTablesDto(), {}),
+      );
+
+      // The booking is additive: no open order, so `occupied` stays false.
+      expect(result.items[0]).toMatchObject({
+        occupied: false,
+        reserved: true,
+      });
+    });
   });
 
   describe('getById', () => {
@@ -261,6 +284,7 @@ describe('TableService', () => {
       expect(
         ctx.tableRepository.activeOrderCountsByLabel,
       ).not.toHaveBeenCalled();
+      expect(ctx.tableRepository.reservedTableIds).not.toHaveBeenCalled();
     });
   });
 

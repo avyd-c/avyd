@@ -227,6 +227,9 @@ enum AuditTarget {
   // #277: the dining-room map (floor sections and their tables).
   table
   floor_section
+  // #278: reservations and the walk-in waitlist.
+  reservation
+  waitlist
 }
 
 // #229: the data-retention categories an owner can configure. One PostgreSQL
@@ -234,6 +237,23 @@ enum AuditTarget {
 enum RetentionCategory {
   assistant_conversations
   order_pii
+}
+
+// #278: reservation lifecycle. `cancelled` is the only status that releases
+// the table's time window; a `no_show` stays a claim until staff cancel it.
+enum ReservationStatus {
+  pending
+  confirmed
+  seated
+  cancelled
+  no_show
+}
+
+// #278: walk-in waitlist lifecycle.
+enum WaitlistStatus {
+  waiting
+  seated
+  cancelled
 }
 
 // ─── Business owner ─────────────────────────────────────────────────────────
@@ -286,6 +306,8 @@ model User {
   orders                       Order[]
   tables                       Table[]
   floorSections                FloorSection[]
+  reservations                 Reservation[]
+  waitlistEntries              WaitlistEntry[]
   orderCounter                 OrderCounter?
   expenses                     Expense[]
   customerDebts                CustomerDebt[]
@@ -628,10 +650,65 @@ model Table {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
+  reservations Reservation[]
+
   @@unique([userId, labelKey])
   @@index([userId, isActive])
   @@index([floorSectionId])
   @@map("tables")
+}
+
+// A table booking for the half-open window [startsAt, endsAt) (#278).
+//
+// `tableId` is nullable and SetNull: deleting a table must not silently delete
+// a guest's booking (staff still has to call them), so the reservation survives
+// unassigned instead of cascading away. Overlap and capacity are checked
+// against the tenant's Table row in the service; `@@index([userId, startsAt])`
+// serves the tenant agenda and `@@index([tableId, startsAt])` the overlap
+// probe.
+model Reservation {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tableId String? @db.Uuid
+  table   Table?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
+
+  customerName  String
+  customerPhone String            @default("")
+  startsAt      DateTime          @db.Timestamptz(3)
+  endsAt        DateTime          @db.Timestamptz(3)
+  partySize     Int
+  notes         String            @default("")
+  status        ReservationStatus @default(pending)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([userId, startsAt])
+  @@index([tableId, startsAt])
+  @@map("reservations")
+}
+
+// A walk-in queue entry (#278). Status moves waiting → seated | cancelled and
+// then stops; the row is kept as the day's history, like every other record.
+model WaitlistEntry {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  customerName  String
+  customerPhone String         @default("")
+  partySize     Int
+  notes         String         @default("")
+  status        WaitlistStatus @default(waiting)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, status, createdAt])
+  @@map("waitlist_entries")
 }
 
 // ─── Orders ─────────────────────────────────────────────────────────────────

@@ -60,6 +60,13 @@ export const AUDIT_ACTIONS = [
   'table.floor_section_created',
   'table.floor_section_updated',
   'table.floor_section_deleted',
+  // #278: reservations and the walk-in waitlist, same rule again.
+  'table.reservation_created',
+  'table.reservation_updated',
+  'table.reservation_deleted',
+  'table.waitlist_created',
+  'table.waitlist_updated',
+  'table.waitlist_deleted',
   'inventory.adjust_done',
   'employee.updated',
   'employee.deleted',
@@ -104,6 +111,9 @@ export const AUDIT_TARGETS = [
   // #277: the dining-room map.
   'table',
   'floor_section',
+  // #278: reservations and the walk-in waitlist.
+  'reservation',
+  'waitlist',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 

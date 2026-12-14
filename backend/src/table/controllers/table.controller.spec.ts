@@ -33,6 +33,7 @@ function tableView(overrides: Record<string, unknown> = {}) {
     floorSectionId: null,
     occupied: false,
     activeOrderCount: 0,
+    reserved: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
