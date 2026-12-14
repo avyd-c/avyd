@@ -820,6 +820,8 @@ docker compose run --rm -v "$PWD/docs:/knowledge:ro" backend \
 | ۳ | پس از ۲ | W3-01…W3-06 |
 | ۴ | پس از ۳ | W4-01…W4-05 |
 
+> **وضعیت اجرا (۲۰۲۶-۱۲-۱۴):** `W1-01` (حافظهٔ گفتگو) پیاده شد (#265) — ستون `AssistantConversation.memory` (JSONB، migration additive)، مدل حافظهٔ محدود (۸ موجودیت، ۶ عدد، سقف ۱۰۰۰ نویسه با حذف قدیمی‌ترها و پرچم `truncated`)، تزریق digest به‌عنوان پیام system دوم پس از پاک‌سازی برچسب‌ها، ثبت فقط پس از turn موفق و fail-open در قطعی حافظه. بدون تغییر wire.
+>
 > **وضعیت اجرا (۲۰۲۶-۱۲-۰۸):** `W0-01` (نقش/مستأجر) پیاده شد — `@Roles('user','admin')` روی هر شش route، `OwnerOnlyGuard` با `403 assistant.owner_only` برای کارمند، تفکیک `ownerId || userId` در controller، و پنهان‌شدن ورودی دستیار در nav وب و موبایل برای کارمند. بدون migration.
 >
 > `W0-02` (registry + پیش‌نویس ۸ ابزار) پیاده شد — `ASSISTANT_TOOL_HANDLERS` منبع حقیقت kind/risk، هشت builder مستقل، dispatch صریح read/write (`runReadTool` شش‌تایی و `proposeAction` هشت‌تایی) و draftهای دارای `risk`/`expiresAt`/`confirmationText` (L3). `stock_audit` همچنان report است. بدون migration.

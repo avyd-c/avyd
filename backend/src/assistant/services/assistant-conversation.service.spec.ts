@@ -20,6 +20,7 @@ const objectContaining = (expected: object): unknown =>
 const ownerId = randomUUID();
 const otherOwnerId = randomUUID();
 const conversationId = randomUUID();
+const itemId = randomUUID();
 
 const CREATED_AT = new Date('2026-02-14T08:31:05.000Z');
 
@@ -52,6 +53,7 @@ function conversationRow(
     id: string;
     userId: string;
     title: string;
+    memory: unknown;
     messages: TurnRow[];
     createdAt: Date;
     updatedAt: Date;
@@ -61,6 +63,7 @@ function conversationRow(
     id: conversationId,
     userId: ownerId,
     title: '',
+    memory: null,
     messages: [] as TurnRow[],
     createdAt: CREATED_AT,
     updatedAt: CREATED_AT,
@@ -110,6 +113,7 @@ function setup(
     count: jest.fn(),
     deleteMany: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   };
   const turnDelegate = {
     create: jest.fn(),
@@ -137,6 +141,7 @@ function setup(
   conversation.count.mockResolvedValue(options.total ?? 0);
   conversation.deleteMany.mockResolvedValue({ count: 1 });
   conversation.update.mockResolvedValue(row);
+  conversation.updateMany.mockResolvedValue({ count: 1 });
   turnDelegate.create.mockResolvedValue({ id: randomUUID() });
   turnDelegate.updateMany.mockResolvedValue({ count: 1 });
   turnDelegate.aggregate.mockResolvedValue({ _max: { sortOrder: null } });
@@ -822,6 +827,136 @@ describe('AssistantConversationService', () => {
       // Silently opening a new thread would drop the owner's question into a
       // thread they never see.
       expect(t.conversation.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('readMemory', () => {
+    const stored = {
+      turns: 3,
+      lastIntent: 'recipe_lookup',
+      entities: [{ kind: 'item', id: itemId, label: 'لاته' }],
+      numbers: [{ label: 'هزینه', value: '۱۲۰٬۰۰۰' }],
+      truncated: false,
+    };
+
+    it('reads the stored memory of this owner thread only', async () => {
+      const t = setup({ row: conversationRow({ memory: stored }) });
+
+      const memory = await t.service.readMemory(ownerId, conversationId);
+
+      expect(t.conversation.findFirst).toHaveBeenCalledWith({
+        where: { id: conversationId, userId: ownerId },
+        select: { memory: true },
+      });
+      expect(memory).toEqual(stored);
+    });
+
+    it('reads a thread from before the memory column as empty', async () => {
+      const t = setup();
+
+      const memory = await t.service.readMemory(ownerId, conversationId);
+
+      expect(memory.entities).toEqual([]);
+      expect(memory.turns).toBe(0);
+    });
+
+    it('reports another owner thread as absent instead of returning empty memory', async () => {
+      const t = setup();
+      t.conversation.findFirst.mockResolvedValue(null);
+
+      await expect(
+        t.service.readMemory(otherOwnerId, conversationId),
+      ).rejects.toThrow('assistant.conversation_not_found');
+      expect(t.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('never serves one thread memory for another thread id', async () => {
+      const otherId = randomUUID();
+      const t = setup();
+      t.conversation.findFirst.mockImplementation(
+        (query: { where: { id: string } }) =>
+          Promise.resolve(
+            query.where.id === conversationId
+              ? conversationRow({ memory: stored })
+              : null,
+          ),
+      );
+
+      const own = await t.service.readMemory(ownerId, conversationId);
+
+      await expect(t.service.readMemory(ownerId, otherId)).rejects.toThrow(
+        'assistant.conversation_not_found',
+      );
+      // The foreign id gets nothing back and the read writes nothing at all.
+      expect(own.entities[0].label).toBe('لاته');
+      expect(t.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('treats a malformed id as absent without querying', async () => {
+      const t = setup();
+
+      await expect(t.service.readMemory(ownerId, 'not-an-id')).rejects.toThrow(
+        'assistant.conversation_not_found',
+      );
+      expect(t.conversation.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordMemory', () => {
+    it('merges one turn into the stored memory and writes it on this owner thread', async () => {
+      const t = setup({
+        row: conversationRow({
+          memory: { turns: 1, entities: [], numbers: [], truncated: false },
+        }),
+      });
+
+      const memory = await t.service.recordMemory(ownerId, conversationId, {
+        lastIntent: 'price_update',
+        entities: [{ kind: 'item', id: itemId, label: 'لاته' }],
+        numbers: [{ label: 'فروش', value: '۲۵۰٬۰۰۰' }],
+      });
+
+      expect(t.conversation.updateMany).toHaveBeenCalledWith({
+        where: { id: conversationId, userId: ownerId },
+        data: {
+          memory: objectContaining({
+            turns: 2,
+            lastIntent: 'price_update',
+            entities: [{ kind: 'item', id: itemId, label: 'لاته' }],
+          }),
+        },
+      });
+      expect(memory.turns).toBe(2);
+    });
+
+    it('writes nothing onto another owner thread', async () => {
+      const t = setup();
+      t.conversation.findFirst.mockResolvedValue(null);
+
+      await expect(
+        t.service.recordMemory(ownerId, conversationId, {
+          lastIntent: 'price_update',
+        }),
+      ).rejects.toThrow('assistant.conversation_not_found');
+      expect(t.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('reports a thread deleted between the read and the write', async () => {
+      const t = setup();
+      t.conversation.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        t.service.recordMemory(ownerId, conversationId, {
+          lastIntent: 'price_update',
+        }),
+      ).rejects.toThrow('assistant.conversation_not_found');
+      // The write itself carries the ownership predicate: a row that vanished
+      // matches nothing instead of writing to a neighbouring conversation.
+      expect(t.conversation.updateMany).toHaveBeenCalledWith(
+        objectContaining({
+          where: { id: conversationId, userId: ownerId },
+        }),
+      );
     });
   });
 });

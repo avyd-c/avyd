@@ -43,6 +43,14 @@ import {
   AssistantToolName,
   ExecuteAssistantDto,
 } from '../dto/execute-assistant.dto';
+import {
+  buildMemoryContext,
+  emptyMemory,
+  memoryEntitiesFromArgs,
+  memoryNumbersFromMetrics,
+  type AssistantMemory,
+  type AssistantMemoryUpdate,
+} from '../memory/assistant-memory';
 import { AssistantContextService } from './assistant-context.service';
 import {
   AssistantConversationService,
@@ -387,12 +395,18 @@ export class AssistantService {
       userId,
       dto.conversationId,
     );
+    // #265: memory is read before the new turn is appended, so the prompt
+    // describes earlier turns only. A failed read degrades to no memory; the
+    // question still runs.
+    const memory = await this.readMemory(userId, conversation.id);
     await this.conversationService.appendTurn(userId, conversation.id, {
       role: 'user',
       text: dto.prompt,
     });
 
-    const reply = readUpstreamReply(await this.callUpstream(settings, dto));
+    const reply = readUpstreamReply(
+      await this.callUpstream(settings, dto, memory),
+    );
 
     const draft: AssistantMessageResponse = {
       conversationId: conversation.id,
@@ -414,17 +428,20 @@ export class AssistantService {
 
     const { tool, args: proposedArgs } = parseToolCall(reply.toolCall);
     let outcome: Awaited<ReturnType<AssistantService['runTool']>>;
+    let resolvedArgs: Record<string, unknown> = proposedArgs;
     try {
       // W0-11: names are resolved to this owner's ids before any tool runs, so
       // the draft carries ids the confirmation can bind to.
-      const args = await this.resolveNames(userId, tool, proposedArgs);
-      outcome = await this.runTool(userId, tool, args);
+      resolvedArgs = await this.resolveNames(userId, tool, proposedArgs);
+      outcome = await this.runTool(userId, tool, resolvedArgs);
     } catch (error) {
       // W0-13: a tool the owner's plan does not enable is one unavailable
       // capability, not a failed question. Answer in prose and keep the thread.
       if (!(error instanceof PlanLimitExceededException)) throw error;
       draft.text = this.i18n.t('assistant.tool_not_available_on_plan');
-      await this.storeAssistantTurn(userId, conversation.id, draft);
+      await this.storeAssistantTurn(userId, conversation.id, draft, {
+        lastIntent: tool,
+      });
       return draft;
     }
     if (outcome.kind === 'write') {
@@ -435,7 +452,15 @@ export class AssistantService {
       draft.text = draft.text || outcome.report.title;
     }
 
-    await this.storeAssistantTurn(userId, conversation.id, draft);
+    // #265: what the next follow-up may refer to without re-asking. Recorded
+    // only after the answer was actually produced and stored.
+    await this.storeAssistantTurn(userId, conversation.id, draft, {
+      lastIntent: tool,
+      entities: memoryEntitiesFromArgs(proposedArgs, resolvedArgs),
+      ...(outcome.kind === 'read'
+        ? { numbers: memoryNumbersFromMetrics(outcome.report.metrics) }
+        : {}),
+    });
     return draft;
   }
 
@@ -445,11 +470,15 @@ export class AssistantService {
    * Stored as it was rendered: a reloaded thread must show the same numbers and
    * the same confirmation card the owner actually saw, not a report recomputed
    * from rows that have moved since.
+   *
+   * Its last step is the memory update of #265. A turn that threw never reaches
+   * this method, so a failed exchange leaves memory untouched.
    */
   private async storeAssistantTurn(
     userId: string,
     conversationId: string,
     draft: AssistantMessageResponse,
+    memoryUpdate: AssistantMemoryUpdate = {},
   ): Promise<void> {
     const action = draft.action;
     const ingredients = action
@@ -472,6 +501,47 @@ export class AssistantService {
         ? { riskLevel: action.risk, expiresAt: new Date(action.expiresAt) }
         : {}),
     });
+    await this.recordMemory(userId, conversationId, memoryUpdate);
+  }
+
+  /**
+   * Earlier-turn memory, or nothing when it cannot be read.
+   *
+   * Fail-open on purpose: memory improves a follow-up, it is not a
+   * precondition of answering, and a database hiccup must not fail the chat.
+   */
+  private async readMemory(
+    userId: string,
+    conversationId: string,
+  ): Promise<AssistantMemory> {
+    try {
+      return await this.conversationService.readMemory(userId, conversationId);
+    } catch {
+      this.logger.warn('Assistant memory read failed');
+      return emptyMemory();
+    }
+  }
+
+  /**
+   * Best-effort memory update.
+   *
+   * The answer is already stored when this runs: a memory outage may cost the
+   * next turn its context but must never turn a delivered reply into a 500.
+   */
+  private async recordMemory(
+    userId: string,
+    conversationId: string,
+    update: AssistantMemoryUpdate,
+  ): Promise<void> {
+    try {
+      await this.conversationService.recordMemory(
+        userId,
+        conversationId,
+        update,
+      );
+    } catch {
+      this.logger.warn('Assistant memory update failed');
+    }
   }
 
   // ------------------------------------------------------------------ execute
@@ -739,6 +809,13 @@ export class AssistantService {
       turn.messages.length - 1,
       'applied',
     );
+    // #265: a confirmed change is part of what the next question may refer to.
+    // Best-effort: the write is committed and must not be reported as failed
+    // because memory could not be stored.
+    await this.recordMemory(userId, conversationId, {
+      lastIntent: tool,
+      entities: memoryEntitiesFromArgs(dto.args, args),
+    });
     return {
       ok: result.ok,
       message,
@@ -892,7 +969,11 @@ export class AssistantService {
   private async callUpstream(
     settings: ReturnType<AssistantService['readSettings']>,
     dto: MessageAssistantDto,
+    memory: AssistantMemory,
   ): Promise<unknown> {
+    // #265: one extra system turn, only when memory has something to say. It
+    // goes before the replayed history so the newest owner question stays last.
+    const memoryContext = buildMemoryContext(memory);
     try {
       const response = await fetch(`${settings.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -904,6 +985,9 @@ export class AssistantService {
           model: settings.model,
           messages: [
             { role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
+            ...(memoryContext
+              ? [{ role: 'system', content: memoryContext }]
+              : []),
             ...buildUpstreamMessages(dto.history),
             { role: 'user', content: dto.prompt },
           ],

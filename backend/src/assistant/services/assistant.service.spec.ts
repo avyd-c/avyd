@@ -249,6 +249,8 @@ function setup(env: Record<string, string> = ENV) {
     claimAction: jest.fn(),
     commitAction: jest.fn(),
     releaseAction: jest.fn(),
+    readMemory: jest.fn(),
+    recordMemory: jest.fn(),
   };
 
   // Defaults, so a test only has to state what it changes.
@@ -347,6 +349,15 @@ function setup(env: Record<string, string> = ENV) {
   conversationService.claimAction.mockResolvedValue(true);
   conversationService.commitAction.mockResolvedValue(undefined);
   conversationService.releaseAction.mockResolvedValue(undefined);
+  // #265: a fresh thread has no memory and a successful update is a no-op
+  // unless the test states otherwise.
+  conversationService.readMemory.mockResolvedValue({
+    turns: 0,
+    entities: [],
+    numbers: [],
+    truncated: false,
+  });
+  conversationService.recordMemory.mockResolvedValue(undefined);
 
   const fetchMock = jest.fn();
   const previousFetch = globalThis.fetch;
@@ -410,6 +421,7 @@ function setup(env: Record<string, string> = ENV) {
     conversationService,
     auditService,
     fetch: fetchMock,
+    warn,
     restore: () => {
       globalThis.fetch = previousFetch;
       warn.mockRestore();
@@ -3907,6 +3919,166 @@ describe('AssistantService', () => {
       expect(imports).toContain(ReportsModule);
       // The context snapshot still reads orders through the order module.
       expect(imports).toContain(OrderModule);
+    });
+  });
+
+  describe('memory (#265)', () => {
+    /** The extra system turn the memory of earlier turns produced, if any. */
+    function memoryMessage(t: ReturnType<typeof setup>) {
+      return posted(t.fetch).messages.find(
+        (message) =>
+          message.role === 'system' &&
+          message.content.includes('Conversation memory'),
+      );
+    }
+
+    it('reuses earlier-turn memory in the prompt of a follow-up', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.conversationService.readMemory.mockResolvedValue({
+        turns: 2,
+        lastIntent: 'recipe_lookup',
+        entities: [{ kind: 'item', id: itemA, label: 'لاته' }],
+        numbers: [{ label: 'هزینه هر پرس', value: '۱۲۰٬۰۰۰' }],
+        truncated: false,
+      });
+      t.fetch.mockResolvedValue(
+        jsonReply(proseReply('قیمتش ۱۲۰ هزار تومان است.')),
+      );
+
+      await t.service.message(ownerId, {
+        prompt: 'قیمتش چنده؟',
+        conversationId,
+      } as never);
+
+      // Memory is read for this thread, not for the owner in general.
+      expect(t.conversationService.readMemory).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+      );
+      const message = memoryMessage(t);
+      expect(message?.content).toContain('لاته');
+      expect(message?.content).toContain(itemA);
+      expect(message?.content).toContain('recipe_lookup');
+      // The owner's own words stay the last message the model reads.
+      const messages = posted(t.fetch).messages;
+      expect(messages[messages.length - 1]).toEqual({
+        role: 'user',
+        content: 'قیمتش چنده؟',
+      });
+    });
+
+    it('exposes a truncated memory to the model', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.conversationService.readMemory.mockResolvedValue({
+        turns: 9,
+        lastIntent: 'price_update',
+        entities: [],
+        numbers: [],
+        truncated: true,
+      });
+      t.fetch.mockResolvedValue(jsonReply(proseReply('ادامه می‌دهیم.')));
+
+      await t.service.message(ownerId, { prompt: 'بعدش؟' } as never);
+
+      expect(memoryMessage(t)?.content).toContain('dropped');
+    });
+
+    it('records the resolved id and intent after a successful tool turn', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(toolReply('recipe_lookup', { menuItemId: itemA })),
+      );
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+      t.recipeService.getRecipeByMenuItem.mockResolvedValue({
+        recipe: { ingredients: [] },
+        ingredients: [],
+      });
+      t.recipeService.getRecipeCost.mockResolvedValue({
+        lines: [],
+        totalCost: 0,
+      });
+
+      await t.service.message(ownerId, {
+        prompt: 'رسپی برگر',
+        conversationId,
+      } as never);
+
+      expect(t.conversationService.recordMemory).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        expect.objectContaining({
+          lastIntent: 'recipe_lookup',
+          entities: [expect.objectContaining({ kind: 'item', id: itemA })],
+        }),
+      );
+    });
+
+    it('records an applied proposal so the next question can refer to it', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.itemRepository.findOwnedItemById.mockResolvedValue(
+        menuItem(itemA, 'برگر', 100000),
+      );
+
+      await executeConfirmed(t, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+      } as never);
+
+      expect(t.conversationService.recordMemory).toHaveBeenCalledWith(
+        ownerId,
+        conversationId,
+        expect.objectContaining({
+          lastIntent: 'price_update',
+          entities: [expect.objectContaining({ kind: 'item', id: itemA })],
+        }),
+      );
+    });
+
+    it('leaves memory untouched when the turn fails', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockRejectedValue(new Error('network down'));
+
+      await expect(
+        t.service.message(ownerId, {
+          prompt: 'سلام',
+          conversationId,
+        } as never),
+      ).rejects.toThrow(BadGatewayException);
+
+      // Nothing was answered, so nothing may be remembered as if it had been.
+      expect(t.conversationService.recordMemory).not.toHaveBeenCalled();
+    });
+
+    it('still answers when memory cannot be read or written', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.conversationService.readMemory.mockRejectedValue(new Error('db down'));
+      t.conversationService.recordMemory.mockRejectedValue(
+        new Error('db down'),
+      );
+      t.fetch.mockResolvedValue(jsonReply(proseReply('سلام!')));
+
+      const reply = await t.service.message(ownerId, {
+        prompt: 'سلام',
+        conversationId,
+      } as never);
+
+      // Both halves were attempted, and each failure was surfaced in the log
+      // instead of being silently swallowed or failing the answer.
+      expect(t.conversationService.readMemory).toHaveBeenCalled();
+      expect(t.conversationService.recordMemory).toHaveBeenCalled();
+      expect(t.warn).toHaveBeenCalledWith('Assistant memory read failed');
+      expect(t.warn).toHaveBeenCalledWith('Assistant memory update failed');
+      // Memory is an optimisation of the next prompt, never a precondition.
+      expect(reply.text).toBe('سلام!');
     });
   });
 });
