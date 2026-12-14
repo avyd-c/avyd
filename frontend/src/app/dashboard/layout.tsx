@@ -3,7 +3,9 @@ import Sidebar from "../../components/dashboard/Sidebar";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import MobileTabBar from "../../components/dashboard/MobileTabBar";
 import {
+  Armchair,
   Bell,
+  CalendarDays,
   ChefHat,
   Contact,
   CreditCard,
@@ -85,6 +87,20 @@ const links: {
     label: "سفارشات",
     description: "پیگیری سفارش‌های فعال",
     section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/tables",
+    icon: <Armchair />,
+    label: "میزها و سالن",
+    description: "نقشه میزها، بخش‌های سالن و وضعیت اشغال",
+    section: "عملیات",
+  },
+  {
+    href: "/dashboard/reservations",
+    icon: <CalendarDays />,
+    label: "رزرو و لیست انتظار",
+    description: "رزرو میز، تقویم رزروها و صف انتظار",
+    section: "عملیات",
   },
   {
     href: "/dashboard/complaints",

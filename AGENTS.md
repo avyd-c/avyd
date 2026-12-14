@@ -10,8 +10,8 @@ document is fixed in the same change. This file is a map, not a substitute for r
 module you are about to edit.
 
 Verified against the working tree on **2026-12-14**: 32 controllers / 181 routes / 21 feature
-modules plus `common/` on the backend, 50 `page.tsx` files and 22 store slices on the frontend,
-202 backend specs, 112 frontend specs, 29 admin specs, 38 mobile test files.
+modules plus `common/` on the backend, 52 `page.tsx` files and 23 store slices on the frontend,
+202 backend specs, 118 frontend specs, 29 admin specs, 38 mobile test files.
 
 ---
 
@@ -48,10 +48,10 @@ Deepest references: `src/order/` (most layered and best tested), `src/menu/`, an
 ### frontend/
 
 Next.js 15 App Router, React 19, Tailwind 4, Redux Toolkit, `react-hook-form` + `zod`.
-Path alias `@/*` → `src/*`. 20 slices under `src/store/`: `user`, `ui`, `auth`, `menu`,
+Path alias `@/*` → `src/*`. 23 slices under `src/store/`: `user`, `ui`, `auth`, `menu`,
 `inventory`, `order`, `assistant`, `push`, `subscription`, `employee`, `cashRegister`, `shift`,
-`complaint`, `customerDebt`, `media`, `messaging`, `rating`, `recommendations`, `reports`,
-`stockProposal`.
+`complaint`, `customer`, `customerDebt`, `expense`, `media`, `messaging`, `rating`,
+`recommendations`, `reports`, `stockProposal`, `tables`.
 Features live in `src/features/`; pages in `src/app/`. The old
 `src/app/dashboard/admin/*` pages were removed when the panel moved to `admin/`.
 
@@ -179,7 +179,7 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
   Add every new reducer to `src/store/rootReducer.ts`; the persist whitelist in `src/store/index.ts` is
   `["ui", "auth", "menu", "push"]` (menu = offline last-good cache transform, push = Web Push
   subscription controls; logout resets push).
-- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 112 files). There
+- **Tests are `vitest`, pure helpers only** (`npm test`, colocated `*.spec.ts`; 118 files). There
   is no DOM/component test setup. Don't add one unless asked; the gate is
   `npm run lint && npm run test && npm run build`.
 - UI is Persian RTL: `<html lang="fa" dir="rtl">`, Vazirmatn, toast `rtl`. Keep new UI RTL-aware,
