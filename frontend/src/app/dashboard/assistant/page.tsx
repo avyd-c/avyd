@@ -90,6 +90,16 @@ export default function AssistantPage() {
     dispatch(askAssistant(trimmed));
   };
 
+  /**
+   * A clarification chip is a direct answer, not a draft: send it without
+   * clearing whatever the owner was typing in the composer.
+   */
+  const sendClarification = (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || pending) return;
+    dispatch(askAssistant(trimmed));
+  };
+
   /** Picking a prompt fills the composer — the owner can reword it before sending. */
   const pickPrompt = (prompt: string) => {
     setDraft(prompt);
@@ -164,6 +174,8 @@ export default function AssistantPage() {
                   key={message.id}
                   message={message}
                   onRetry={retryMessage}
+                  onClarificationPick={sendClarification}
+                  pending={pending}
                 />
               ))
             )}

@@ -1,11 +1,18 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { RotateCcw, Sparkles } from "lucide-react";
+import { ChevronDown, Info, RotateCcw, Sparkles } from "lucide-react";
 import { Badge } from "@/components/Badge";
+import { formatNumber } from "@/libs/price";
 import AssistantActionCard from "./AssistantActionCard";
 import AssistantMarkdown from "./AssistantMarkdown";
 import AssistantReportCard from "./AssistantReportCard";
+import { isActionExpired } from "@/features/assistant/conversation-draft";
+import {
+  clarificationChips,
+  evidenceSummaries,
+  truncationNotice,
+} from "@/features/assistant/grounding";
 import type { AssistantMessage } from "@/features/assistant/types";
 
 /**
@@ -24,9 +31,15 @@ import type { AssistantMessage } from "@/features/assistant/types";
 export default function AssistantMessageItem({
   message,
   onRetry,
+  onClarificationPick,
+  pending,
 }: {
   message: AssistantMessage;
   onRetry?: (message: AssistantMessage) => void;
+  /** Sends the picked option's label as the next message. */
+  onClarificationPick?: (message: string) => void;
+  /** Disables the clarification chips while the assistant is thinking. */
+  pending?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const enter = {
@@ -66,6 +79,18 @@ export default function AssistantMessageItem({
     );
   }
 
+  const chips = clarificationChips(message.clarification);
+  const clarificationExpired =
+    message.clarification !== undefined &&
+    isActionExpired(message.clarification.expiresAt);
+  const sources = evidenceSummaries(message.evidence);
+  // A truncated report already carries its own footer note; only the
+  // answer-level flag adds the notice, and never both at once.
+  const truncationNote = truncationNotice(
+    message.truncated,
+    message.report?.truncated
+  );
+
   return (
     <motion.div {...enter} className="flex justify-end gap-2">
       <div className="min-w-0 max-w-full @md:max-w-[85%] rounded-2xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 px-3 py-2.5 shadow-sm">
@@ -76,9 +101,131 @@ export default function AssistantMessageItem({
         )}
         <AssistantMarkdown text={message.text} />
 
+        {/* Clarification: the ambiguous name resolves to one of these owned
+            rows. A chip sends its label back (the wire has no option-id field
+            yet), so the next turn is an ordinary message the owner could also
+            have typed. */}
+        {chips.length > 0 && (
+          <div className="mt-2">
+            <ul className="flex flex-wrap gap-1.5">
+              {chips.map((chip) => (
+                <li key={chip.id} className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onClarificationPick?.(chip.message)}
+                    disabled={pending || clarificationExpired}
+                    aria-label={chip.ariaLabel}
+                    className="max-w-full flex items-center gap-1.5 rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1.5 text-xs text-stone-700 dark:text-stone-300 hover:border-ember-500 hover:bg-ember-50 dark:hover:bg-ember-500/10 focus:outline-none focus:ring-2 focus:ring-ember-500 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className="min-w-0 truncate font-medium">
+                      {chip.label}
+                    </span>
+                    {chip.hint && (
+                      <span className="min-w-0 truncate text-stone-500 dark:text-stone-400">
+                        ({chip.hint})
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {clarificationExpired && (
+              <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+                اعتبار این انتخاب تمام شد؛ دوباره بپرس.
+              </p>
+            )}
+          </div>
+        )}
+
         {message.report && <AssistantReportCard report={message.report} />}
 
         {message.action && <AssistantActionCard action={message.action} />}
+
+        {/* Grounded sources: one collapsed expander per tool run, so the answer
+            stays readable and the provenance is there when it is questioned. */}
+        {sources.length > 0 && (
+          <div className="mt-2 space-y-1.5">
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              منابع این پاسخ
+            </p>
+            {sources.map((source) => (
+              <details
+                key={source.id}
+                className="group rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 overflow-hidden"
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-2 text-xs text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/5 transition-colors motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ember-500 [&::-webkit-details-marker]:hidden">
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+                  <span className="min-w-0 break-words">{source.title}</span>
+                </summary>
+
+                <div className="px-2.5 pb-2.5 space-y-1.5 text-xs text-stone-600 dark:text-stone-300">
+                  {source.args.length > 0 && (
+                    <dl className="space-y-1">
+                      {source.args.map((arg) => (
+                        <div
+                          key={arg.key}
+                          className="flex flex-wrap gap-x-2 min-w-0"
+                        >
+                          <dt className="text-stone-500 dark:text-stone-400">
+                            <span dir="ltr">{arg.key}:</span>
+                          </dt>
+                          <dd
+                            dir="auto"
+                            className="min-w-0 break-words text-stone-700 dark:text-stone-300"
+                          >
+                            {arg.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+
+                  {source.rowCount !== undefined && (
+                    <p>تعداد ردیف: {formatNumber(source.rowCount)}</p>
+                  )}
+
+                  {source.window && (
+                    <p className="flex flex-wrap items-center gap-1">
+                      <span>بازه:</span>
+                      <span>از</span>
+                      <span dir="ltr">{source.window.from}</span>
+                      <span>تا</span>
+                      <span dir="ltr">{source.window.to}</span>
+                    </p>
+                  )}
+
+                  {source.sourceIds.length > 0 && (
+                    <div className="min-w-0">
+                      <p className="text-stone-500 dark:text-stone-400">
+                        شناسه‌های منبع:
+                      </p>
+                      <ul className="mt-1 space-y-0.5">
+                        {source.sourceIds.map((id) => (
+                          <li
+                            key={id}
+                            dir="ltr"
+                            className="break-all text-stone-600 dark:text-stone-400"
+                          >
+                            {id}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </details>
+            ))}
+          </div>
+        )}
+
+        {/* Truncation is a note, not an error: the answer is a prefix of what
+            the tools saw, and a narrower question can still be answered. */}
+        {truncationNote && (
+          <p className="mt-2 flex items-start gap-2 rounded-xl bg-stone-100 dark:bg-white/5 px-2.5 py-2 text-xs text-stone-600 dark:text-stone-300">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-ember-600 dark:text-ember-200" />
+            <span className="min-w-0 break-words">{truncationNote}</span>
+          </p>
+        )}
       </div>
 
       {/* The avatar costs 44px of a 300px column, which is a lot for decoration —

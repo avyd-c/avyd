@@ -613,7 +613,9 @@ Wire types live in `features/assistant/wire.ts`; domain types in
 
 - `features/assistant/types.ts` — `AssistantMessage`, `AssistantReply`,
   `AssistantReport`, `ReportMetric`, `ReportRow`, `ProposedAction`,
-  `AssistantTool`, `RecentReport`. `ReportRow.share` is a bar width 0-100 and is
+  `AssistantTool`, `RecentReport`, `AssistantClarification`, `AssistantEvidence`,
+  `AssistantGrounding`; pure view helpers live in `features/assistant/grounding.ts`
+  (chips, evidence summaries, truncation classification). `ReportRow.share` is a bar width 0-100 and is
   always relative to the largest row of the same list, so the rows of one report
   share a unit. `ProposedAction` is what the owner confirms; the assistant never
   edits anything silently. It carries the server's `actionId`, `risk`,
@@ -649,7 +651,8 @@ Wire types live in `features/assistant/wire.ts`; domain types in
   execute failure on the card for a retry with the same `actionId`; a replayed
   response does not raise a second toast.
 - `components/assistant/*` — chat column (a `@container`; see §5), tools rail/sheet,
-  report card, action card, composer, and the dashboard spotlight. Below `lg` the
+  report card, action card, composer, clarification chips, grounded-source expanders,
+  the truncation notice, and the dashboard spotlight. Below `lg` the
   tools surface is a horizontal chip row plus `AssistantToolsSheet` (bottom sheet);
   from `lg` the rail is `lg:w-80` (`hidden lg:block`, no `max-h` cap). Bubbles use `justify-start` / `justify-end` and
   rely on RTL rather than hard-coded left/right; they need `min-w-0` plus
