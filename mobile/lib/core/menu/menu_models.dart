@@ -88,23 +88,28 @@ class MenuItem extends Equatable {
     this.optionGroups = const <MenuOptionGroup>[],
   });
 
-  factory MenuItem.fromJson(Map<String, dynamic> json) => MenuItem(
-    // دادهٔ قدیمی `_id` داشت؛ هر دو یکی‌سان خوانده می‌شوند.
-    id: (json['id'] ?? json['_id'])?.toString() ?? '',
-    name: json['name'] as String? ?? '',
-    description: json['description'] as String? ?? '',
-    price: (json['price'] as num?)?.toInt() ?? 0,
-    // پرچم غایب «ناموجود» خوانده می‌شود تا انتخابگر آیتمی را که سرور ممکن
-    // است رد کند پیشنهاد ندهد.
-    available: json['available'] as bool? ?? false,
-    image: json['image'] as String? ?? '',
-    optionGroups:
-        (json['optionGroups'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(MenuOptionGroup.fromJson)
-            .toList(growable: false) ??
-        const <MenuOptionGroup>[],
-  );
+  factory MenuItem.fromJson(Map<String, dynamic> json) {
+    // مثل MenuDetail: بدنهٔ خام یا پوشش {success, data} هر دو خوانده می‌شود
+    // تا یک آیتم از هر لایه‌ای بدون دانستن شکل پوشش قابل parse باشد.
+    final body = unwrapApiData(json);
+    return MenuItem(
+      // دادهٔ قدیمی `_id` داشت؛ هر دو یکی‌سان خوانده می‌شوند.
+      id: (body['id'] ?? body['_id'])?.toString() ?? '',
+      name: body['name'] as String? ?? '',
+      description: body['description'] as String? ?? '',
+      price: (body['price'] as num?)?.toInt() ?? 0,
+      // پرچم غایب «ناموجود» خوانده می‌شود تا انتخابگر آیتمی را که سرور ممکن
+      // است رد کند پیشنهاد ندهد.
+      available: body['available'] as bool? ?? false,
+      image: body['image'] as String? ?? '',
+      optionGroups:
+          (body['optionGroups'] as List?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(MenuOptionGroup.fromJson)
+              .toList(growable: false) ??
+          const <MenuOptionGroup>[],
+    );
+  }
 
   final String id;
   final String name;
@@ -136,16 +141,21 @@ class MenuCategory extends Equatable {
     required this.items,
   });
 
-  factory MenuCategory.fromJson(Map<String, dynamic> json) => MenuCategory(
-    id: (json['id'] ?? json['_id'])?.toString() ?? '',
-    name: json['name'] as String? ?? '',
-    items:
-        (json['items'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(MenuItem.fromJson)
-            .toList(growable: false) ??
-        const <MenuItem>[],
-  );
+  factory MenuCategory.fromJson(Map<String, dynamic> json) {
+    // مثل MenuDetail/MenuItem: بدنهٔ خام یا پوشش {success, data} هر دو
+    // خوانده می‌شود (unwrap فقط وقتی success یک bool واقعی است).
+    final body = unwrapApiData(json);
+    return MenuCategory(
+      id: (body['id'] ?? body['_id'])?.toString() ?? '',
+      name: body['name'] as String? ?? '',
+      items:
+          (body['items'] as List?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(MenuItem.fromJson)
+              .toList(growable: false) ??
+          const <MenuItem>[],
+    );
+  }
 
   final String id;
   final String name;
@@ -166,13 +176,17 @@ class MenuSummary extends Equatable {
     this.itemsCount = 0,
   });
 
-  factory MenuSummary.fromJson(Map<String, dynamic> json) => MenuSummary(
-    id: (json['id'] ?? json['_id'])?.toString() ?? '',
-    name: json['name'] as String? ?? '',
-    slug: json['slug'] as String? ?? '',
-    categoriesCount: (json['categoriesCount'] as num?)?.toInt() ?? 0,
-    itemsCount: (json['itemsCount'] as num?)?.toInt() ?? 0,
-  );
+  factory MenuSummary.fromJson(Map<String, dynamic> json) {
+    // مثل MenuDetail/MenuItem: پوشش {success, data} هم پذیرفته می‌شود.
+    final body = unwrapApiData(json);
+    return MenuSummary(
+      id: (body['id'] ?? body['_id'])?.toString() ?? '',
+      name: body['name'] as String? ?? '',
+      slug: body['slug'] as String? ?? '',
+      categoriesCount: (body['categoriesCount'] as num?)?.toInt() ?? 0,
+      itemsCount: (body['itemsCount'] as num?)?.toInt() ?? 0,
+    );
+  }
 
   final String id;
   final String name;
@@ -230,6 +244,19 @@ class MenuDetail extends Equatable {
     for (final item in items) {
       if (item.id == id) {
         return item;
+      }
+    }
+    return null;
+  }
+
+  /// دسته‌ای که آیتم با همین id در آن است، یا `null` — برای نشان دادن
+  /// «کجای منو» در جزئیات آیتم بدون درخواست دوم.
+  MenuCategory? categoryOfItem(String id) {
+    for (final category in categories) {
+      for (final item in category.items) {
+        if (item.id == id) {
+          return category;
+        }
       }
     }
     return null;

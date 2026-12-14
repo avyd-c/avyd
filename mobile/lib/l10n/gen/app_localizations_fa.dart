@@ -639,4 +639,83 @@ class AppLocalizationsFa extends AppLocalizations {
   String manualOrderSuccess(String number) {
     return 'سفارش $number ثبت شد';
   }
+
+  @override
+  String get navMenu => 'منو';
+
+  @override
+  String get menuTitle => 'منوها';
+
+  @override
+  String get menuDetailTitle => 'جزئیات منو';
+
+  @override
+  String get menuItemDetailTitle => 'جزئیات آیتم';
+
+  @override
+  String get menuDetailLoading => 'در حال دریافت منو…';
+
+  @override
+  String get menuItemLoading => 'در حال دریافت آیتم…';
+
+  @override
+  String get menuLoadFailed => 'دریافت منوها ناموفق بود';
+
+  @override
+  String get menuDetailLoadFailed => 'دریافت این منو ناموفق بود';
+
+  @override
+  String get menuItemLoadFailed => 'دریافت این آیتم ناموفق بود';
+
+  @override
+  String get menuEmpty => 'هنوز منویی ندارید';
+
+  @override
+  String get menuEmptyBody =>
+      'اول از پنل وب منو بسازید؛ بعد دسته‌ها و آیتم‌ها اینجا می‌آیند.';
+
+  @override
+  String get menuDetailEmpty => 'این منو آیتمی ندارد';
+
+  @override
+  String get menuDetailEmptyBody =>
+      'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.';
+
+  @override
+  String get menuItemNotFound => 'این آیتم در منو پیدا نشد';
+
+  @override
+  String get menuItemNotFoundBody =>
+      'ممکن است حذف شده باشد؛ با تلاش دوباره منو تازه می‌شود.';
+
+  @override
+  String menuCategoriesCount(String count) {
+    return '$count دسته';
+  }
+
+  @override
+  String menuItemsCount(String count) {
+    return '$count آیتم';
+  }
+
+  @override
+  String get menuItemPrice => 'قیمت';
+
+  @override
+  String get menuItemAvailable => 'موجود';
+
+  @override
+  String get menuItemUnavailable => 'ناموجود';
+
+  @override
+  String get menuItemDescription => 'توضیحات';
+
+  @override
+  String get menuItemOptions => 'گروه‌های گزینه';
+
+  @override
+  String get menuItemNoOptions => 'این آیتم گروه گزینه ندارد';
+
+  @override
+  String get menuRequiredOption => 'اجباری';
 }

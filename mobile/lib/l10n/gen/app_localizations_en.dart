@@ -644,4 +644,83 @@ class AppLocalizationsEn extends AppLocalizations {
   String manualOrderSuccess(String number) {
     return 'Order $number placed';
   }
+
+  @override
+  String get navMenu => 'Menu';
+
+  @override
+  String get menuTitle => 'Menus';
+
+  @override
+  String get menuDetailTitle => 'Menu details';
+
+  @override
+  String get menuItemDetailTitle => 'Item details';
+
+  @override
+  String get menuDetailLoading => 'Loading menu…';
+
+  @override
+  String get menuItemLoading => 'Loading item…';
+
+  @override
+  String get menuLoadFailed => 'Could not load menus';
+
+  @override
+  String get menuDetailLoadFailed => 'Could not load this menu';
+
+  @override
+  String get menuItemLoadFailed => 'Could not load this item';
+
+  @override
+  String get menuEmpty => 'No menu yet';
+
+  @override
+  String get menuEmptyBody =>
+      'Create a menu in the web panel first; categories and items show up here.';
+
+  @override
+  String get menuDetailEmpty => 'This menu has no items';
+
+  @override
+  String get menuDetailEmptyBody =>
+      'Add items from the web panel and try again.';
+
+  @override
+  String get menuItemNotFound => 'This item was not found in the menu';
+
+  @override
+  String get menuItemNotFoundBody =>
+      'It may have been removed; try again to refresh the menu.';
+
+  @override
+  String menuCategoriesCount(String count) {
+    return '$count categories';
+  }
+
+  @override
+  String menuItemsCount(String count) {
+    return '$count items';
+  }
+
+  @override
+  String get menuItemPrice => 'Price';
+
+  @override
+  String get menuItemAvailable => 'Available';
+
+  @override
+  String get menuItemUnavailable => 'Unavailable';
+
+  @override
+  String get menuItemDescription => 'Description';
+
+  @override
+  String get menuItemOptions => 'Option groups';
+
+  @override
+  String get menuItemNoOptions => 'This item has no option groups';
+
+  @override
+  String get menuRequiredOption => 'Required';
 }

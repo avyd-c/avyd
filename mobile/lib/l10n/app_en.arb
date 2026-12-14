@@ -277,5 +277,43 @@
         "type": "String"
       }
     }
-  }
+  },
+  "navMenu": "Menu",
+  "menuTitle": "Menus",
+  "menuDetailTitle": "Menu details",
+  "menuItemDetailTitle": "Item details",
+  "menuDetailLoading": "Loading menu…",
+  "menuItemLoading": "Loading item…",
+  "menuLoadFailed": "Could not load menus",
+  "menuDetailLoadFailed": "Could not load this menu",
+  "menuItemLoadFailed": "Could not load this item",
+  "menuEmpty": "No menu yet",
+  "menuEmptyBody": "Create a menu in the web panel first; categories and items show up here.",
+  "menuDetailEmpty": "This menu has no items",
+  "menuDetailEmptyBody": "Add items from the web panel and try again.",
+  "menuItemNotFound": "This item was not found in the menu",
+  "menuItemNotFoundBody": "It may have been removed; try again to refresh the menu.",
+  "menuCategoriesCount": "{count} categories",
+  "@menuCategoriesCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemsCount": "{count} items",
+  "@menuItemsCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemPrice": "Price",
+  "menuItemAvailable": "Available",
+  "menuItemUnavailable": "Unavailable",
+  "menuItemDescription": "Description",
+  "menuItemOptions": "Option groups",
+  "menuItemNoOptions": "This item has no option groups",
+  "menuRequiredOption": "Required"
 }

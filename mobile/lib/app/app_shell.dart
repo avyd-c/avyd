@@ -7,9 +7,9 @@ import 'package:go_router/go_router.dart';
 
 /// پوستهٔ فاز ۱ — `NavigationBar` پایین با مقصدهای کسب‌وکار.
 ///
-/// جایگزین `ShellPage` موقت (roadmap ۱.۶): سفارش‌ها خانهٔ مالک است، دفتر
-/// بدهی (#226) و دستیار کنارش می‌نشینند. `FAB` و `bottom-sheet` هر صفحه
-/// داخل خود صفحه‌اند، نه اینجا.
+/// جایگزین `ShellPage` موقت (roadmap ۱.۶): سفارش‌ها خانهٔ مالک است، مرور منو
+/// (#303)، دفتر بدهی (#226) و دستیار کنارش می‌نشینند. `FAB` و
+/// `bottom-sheet` هر صفحه داخل خود صفحه‌اند، نه اینجا.
 ///
 /// تب دستیار برای کارمند ساخته نمی‌شود: `canUseAssistant` همان قاعدهٔ ۴۰۳
 /// بک‌اند است و مسیر امن‌تر این است که اصلاً مقصدی وجود نداشته باشد. ترتیب
@@ -48,6 +48,11 @@ class AppShell extends ConsumerWidget {
             icon: const Icon(Icons.receipt_long_outlined, size: 22),
             selectedIcon: const Icon(Icons.receipt_long, size: 22),
             label: l10n.navOrders,
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.restaurant_menu_outlined, size: 22),
+            selectedIcon: const Icon(Icons.restaurant_menu, size: 22),
+            label: l10n.navMenu,
           ),
           NavigationDestination(
             icon: const Icon(Icons.account_balance_wallet_outlined, size: 22),

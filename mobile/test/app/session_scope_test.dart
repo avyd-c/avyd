@@ -9,6 +9,8 @@ import 'package:avyd_mobile/core/debts/debt_models.dart';
 import 'package:avyd_mobile/core/debts/debt_pagination.dart';
 import 'package:avyd_mobile/core/debts/debts_repository.dart';
 import 'package:avyd_mobile/core/device/device_identity.dart';
+import 'package:avyd_mobile/core/menu/menu_models.dart';
+import 'package:avyd_mobile/core/menu/menu_repository.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
@@ -16,6 +18,7 @@ import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
 import 'package:avyd_mobile/features/debts/debts_controller.dart';
+import 'package:avyd_mobile/features/menu/menu_controller.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -195,6 +198,38 @@ class _FakeDebtsRepository extends DebtsRepository {
   }
 }
 
+/// مرور منو هم مالک‌محور است: نام منوها و درخت آیتم‌ها از کاربر واردشده
+/// می‌آید تا نشتی مالک قبلی در تست دیده شود.
+class _FakeMenuRepository extends MenuRepository {
+  _FakeMenuRepository(this._backend, ApiClient client) : super(client);
+
+  final _FakeBackend _backend;
+
+  @override
+  Future<({List<MenuSummary> items, int total})> list({
+    int page = 1,
+    int limit = 20,
+    String search = '',
+  }) async {
+    final user = _backend.signedInAs;
+    final items = user == null
+        ? const <MenuSummary>[]
+        : <MenuSummary>[MenuSummary(id: '$user-menu', name: 'منوی $user')];
+    return (items: items, total: items.length);
+  }
+
+  @override
+  Future<MenuDetail> detail(String id) async {
+    final user = _backend.signedInAs;
+    return MenuDetail(
+      id: id,
+      name: 'منوی ${user ?? '?'}',
+      slug: id,
+      categories: const <MenuCategory>[],
+    );
+  }
+}
+
 void main() {
   const unknown = SessionState();
   const signedOut = SessionState(status: SessionStatus.signedOut);
@@ -250,6 +285,9 @@ void main() {
           debtsRepositoryProvider.overrideWithValue(
             _FakeDebtsRepository(backend, apiClient),
           ),
+          menuRepositoryProvider.overrideWithValue(
+            _FakeMenuRepository(backend, apiClient),
+          ),
         ],
       );
       container.read(sessionScopeProvider);
@@ -277,6 +315,18 @@ void main() {
         <String>['A-debt'],
       );
 
+      final menu = container.read(menuBrowseControllerProvider.notifier);
+      await menu.loadMenus();
+      await menu.openMenu('A-menu');
+      expect(
+        container
+            .read(menuBrowseControllerProvider)
+            .menus
+            .map((row) => row.name),
+        <String>['منوی A'],
+      );
+      expect(container.read(menuBrowseControllerProvider).menu?.name, 'منوی A');
+
       await session.logout();
       ordersState = container.read(ordersControllerProvider);
       expect(ordersState.orders, isEmpty);
@@ -284,6 +334,12 @@ void main() {
 
       // دفتر بدهی هم با invalidate از نو ساخته می‌شود؛ ردیف مالک قبلی نمی‌ماند.
       expect(container.read(debtsControllerProvider).rows, isEmpty);
+
+      // مرور منو هم همین قرارداد را دارد: نام/درخت مالک قبلی نمی‌ماند.
+      final menuAfterLogout = container.read(menuBrowseControllerProvider);
+      expect(menuAfterLogout.menus, isEmpty);
+      expect(menuAfterLogout.menu, isNull);
+      expect(menuAfterLogout.menuId, '');
 
       final assistantAfterLogout = await container.read(
         assistantControllerProvider.future,
@@ -309,6 +365,15 @@ void main() {
       expect(
         container.read(debtsControllerProvider).rows.map((row) => row.orderId),
         <String>['B-debt'],
+      );
+
+      await container.read(menuBrowseControllerProvider.notifier).loadMenus();
+      expect(
+        container
+            .read(menuBrowseControllerProvider)
+            .menus
+            .map((row) => row.name),
+        <String>['منوی B'],
       );
     },
   );

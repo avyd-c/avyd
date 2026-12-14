@@ -277,5 +277,43 @@
         "type": "String"
       }
     }
-  }
+  },
+  "navMenu": "منو",
+  "menuTitle": "منوها",
+  "menuDetailTitle": "جزئیات منو",
+  "menuItemDetailTitle": "جزئیات آیتم",
+  "menuDetailLoading": "در حال دریافت منو…",
+  "menuItemLoading": "در حال دریافت آیتم…",
+  "menuLoadFailed": "دریافت منوها ناموفق بود",
+  "menuDetailLoadFailed": "دریافت این منو ناموفق بود",
+  "menuItemLoadFailed": "دریافت این آیتم ناموفق بود",
+  "menuEmpty": "هنوز منویی ندارید",
+  "menuEmptyBody": "اول از پنل وب منو بسازید؛ بعد دسته‌ها و آیتم‌ها اینجا می‌آیند.",
+  "menuDetailEmpty": "این منو آیتمی ندارد",
+  "menuDetailEmptyBody": "آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.",
+  "menuItemNotFound": "این آیتم در منو پیدا نشد",
+  "menuItemNotFoundBody": "ممکن است حذف شده باشد؛ با تلاش دوباره منو تازه می‌شود.",
+  "menuCategoriesCount": "{count} دسته",
+  "@menuCategoriesCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemsCount": "{count} آیتم",
+  "@menuItemsCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemPrice": "قیمت",
+  "menuItemAvailable": "موجود",
+  "menuItemUnavailable": "ناموجود",
+  "menuItemDescription": "توضیحات",
+  "menuItemOptions": "گروه‌های گزینه",
+  "menuItemNoOptions": "این آیتم گروه گزینه ندارد",
+  "menuRequiredOption": "اجباری"
 }

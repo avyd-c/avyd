@@ -27,6 +27,7 @@ void main() {
     test('هر مسیری جز splash به splash می‌رود', () {
       expect(redirectFor(AppRoutes.login, unknown), AppRoutes.splash);
       expect(redirectFor(AppRoutes.orders, unknown), AppRoutes.splash);
+      expect(redirectFor(AppRoutes.menu, unknown), AppRoutes.splash);
       expect(redirectFor(AppRoutes.assistant, unknown), AppRoutes.splash);
     });
 
@@ -120,6 +121,8 @@ void main() {
     test('فقط مقصدهای پشت ورود قابل بازگشت‌اند', () {
       expect(isBusinessLocation(AppRoutes.orders), isTrue);
       expect(isBusinessLocation('${AppRoutes.orders}/x'), isTrue);
+      expect(isBusinessLocation(AppRoutes.menu), isTrue);
+      expect(isBusinessLocation(AppRoutes.menuItem('m', 'i')), isTrue);
       expect(isBusinessLocation(AppRoutes.assistant), isTrue);
       expect(isBusinessLocation('${AppRoutes.assistant}/x'), isTrue);
       expect(isBusinessLocation(AppRoutes.login), isFalse);
@@ -144,6 +147,47 @@ void main() {
     test('سفارش‌ها و ورود همچنان کار می‌کنند', () {
       expect(redirectFor(AppRoutes.orders, employeeSignedIn), isNull);
       expect(redirectFor(AppRoutes.login, employeeSignedIn), AppRoutes.orders);
+    });
+  });
+
+  group('مرور منو', () {
+    test('مقصد کسب‌وکار است و بعد از ورود برمی‌گردد', () {
+      expect(isBusinessLocation(AppRoutes.menu), isTrue);
+      expect(isBusinessLocation(AppRoutes.menuDetail('m1')), isTrue);
+      expect(isBusinessLocation(AppRoutes.menuItem('m1', 'i1')), isTrue);
+      expect(loginLocationFor(AppRoutes.menu), '/login?from=%2Fmenu');
+      expect(returnAfterLogin(signedIn, AppRoutes.menu), AppRoutes.menu);
+      expect(redirectFor(AppRoutes.menu, signedIn), isNull);
+      expect(redirectFor(AppRoutes.menu, signedOut), AppRoutes.login);
+    });
+
+    test('کارمند هم می‌تواند واردش شود (GET /menu فقط JWT می‌خواهد)', () {
+      expect(redirectFor(AppRoutes.menu, employeeSignedIn), isNull);
+      expect(
+        returnAfterLogin(employeeSignedIn, AppRoutes.menu),
+        AppRoutes.menu,
+      );
+    });
+
+    test('مسیرهای تودرتو با قطعهٔ ثابت item از هم جدا می‌شوند', () {
+      expect(AppRoutes.menuDetail('m1'), '/menu/m1');
+      expect(AppRoutes.menuItem('m1', 'i1'), '/menu/m1/item/i1');
+      expect(redirectFor(AppRoutes.menuItem('m1', 'i1'), signedIn), isNull);
+    });
+
+    test('شاخهٔ منو مستقل از نمایش دستیار است', () {
+      expect(
+        shellSelectedBranch(AppShellBranch.menu, showAssistant: false),
+        AppShellBranch.menu,
+      );
+      expect(
+        shellSelectedBranch(AppShellBranch.menu, showAssistant: true),
+        AppShellBranch.menu,
+      );
+      expect(
+        shellSelectedBranch(AppShellBranch.assistant, showAssistant: false),
+        AppShellBranch.orders,
+      );
     });
   });
 
