@@ -50,6 +50,30 @@ assets="$(printf '%s\n' "$page_html" |
   # JSON as \", so a naive [^"]+ captures a trailing \ and probes a URL that
   # does not exist (a 308 here), failing a healthy deploy (#48 follow-up).
   grep -oE '/(_next/static|admin/assets)/[^"'"'"'\\[:space:]<>]+' | sort -u || true)"
+
+# Next.js streams its hydration (flight) payload as fixed-size inline
+# <script> chunks, so a URL that lands on a chunk boundary reaches this script
+# as a truncated stub followed by the rest in the next chunk (#286):
+#   :HL[\"/_next/static/media/x-s."])</script><script>...([1,"p.woff2\",...
+# The stub is escaped and quoted exactly like a real reference, but the browser
+# never requests it — it is not an asset, it just looks like one. Every real
+# asset also appears whole in a <link>/<script> tag, so a candidate that is a
+# strict prefix of another candidate from the same page is the stub: drop it
+# instead of probing a 404 and failing a healthy deploy.
+if [ -n "$assets" ]; then
+  complete=''
+  while IFS= read -r asset; do
+    [ -n "$asset" ] || continue
+    stub=0
+    while IFS= read -r other; do
+      [ "$other" = "$asset" ] && continue
+      case "$other" in "$asset"*) stub=1; break ;; esac
+    done <<< "$assets"
+    [ "$stub" -eq 1 ] || complete+="$asset"$'\n'
+  done <<< "$assets"
+  assets="${complete%$'\n'}"
+fi
+
 if [ -z "$assets" ]; then
   printf 'FAIL: no built asset URLs found in GET %s HTML (blank page)\n' "$PAGE" >&2
   printf 'checked=0 failed=1\n'
