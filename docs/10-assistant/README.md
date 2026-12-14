@@ -820,6 +820,8 @@ docker compose run --rm -v "$PWD/docs:/knowledge:ro" backend \
 | ۳ | پس از ۲ | W3-01…W3-06 |
 | ۴ | پس از ۳ | W4-01…W4-05 |
 
+> **وضعیت اجرا (۲۰۲۶-۱۲-۱۴):** `W1-02/W1-04/W1-06` (حلقهٔ محدود ابزار، اعتبارسنجی هدف، clarification و پاسخ مستند) پیاده شد (#266) — سقف ۳ گام (سقف سخت ۶) با اعلام truncation، چند tool_call در یک پاسخ با `tool_call_id` متناظر، توقف روی تکرار دقیق، ابهام نام → `200` با بلوک `clarification` (بدون proposal/نوشتن)، شواهد `evidence` با `sourceIds` از خروجی ابزار، بررسی عددی ادعاها و fallback کارتی. `ASSISTANT_MAX_STEPS` در env نمونه. بلوک clarification فعلاً فقط در پاسخ زنده است (بدون ستون schema) و round-trip انتخاب گزینه در گام بعدی.
+>
 > **وضعیت اجرا (۲۰۲۶-۱۲-۱۴):** `W1-01` (حافظهٔ گفتگو) پیاده شد (#265) — ستون `AssistantConversation.memory` (JSONB، migration additive)، مدل حافظهٔ محدود (۸ موجودیت، ۶ عدد، سقف ۱۰۰۰ نویسه با حذف قدیمی‌ترها و پرچم `truncated`)، تزریق digest به‌عنوان پیام system دوم پس از پاک‌سازی برچسب‌ها، ثبت فقط پس از turn موفق و fail-open در قطعی حافظه. بدون تغییر wire.
 >
 > **وضعیت اجرا (۲۰۲۶-۱۲-۰۸):** `W0-01` (نقش/مستأجر) پیاده شد — `@Roles('user','admin')` روی هر شش route، `OwnerOnlyGuard` با `403 assistant.owner_only` برای کارمند، تفکیک `ownerId || userId` در controller، و پنهان‌شدن ورودی دستیار در nav وب و موبایل برای کارمند. بدون migration.
