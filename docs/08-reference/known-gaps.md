@@ -103,7 +103,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | **i18n فرانت‌اند** | بک‌اند i18n دارد، **UI فارسی hardcode است** | — |
 | **کش منوی عمومی برای آفلاین** | وجود ندارد (فقط سبد خرید در `localStorage`) | — |
 | **دستیار هوشمند** | موج ۰ کامل است: بک‌اند نوشتن تراکنشی/post-verify با `AuditLog`، binding پیشنهاد، analytics واحد، resolve نام، refund سهمیه و snapshot صادق دارد؛ وب با idempotency و بدون عدد ساختگی؛ موبایل قرارداد موج ۰ را رعایت می‌کند. باقی: موج‌های ۱–۴ (حافظه/حلقه/RAG/streaming). | موج ۱ به بعد |
-| **پوشش‌دهی رخدادهای push** | push برای **سفارش جدید**، **تغییر وضعیت سفارش** (ready/served/completed/cancelled)، **کمبود موجودی** و **انقضای نزدیک** (#223)؛ ثبت دستگاه اندروید (FCM) و deep-link در کلاینت باقی است | فاز ۴ |
+| **پوشش‌دهی رخدادهای push** | push برای **سفارش جدید**، **تغییر وضعیت سفارش** (ready/served/completed/cancelled)، **کمبود موجودی** و **انقضای نزدیک** (#223)؛ ثبت دستگاه اندروید در بک‌اند (#317) انجام شد؛ ارسال FCM و deep-link در کلاینت باقی است | فاز ۴ |
 
 ---
 
@@ -165,7 +165,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | تست ویجت در اپ | فقط تست pure؛ بدون درخواست صریح اضافه نمی‌شود |
 | React Query | وضعیت سرور در Redux است — قاعدهٔ آگاهانه |
 | WebSocket/SSE | `setInterval` — آگاهانه ساده نگه داشته شده |
-| **push برای اندروید** | بک‌اند فقط Web Push مرورگر دارد؛ مسیر ثبت توکن دستگاه ساخته نشده — [`../09-mobile/notifications.md`](../09-mobile/notifications.md) |
+| **push برای اندروید** | ثبت/ابطال دستگاه در بک‌اند ساخته شد (#317)؛ ارسال FCM و اتصال اپ باقی است — [`../09-mobile/notifications.md`](../09-mobile/notifications.md) |
 | **تبدیل تاریخ شمسی در اپ** | تصمیم باز؛ هیچ بستهٔ دارتی با Dart 3 سازگار نیست — [`../09-mobile/stack.md`](../09-mobile/stack.md) §۳.۲ |
 | `middleware.ts` فرانت | محافظت سمت کلاینت + **authorization سمت سرور** |
 | `PUT`/`PATCH` | قاعدهٔ مسیر `POST /update` |

@@ -13,12 +13,15 @@ import { PasswordService } from './services/password.service';
 import { AuthCookieService } from './services/auth-cookie.service';
 import { CommonModule } from 'src/common/Common.module';
 import { SessionService } from './services/session.service';
+import { PushModule } from 'src/push/push.module';
 
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     ConfigModule,
     CommonModule,
+    // Logout revokes the session's push devices through DeviceService.
+    PushModule,
     forwardRef(() => UserModule),
     forwardRef(() => EmployeeModule),
     PassportModule,

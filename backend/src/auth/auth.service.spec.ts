@@ -1,4 +1,8 @@
-import { NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { AuthService } from './services/auth.service';
 
@@ -30,12 +34,17 @@ function setup() {
   const sessionService = {
     revokeSession: jest.fn(),
   };
+  const deviceService = {
+    revokeBySession: jest.fn(),
+    revokeAll: jest.fn(),
+  };
   const service = new AuthService(
     userService as never,
     otpService as never,
     tokenService as never,
     employeeService as never,
     sessionService as never,
+    deviceService as never,
   );
   return {
     service,
@@ -44,6 +53,7 @@ function setup() {
     tokenService,
     employeeService,
     sessionService,
+    deviceService,
   };
 }
 
@@ -69,6 +79,13 @@ function ownerRow(isActive = true) {
 function ownerLookup(isActive = true) {
   return (id: string) =>
     Promise.resolve(id === 'owner-1' ? ownerRow(isActive) : null);
+}
+
+/** Captures Logger.warn for one test; the caller restores it. */
+function captureWarn(): jest.SpyInstance {
+  return jest
+    .spyOn(Logger.prototype, 'warn')
+    .mockImplementation(() => undefined);
 }
 
 describe('AuthService', () => {
@@ -494,7 +511,7 @@ describe('AuthService', () => {
   });
 
   it('logout invalidates the session server-side', async () => {
-    const { service, tokenService } = setup();
+    const { service, tokenService, deviceService } = setup();
 
     await service.logout('uid-1', 'access-token');
 
@@ -506,10 +523,12 @@ describe('AuthService', () => {
       'access-token',
       undefined,
     );
+    // No session id, no device to revoke.
+    expect(deviceService.revokeBySession).not.toHaveBeenCalled();
   });
 
   it('logout forwards the refresh cookie so only that session dies', async () => {
-    const { service, tokenService } = setup();
+    const { service, tokenService, deviceService } = setup();
     tokenService.extractSessionId.mockReturnValue('sid-1');
 
     await service.logout('uid-1', 'access-token', 'refresh-token');
@@ -520,6 +539,76 @@ describe('AuthService', () => {
       'access-token',
       'sid-1',
     );
+    // The device registered by that session stops receiving notifications.
+    expect(deviceService.revokeBySession).toHaveBeenCalledWith(
+      'uid-1',
+      'sid-1',
+    );
+  });
+
+  it('logout falls back to the access-token session when no refresh cookie exists', async () => {
+    const { service, tokenService, deviceService } = setup();
+
+    await service.logout('uid-1', 'access-token', undefined, 'sid-access');
+
+    expect(tokenService.extractSessionId).not.toHaveBeenCalled();
+    expect(deviceService.revokeBySession).toHaveBeenCalledWith(
+      'uid-1',
+      'sid-access',
+    );
+    expect(tokenService.invalidateTokens).toHaveBeenCalledWith(
+      'uid-1',
+      'access-token',
+      'sid-access',
+    );
+  });
+
+  it('logout prefers the refresh session id over the access-token sid', async () => {
+    const { service, tokenService, deviceService } = setup();
+    tokenService.extractSessionId.mockReturnValue('sid-refresh');
+
+    await service.logout(
+      'uid-1',
+      'access-token',
+      'refresh-token',
+      'sid-access',
+    );
+
+    expect(deviceService.revokeBySession).toHaveBeenCalledWith(
+      'uid-1',
+      'sid-refresh',
+    );
+  });
+
+  it('logout revokes the device before the session tokens die', async () => {
+    const { service, tokenService, deviceService } = setup();
+    tokenService.extractSessionId.mockReturnValue('sid-1');
+
+    await service.logout('uid-1', 'access-token', 'refresh-token');
+
+    // The row is found by the session id, so it must be revoked while that
+    // session is still the one being invalidated.
+    expect(
+      deviceService.revokeBySession.mock.invocationCallOrder[0],
+    ).toBeLessThan(tokenService.invalidateTokens.mock.invocationCallOrder[0]);
+  });
+
+  it('logout still invalidates the tokens when device revocation fails', async () => {
+    const warn = captureWarn();
+    const { service, tokenService, deviceService } = setup();
+    tokenService.extractSessionId.mockReturnValue('sid-1');
+    deviceService.revokeBySession.mockRejectedValue(new Error('db down'));
+
+    await service.logout('uid-1', 'access-token', 'refresh-token');
+
+    // A stale device row is recoverable; a session left alive is not.
+    expect(warn).toHaveBeenCalled();
+    expect(tokenService.invalidateTokens).toHaveBeenCalledWith(
+      'uid-1',
+      'access-token',
+      'sid-1',
+    );
+    warn.mockRestore();
   });
 
   it('logout-all invalidates every listed session', async () => {
@@ -532,6 +621,33 @@ describe('AuthService', () => {
       'access-token',
       ['sid-1', 'sid-2'],
     );
+  });
+
+  it('logout-all revokes every device of the user before the tokens die', async () => {
+    const { service, tokenService, deviceService } = setup();
+
+    await service.logoutAll('uid-1', 'access-token', ['sid-1']);
+
+    expect(deviceService.revokeAll).toHaveBeenCalledWith('uid-1');
+    expect(deviceService.revokeAll.mock.invocationCallOrder[0]).toBeLessThan(
+      tokenService.invalidateAllTokens.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('logout-all still invalidates the tokens when device revocation fails', async () => {
+    const warn = captureWarn();
+    const { service, tokenService, deviceService } = setup();
+    deviceService.revokeAll.mockRejectedValue(new Error('db down'));
+
+    await service.logoutAll('uid-1', 'access-token', ['sid-1']);
+
+    expect(warn).toHaveBeenCalled();
+    expect(tokenService.invalidateAllTokens).toHaveBeenCalledWith(
+      'uid-1',
+      'access-token',
+      ['sid-1'],
+    );
+    warn.mockRestore();
   });
 
   it('returns the profile for the session endpoint', async () => {
@@ -652,8 +768,32 @@ describe('AuthService', () => {
       expect(tokenService.invalidateAllTokens).not.toHaveBeenCalled();
     });
 
+    it('revokes the devices of that session once the record is revoked', async () => {
+      const { service, sessionService, tokenService, deviceService } = setup();
+      sessionService.revokeSession.mockResolvedValue(undefined);
+
+      await service.revokeSession('uid-1', 'sid-1', 'access-token', true);
+
+      expect(deviceService.revokeBySession).toHaveBeenCalledWith(
+        'uid-1',
+        'sid-1',
+      );
+      // Only after the session is proven revocable…
+      expect(
+        sessionService.revokeSession.mock.invocationCallOrder[0],
+      ).toBeLessThan(deviceService.revokeBySession.mock.invocationCallOrder[0]);
+      // …and before its tokens die, like logout.
+      expect(
+        deviceService.revokeBySession.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        tokenService.invalidateSession.mock.invocationCallOrder[0],
+      );
+      // Never the whole account from a single-session route.
+      expect(deviceService.revokeAll).not.toHaveBeenCalled();
+    });
+
     it('never touches fingerprints for a foreign session', async () => {
-      const { service, sessionService, tokenService } = setup();
+      const { service, sessionService, tokenService, deviceService } = setup();
       sessionService.revokeSession.mockRejectedValue(
         new NotFoundException('auth.session_not_found'),
       );
@@ -663,6 +803,26 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect(tokenService.invalidateSession).not.toHaveBeenCalled();
+      // A foreign session's devices are not ours to revoke either.
+      expect(deviceService.revokeBySession).not.toHaveBeenCalled();
+    });
+
+    it('invalidates the session even when device revocation fails', async () => {
+      const warn = captureWarn();
+      const { service, sessionService, tokenService, deviceService } = setup();
+      sessionService.revokeSession.mockResolvedValue(undefined);
+      deviceService.revokeBySession.mockRejectedValue(new Error('db down'));
+
+      await service.revokeSession('uid-1', 'sid-1', 'access-token', true);
+
+      expect(warn).toHaveBeenCalled();
+      expect(tokenService.invalidateSession).toHaveBeenCalledWith(
+        'uid-1',
+        'sid-1',
+        'access-token',
+        true,
+      );
+      warn.mockRestore();
     });
   });
 });

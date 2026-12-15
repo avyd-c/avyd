@@ -285,7 +285,12 @@ describe('AuthController', () => {
 
     expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(res);
     // No refresh cookie, no session: only the access token is blacklisted.
-    expect(authService.logout).toHaveBeenCalledWith('u1', 'abc', undefined);
+    expect(authService.logout).toHaveBeenCalledWith(
+      'u1',
+      'abc',
+      undefined,
+      undefined,
+    );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('auth.logout');
   });
@@ -296,7 +301,7 @@ describe('AuthController', () => {
 
     await controller.logout(
       {
-        user: { userId: 'u1' },
+        user: { userId: 'u1', sid: 'sid-access' },
         headers: {},
         cookies: { accessToken: 'cookie-token', refreshToken: 'refresh-token' },
       } as never,
@@ -304,10 +309,13 @@ describe('AuthController', () => {
     );
 
     expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(res);
+    // The access-token session rides along; the service prefers the refresh
+    // cookie's session id when both exist.
     expect(authService.logout).toHaveBeenCalledWith(
       'u1',
       'cookie-token',
       'refresh-token',
+      'sid-access',
     );
   });
 
@@ -327,6 +335,7 @@ describe('AuthController', () => {
     expect(authService.logout).toHaveBeenCalledWith(
       'u1',
       'cookie-token',
+      undefined,
       undefined,
     );
   });
