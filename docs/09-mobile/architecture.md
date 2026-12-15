@@ -113,6 +113,8 @@ feature → repository.get(...)
 | `themeModeProvider` | `Notifier<ThemeMode>` | انتخاب تم کاربر (ماندگار) |
 | `ordersControllerProvider` | `Notifier<OrdersState>` | فهرست + خلاصه + watermark فید + جزئیات انتخاب‌شده + پرچم تغییر وضعیت؛ پولر ۳۰ ثانیه‌ای و `NewOrderDetector` داخل همین کنترلر |
 | `menuEditControllerProvider` | `Notifier<MenuEditState>` | پیش‌نویس ویرایش یک آیتم منو (قیمت/توضیحات/موجودی) + انتشار، تشخیص تعارض و بازگردانی — الگوی Draft + Publish (#304) |
+| `menuCreateControllerProvider` | `Notifier<MenuCreateItemState>` | پیش‌نویس ساخت آیتم منو (دسته/نام/قیمت/توضیحات/موجودی) + انتشار multipart و تازه‌کردن درخت مرور — Draft + Publish (#305) |
+| `menuCategoriesControllerProvider` | `Notifier<MenuCategoriesState>` | ساخت/تغییر نام/حذف دسته‌های منو با همان Draft + Publish و تأیید حذف (#305) |
 | `notificationCenterProvider` | `Provider<NotificationCenter>` | گذرگاه اعلان درون‌برنامه‌ای سفارش تازه (تک‌نمونه، بدون state) |
 | `apiClientProvider`, `localStoreProvider` | `Provider<…>` | در `main()` با `overrideWithValue` مقدار می‌گیرند |
 
@@ -195,6 +197,7 @@ FeedPoller (زنجیره‌ای، نه periodic)
 | لمس و حرکت | هدف لمسی `>=48dp` (`FilledButton` با `minimumSize: 48`)؛ انیمیشن کوتاه/کم‌جابه‌جایی + رعایت `reduced-motion` (آینهٔ وب) | همان فایل + `frontend/AGENTS.md` §۶ |
 | متن‌ها | `gen_l10n` از `lib/l10n/*.arb`، قالب `fa` و ترجمهٔ `en` | `l10n.yaml` |
 | ویرایش منو | **Draft + Publish** (تصمیم فاز ۲، #304): تغییرات محلی با نشان «منتشرنشده» می‌مانند و فقط با انتشار به سرور می‌روند؛ انتشار اول نسخهٔ سرور را می‌خواند و اگر فیلدهای قابل ویرایش از بارگذاری عوض شده باشند هشدار تعارض می‌دهد (سرور version/`updatedAt` نمی‌فرستد). بدنه دقیقاً فیلدهای عوض‌شدهٔ `UpdateItemDto` است | `core/menu/menu_edit_draft.dart` + `features/menu/menu_edit_controller.dart`؛ [`roadmap.md`](./roadmap.md) فاز ۲ |
+| ساخت آیتم و دسته | همان **Draft + Publish** (#305): فرم محلی «منتشرنشده» می‌شود و فقط با انتشار می‌رود؛ بدنه multipart با مسیر براکتی (`optionGroups[0].name`، هرگز `[]`) از `flattenMultipart`؛ حذف دسته با تأیید و بدون draft | `core/menu/menu_create_draft.dart` + `core/menu/menu_multipart.dart` + `features/menu/menu_create_controller.dart`/`menu_category_controller.dart` |
 | جهت و ارقام | جهت از `locale: Locale('fa')` در `app/app.dart` (بدون `dir` دستی)؛ ارقام لاتین با `TextDirection.ltr` در input عددی، ارقام فارسی در نمایش | `app/app.dart` + `../../mobile/AGENTS.md` §۶ |
 | فارسی در `core/` | فقط **توکن**، نه رشته. `l10n_ext.dart` ترجمه می‌کند | `app/l10n_ext.dart` |
 | تصویر | تا فاز منو deferred است (`cached_network_image`/`image_picker`)؛ multipart با `workingDays[0]` نه `[]` | [`stack.md`](./stack.md) §۳.۳ |
