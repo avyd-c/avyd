@@ -18,6 +18,7 @@ import { ConsolePushAdapter } from './providers/console-push.adapter';
 import { MelipayamakSmsAdapter } from './providers/melipayamak-sms.adapter';
 import { SmtpEmailAdapter } from './providers/smtp-email.adapter';
 import { WebPushAdapter } from './providers/web-push.adapter';
+import { FcmPushAdapter, isFcmConfigured } from './providers/fcm-push.adapter';
 import { OtpStrategy } from './strategies/otp.strategy';
 import { OrderStrategy } from './strategies/order.strategy';
 import { PromotionStrategy } from './strategies/promotion.strategy';
@@ -45,11 +46,15 @@ function defaultAdapters(config: ConfigService): ChannelAdapter[] {
     !!config.get<string>('VAPID_PUBLIC_KEY')?.trim() &&
     !!config.get<string>('VAPID_PRIVATE_KEY')?.trim() &&
     !!config.get<string>('VAPID_SUBJECT')?.trim();
+  const fcmConfigured = isFcmConfigured(config);
 
   return [
     smtpConfigured ? new SmtpEmailAdapter() : new ConsoleEmailAdapter(),
     smsConfigured ? new MelipayamakSmsAdapter() : new ConsoleSmsAdapter(),
     pushConfigured ? new WebPushAdapter(config) : new ConsolePushAdapter(),
+    // The native channel is independent of Web Push: a deployment can have a
+    // browser client, an Android client, both, or neither.
+    fcmConfigured ? new FcmPushAdapter(config) : new ConsolePushAdapter('fcm'),
   ];
 }
 

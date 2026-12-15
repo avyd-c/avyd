@@ -99,7 +99,9 @@ export class OrderStrategy implements MessageStrategy {
     }
 
     // push: same Persian wording as SMS, plus subscription data for encryption
-    if (channel === 'push') {
+    // fcm: the same wording for the native channel, which has no subscription
+    // (FCM owns delivery to the device token) and only needs tag/deep-link data.
+    if (channel === 'push' || channel === 'fcm') {
       const sub = (
         payload as OrderPayload & {
           subscription?: { endpoint: string; p256dh: string; auth: string };
@@ -109,7 +111,7 @@ export class OrderStrategy implements MessageStrategy {
         text: payload?.body ?? smsText,
         subject: payload?.title ?? 'آوید — سفارش جدید',
         data: {
-          subscription: sub ?? {},
+          ...(channel === 'push' ? { subscription: sub ?? {} } : {}),
           // Absent on the order-created push, which keeps its old shape.
           ...(payload?.tag ? { tag: payload.tag } : {}),
           ...(payload?.data ? { data: payload.data } : {}),

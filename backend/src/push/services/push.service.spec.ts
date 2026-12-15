@@ -23,11 +23,16 @@ function setup() {
     ),
   };
   const messaging = { send: jest.fn() };
+  const deviceRepo = {
+    findActiveByOwner: jest.fn().mockResolvedValue([]),
+    revoke: jest.fn(),
+  };
   const config = { get: jest.fn() };
   const i18n = { t: jest.fn((k: string) => k) };
 
   const service = new PushService(
     repo as never,
+    deviceRepo as never,
     messaging as never,
     config as never,
     i18n as never,
@@ -35,7 +40,7 @@ function setup() {
   // Inject logger for test assertions
   (service as unknown as { logger: typeof logger }).logger = logger;
 
-  return { service, repo, messaging, config, i18n, logger };
+  return { service, repo, deviceRepo, messaging, config, i18n, logger };
 }
 
 describe('PushService', () => {
@@ -237,6 +242,8 @@ describe('PushService', () => {
             total: 360000,
             orderType: 'dine_in',
             table: 'T-4',
+            // The app opens the order from the notification: the id is data.
+            data: { orderId: 'ord1' },
             subscription: {
               endpoint: 'https://fcm.googleapis.com/1',
               p256dh: 'p1',
@@ -370,7 +377,7 @@ describe('PushService', () => {
             title: 'push.order_ready_title',
             body: 'push.order_ready_body',
             tag: `order-${orderId}`,
-            data: { orderId },
+            data: { orderId, status: 'ready' },
             subscription: { endpoint: sub.endpoint, p256dh: 'p1', auth: 'a1' },
           }),
         }),
@@ -429,6 +436,171 @@ describe('PushService', () => {
       });
 
       expect(messaging.send).not.toHaveBeenCalled();
+    });
+    /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+  });
+
+  describe('device delivery (FCM)', () => {
+    /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+    function activeDevice(
+      overrides: Partial<{ id: string; token: string; platform: string }> = {},
+    ) {
+      return {
+        id: randomUUID(),
+        token: 'fcm-token-abcdefghijklmnopqrstuvwxyz',
+        platform: 'android',
+        ...overrides,
+      };
+    }
+
+    const order = {
+      id: 'ord1',
+      orderNumber: 'A-1001',
+      customerName: 'علی',
+      total: 360000,
+      type: 'dine_in',
+      table: 'T-4',
+    };
+
+    it('sends the event to every active device token of the owner', async () => {
+      const { service, repo, deviceRepo, messaging } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      const first = activeDevice();
+      const second = activeDevice({ token: 'fcm-token-2-abcdefghijklmnop' });
+      deviceRepo.findActiveByOwner.mockResolvedValue([first, second]);
+      messaging.send.mockResolvedValue({ success: true });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      expect(deviceRepo.findActiveByOwner).toHaveBeenCalledWith('owner1');
+      expect(messaging.send).toHaveBeenCalledTimes(2);
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'fcm',
+          kind: 'transactional',
+          address: { to: first.token },
+          idempotencyKey: 'ord1',
+          meta: { event: 'order_created', ownerId: 'owner1' },
+          payload: expect.objectContaining({ data: { orderId: 'ord1' } }),
+        }),
+      );
+    });
+
+    it('revokes the device when FCM reports its token unregistered', async () => {
+      const { service, repo, deviceRepo, messaging, logger } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      const device = activeDevice();
+      deviceRepo.findActiveByOwner.mockResolvedValue([device]);
+      messaging.send.mockResolvedValue({
+        success: false,
+        error: { code: 'push_unregistered', message: 'gone' },
+      });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      expect(deviceRepo.revoke).toHaveBeenCalledWith(device.id, 'owner1');
+      // A dead token is expected churn, not an alarm.
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('warns and keeps the device on any other FCM failure', async () => {
+      const { service, repo, deviceRepo, messaging, logger } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      deviceRepo.findActiveByOwner.mockResolvedValue([activeDevice()]);
+      messaging.send.mockResolvedValue({
+        success: false,
+        error: { code: 'push_http_500', message: 'boom' },
+      });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      expect(deviceRepo.revoke).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('does not revoke a device on an ambiguous 404', async () => {
+      const { service, repo, deviceRepo, messaging, logger } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      deviceRepo.findActiveByOwner.mockResolvedValue([activeDevice()]);
+      messaging.send.mockResolvedValue({
+        success: false,
+        error: { code: 'push_http_404', message: 'project not found' },
+      });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      // A wrong project id is a configuration bug, not a dead phone.
+      expect(deviceRepo.revoke).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('revokes only the device whose token is unregistered', async () => {
+      const { service, repo, deviceRepo, messaging } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      const dead = activeDevice({ token: 'dead-token-abcdefghijklmnop' });
+      const live = activeDevice({ token: 'live-token-abcdefghijklmnop' });
+      deviceRepo.findActiveByOwner.mockResolvedValue([dead, live]);
+      messaging.send.mockResolvedValueOnce({
+        success: false,
+        error: { code: 'push_unregistered', message: 'gone' },
+      });
+      messaging.send.mockResolvedValueOnce({ success: true });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      expect(deviceRepo.revoke).toHaveBeenCalledTimes(1);
+      expect(deviceRepo.revoke).toHaveBeenCalledWith(dead.id, 'owner1');
+    });
+
+    it('sends the status change with the order id and the new status as data', async () => {
+      const { service, repo, deviceRepo, messaging } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      const device = activeDevice();
+      deviceRepo.findActiveByOwner.mockResolvedValue([device]);
+      messaging.send.mockResolvedValue({ success: true });
+      const orderId = randomUUID();
+
+      await service.notifyOrderStatusChanged('owner1', {
+        id: orderId,
+        orderNumber: 'A-1001',
+        status: 'ready',
+      });
+
+      expect(messaging.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'fcm',
+          address: { to: device.token },
+          payload: expect.objectContaining({
+            data: { orderId, status: 'ready' },
+          }),
+        }),
+      );
+    });
+
+    it('continues to the other devices when one send throws', async () => {
+      const { service, repo, deviceRepo, messaging } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      deviceRepo.findActiveByOwner.mockResolvedValue([
+        activeDevice(),
+        activeDevice({ token: 'fcm-token-2-abcdefghijklmnop' }),
+      ]);
+      messaging.send.mockRejectedValueOnce(new Error('network'));
+      messaging.send.mockResolvedValueOnce({ success: true });
+
+      await service.notifyOrderCreated('owner1', order);
+
+      expect(messaging.send).toHaveBeenCalledTimes(2);
+    });
+
+    it('never rejects when the device lookup fails', async () => {
+      const { service, repo, deviceRepo, logger } = setup();
+      repo.findActiveByOwner.mockResolvedValue([]);
+      deviceRepo.findActiveByOwner.mockRejectedValue(new Error('db down'));
+
+      const result = service.notifyOrderCreated('owner1', order);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(logger.warn).toHaveBeenCalled();
     });
     /* eslint-enable @typescript-eslint/no-unsafe-assignment */
   });
@@ -538,11 +710,12 @@ describe('PushService', () => {
     });
 
     it('does not even look up devices when nothing is expiring', async () => {
-      const { service, repo, messaging } = setup();
+      const { service, repo, deviceRepo, messaging } = setup();
 
       await service.notifyExpiringBatches('owner1', [], 3);
 
       expect(repo.findActiveByOwner).not.toHaveBeenCalled();
+      expect(deviceRepo.findActiveByOwner).not.toHaveBeenCalled();
       expect(messaging.send).not.toHaveBeenCalled();
     });
     /* eslint-enable @typescript-eslint/no-unsafe-assignment */

@@ -595,6 +595,25 @@ describe('OrderService', () => {
       expect(written.items).toHaveLength(2);
     });
 
+    it('returns the created order even when the owner push throws', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.pushService.notifyOrderCreated.mockRejectedValue(
+        new Error('push down'),
+      );
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      // Best effort: the order is committed; a push outage is logged and
+      // swallowed, never surfaced to the customer as a failed order.
+      expect(result.orderNumber).toBe('A-1001');
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
     it('attributes a QR order to the earliest open shift register', async () => {
       const ctx = setup();
       const registerId = randomUUID();
