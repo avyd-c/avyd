@@ -1,10 +1,11 @@
+import 'package:avyd_mobile/core/menu/menu_edit_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_models.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// دسترسی خواندنی منو برای انتخابگر سفارش دستی (#225).
+/// دسترسی خواندنی منو برای انتخابگر سفارش دستی و مرور، و ویرایش یک آیتم (#304).
 ///
 /// تنها جایی که `/menu` صدا زده می‌شود؛ درخواست از همان `ApiClient` می‌رود
 /// (قاعدهٔ `mobile/AGENTS.md` §۱) و خطا به `ApiFailure` نگاشت می‌شود.
@@ -63,5 +64,21 @@ class MenuRepository {
   ) async {
     final menu = await detail(menuId);
     return (menu: menu, item: menu.itemById(itemId));
+  }
+
+  /// `POST /item/update` — انتشار پیش‌نویس یک آیتم (#304).
+  ///
+  /// بدنه فقط از [MenuEditDraft.buildUpdateItemBody] می‌آید تا دقیقاً همان
+  /// فیلدهای مستند `UpdateItemDto` باشد. پاسخ کل درخت منوی تازه است
+  /// (`MenuService.updateItem` همان `findMenuById` را برمی‌گرداند)، پس
+  /// فراخوان هم می‌تواند آیتم به‌روزشده را از همان پاسخ بخواند و baseline را
+  /// تازه کند. خطا مثل بقیهٔ متدها `ApiFailure` با `fieldErrors` است.
+  Future<MenuDetail> updateItem(UpdateItemBody body) async {
+    final response = await _client.post<MenuDetail>(
+      Endpoints.updateMenuItem,
+      body: body.toJson(),
+      decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
   }
 }

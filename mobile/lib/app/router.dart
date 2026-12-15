@@ -8,6 +8,7 @@ import 'package:avyd_mobile/features/debts/debt_detail_screen.dart';
 import 'package:avyd_mobile/features/debts/debts_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_detail_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_item_detail_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_item_edit_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_list_screen.dart';
 import 'package:avyd_mobile/features/orders/manual_order_screen.dart';
 import 'package:avyd_mobile/features/orders/order_detail_screen.dart';
@@ -107,6 +108,15 @@ final routerProvider = Provider<GoRouter>((ref) {
                           menuId: state.pathParameters['id'] ?? '',
                           itemId: state.pathParameters['itemId'] ?? '',
                         ),
+                        routes: <RouteBase>[
+                          GoRoute(
+                            path: 'edit',
+                            builder: (context, state) => MenuItemEditScreen(
+                              menuId: state.pathParameters['id'] ?? '',
+                              itemId: state.pathParameters['itemId'] ?? '',
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

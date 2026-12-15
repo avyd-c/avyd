@@ -5,12 +5,13 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// مرور منو (#303) — فهرست منوها → یک منو → یک آیتم، فقط خواندنی.
+// مرور منو (#303) — فهرست منوها → یک منو → یک آیتم.
 //
 // * state سرور در همین کنترلر است؛ هیچ‌چیز روی دیسک نمی‌رود
 //   (mobile/AGENTS.md §۳).
-// * نوشتن/ویرایش منو در این slice نیست؛ تصمیم draft-vs-immediate در
-//   docs/09-mobile/roadmap.md باز است.
+// * ویرایش آیتم در `menu_edit_controller.dart` است (#304، Draft + Publish)؛
+//   بعد از انتشار موفق، درخت تازه با [MenuBrowseController.adoptMenu] اینجا
+//   جایگزین می‌شود.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// وضعیت مرور منو: فهرست منوها، منوی باز و آیتم انتخاب‌شده.
@@ -214,6 +215,17 @@ class MenuBrowseController extends Notifier<MenuBrowseState> {
   /// بستن بنر خطای منو/آیتم بدون درخواست تازه.
   void clearMenuFailure() {
     state = _with();
+  }
+
+  /// جایگزینی درخت با نسخهٔ تازهٔ سرور، بدون درخواست.
+  ///
+  /// بعد از انتشار ویرایش آیتم صدا زده می‌شود: پاسخ `POST /item/update` کل
+  /// درخت تازه است و صفحه‌های آیتم/منو نباید مقدار قبل از ویرایش را نشان دهند.
+  /// `_menuEpoch` هم جلو می‌رود تا پاسخ دیررس درخواست قدیمی روی این درخت
+  /// ننشیند.
+  void adoptMenu(MenuDetail menu) {
+    _menuEpoch += 1;
+    state = _with(menuId: menu.id, menu: menu, menuLoading: false);
   }
 
   /// نگه‌داشتن فیلدهای فعلی و تغییر فقط همان‌هایی که داده شده‌اند.

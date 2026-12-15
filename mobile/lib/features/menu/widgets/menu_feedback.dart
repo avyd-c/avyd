@@ -79,6 +79,12 @@ class MenuErrorBanner extends StatelessWidget {
     required this.message,
     required this.onRetry,
     this.onClose,
+    this.margin = const EdgeInsets.fromLTRB(
+      AppSpacing.lg,
+      AppSpacing.sm,
+      AppSpacing.lg,
+      0,
+    ),
     super.key,
   });
 
@@ -86,18 +92,16 @@ class MenuErrorBanner extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback? onClose;
 
+  /// حاشیهٔ بیرونی؛ داخل صفحه‌ای که خودش padding دارد `EdgeInsets.zero` بدهید.
+  final EdgeInsetsGeometry margin;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final danger = AppColors.dangerFor(theme.brightness);
     return Container(
-      margin: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.sm,
-        AppSpacing.lg,
-        0,
-      ),
+      margin: margin,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: danger.withValues(alpha: 0.12),

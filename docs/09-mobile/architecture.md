@@ -112,6 +112,7 @@ feature → repository.get(...)
 | `debtsControllerProvider` | `Notifier<DebtsState>` | فهرست صفحه‌بندی‌شده + جستجو + جزئیات + تسویه با اعتبارسنجی مبلغ و جلوگیری از ثبت دوباره؛ وابسته به محدودهٔ صندوق سمت سرور |
 | `themeModeProvider` | `Notifier<ThemeMode>` | انتخاب تم کاربر (ماندگار) |
 | `ordersControllerProvider` | `Notifier<OrdersState>` | فهرست + خلاصه + watermark فید + جزئیات انتخاب‌شده + پرچم تغییر وضعیت؛ پولر ۳۰ ثانیه‌ای و `NewOrderDetector` داخل همین کنترلر |
+| `menuEditControllerProvider` | `Notifier<MenuEditState>` | پیش‌نویس ویرایش یک آیتم منو (قیمت/توضیحات/موجودی) + انتشار، تشخیص تعارض و بازگردانی — الگوی Draft + Publish (#304) |
 | `notificationCenterProvider` | `Provider<NotificationCenter>` | گذرگاه اعلان درون‌برنامه‌ای سفارش تازه (تک‌نمونه، بدون state) |
 | `apiClientProvider`, `localStoreProvider` | `Provider<…>` | در `main()` با `overrideWithValue` مقدار می‌گیرند |
 
@@ -193,6 +194,7 @@ FeedPoller (زنجیره‌ای، نه periodic)
 | فونت | Vazirmatn با وزن‌های `400`/`500`/`600`/`700`/`800` (همان پنج وزن وب)؛ `fontFamily: 'Vazirmatn'` کل `TextTheme` را می‌پوشاند | `core/theme/app_theme.dart` + [`stack.md`](./stack.md) §۴ |
 | لمس و حرکت | هدف لمسی `>=48dp` (`FilledButton` با `minimumSize: 48`)؛ انیمیشن کوتاه/کم‌جابه‌جایی + رعایت `reduced-motion` (آینهٔ وب) | همان فایل + `frontend/AGENTS.md` §۶ |
 | متن‌ها | `gen_l10n` از `lib/l10n/*.arb`، قالب `fa` و ترجمهٔ `en` | `l10n.yaml` |
+| ویرایش منو | **Draft + Publish** (تصمیم فاز ۲، #304): تغییرات محلی با نشان «منتشرنشده» می‌مانند و فقط با انتشار به سرور می‌روند؛ انتشار اول نسخهٔ سرور را می‌خواند و اگر فیلدهای قابل ویرایش از بارگذاری عوض شده باشند هشدار تعارض می‌دهد (سرور version/`updatedAt` نمی‌فرستد). بدنه دقیقاً فیلدهای عوض‌شدهٔ `UpdateItemDto` است | `core/menu/menu_edit_draft.dart` + `features/menu/menu_edit_controller.dart`؛ [`roadmap.md`](./roadmap.md) فاز ۲ |
 | جهت و ارقام | جهت از `locale: Locale('fa')` در `app/app.dart` (بدون `dir` دستی)؛ ارقام لاتین با `TextDirection.ltr` در input عددی، ارقام فارسی در نمایش | `app/app.dart` + `../../mobile/AGENTS.md` §۶ |
 | فارسی در `core/` | فقط **توکن**، نه رشته. `l10n_ext.dart` ترجمه می‌کند | `app/l10n_ext.dart` |
 | تصویر | تا فاز منو deferred است (`cached_network_image`/`image_picker`)؛ multipart با `workingDays[0]` نه `[]` | [`stack.md`](./stack.md) §۳.۳ |

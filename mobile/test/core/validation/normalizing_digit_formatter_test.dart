@@ -1,3 +1,4 @@
+import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/validation/normalizing_digit_formatter.dart';
 import 'package:avyd_mobile/core/validation/validators.dart';
 import 'package:flutter/services.dart';
@@ -41,6 +42,18 @@ void main() {
     test('طول بیش از سقف بعد از نرمال‌سازی بریده می‌شود', () {
       expect(_format(_phone(), '091234567890').text, '09123456789');
       expect(_format(_otp(), '۱۲۳۴۵۶۷').text, '123456');
+    });
+
+    test('با truncate:false ورودی بیش از سقف رد می‌شود و مقدار قبلی می‌ماند', () {
+      const money = NormalizingDigitFormatter(
+        maxLength: 10,
+        normalize: normalizeNumericInput,
+        truncate: false,
+      );
+
+      expect(_format(money, '1234567890').text, '1234567890');
+      expect(_format(money, '12345678901', old: '1234567890').text, '1234567890');
+      expect(_format(money, '۱۲۳۴۵۶۷۸۹۰۱', old: '123').text, '123');
     });
 
     test('انتخاب نشانگر بعد از بریدن، به انتهای متن می‌رود', () {

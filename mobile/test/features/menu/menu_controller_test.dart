@@ -306,6 +306,51 @@ void main() {
         _otherMenuId,
       );
     });
+
+    test('adoptMenu درخت را بدون درخواست جایگزین می‌کند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuBrowseControllerProvider.notifier);
+      await controller.openMenu(_menuId);
+      await controller.openItem(_menuId, _itemId);
+
+      controller.adoptMenu(
+        _menu(
+          _menuId,
+          items: <MenuItem>[
+            const MenuItem(
+              id: _itemId,
+              name: 'چای',
+              price: 90000,
+              available: false,
+            ),
+          ],
+        ),
+      );
+
+      final state = container.read(menuBrowseControllerProvider);
+      expect(state.item?.price, 90000);
+      expect(state.item?.available, isFalse);
+      expect(repository.detailCalls, hasLength(1));
+    });
+
+    test('پاسخ دیررس بعد از adoptMenu روی درخت تازه نمی‌نشیند', () async {
+      final gate = Completer<void>();
+      final repository = _FakeMenuRepository()..detailGate = gate;
+      final container = _container(repository);
+      final controller = container.read(menuBrowseControllerProvider.notifier);
+
+      final pending = controller.openMenu(_menuId);
+      await Future<void>.delayed(Duration.zero);
+      controller.adoptMenu(_menu(_otherMenuId));
+
+      gate.complete();
+      expect(await pending, isFalse);
+      expect(
+        container.read(menuBrowseControllerProvider).menu?.id,
+        _otherMenuId,
+      );
+    });
   });
 
   group('یک آیتم', () {

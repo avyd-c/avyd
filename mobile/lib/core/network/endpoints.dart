@@ -79,8 +79,8 @@ abstract final class Endpoints {
   static const String createOrder = '/order/create';
 
   // ── منو ──────────────────────────────────────────────────────────────────
-  // خواندن‌های منو برای انتخابگر سفارش دستی. نوشتن منو (create/update/delete)
-  // فعلاً در اپ وجود ندارد.
+  // خواندن‌های منو برای انتخابگر سفارش دستی و مرور، و تنها نوشتن این برش:
+  // ویرایش یک آیتم (#304). create/delete هنوز در اپ نیستند.
 
   /// `GET /menu?page=&limit=&search=` — فهرست صفحه‌ای منوهای مالک. بدون سقف.
   static const String menus = '/menu';
@@ -88,6 +88,12 @@ abstract final class Endpoints {
   /// `GET /menu/:id` — درخت منوی مالک: دسته‌ها → آیتم‌ها → گروه‌های گزینه.
   /// بدون سقف صریح. `id` روی سیم UUID است ولی encode می‌شود (مثل بقیه).
   static String menuOf(String id) => '/menu/${Uri.encodeComponent(id)}';
+
+  /// `POST /item/update` — ویرایش یک آیتم (`UpdateItemDto`). سقف ۳۰ در دقیقه.
+  /// بدنه فقط از `MenuEditDraft.buildUpdateItemBody` بیاید: سرور
+  /// `whitelist + forbidNonWhitelisted` دارد و هر کلید اضافه ۴۰۰ است. پاسخ
+  /// کل درخت منوی تازه است (هم‌شکل `GET /menu/:id`).
+  static const String updateMenuItem = '/item/update';
 
   // ── دفتر بدهی مشتری (#226) ───────────────────────────────────────────────
   // سه مسیر از `OrderController`: فهرست و جزئیات با قابلیت `debts:read` و

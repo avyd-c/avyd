@@ -723,4 +723,134 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get menuRequiredOption => 'Required';
+
+  @override
+  String get menuEditOpen => 'Edit item';
+
+  @override
+  String get menuEditTitle => 'Edit menu item';
+
+  @override
+  String menuEditTitleNamed(String name) {
+    return 'Edit “$name”';
+  }
+
+  @override
+  String get menuEditLoading => 'Loading the item for editing…';
+
+  @override
+  String get menuEditLoadFailed => 'Could not load this item for editing';
+
+  @override
+  String get menuEditNotFound => 'This item is no longer in the menu';
+
+  @override
+  String get menuEditNotFoundBody =>
+      'It may have been removed from the web panel; go back to the menu.';
+
+  @override
+  String get menuEditPriceLabel => 'Price (toman)';
+
+  @override
+  String get menuEditPriceHint => 'e.g. 50000';
+
+  @override
+  String get menuEditDescriptionLabel => 'Description';
+
+  @override
+  String get menuEditAvailableLabel => 'Available to order';
+
+  @override
+  String get menuEditAvailableHint =>
+      'An unavailable item still shows in the menu but cannot be ordered.';
+
+  @override
+  String get menuEditUnpublished => 'Unpublished';
+
+  @override
+  String get menuEditUnpublishedBody =>
+      'These changes only live on your phone; nothing is applied to the menu until you publish.';
+
+  @override
+  String menuEditPendingCount(String count) {
+    return '$count unpublished changes';
+  }
+
+  @override
+  String get menuEditDiffTitle => 'Changes waiting to be published';
+
+  @override
+  String menuEditDiffPrice(String from, String to) {
+    return 'Price: from $from to $to';
+  }
+
+  @override
+  String menuEditDiffDescription(String from, String to) {
+    return 'Description: from $from to $to';
+  }
+
+  @override
+  String menuEditDiffAvailable(String from, String to) {
+    return 'Availability: from $from to $to';
+  }
+
+  @override
+  String get menuEditFieldPrice => 'Price';
+
+  @override
+  String get menuEditFieldDescription => 'Description';
+
+  @override
+  String get menuEditFieldAvailable => 'Availability';
+
+  @override
+  String get menuEditEmptyValue => '—';
+
+  @override
+  String get menuEditPublish => 'Publish changes';
+
+  @override
+  String get menuEditPublishing => 'Publishing…';
+
+  @override
+  String get menuEditRevert => 'Discard changes';
+
+  @override
+  String get menuEditPublished => 'Changes published';
+
+  @override
+  String get menuEditNoChanges => 'Nothing to publish';
+
+  @override
+  String get menuEditConflictTitle => 'This item changed elsewhere';
+
+  @override
+  String menuEditConflictBody(String fields) {
+    return 'The server copy differs from the one you opened ($fields). Review the server copy first so you do not overwrite the web panel\'s changes.';
+  }
+
+  @override
+  String get menuEditConflictReload => 'Load the server copy';
+
+  @override
+  String get menuEditConflictDiscard => 'Discard my changes';
+
+  @override
+  String get menuEditLeaveTitle => 'Discard unpublished changes?';
+
+  @override
+  String get menuEditLeaveBody =>
+      'These changes have not reached the server yet and will be lost if you leave.';
+
+  @override
+  String get menuEditLeaveStay => 'Keep editing';
+
+  @override
+  String get menuEditLeaveDiscard => 'Discard and leave';
+
+  @override
+  String get menuEditErrorPrice => 'The price is not valid';
+
+  @override
+  String get menuEditErrorForm => 'The edit request was not accepted';
 }
