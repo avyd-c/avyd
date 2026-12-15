@@ -37,6 +37,10 @@ abstract final class AppRoutes {
   static String menuItem(String menuId, String itemId) =>
       '${menuDetail(menuId)}/item/$itemId';
 
+  /// ویرایش یک آیتم (#304)؛ زیرمسیر صفحهٔ آیتم تا بازگشت به همان‌جا برگردد.
+  static String menuItemEdit(String menuId, String itemId) =>
+      '${menuItem(menuId, itemId)}/edit';
+
   /// صفحهٔ میزبان قدیمی (فاز بیس). نگه داشته شده تا لینک‌های قدیمی به
   /// `/orders` برگردند؛ صفحهٔ تازه همان `orders` است.
   static const String shell = '/shell';

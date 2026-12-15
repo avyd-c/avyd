@@ -718,4 +718,134 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get menuRequiredOption => 'اجباری';
+
+  @override
+  String get menuEditOpen => 'ویرایش آیتم';
+
+  @override
+  String get menuEditTitle => 'ویرایش آیتم منو';
+
+  @override
+  String menuEditTitleNamed(String name) {
+    return 'ویرایش «$name»';
+  }
+
+  @override
+  String get menuEditLoading => 'در حال دریافت آیتم برای ویرایش…';
+
+  @override
+  String get menuEditLoadFailed => 'دریافت این آیتم برای ویرایش ناموفق بود';
+
+  @override
+  String get menuEditNotFound => 'این آیتم دیگر در منو نیست';
+
+  @override
+  String get menuEditNotFoundBody =>
+      'ممکن است از پنل وب حذف شده باشد؛ به منو برگردید.';
+
+  @override
+  String get menuEditPriceLabel => 'قیمت (تومان)';
+
+  @override
+  String get menuEditPriceHint => 'مثلاً 50000';
+
+  @override
+  String get menuEditDescriptionLabel => 'توضیحات';
+
+  @override
+  String get menuEditAvailableLabel => 'موجود برای سفارش';
+
+  @override
+  String get menuEditAvailableHint =>
+      'ناموجود هم در منو دیده می‌شود ولی قابل سفارش نیست.';
+
+  @override
+  String get menuEditUnpublished => 'منتشرنشده';
+
+  @override
+  String get menuEditUnpublishedBody =>
+      'این تغییرات فقط روی گوشی شماست؛ تا «انتشار» روی منو اعمال نمی‌شود.';
+
+  @override
+  String menuEditPendingCount(String count) {
+    return '$count تغییر منتشرنشده';
+  }
+
+  @override
+  String get menuEditDiffTitle => 'تغییرات در انتظار انتشار';
+
+  @override
+  String menuEditDiffPrice(String from, String to) {
+    return 'قیمت: از $from به $to';
+  }
+
+  @override
+  String menuEditDiffDescription(String from, String to) {
+    return 'توضیحات: از $from به $to';
+  }
+
+  @override
+  String menuEditDiffAvailable(String from, String to) {
+    return 'موجودی: از $from به $to';
+  }
+
+  @override
+  String get menuEditFieldPrice => 'قیمت';
+
+  @override
+  String get menuEditFieldDescription => 'توضیحات';
+
+  @override
+  String get menuEditFieldAvailable => 'موجودی';
+
+  @override
+  String get menuEditEmptyValue => '—';
+
+  @override
+  String get menuEditPublish => 'انتشار تغییرات';
+
+  @override
+  String get menuEditPublishing => 'در حال انتشار…';
+
+  @override
+  String get menuEditRevert => 'دور انداختن تغییرات';
+
+  @override
+  String get menuEditPublished => 'تغییرات منتشر شد';
+
+  @override
+  String get menuEditNoChanges => 'تغییری برای انتشار نیست';
+
+  @override
+  String get menuEditConflictTitle => 'این آیتم از جای دیگری تغییر کرده';
+
+  @override
+  String menuEditConflictBody(String fields) {
+    return 'نسخهٔ روی سرور با نسخه‌ای که باز کردید فرق دارد ($fields). برای اینکه تغییرات پنل وب را پاک نکنید، اول نسخهٔ سرور را ببینید.';
+  }
+
+  @override
+  String get menuEditConflictReload => 'دریافت نسخهٔ سرور';
+
+  @override
+  String get menuEditConflictDiscard => 'دور انداختن تغییرات من';
+
+  @override
+  String get menuEditLeaveTitle => 'تغییرات منتشرنشده را دور بریزیم؟';
+
+  @override
+  String get menuEditLeaveBody =>
+      'این تغییرات هنوز روی سرور نرفته‌اند و با خروج از بین می‌روند.';
+
+  @override
+  String get menuEditLeaveStay => 'ادامهٔ ویرایش';
+
+  @override
+  String get menuEditLeaveDiscard => 'دور انداختن و خروج';
+
+  @override
+  String get menuEditErrorPrice => 'قیمت معتبر نیست';
+
+  @override
+  String get menuEditErrorForm => 'درخواست ویرایش پذیرفته نشد';
 }

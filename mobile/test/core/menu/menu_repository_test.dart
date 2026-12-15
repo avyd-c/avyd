@@ -1,3 +1,4 @@
+import 'package:avyd_mobile/core/menu/menu_edit_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_repository.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
@@ -188,6 +189,82 @@ void main() {
               (failure) => failure.serverMessage,
               'serverMessage',
               'منو پیدا نشد',
+            ),
+      ),
+    );
+  });
+
+  test('انتشار ویرایش با POST /item/update و بدنهٔ دقیق DTO می‌رود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[
+            <String, dynamic>{
+              'id': 'cat-1',
+              'name': 'نوشیدنی',
+              'items': <Object?>[
+                <String, dynamic>{
+                  'id': 'item-1',
+                  'name': 'چای',
+                  'description': 'تازه',
+                  'price': 60000,
+                  'available': false,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    final menu = await _repository(adapter).updateItem(
+      const UpdateItemBody(itemId: 'item-1', price: 60000, available: false),
+    );
+
+    final request = adapter.requests.single;
+    expect(request.method, 'POST');
+    expect(request.path, '/item/update');
+    // فقط فیلدهای مستند و عوض‌شده؛ description اینجا فرستاده نشده است.
+    expect(request.data, <String, dynamic>{
+      'itemId': 'item-1',
+      'price': 60000,
+      'available': false,
+    });
+    expect(menu.id, 'menu-1');
+    expect(menu.itemById('item-1')?.price, 60000);
+    expect(menu.itemById('item-1')?.available, isFalse);
+  });
+
+  test('۴۰۰ فیلدهای UpdateItemDto در ApiFailure.fieldErrors می‌ماند', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(<String, dynamic>{
+        'success': false,
+        'statusCode': 400,
+        'message': 'اعتبارسنجی ناموفق بود',
+        'data': null,
+        'errors': <Object?>[
+          <String, dynamic>{
+            'field': 'price',
+            'code': 'min',
+            'message': 'قیمت نمی‌تواند منفی باشد',
+          },
+        ],
+      }, statusCode: 400),
+    );
+
+    await expectLater(
+      _repository(adapter).updateItem(
+        const UpdateItemBody(itemId: 'item-1', price: -1),
+      ),
+      throwsA(
+        isA<ApiFailure>()
+            .having((failure) => failure.statusCode, 'statusCode', 400)
+            .having(
+              (failure) => failure.messageForField('price'),
+              'price',
+              'قیمت نمی‌تواند منفی باشد',
             ),
       ),
     );

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:avyd_mobile/app/l10n_ext.dart';
+import 'package:avyd_mobile/app/navigation.dart';
 import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/menu/menu_models.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
@@ -9,12 +10,14 @@ import 'package:avyd_mobile/features/menu/widgets/menu_feedback.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// جزئیات یک آیتم منو (#303) — فقط خواندنی.
+// جزئیات یک آیتم منو (#303) + ورود به ویرایش (#304).
 //
-// نام، قیمت، وضعیت موجودی، توضیحات و گروه‌های گزینه. هیچ فیلدی قابل ویرایش
-// نیست؛ ویرایش در sliceهای بعدی است (تصمیم draft-vs-immediate باز است).
+// نام، قیمت، وضعیت موجودی، توضیحات و گروه‌های گزینه. ویرایش (قیمت/توضیحات/
+// موجودی) در صفحهٔ جدا با الگوی Draft + Publish است؛ آیکن ویرایش فقط وقتی
+// آیتم بار شده باشد فعال می‌شود.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class MenuItemDetailScreen extends ConsumerStatefulWidget {
@@ -57,7 +60,20 @@ class _MenuItemDetailScreenState extends ConsumerState<MenuItemDetailScreen> {
     final failure = sameRequest ? state.menuFailure : null;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.menuItemDetailTitle)),
+      appBar: AppBar(
+        title: Text(l10n.menuItemDetailTitle),
+        actions: <Widget>[
+          IconButton(
+            tooltip: l10n.menuEditOpen,
+            onPressed: item == null
+                ? null
+                : () => context.push(
+                    AppRoutes.menuItemEdit(widget.menuId, item.id),
+                  ),
+            icon: const Icon(Icons.edit_outlined, size: 20),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Builder(
           builder: (context) {

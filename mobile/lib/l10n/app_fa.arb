@@ -315,5 +315,94 @@
   "menuItemDescription": "توضیحات",
   "menuItemOptions": "گروه‌های گزینه",
   "menuItemNoOptions": "این آیتم گروه گزینه ندارد",
-  "menuRequiredOption": "اجباری"
+  "menuRequiredOption": "اجباری",
+  "menuEditOpen": "ویرایش آیتم",
+  "menuEditTitle": "ویرایش آیتم منو",
+  "menuEditTitleNamed": "ویرایش «{name}»",
+  "@menuEditTitleNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditLoading": "در حال دریافت آیتم برای ویرایش…",
+  "menuEditLoadFailed": "دریافت این آیتم برای ویرایش ناموفق بود",
+  "menuEditNotFound": "این آیتم دیگر در منو نیست",
+  "menuEditNotFoundBody": "ممکن است از پنل وب حذف شده باشد؛ به منو برگردید.",
+  "menuEditPriceLabel": "قیمت (تومان)",
+  "menuEditPriceHint": "مثلاً 50000",
+  "menuEditDescriptionLabel": "توضیحات",
+  "menuEditAvailableLabel": "موجود برای سفارش",
+  "menuEditAvailableHint": "ناموجود هم در منو دیده می‌شود ولی قابل سفارش نیست.",
+  "menuEditUnpublished": "منتشرنشده",
+  "menuEditUnpublishedBody": "این تغییرات فقط روی گوشی شماست؛ تا «انتشار» روی منو اعمال نمی‌شود.",
+  "menuEditPendingCount": "{count} تغییر منتشرنشده",
+  "@menuEditPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffTitle": "تغییرات در انتظار انتشار",
+  "menuEditDiffPrice": "قیمت: از {from} به {to}",
+  "@menuEditDiffPrice": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffDescription": "توضیحات: از {from} به {to}",
+  "@menuEditDiffDescription": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffAvailable": "موجودی: از {from} به {to}",
+  "@menuEditDiffAvailable": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditFieldPrice": "قیمت",
+  "menuEditFieldDescription": "توضیحات",
+  "menuEditFieldAvailable": "موجودی",
+  "menuEditEmptyValue": "—",
+  "menuEditPublish": "انتشار تغییرات",
+  "menuEditPublishing": "در حال انتشار…",
+  "menuEditRevert": "دور انداختن تغییرات",
+  "menuEditPublished": "تغییرات منتشر شد",
+  "menuEditNoChanges": "تغییری برای انتشار نیست",
+  "menuEditConflictTitle": "این آیتم از جای دیگری تغییر کرده",
+  "menuEditConflictBody": "نسخهٔ روی سرور با نسخه‌ای که باز کردید فرق دارد ({fields}). برای اینکه تغییرات پنل وب را پاک نکنید، اول نسخهٔ سرور را ببینید.",
+  "@menuEditConflictBody": {
+    "placeholders": {
+      "fields": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditConflictReload": "دریافت نسخهٔ سرور",
+  "menuEditConflictDiscard": "دور انداختن تغییرات من",
+  "menuEditLeaveTitle": "تغییرات منتشرنشده را دور بریزیم؟",
+  "menuEditLeaveBody": "این تغییرات هنوز روی سرور نرفته‌اند و با خروج از بین می‌روند.",
+  "menuEditLeaveStay": "ادامهٔ ویرایش",
+  "menuEditLeaveDiscard": "دور انداختن و خروج",
+  "menuEditErrorPrice": "قیمت معتبر نیست",
+  "menuEditErrorForm": "درخواست ویرایش پذیرفته نشد"
 }

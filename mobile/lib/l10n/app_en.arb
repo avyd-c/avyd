@@ -315,5 +315,94 @@
   "menuItemDescription": "Description",
   "menuItemOptions": "Option groups",
   "menuItemNoOptions": "This item has no option groups",
-  "menuRequiredOption": "Required"
+  "menuRequiredOption": "Required",
+  "menuEditOpen": "Edit item",
+  "menuEditTitle": "Edit menu item",
+  "menuEditTitleNamed": "Edit “{name}”",
+  "@menuEditTitleNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditLoading": "Loading the item for editing…",
+  "menuEditLoadFailed": "Could not load this item for editing",
+  "menuEditNotFound": "This item is no longer in the menu",
+  "menuEditNotFoundBody": "It may have been removed from the web panel; go back to the menu.",
+  "menuEditPriceLabel": "Price (toman)",
+  "menuEditPriceHint": "e.g. 50000",
+  "menuEditDescriptionLabel": "Description",
+  "menuEditAvailableLabel": "Available to order",
+  "menuEditAvailableHint": "An unavailable item still shows in the menu but cannot be ordered.",
+  "menuEditUnpublished": "Unpublished",
+  "menuEditUnpublishedBody": "These changes only live on your phone; nothing is applied to the menu until you publish.",
+  "menuEditPendingCount": "{count} unpublished changes",
+  "@menuEditPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffTitle": "Changes waiting to be published",
+  "menuEditDiffPrice": "Price: from {from} to {to}",
+  "@menuEditDiffPrice": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffDescription": "Description: from {from} to {to}",
+  "@menuEditDiffDescription": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditDiffAvailable": "Availability: from {from} to {to}",
+  "@menuEditDiffAvailable": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditFieldPrice": "Price",
+  "menuEditFieldDescription": "Description",
+  "menuEditFieldAvailable": "Availability",
+  "menuEditEmptyValue": "—",
+  "menuEditPublish": "Publish changes",
+  "menuEditPublishing": "Publishing…",
+  "menuEditRevert": "Discard changes",
+  "menuEditPublished": "Changes published",
+  "menuEditNoChanges": "Nothing to publish",
+  "menuEditConflictTitle": "This item changed elsewhere",
+  "menuEditConflictBody": "The server copy differs from the one you opened ({fields}). Review the server copy first so you do not overwrite the web panel's changes.",
+  "@menuEditConflictBody": {
+    "placeholders": {
+      "fields": {
+        "type": "String"
+      }
+    }
+  },
+  "menuEditConflictReload": "Load the server copy",
+  "menuEditConflictDiscard": "Discard my changes",
+  "menuEditLeaveTitle": "Discard unpublished changes?",
+  "menuEditLeaveBody": "These changes have not reached the server yet and will be lost if you leave.",
+  "menuEditLeaveStay": "Keep editing",
+  "menuEditLeaveDiscard": "Discard and leave",
+  "menuEditErrorPrice": "The price is not valid",
+  "menuEditErrorForm": "The edit request was not accepted"
 }

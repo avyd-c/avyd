@@ -1429,6 +1429,234 @@ abstract class AppLocalizations {
   /// In fa, this message translates to:
   /// **'اجباری'**
   String get menuRequiredOption;
+
+  /// No description provided for @menuEditOpen.
+  ///
+  /// In fa, this message translates to:
+  /// **'ویرایش آیتم'**
+  String get menuEditOpen;
+
+  /// No description provided for @menuEditTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'ویرایش آیتم منو'**
+  String get menuEditTitle;
+
+  /// No description provided for @menuEditTitleNamed.
+  ///
+  /// In fa, this message translates to:
+  /// **'ویرایش «{name}»'**
+  String menuEditTitleNamed(String name);
+
+  /// No description provided for @menuEditLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت آیتم برای ویرایش…'**
+  String get menuEditLoading;
+
+  /// No description provided for @menuEditLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت این آیتم برای ویرایش ناموفق بود'**
+  String get menuEditLoadFailed;
+
+  /// No description provided for @menuEditNotFound.
+  ///
+  /// In fa, this message translates to:
+  /// **'این آیتم دیگر در منو نیست'**
+  String get menuEditNotFound;
+
+  /// No description provided for @menuEditNotFoundBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'ممکن است از پنل وب حذف شده باشد؛ به منو برگردید.'**
+  String get menuEditNotFoundBody;
+
+  /// No description provided for @menuEditPriceLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت (تومان)'**
+  String get menuEditPriceLabel;
+
+  /// No description provided for @menuEditPriceHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'مثلاً 50000'**
+  String get menuEditPriceHint;
+
+  /// No description provided for @menuEditDescriptionLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'توضیحات'**
+  String get menuEditDescriptionLabel;
+
+  /// No description provided for @menuEditAvailableLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'موجود برای سفارش'**
+  String get menuEditAvailableLabel;
+
+  /// No description provided for @menuEditAvailableHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'ناموجود هم در منو دیده می‌شود ولی قابل سفارش نیست.'**
+  String get menuEditAvailableHint;
+
+  /// No description provided for @menuEditUnpublished.
+  ///
+  /// In fa, this message translates to:
+  /// **'منتشرنشده'**
+  String get menuEditUnpublished;
+
+  /// No description provided for @menuEditUnpublishedBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این تغییرات فقط روی گوشی شماست؛ تا «انتشار» روی منو اعمال نمی‌شود.'**
+  String get menuEditUnpublishedBody;
+
+  /// No description provided for @menuEditPendingCount.
+  ///
+  /// In fa, this message translates to:
+  /// **'{count} تغییر منتشرنشده'**
+  String menuEditPendingCount(String count);
+
+  /// No description provided for @menuEditDiffTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییرات در انتظار انتشار'**
+  String get menuEditDiffTitle;
+
+  /// No description provided for @menuEditDiffPrice.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت: از {from} به {to}'**
+  String menuEditDiffPrice(String from, String to);
+
+  /// No description provided for @menuEditDiffDescription.
+  ///
+  /// In fa, this message translates to:
+  /// **'توضیحات: از {from} به {to}'**
+  String menuEditDiffDescription(String from, String to);
+
+  /// No description provided for @menuEditDiffAvailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'موجودی: از {from} به {to}'**
+  String menuEditDiffAvailable(String from, String to);
+
+  /// No description provided for @menuEditFieldPrice.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت'**
+  String get menuEditFieldPrice;
+
+  /// No description provided for @menuEditFieldDescription.
+  ///
+  /// In fa, this message translates to:
+  /// **'توضیحات'**
+  String get menuEditFieldDescription;
+
+  /// No description provided for @menuEditFieldAvailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'موجودی'**
+  String get menuEditFieldAvailable;
+
+  /// No description provided for @menuEditEmptyValue.
+  ///
+  /// In fa, this message translates to:
+  /// **'—'**
+  String get menuEditEmptyValue;
+
+  /// No description provided for @menuEditPublish.
+  ///
+  /// In fa, this message translates to:
+  /// **'انتشار تغییرات'**
+  String get menuEditPublish;
+
+  /// No description provided for @menuEditPublishing.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال انتشار…'**
+  String get menuEditPublishing;
+
+  /// No description provided for @menuEditRevert.
+  ///
+  /// In fa, this message translates to:
+  /// **'دور انداختن تغییرات'**
+  String get menuEditRevert;
+
+  /// No description provided for @menuEditPublished.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییرات منتشر شد'**
+  String get menuEditPublished;
+
+  /// No description provided for @menuEditNoChanges.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییری برای انتشار نیست'**
+  String get menuEditNoChanges;
+
+  /// No description provided for @menuEditConflictTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'این آیتم از جای دیگری تغییر کرده'**
+  String get menuEditConflictTitle;
+
+  /// No description provided for @menuEditConflictBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'نسخهٔ روی سرور با نسخه‌ای که باز کردید فرق دارد ({fields}). برای اینکه تغییرات پنل وب را پاک نکنید، اول نسخهٔ سرور را ببینید.'**
+  String menuEditConflictBody(String fields);
+
+  /// No description provided for @menuEditConflictReload.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت نسخهٔ سرور'**
+  String get menuEditConflictReload;
+
+  /// No description provided for @menuEditConflictDiscard.
+  ///
+  /// In fa, this message translates to:
+  /// **'دور انداختن تغییرات من'**
+  String get menuEditConflictDiscard;
+
+  /// No description provided for @menuEditLeaveTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییرات منتشرنشده را دور بریزیم؟'**
+  String get menuEditLeaveTitle;
+
+  /// No description provided for @menuEditLeaveBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این تغییرات هنوز روی سرور نرفته‌اند و با خروج از بین می‌روند.'**
+  String get menuEditLeaveBody;
+
+  /// No description provided for @menuEditLeaveStay.
+  ///
+  /// In fa, this message translates to:
+  /// **'ادامهٔ ویرایش'**
+  String get menuEditLeaveStay;
+
+  /// No description provided for @menuEditLeaveDiscard.
+  ///
+  /// In fa, this message translates to:
+  /// **'دور انداختن و خروج'**
+  String get menuEditLeaveDiscard;
+
+  /// No description provided for @menuEditErrorPrice.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت معتبر نیست'**
+  String get menuEditErrorPrice;
+
+  /// No description provided for @menuEditErrorForm.
+  ///
+  /// In fa, this message translates to:
+  /// **'درخواست ویرایش پذیرفته نشد'**
+  String get menuEditErrorForm;
 }
 
 class _AppLocalizationsDelegate
