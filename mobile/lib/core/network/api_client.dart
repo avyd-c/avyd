@@ -137,6 +137,38 @@ class ApiClient {
     decode,
   );
 
+  /// کلید `Options.extra` برای فیلدهای بدنهٔ multipart.
+  ///
+  /// `FormData` یک‌بارمصرف است: `finalize` فقط یک‌بار جواب می‌دهد. وقتی
+  /// [AuthInterceptor] درخواست را بعد از refresh دوباره می‌فرستد، بدنه باید از
+  /// روی همین نگاشت دوباره ساخته شود، وگرنه اولین نوشتن بعد از انقضای توکن
+  /// با اینکه refresh موفق شده بود شکست می‌خورد.
+  static const String multipartFieldsKey = 'avyd.multipartFields';
+
+  /// POST با بدنهٔ `multipart/form-data` از یک نگاشت فیلد تخت.
+  ///
+  /// کلیدها مسیر براکتی‌اند (`optionGroups[0].name`) و از
+  /// `flattenMultipart` می‌آیند؛ اینجا فقط تبدیل به `FormData` است تا
+  /// repositoryها به Dio وابسته نشوند و `api_client.dart` تنها جای ساخت
+  /// اشیای Dio بماند (`mobile/AGENTS.md` §۱).
+  ///
+  /// [fields] در `Options.extra` هم می‌رود تا تکرار بعد از ۴۰۱ بدنهٔ تازه
+  /// بسازد ([multipartFieldsKey]).
+  Future<ApiResponse<T>> postMultipart<T>(
+    String path, {
+    required Map<String, String> fields,
+    T Function(Object? raw)? decode,
+  }) => _send<T>(
+    () => _dio.post<Object?>(
+      path,
+      data: FormData.fromMap(fields),
+      options: Options(
+        extra: <String, dynamic>{multipartFieldsKey: fields},
+      ),
+    ),
+    decode,
+  );
+
   /// تنها متد حذف اپ. مثل `post` هیچ بدنه‌ای ندارد؛ قرارداد مسیر بک‌اند هم
   /// `DELETE /:id` است و نه `PUT`/`PATCH` (`docs/05-api/endpoints.md`).
   Future<ApiResponse<T>> delete<T>(
@@ -242,12 +274,30 @@ class AuthInterceptor extends InterceptorsWrapper {
     }
 
     try {
+      _rebuildMultipartBody(request);
       handler.resolve(await _dio.fetch<Object?>(request));
     } on DioException catch (error) {
       handler.next(error);
     } on Object {
       handler.next(original);
     }
+  }
+
+  /// بدنهٔ multipart را قبل از تکرار دوباره می‌سازد.
+  ///
+  /// `FormData` یک‌بارمصرف است و اولین دیسپچ آن را finalize می‌کند؛ تکرار با
+  /// همان نمونه در `fetch` خطای «already finalized» می‌دهد. فیلدهای اصلی در
+  /// `Options.extra` ([ApiClient.multipartFieldsKey]) آمده‌اند، پس بدنهٔ تازه
+  /// دقیقاً همان چیزی است که اول فرستادیم.
+  static void _rebuildMultipartBody(RequestOptions request) {
+    if (request.data is! FormData) {
+      return;
+    }
+    final fields = request.extra[ApiClient.multipartFieldsKey];
+    if (fields is! Map<String, String>) {
+      return;
+    }
+    request.data = FormData.fromMap(fields);
   }
 
   Future<void> _refresh() async {

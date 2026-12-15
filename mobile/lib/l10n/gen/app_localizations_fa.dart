@@ -679,7 +679,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get menuDetailEmptyBody =>
-      'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.';
+      'با دکمهٔ «آیتم تازه» اولین آیتم را بسازید.';
 
   @override
   String get menuItemNotFound => 'این آیتم در منو پیدا نشد';
@@ -848,4 +848,170 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get menuEditErrorForm => 'درخواست ویرایش پذیرفته نشد';
+
+  @override
+  String get menuItemCreateAction => 'آیتم تازه';
+
+  @override
+  String get menuItemCreateTitle => 'ساخت آیتم منو';
+
+  @override
+  String menuItemCreateTitleNamed(String name) {
+    return 'آیتم تازه در «$name»';
+  }
+
+  @override
+  String get menuItemCreateLoading => 'در حال دریافت دسته‌های منو…';
+
+  @override
+  String get menuItemCreateLoadFailed =>
+      'دریافت این منو برای ساخت آیتم ناموفق بود';
+
+  @override
+  String get menuItemCreateNoCategories => 'این منو هنوز دسته‌ای ندارد';
+
+  @override
+  String get menuItemCreateNoCategoriesBody =>
+      'هر آیتم باید در یک دسته باشد؛ اول یک دسته بسازید.';
+
+  @override
+  String get menuItemCreateCategoryLabel => 'دسته';
+
+  @override
+  String get menuItemCreateNameLabel => 'نام آیتم';
+
+  @override
+  String get menuItemCreateNameHint => 'مثلاً پیتزا پپرونی';
+
+  @override
+  String get menuItemCreateCreated => 'آیتم ساخته شد';
+
+  @override
+  String get menuItemCreateInvalidForm =>
+      'فرم کامل نیست؛ فیلدهای مشخص‌شده را بررسی کنید';
+
+  @override
+  String get menuItemCreateUnpublishedBody =>
+      'این آیتم هنوز روی سرور نیست؛ فقط با «ساخت آیتم» به منو اضافه می‌شود.';
+
+  @override
+  String menuItemCreateDiffName(String name) {
+    return 'نام: $name';
+  }
+
+  @override
+  String menuItemCreateDiffPrice(String price) {
+    return 'قیمت: $price';
+  }
+
+  @override
+  String menuItemCreateDiffDescription(String description) {
+    return 'توضیحات: $description';
+  }
+
+  @override
+  String menuItemCreateDiffAvailable(String available) {
+    return 'وضعیت: $available';
+  }
+
+  @override
+  String get menuItemCreatePublish => 'ساخت آیتم';
+
+  @override
+  String get menuItemCreatePublishing => 'در حال ساخت…';
+
+  @override
+  String get menuItemCreateRevert => 'پاک کردن فرم';
+
+  @override
+  String get menuCategoryManageAction => 'مدیریت دسته‌ها';
+
+  @override
+  String get menuCategoryTitle => 'مدیریت دسته‌ها';
+
+  @override
+  String menuCategoryTitleNamed(String name) {
+    return 'دسته‌های «$name»';
+  }
+
+  @override
+  String get menuCategoryLoadFailed => 'دریافت دسته‌های این منو ناموفق بود';
+
+  @override
+  String get menuCategoryLoading => 'در حال دریافت دسته‌ها…';
+
+  @override
+  String menuCategoryListTitle(String count) {
+    return 'دسته‌های منو ($count)';
+  }
+
+  @override
+  String get menuCategoryEmpty => 'هنوز دسته‌ای ندارید';
+
+  @override
+  String get menuCategoryEmptyBody =>
+      'اولین دسته را از فرم بالا بسازید تا آیتم‌ها به آن اضافه شوند.';
+
+  @override
+  String get menuCategoryNewLabel => 'دستهٔ تازه';
+
+  @override
+  String menuCategoryRenameTitle(String name) {
+    return 'تغییر نام «$name»';
+  }
+
+  @override
+  String get menuCategoryNameLabel => 'نام دسته';
+
+  @override
+  String get menuCategoryNewHint => 'مثلاً نوشیدنی';
+
+  @override
+  String get menuCategoryUnpublishedBody =>
+      'این تغییر فقط روی گوشی شماست؛ تا انتشار روی منو اعمال نمی‌شود.';
+
+  @override
+  String get menuCategorySave => 'ذخیرهٔ نام';
+
+  @override
+  String get menuCategorySaving => 'در حال ذخیره…';
+
+  @override
+  String get menuCategoryCreate => 'ساخت دسته';
+
+  @override
+  String get menuCategoryCreating => 'در حال ساخت…';
+
+  @override
+  String get menuCategoryRevert => 'بازگردانی';
+
+  @override
+  String get menuCategoryCreated => 'دسته ساخته شد';
+
+  @override
+  String get menuCategoryRenamed => 'نام دسته ذخیره شد';
+
+  @override
+  String get menuCategoryInvalidForm => 'فرم کامل نیست؛ نام دسته را بررسی کنید';
+
+  @override
+  String menuCategoryDeleteTitle(String name) {
+    return 'حذف «$name»؟';
+  }
+
+  @override
+  String get menuCategoryDeleteBody =>
+      'همهٔ آیتم‌های این دسته هم حذف می‌شوند. این عمل قابل بازگشت نیست.';
+
+  @override
+  String get menuCategoryDeleteConfirm => 'بله، حذف کن';
+
+  @override
+  String get menuCategoryDeleted => 'دسته حذف شد';
+
+  @override
+  String get menuCategoryRename => 'تغییر نام';
+
+  @override
+  String get menuCategoryDelete => 'حذف دسته';
 }

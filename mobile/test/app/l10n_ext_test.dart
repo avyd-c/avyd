@@ -18,6 +18,8 @@ void main() {
         localizeValidationToken(l10n, 'unknownOption'),
         l10n.errorOptionUnknown,
       );
+      // قیمت منو (ساخت/ویرایش) پیام مشترک دارد.
+      expect(localizeValidationToken(l10n, 'price'), l10n.menuEditErrorPrice);
     });
 
     test('توکن ناشناخته errorUnknown است', () {

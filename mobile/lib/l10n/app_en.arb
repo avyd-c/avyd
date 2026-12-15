@@ -290,7 +290,7 @@
   "menuEmpty": "No menu yet",
   "menuEmptyBody": "Create a menu in the web panel first; categories and items show up here.",
   "menuDetailEmpty": "This menu has no items",
-  "menuDetailEmptyBody": "Add items from the web panel and try again.",
+  "menuDetailEmptyBody": "Create the first item with the “New item” button.",
   "menuItemNotFound": "This item was not found in the menu",
   "menuItemNotFoundBody": "It may have been removed; try again to refresh the menu.",
   "menuCategoriesCount": "{count} categories",
@@ -404,5 +404,115 @@
   "menuEditLeaveStay": "Keep editing",
   "menuEditLeaveDiscard": "Discard and leave",
   "menuEditErrorPrice": "The price is not valid",
-  "menuEditErrorForm": "The edit request was not accepted"
+  "menuEditErrorForm": "The edit request was not accepted",
+  "menuItemCreateAction": "New item",
+  "menuItemCreateTitle": "Create menu item",
+  "menuItemCreateTitleNamed": "New item in “{name}”",
+  "@menuItemCreateTitleNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemCreateLoading": "Loading menu categories…",
+  "menuItemCreateLoadFailed": "Could not load this menu to create an item",
+  "menuItemCreateNoCategories": "This menu has no categories yet",
+  "menuItemCreateNoCategoriesBody": "Every item belongs to a category; create one first.",
+  "menuItemCreateCategoryLabel": "Category",
+  "menuItemCreateNameLabel": "Item name",
+  "menuItemCreateNameHint": "e.g. Pepperoni pizza",
+  "menuItemCreateCreated": "Item created",
+  "menuItemCreateInvalidForm": "The form is incomplete; check the marked fields",
+  "menuItemCreateUnpublishedBody": "This item is not on the server yet; it is added to the menu only when you create it.",
+  "menuItemCreateDiffName": "Name: {name}",
+  "@menuItemCreateDiffName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemCreateDiffPrice": "Price: {price}",
+  "@menuItemCreateDiffPrice": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemCreateDiffDescription": "Description: {description}",
+  "@menuItemCreateDiffDescription": {
+    "placeholders": {
+      "description": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemCreateDiffAvailable": "Status: {available}",
+  "@menuItemCreateDiffAvailable": {
+    "placeholders": {
+      "available": {
+        "type": "String"
+      }
+    }
+  },
+  "menuItemCreatePublish": "Create item",
+  "menuItemCreatePublishing": "Creating…",
+  "menuItemCreateRevert": "Clear the form",
+  "menuCategoryManageAction": "Manage categories",
+  "menuCategoryTitle": "Manage categories",
+  "menuCategoryTitleNamed": "Categories of “{name}”",
+  "@menuCategoryTitleNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuCategoryLoadFailed": "Could not load this menu's categories",
+  "menuCategoryLoading": "Loading categories…",
+  "menuCategoryListTitle": "Menu categories ({count})",
+  "@menuCategoryListTitle": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "menuCategoryEmpty": "No categories yet",
+  "menuCategoryEmptyBody": "Create the first category above so items can be added to it.",
+  "menuCategoryNewLabel": "New category",
+  "menuCategoryRenameTitle": "Rename “{name}”",
+  "@menuCategoryRenameTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuCategoryNameLabel": "Category name",
+  "menuCategoryNewHint": "e.g. Drinks",
+  "menuCategoryUnpublishedBody": "This change only lives on your phone; nothing is applied to the menu until you publish.",
+  "menuCategorySave": "Save name",
+  "menuCategorySaving": "Saving…",
+  "menuCategoryCreate": "Create category",
+  "menuCategoryCreating": "Creating…",
+  "menuCategoryRevert": "Revert",
+  "menuCategoryCreated": "Category created",
+  "menuCategoryRenamed": "Category name saved",
+  "menuCategoryInvalidForm": "The form is incomplete; check the category name",
+  "menuCategoryDeleteTitle": "Delete “{name}”?",
+  "@menuCategoryDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuCategoryDeleteBody": "Every item in this category is deleted too. This cannot be undone.",
+  "menuCategoryDeleteConfirm": "Yes, delete",
+  "menuCategoryDeleted": "Category deleted",
+  "menuCategoryRename": "Rename",
+  "menuCategoryDelete": "Delete category"
 }

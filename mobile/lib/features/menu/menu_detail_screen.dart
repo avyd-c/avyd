@@ -13,10 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// یک منو: دسته‌ها و آیتم‌ها (#303) — خواندنی.
+// یک منو: دسته‌ها و آیتم‌ها (#303) + ورود به ساخت آیتم/مدیریت دسته‌ها (#305).
 //
 // درخت در `MenuBrowseController` است؛ این صفحه فقط id مسیر را می‌گیرد و
-// همان منو را باز می‌کند. هر آیتم به جزئیات آیتم می‌رود.
+// همان منو را باز می‌کند. هر آیتم به جزئیات آیتم می‌رود و FAB به فرم ساخت.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class MenuDetailScreen extends ConsumerStatefulWidget {
@@ -54,6 +54,13 @@ class _MenuDetailScreenState extends ConsumerState<MenuDetailScreen> {
         title: Text(menu?.name ?? l10n.menuDetailTitle),
         actions: <Widget>[
           IconButton(
+            tooltip: l10n.menuCategoryManageAction,
+            onPressed: menu == null
+                ? null
+                : () => context.push(AppRoutes.menuCategories(menu.id)),
+            icon: const Icon(Icons.category_outlined, size: 20),
+          ),
+          IconButton(
             tooltip: l10n.actionRefresh,
             onPressed: state.menuLoading
                 ? null
@@ -70,6 +77,13 @@ class _MenuDetailScreenState extends ConsumerState<MenuDetailScreen> {
           ),
         ],
       ),
+      floatingActionButton: menu == null
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => context.push(AppRoutes.menuItemCreate(menu.id)),
+              icon: const Icon(Icons.add, size: 20),
+              label: Text(l10n.menuItemCreateAction),
+            ),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () => controller.openMenu(widget.menuId, force: true),
@@ -141,7 +155,10 @@ class _MenuDetailScreenState extends ConsumerState<MenuDetailScreen> {
                         menuId: menu.id,
                       ),
                     ),
-              const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xl)),
+              const SliverToBoxAdapter(
+                // جا برای FAB: دکمه روی آخرین ردیف نیفتد.
+                child: SizedBox(height: AppSpacing.xxl * 3),
+              ),
             ],
           ),
         ),

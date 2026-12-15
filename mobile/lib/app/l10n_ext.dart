@@ -39,6 +39,8 @@ String localizeValidationToken(
   'min' => l10n.errorMin,
   'max' => l10n.errorMax,
   'maxLength' => l10n.errorMaxLength,
+  // قیمت منو (ساخت و ویرایش) یک پیام دارد؛ همین کلید مشترک است.
+  'price' => l10n.menuEditErrorPrice,
   'unknownGroup' => l10n.errorOptionGroupUnknown,
   'unknownOption' => l10n.errorOptionUnknown,
   _ => l10n.errorUnknown,

@@ -73,6 +73,80 @@ class MenuNotice extends StatelessWidget {
   }
 }
 
+/// نشان «منتشرنشده» با توضیح و فهرست اختیاری تغییرات.
+///
+/// همان ظاهر کارت تغییرات منتشرنشدهٔ ویرایش آیتم (#304) با رنگ
+/// `tertiaryContainer` تم، تا در هر دو تم روشن/تیره خوانا باشد. متن‌ها از
+/// l10n می‌آیند؛ این ویجت هیچ رشتهٔ نمایشی ندارد.
+class MenuDraftBanner extends StatelessWidget {
+  const MenuDraftBanner({
+    required this.title,
+    required this.body,
+    this.lines = const <String>[],
+    super.key,
+  });
+
+  final String title;
+  final String body;
+
+  /// خط‌های diff هر فیلد؛ خالی یعنی فقط تیتر و توضیح.
+  final List<String> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(color: scheme.tertiary.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.edit_note,
+                size: 20,
+                color: scheme.onTertiaryContainer,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: scheme.onTertiaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            body,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onTertiaryContainer,
+            ),
+          ),
+          for (final line in lines)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                line,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onTertiaryContainer,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// بنر خطای فشردهٔ بالای محتوای موجود — با تلاش دوباره و بستن اختیاری.
 class MenuErrorBanner extends StatelessWidget {
   const MenuErrorBanner({

@@ -1,3 +1,4 @@
+import 'package:avyd_mobile/core/menu/menu_create_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_edit_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_repository.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
@@ -255,9 +256,9 @@ void main() {
     );
 
     await expectLater(
-      _repository(adapter).updateItem(
-        const UpdateItemBody(itemId: 'item-1', price: -1),
-      ),
+      _repository(
+        adapter,
+      ).updateItem(const UpdateItemBody(itemId: 'item-1', price: -1)),
       throwsA(
         isA<ApiFailure>()
             .having((failure) => failure.statusCode, 'statusCode', 400)
@@ -266,6 +267,172 @@ void main() {
               'price',
               'قیمت نمی‌تواند منفی باشد',
             ),
+      ),
+    );
+  });
+
+  test('ساخت آیتم multipart با فیلدهای براکتی DTO می‌رود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[
+            <String, dynamic>{
+              'id': 'cat-1',
+              'name': 'نوشیدنی',
+              'items': <Object?>[
+                <String, dynamic>{
+                  'id': 'item-2',
+                  'name': 'چای سبز',
+                  'price': 60000,
+                  'available': true,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    final menu = await _repository(adapter).createItem(
+      const CreateItemBody(
+        categoryId: 'cat-1',
+        name: 'چای سبز',
+        price: 60000,
+        available: true,
+      ),
+    );
+
+    final request = adapter.requests.single;
+    expect(request.method, 'POST');
+    expect(request.path, '/item/create');
+    final form = request.data as FormData;
+    expect(
+      <String, String>{for (final field in form.fields) field.key: field.value},
+      <String, String>{
+        'categoryId': 'cat-1',
+        'name': 'چای سبز',
+        'price': '60000',
+        'available': 'true',
+      },
+    );
+    expect(menu.itemById('item-2')?.name, 'چای سبز');
+  });
+
+  test('ساخت دسته multipart با menuId و name می‌رود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[
+            <String, dynamic>{
+              'id': 'cat-2',
+              'name': 'دسر',
+              'items': <Object?>[],
+            },
+          ],
+        }),
+      ),
+    );
+
+    await _repository(
+      adapter,
+    ).createCategory(const CreateCategoryBody(menuId: 'menu-1', name: 'دسر'));
+
+    final request = adapter.requests.single;
+    expect(request.method, 'POST');
+    expect(request.path, '/category/create');
+    final form = request.data as FormData;
+    expect(
+      <String, String>{for (final field in form.fields) field.key: field.value},
+      <String, String>{'menuId': 'menu-1', 'name': 'دسر'},
+    );
+  });
+
+  test('تغییر نام دسته multipart با categoryId و name می‌رود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[
+            <String, dynamic>{
+              'id': 'cat-1',
+              'name': 'گرم',
+              'items': <Object?>[],
+            },
+          ],
+        }),
+      ),
+    );
+
+    await _repository(adapter).updateCategory(
+      const UpdateCategoryBody(categoryId: 'cat-1', name: 'گرم'),
+    );
+
+    final request = adapter.requests.single;
+    expect(request.method, 'POST');
+    expect(request.path, '/category/update');
+    final form = request.data as FormData;
+    expect(
+      <String, String>{for (final field in form.fields) field.key: field.value},
+      <String, String>{'categoryId': 'cat-1', 'name': 'گرم'},
+    );
+  });
+
+  test('حذف دسته DELETE /category/:id است و id encode می‌شود', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(
+        envelope(<String, dynamic>{
+          'id': 'menu-1',
+          'name': 'منوی آوید',
+          'categories': <Object?>[],
+        }),
+      ),
+    );
+
+    final menu = await _repository(adapter).deleteCategory('cat/1');
+
+    final request = adapter.requests.single;
+    expect(request.method, 'DELETE');
+    expect(request.path, '/category/cat%2F1');
+    expect(menu.id, 'menu-1');
+  });
+
+  test('۴۰۰ ساخت آیتم خطاهای فیلد را در ApiFailure نگه می‌دارد', () async {
+    final adapter = RecordingAdapter(
+      (_) async => jsonResponse(<String, dynamic>{
+        'success': false,
+        'statusCode': 400,
+        'message': 'اعتبارسنجی ناموفق بود',
+        'data': null,
+        'errors': <Object?>[
+          <String, dynamic>{
+            'field': 'name',
+            'code': 'isNotEmpty',
+            'message': 'نام الزامی است',
+          },
+        ],
+      }, statusCode: 400),
+    );
+
+    await expectLater(
+      _repository(adapter).createItem(
+        const CreateItemBody(
+          categoryId: 'cat-1',
+          name: '',
+          price: 0,
+          available: true,
+        ),
+      ),
+      throwsA(
+        isA<ApiFailure>().having(
+          (failure) => failure.messageForField('name'),
+          'name',
+          'نام الزامی است',
+        ),
       ),
     );
   });
