@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 400 | ورودی نامعتبر (ValidationPipe) | فیلد اضافی، نوع اشتباه |
 | 401 | احراز هویت ناموفق / توکن منقضی | |
-| 403 | — (استفاده نمی‌شود؛ مالکیت → 404) | |
+| 403 | دسترسی رد شد — نقش یا قابلیت، یا سقف پلن (مالکیت همیشه ۴۰۴ است) | `subscription.plan_limit_exceeded` (+`requiredPlan`)، `auth.forbidden` |
 | 404 | منبع یافت نشد / عدم مالکیت | |
 | 409 | تعارض با وضعیت موجود (مثلاً کلید idempotency با بدنهٔ دیگر) | `order.create_idempotency_conflict`، `order.tender_idempotency_conflict`، `order.payment_not_pending`، `order.payment_amount_changed`، `order.payment_pending` |
 | 429 | محدودسازی (throttle) | |

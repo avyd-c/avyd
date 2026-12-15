@@ -28,6 +28,10 @@ function row(overrides: Record<string, unknown> = {}) {
     pendingOrderTtlMinutes: 60,
     serviceChargeRate: 1000,
     taxRate: 500,
+    loyaltyEnabled: true,
+    loyaltyEarnRate: 100,
+    loyaltyRedemptionValue: 1,
+    loyaltyExpiryDays: 30,
     role: 'user',
     isActive: true,
     currentPlanId: null,
@@ -82,6 +86,26 @@ describe('UserSerializer', () => {
       // 10000 = 100%. Zero is the off switch, not an absent setting.
       expect(result.serviceChargeRate).toBe(0);
       expect(result.taxRate).toBe(10000);
+    });
+
+    it('exposes the loyalty settings, keeping false and zero', () => {
+      const result = UserSerializer.serialize(
+        row({
+          loyaltyEnabled: false,
+          loyaltyEarnRate: 0,
+          loyaltyRedemptionValue: 0,
+          loyaltyExpiryDays: 0,
+        }) as never,
+      );
+
+      // Off is a setting, not an absent one: the settings screen must read
+      // the same values back that it wrote.
+      expect(result).toMatchObject({
+        loyaltyEnabled: false,
+        loyaltyEarnRate: 0,
+        loyaltyRedemptionValue: 0,
+        loyaltyExpiryDays: 0,
+      });
     });
 
     it('maps the row id to the wire _id and the plan scalar to currentPlan', () => {
@@ -184,6 +208,10 @@ describe('UserSerializer', () => {
           'pendingOrderTtlMinutes',
           'serviceChargeRate',
           'taxRate',
+          'loyaltyEnabled',
+          'loyaltyEarnRate',
+          'loyaltyRedemptionValue',
+          'loyaltyExpiryDays',
           'established_date',
           'business_license_number',
           'tax_id',

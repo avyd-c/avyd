@@ -56,6 +56,7 @@ import type {
 } from './order.repository';
 import { orderIdempotencyFingerprint } from '../order-idempotency';
 import { CustomerService } from '../../customer/services/customer.service';
+import { LoyaltyService } from '../../customer/services/loyalty.service';
 import { AuditService } from '../../audit/services/audit.service';
 import { TableService } from '../../table/services/table.service';
 import { ZarinpalService } from '../../subscription/services/zarinpal.service';
@@ -545,6 +546,9 @@ export class OrderService {
     // #311: the existing Zarinpal client. `SubscriptionModule` exports it; no
     // second provider and no second HTTP client is introduced.
     private readonly zarinpal: ZarinpalService,
+    // #322: credits the customer's loyalty points once per completed order,
+    // inside the completion transaction. `CustomerModule` exports it.
+    private readonly loyaltyService: LoyaltyService,
     // Appended last. Clears the assistant context snapshot on creates and
     // status changes; CacheModule is global. Optional keeps older manual
     // constructions working; the helper no-ops without it.
@@ -1540,6 +1544,10 @@ export class OrderService {
             throw new BadRequestException('order.invalid_status_transition');
           }
           completed = true;
+          // #322: the completion just committed inside this transaction;
+          // earning shares it so points and status succeed or roll back
+          // together. The plan gate inside never refuses the completion.
+          await this.loyaltyService.earnForCompletedOrder(tx, order);
         }
         // The ledger row and its audit row share the transaction: a tender is
         // never committed without its trail, nor audited without happening.
@@ -2003,6 +2011,9 @@ export class OrderService {
         throw new BadRequestException('order.invalid_status_transition');
       }
       completed = true;
+      // #322: same rule as the tender path: the verified payment completed the
+      // order, so the customer is credited in this same transaction.
+      await this.loyaltyService.earnForCompletedOrder(tx, order);
     }
 
     // The tender, the intent claim and their audit row share the transaction:
@@ -2963,6 +2974,12 @@ export class OrderService {
       );
       if (!changed) {
         throw new BadRequestException('order.invalid_status_transition');
+      }
+      // #322: a completed order credits its customer's loyalty points once.
+      // The unique `earn:<orderId>` reference makes a replay a no-op, and the
+      // plan gate inside is non-throwing, so completion never fails for it.
+      if (target === 'completed') {
+        await this.loyaltyService.earnForCompletedOrder(tx, order);
       }
       // #197: a cancellation releases the promo use; every other target keeps
       // it (a completed order keeps the use for good).

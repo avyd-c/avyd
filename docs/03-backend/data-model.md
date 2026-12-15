@@ -31,6 +31,7 @@
 | سفارش | `OrderStockDebit` | `order_stock_debits` | مصرف انبار در تأیید سفارش |
 | سفارش | `CustomerDebt` | `customer_debts` | بدهی نقدی، یک ردیف per order؛ FK اختیاری به `Customer` |
 | مشتری | `Customer` | `customers` | مشتری per-tenant؛ یکتا با `[userId, phone]`، حذف نرم با `deletedAt` |
+| مشتری | `PointsLedger` | `points_ledger` | دفتر امتیازهای باشگاه مشتریان: فقط-افزودنی، `reference` یکتا (idempotency)، FK اختیاری به سفارش (SetNull)؛ تنظیمات loyalty روی `users` |
 | حریم داده | `RetentionPolicy` | `retention_policies` | سیاست نگهداری per-tenant per-category (`assistant_conversations`، `order_pii`؛ صفر = غیرفعال) با ایندکس یکتا `[userId, category]` (#229) |
 | سفارش | `OrderCounter` | `order_counters` | شمارندهٔ شمارهٔ سفارش per owner |
 | کارمند | `Employee` | `employees` | کارمند (رمز hashشده) |

@@ -140,6 +140,24 @@
 - واحد مبلغ‌ها همان واحد ذخیره‌شدهٔ برنامه است (همان `Order.total`؛ آداپتر درگاه خودش تبدیل را
   انجام می‌دهد) و کلید `amount` هرگز از کلاینت پذیرفته نمی‌شود.
 
+## باشگاه امتیازی مشتریان (`GET /customer/:id/points` و تنظیمات loyalty)
+
+- تنظیمات روی ردیف کسب‌وکار است (`GET /user/me`؛ نوشتن با `POST /user/update` و
+  `POST /admin/user/:id`): `loyaltyEnabled`، `loyaltyEarnRate` (basis point، ۱۰۰ = ۱٪)،
+  `loyaltyRedemptionValue` (ارزش یک امتیاز به واحد پول) و `loyaltyExpiryDays` (۰ = بدون انقضا).
+- کسب امتیاز: فقط وقتی سفارش `completed` می‌شود (هر سه مسیر: تغییر وضعیت، ثبت tender و تأیید
+  پرداخت آنلاین)، داخل همان تراکنش، برای مشتری زندهٔ همان کسب‌وکار:
+  `base = max(0, subtotal - discount)` و `points = floor(base * rate / 10000)`؛ انعام، حق سرویس و
+  مالیات حساب نمی‌شوند. کمتر از ۱ امتیاز نوشته نمی‌شود.
+- دفتر امتیازها فقط-افزودنی است و هر ردیف `reference` یکتا دارد (`earn:<orderId>` و…)، پس
+  replay هرگز دو بار امتیاز نمی‌دهد. سفارش لغوشده امتیاز نمی‌گیرد.
+- خواندن مانده: `GET /customer/:id/points` (JWT، `customers:read`) با `page`/`limit`/`reason`؛
+  پاسخ `balance` (جمع delta)، `expiringSoon` (امتیازهای ۳۰ روز آینده) و `entries` صفحه‌بندی‌شده.
+  پلن بدون loyalty → ۴۰۳ `subscription.plan_limit_exceeded` با `requiredPlan`؛ مشتری دیگران →
+  ۴۰۴ `customer.customer_not_found`.
+- پلن‌های plus/pro قابلیت loyalty را دارند؛ اگر loyalty خاموش یا نرخ صفر باشد کسب امتیاز بی‌صدا
+  رد می‌شود و هرگز تکمیل سفارش را نمی‌اندازد.
+
 ## فید سفارش‌ها (`GET /orders/feed`)
 
 پولینگ دلتای تختهٔ زنده. وقتی تغییرهای یک بازه از `limit` بیشتر شوند، کلاینت

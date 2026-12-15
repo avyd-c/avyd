@@ -18,6 +18,7 @@ import {
 } from '../../common/response/result';
 import { ResponseFactory } from '../../common/response/response.factory';
 import { ListCustomersDto } from '../dto/list-customers.dto';
+import { ListCustomerPointsDto } from '../dto/list-customer-points.dto';
 import { CustomerController } from './customer.controller';
 
 const ownerId = randomUUID();
@@ -48,9 +49,25 @@ function setup() {
     resolveOrCreateByPhone: jest.fn(),
     linkDebtsByPhone: jest.fn(),
   };
+  const loyaltyService = { getCustomerPoints: jest.fn() };
   const results = new ResponseFactory();
-  const controller = new CustomerController(customerService as never, results);
-  return { controller, customerService };
+  const controller = new CustomerController(
+    customerService as never,
+    loyaltyService as never,
+    results,
+  );
+  return { controller, customerService, loyaltyService };
+}
+
+/** One balance read as the loyalty service renders it. */
+function pointsView(overrides: Record<string, unknown> = {}) {
+  return {
+    customerId,
+    balance: 0,
+    expiringSoon: 0,
+    entries: { items: [], total: 0, page: 1, limit: 20 },
+    ...overrides,
+  };
 }
 
 describe('CustomerController', () => {
@@ -83,6 +100,54 @@ describe('CustomerController', () => {
     expect(customerService.getById).toHaveBeenCalledWith(ownerId, customerId);
     expect(result).toBeInstanceOf(DataResult);
     expect(result).toMatchObject({ data: { id: customerId } });
+  });
+
+  it('reads one customer’s points with the tenant and the retrieved message', async () => {
+    const { controller, loyaltyService } = setup();
+    loyaltyService.getCustomerPoints.mockResolvedValue(pointsView());
+    const query = Object.assign(new ListCustomerPointsDto(), {
+      page: 2,
+      limit: 5,
+      reason: 'earn',
+    });
+
+    const result = await controller.getCustomerPoints(
+      { id: customerId } as never,
+      query,
+      { userId: ownerId } as never,
+    );
+
+    expect(loyaltyService.getCustomerPoints).toHaveBeenCalledWith(
+      ownerId,
+      customerId,
+      query,
+    );
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('customer.loyalty_points_retrieved');
+  });
+
+  it('resolves the points tenant from an employee token’s owner', async () => {
+    const { controller, loyaltyService } = setup();
+    const employeeId = randomUUID();
+    loyaltyService.getCustomerPoints.mockResolvedValue(pointsView());
+
+    await controller.getCustomerPoints(
+      { id: customerId } as never,
+      Object.assign(new ListCustomerPointsDto(), {}),
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    // The employee id is its own row, never a customer tenant.
+    expect(loyaltyService.getCustomerPoints).toHaveBeenCalledWith(
+      ownerId,
+      customerId,
+      expect.anything(),
+    );
+    expect(loyaltyService.getCustomerPoints).not.toHaveBeenCalledWith(
+      employeeId,
+      customerId,
+      expect.anything(),
+    );
   });
 
   it('creates with the created message key', async () => {
@@ -134,6 +199,7 @@ describe('CustomerController capability enforcement (#258)', () => {
   const reads: Array<[string, Handler]> = [
     ['listCustomers', CustomerController.prototype.listCustomers],
     ['getCustomerById', CustomerController.prototype.getCustomerById],
+    ['getCustomerPoints', CustomerController.prototype.getCustomerPoints],
   ];
 
   function guardsOf(handler: Handler) {

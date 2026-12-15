@@ -20,6 +20,8 @@ export interface PlanLimitsResponse {
   inventory: boolean;
   receipts: boolean;
   ai: boolean;
+  /** #322: the loyalty programme is an on/off capability. */
+  loyalty: boolean;
   aiRequestsPerMonth: number | null;
   employees: number | null;
   cashRegisters: number | null;

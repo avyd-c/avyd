@@ -46,6 +46,9 @@ export const PLAN_SEED_ROWS: readonly PlanSeedRow[] = [
       inventory: false,
       receipts: false,
       ai: false,
+      // #322: the loyalty club is a paid capability; the migration flips
+      // plus/pro on an existing database because this seed is insert-only.
+      loyalty: false,
       aiRequestsPerMonth: 0,
       employees: 0,
       cashRegisters: 0,
@@ -67,6 +70,7 @@ export const PLAN_SEED_ROWS: readonly PlanSeedRow[] = [
       inventory: true,
       receipts: true,
       ai: true,
+      loyalty: true,
       aiRequestsPerMonth: 100,
       employees: 2,
       cashRegisters: 2,
@@ -88,6 +92,7 @@ export const PLAN_SEED_ROWS: readonly PlanSeedRow[] = [
       inventory: true,
       receipts: true,
       ai: true,
+      loyalty: true,
       aiRequestsPerMonth: 1000,
       employees: null,
       cashRegisters: null,
@@ -160,6 +165,7 @@ export class PlanSeederService implements OnModuleInit {
         inventory: row.limits.inventory,
         receipts: row.limits.receipts,
         ai: row.limits.ai,
+        loyalty: row.limits.loyalty,
         aiRequestsPerMonth: row.limits.aiRequestsPerMonth,
         employees: row.limits.employees,
         cashRegisters: row.limits.cashRegisters,

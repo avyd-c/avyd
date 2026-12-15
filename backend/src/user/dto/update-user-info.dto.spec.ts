@@ -174,3 +174,75 @@ describe('UpdateUserInfoDto receipt rates (#309)', () => {
     },
   );
 });
+
+describe('UpdateUserInfoDto loyalty settings (#322)', () => {
+  it('accepts every setting at its bound', async () => {
+    expect(
+      await validateBody({
+        loyaltyEnabled: true,
+        loyaltyEarnRate: 10000,
+        loyaltyRedemptionValue: 1000000,
+        loyaltyExpiryDays: 3650,
+      }),
+    ).toHaveLength(0);
+    expect(
+      await validateBody({
+        loyaltyEnabled: false,
+        loyaltyEarnRate: 0,
+        loyaltyRedemptionValue: 0,
+        loyaltyExpiryDays: 0,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('turns the multipart boolean string into a boolean', () => {
+    expect(
+      plainToInstance(UpdateUserInfoDto, { loyaltyEnabled: 'true' })
+        .loyaltyEnabled,
+    ).toBe(true);
+    expect(
+      plainToInstance(UpdateUserInfoDto, { loyaltyEnabled: 'false' })
+        .loyaltyEnabled,
+    ).toBe(false);
+  });
+
+  it('coerces the multipart numeric strings', () => {
+    const dto = plainToInstance(UpdateUserInfoDto, {
+      loyaltyEarnRate: '100',
+      loyaltyRedemptionValue: '5',
+      loyaltyExpiryDays: '30',
+    });
+
+    expect(dto.loyaltyEarnRate).toBe(100);
+    expect(dto.loyaltyRedemptionValue).toBe(5);
+    expect(dto.loyaltyExpiryDays).toBe(30);
+  });
+
+  it.each([
+    ['loyaltyEarnRate', 'user.loyalty_earn_rate_invalid', 10001],
+    [
+      'loyaltyRedemptionValue',
+      'user.loyalty_redemption_value_invalid',
+      1000001,
+    ],
+    ['loyaltyExpiryDays', 'user.loyalty_expiry_days_invalid', 3651],
+  ])('rejects an over-cap %s with its own key', async (field, key, value) => {
+    const errors = await validateBody({ [field]: value });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe(field);
+    expect(Object.values(errors[0].constraints ?? {})).toContain(key);
+  });
+
+  it.each([
+    ['loyaltyEarnRate', 'user.loyalty_earn_rate_invalid'],
+    ['loyaltyRedemptionValue', 'user.loyalty_redemption_value_invalid'],
+    ['loyaltyExpiryDays', 'user.loyalty_expiry_days_invalid'],
+  ])('rejects a negative or fractional %s', async (field, key) => {
+    for (const value of [-1, 1.5]) {
+      const errors = await validateBody({ [field]: value });
+      expect(errors).toHaveLength(1);
+      expect(errors[0].property).toBe(field);
+      expect(Object.values(errors[0].constraints ?? {})).toContain(key);
+    }
+  });
+});

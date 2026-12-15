@@ -79,6 +79,11 @@ export class UserService {
     // admin settings screens write the same two columns.
     'serviceChargeRate',
     'taxRate',
+    // #322: loyalty programme settings; the admin DTO inherits the same keys.
+    'loyaltyEnabled',
+    'loyaltyEarnRate',
+    'loyaltyRedemptionValue',
+    'loyaltyExpiryDays',
     'businessName',
     'established_date',
     'business_license_number',

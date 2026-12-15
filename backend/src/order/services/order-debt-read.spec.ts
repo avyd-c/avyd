@@ -39,6 +39,8 @@ function setup() {
       requestPayment: jest.fn(),
       verifyPayment: jest.fn(),
     } as never,
+    // #322: these tests read debts, never complete an order.
+    { earnForCompletedOrder: jest.fn() } as never,
   );
   return { service, orderRepository };
 }

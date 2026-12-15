@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 
-import type { SubscriptionPlan } from 'src/generated/prisma/client';
+import type { Prisma, SubscriptionPlan } from 'src/generated/prisma/client';
 import { toUuidOrNull } from 'src/common/utils/uuid';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -37,6 +37,8 @@ export const LIMIT_FEATURES = [
   'inventory',
   'receipts',
   'ai',
+  // #322: the loyalty programme. An on/off capability, never a counter.
+  'loyalty',
 ] as const;
 export type LimitFeature = (typeof LIMIT_FEATURES)[number];
 
@@ -63,6 +65,7 @@ export type PlanLimitColumns = Pick<
   | 'inventory'
   | 'receipts'
   | 'ai'
+  | 'loyalty'
   | 'aiRequestsPerMonth'
   | 'employees'
   | 'cashRegisters'
@@ -86,6 +89,7 @@ export function planLimitsOf(plan: PlanLimitColumns): PlanLimitsResponse {
     inventory: plan.inventory === true,
     receipts: plan.receipts === true,
     ai: plan.ai === true,
+    loyalty: plan.loyalty === true,
     aiRequestsPerMonth: plan.aiRequestsPerMonth ?? null,
     employees: plan.employees ?? null,
     cashRegisters: plan.cashRegisters ?? null,
@@ -135,11 +139,19 @@ export class PlanLimitsService {
    * an owner is never left without a plan to enforce. Only a missing `free` row
    * is fatal: that means the seeder never ran, and guessing a ceiling would
    * hand a deployment free use of everything it is meant to meter.
+   *
+   * `db` is the caller's transaction when this runs inside one (#322): the
+   * interactive transaction already holds a connection, so opening a second
+   * one from the root client can exhaust the pool, and the downgrade write
+   * below must join the caller's unit instead of committing on its own.
    */
-  async resolvePlan(userId: string): Promise<PlanWithLimits> {
+  async resolvePlan(
+    userId: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<PlanWithLimits> {
     const userUuid = toUuidOrNull(userId);
     const user = userUuid
-      ? await this.prisma.user.findUnique({
+      ? await db.user.findUnique({
           where: { id: userUuid },
           select: { currentPlanId: true, subscriptionEndDate: true },
         })
@@ -149,7 +161,7 @@ export class PlanLimitsService {
     // populated document to unwrap, only a nullable UUID to validate.
     const referencedId = toUuidOrNull(user?.currentPlanId);
     const referenced = referencedId
-      ? await this.prisma.subscriptionPlan.findFirst({
+      ? await db.subscriptionPlan.findFirst({
           where: { id: referencedId, isActive: true },
         })
       : null;
@@ -170,12 +182,12 @@ export class PlanLimitsService {
         end.getTime() < graceCutoff.getTime() &&
         referenced.key !== 'free'
       ) {
-        const free = await this.findFreePlan();
+        const free = await this.findFreePlan(db);
         if (free) {
           // The expired state that justified the downgrade must still be live
           // at write time. If verify activated a fresh term between the read
           // and here, this matches no row and the paid plan survives.
-          await this.prisma.user.updateMany({
+          await db.user.updateMany({
             where: {
               id: userUuid,
               currentPlanId: referenced.id,
@@ -193,15 +205,17 @@ export class PlanLimitsService {
       return withPlanLimits(referenced);
     }
 
-    const free = await this.findFreePlan();
+    const free = await this.findFreePlan(db);
     if (!free) {
       throw new NotFoundException(this.i18n.t('subscription.plan_not_found'));
     }
     return free;
   }
 
-  private async findFreePlan(): Promise<PlanWithLimits | null> {
-    const free = await this.prisma.subscriptionPlan.findFirst({
+  private async findFreePlan(
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<PlanWithLimits | null> {
+    const free = await db.subscriptionPlan.findFirst({
       where: { key: 'free' },
     });
     return free ? withPlanLimits(free) : null;
@@ -296,11 +310,32 @@ export class PlanLimitsService {
   async assertFeatureAllowed(
     userId: string,
     feature: LimitFeature,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
-    const plan = await this.resolvePlan(userId);
+    const plan = await this.resolvePlan(userId, db);
     if (!plan.limits[feature]) {
       throw new PlanLimitExceededException(await this.requiredPlanFor(plan));
     }
+  }
+
+  /**
+   * The non-throwing sibling of `assertFeatureAllowed` (#322).
+   *
+   * Used where a missed capability must skip optional work instead of refusing
+   * the request: completing an order credits loyalty points only when the plan
+   * carries the feature, but the completion itself must never fail for it.
+   * A flag is on/off, so this is exactly `limits[feature] === true`.
+   *
+   * `db` is the caller's transaction when one is already open (#322); the
+   * default keeps every existing caller on the root client.
+   */
+  async isFeatureAllowed(
+    userId: string,
+    feature: LimitFeature,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const plan = await this.resolvePlan(userId, db);
+    return plan.limits[feature] === true;
   }
 
   /**

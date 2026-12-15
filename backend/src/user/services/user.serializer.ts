@@ -26,6 +26,11 @@ type UserRow = Pick<
   // #309: receipt rates in basis points (10000 = 100%).
   | 'serviceChargeRate'
   | 'taxRate'
+  // #322: loyalty programme settings.
+  | 'loyaltyEnabled'
+  | 'loyaltyEarnRate'
+  | 'loyaltyRedemptionValue'
+  | 'loyaltyExpiryDays'
   | 'established_date'
   | 'business_license_number'
   | 'tax_id'
@@ -69,6 +74,11 @@ export class UserSerializer {
       // #309: the settings screen reads the current rates back from here.
       serviceChargeRate: user.serviceChargeRate,
       taxRate: user.taxRate,
+      // #322: the loyalty settings screen reads these back from here.
+      loyaltyEnabled: user.loyaltyEnabled,
+      loyaltyEarnRate: user.loyaltyEarnRate,
+      loyaltyRedemptionValue: user.loyaltyRedemptionValue,
+      loyaltyExpiryDays: user.loyaltyExpiryDays,
       established_date: user.established_date ?? undefined,
       business_license_number: user.business_license_number ?? undefined,
       tax_id: user.tax_id ?? undefined,

@@ -31,6 +31,7 @@ const LIMITS = {
   inventory: true,
   receipts: true,
   ai: true,
+  loyalty: true,
   aiRequestsPerMonth: 100,
   employees: 2,
   cashRegisters: 2,
