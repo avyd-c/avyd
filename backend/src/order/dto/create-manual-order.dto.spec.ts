@@ -143,3 +143,45 @@ describe('discountCode (#197)', () => {
     }
   });
 });
+
+describe('tip (#309)', () => {
+  it('accepts an absent tip, like the pre-#309 wire', async () => {
+    expect(await validateDto(manualDto())).toHaveLength(0);
+  });
+
+  it('accepts zero, a normal tip and the 1,000,000,000 cap', async () => {
+    for (const tip of [0, 5000, 1_000_000_000]) {
+      expect(await validateDto(manualDto({ tip }))).toHaveLength(0);
+    }
+  });
+
+  it('coerces a numeric string to an integer', () => {
+    expect(manualDto({ tip: '5000' }).tip).toBe(5000);
+  });
+
+  it('rejects a negative, fractional or over-cap tip', async () => {
+    for (const tip of [-1, 1.5, 1_000_000_001]) {
+      const errors = await validateDto(manualDto({ tip }));
+      const tipError = errors.find((e) => e.property === 'tip');
+      expect(tipError).toBeDefined();
+      expect(Object.values(tipError?.constraints ?? {})).toContain(
+        'order.tip_invalid',
+      );
+    }
+  });
+
+  it('rejects every server-computed money field from the client', async () => {
+    for (const field of [
+      'serviceCharge',
+      'tax',
+      'serviceChargeRate',
+      'taxRate',
+      'subtotal',
+      'discount',
+      'total',
+    ]) {
+      const errors = await validateDto(manualDto({ [field]: 1000 }));
+      expect(errors.some((e) => e.property === field)).toBe(true);
+    }
+  });
+});

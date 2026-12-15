@@ -284,6 +284,10 @@ model User {
   // #215: minutes a pending order may wait before the sweep cancels it.
   // Zero disables automatic expiry for this tenant.
   pendingOrderTtlMinutes  Int                 @default(60)
+  // #309: receipt rates in basis points (10000 = 100%), read when an order is
+  // priced. Zero (the default) charges nothing, exactly the pre-#309 behaviour.
+  serviceChargeRate       Int                 @default(0)
+  taxRate                 Int                 @default(0)
   established_date        DateTime?           @db.Timestamptz(3)
   business_license_number String?
   tax_id                  String?
@@ -741,6 +745,11 @@ model Order {
 
   subtotal      Int                 @default(0)
   discount      Int                 @default(0)
+  // #309: the receipt breakdown frozen at creation, integer Rial. Existing
+  // rows default to 0, so a legacy order stays total = subtotal - discount.
+  serviceCharge Int                 @default(0)
+  tax           Int                 @default(0)
+  tip           Int                 @default(0)
   total         Int                 @default(0)
 
   // #197: the promo frozen on the order. `discountCode` is the text snapshot

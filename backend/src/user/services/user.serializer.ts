@@ -23,6 +23,9 @@ type UserRow = Pick<
   | 'payment_methods'
   // #215: minutes a pending order may wait before the expiry sweep cancels it.
   | 'pendingOrderTtlMinutes'
+  // #309: receipt rates in basis points (10000 = 100%).
+  | 'serviceChargeRate'
+  | 'taxRate'
   | 'established_date'
   | 'business_license_number'
   | 'tax_id'
@@ -63,6 +66,9 @@ export class UserSerializer {
       ordering_methods: user.ordering_methods,
       payment_methods: user.payment_methods,
       pendingOrderTtlMinutes: user.pendingOrderTtlMinutes,
+      // #309: the settings screen reads the current rates back from here.
+      serviceChargeRate: user.serviceChargeRate,
+      taxRate: user.taxRate,
       established_date: user.established_date ?? undefined,
       business_license_number: user.business_license_number ?? undefined,
       tax_id: user.tax_id ?? undefined,

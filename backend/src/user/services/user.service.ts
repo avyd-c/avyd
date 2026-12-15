@@ -75,6 +75,10 @@ export class UserService {
     'payment_methods',
     // #215: the pending-order expiry window; zero disables the sweep.
     'pendingOrderTtlMinutes',
+    // #309: receipt rates in basis points; one list, so the owner and the
+    // admin settings screens write the same two columns.
+    'serviceChargeRate',
+    'taxRate',
     'businessName',
     'established_date',
     'business_license_number',

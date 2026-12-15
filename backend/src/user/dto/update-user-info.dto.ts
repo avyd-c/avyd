@@ -203,6 +203,31 @@ export class UpdateUserInfoDto {
   @Type(() => Number)
   pendingOrderTtlMinutes?: number;
 
+  /**
+   * Service-charge rate in basis points (#309): 10000 = 100%, so 1000 = 10%.
+   * Integer only; the order flow computes
+   * `serviceCharge = round((subtotal - discount) * rate / 10000)`.
+   * 0 (the default) disables the service charge.
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.service_charge_rate_invalid' })
+  @Min(0, { message: 'user.service_charge_rate_invalid' })
+  @Max(10000, { message: 'user.service_charge_rate_invalid' })
+  @Type(() => Number)
+  serviceChargeRate?: number;
+
+  /**
+   * Tax rate in basis points (#309): 10000 = 100%, so 1000 = 10%.
+   * Computed on the same discounted base as the service charge.
+   * 0 (the default) disables tax.
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.tax_rate_invalid' })
+  @Min(0, { message: 'user.tax_rate_invalid' })
+  @Max(10000, { message: 'user.tax_rate_invalid' })
+  @Type(() => Number)
+  taxRate?: number;
+
   @IsOptional()
   @IsString()
   @Transform(blankStringToAbsent)

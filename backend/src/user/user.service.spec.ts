@@ -343,6 +343,24 @@ describe('UserService', () => {
       );
     });
 
+    it('persists the receipt rates, including zero', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+
+      await ctx.service.updateUserInfo(
+        userId,
+        await throughPipe({ serviceChargeRate: 0, taxRate: '1000' }),
+      );
+
+      // Basis points (1000 = 10%). Zero is the off switch and must be
+      // written.
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        { serviceChargeRate: 0, taxRate: 1000 },
+        ctx.prisma,
+      );
+    });
+
     it('does not ask for a verification code for a blank email', async () => {
       const ctx = setup();
       ctx.userRepo.findById.mockResolvedValue(userDoc({ email }));
@@ -793,6 +811,23 @@ describe('UserService', () => {
       // empty, but this is a real update and must not become a 400.
       expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
         isActive: false,
+      });
+    });
+
+    it('writes the receipt rates through the shared whitelist', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+
+      await ctx.service.adminUpdateUser(
+        userId,
+        await throughPipe({ serviceChargeRate: '1000', taxRate: 500 }),
+      );
+
+      // One list for owner and admin: the admin settings screen writes the
+      // same two columns.
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(userId, {
+        serviceChargeRate: 1000,
+        taxRate: 500,
       });
     });
 

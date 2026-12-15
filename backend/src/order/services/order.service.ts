@@ -182,6 +182,10 @@ export interface OrderResponse {
   items: OrderItemResponse[];
   subtotal: number;
   discount: number;
+  /** #309: frozen receipt breakdown, integer Rial. Always present; 0 on legacy rows. */
+  serviceCharge: number;
+  tax: number;
+  tip: number;
   /** #197: echoed only when a promo code was applied to this order. */
   discountCode?: string;
   total: number;
@@ -606,6 +610,36 @@ export class OrderService {
         `Order settings unreadable for owner ${ownerId}: ${String(err)}`,
       );
       return null;
+    }
+  }
+
+  /**
+   * #309: the tenant's receipt rates in basis points (10000 = 100%).
+   *
+   * Read from the owner row at pricing time and never echoed on the order:
+   * the frozen amounts are the receipt truth, so a later rate change cannot
+   * rewrite history. Fail-open like `readOrderSettings` — an unreadable row
+   * must not close a business that is still taking orders, and defaulting to
+   * zero can only undercharge, never overcharge. A missing row (or a legacy
+   * tenant) reads as zero, which is exactly the pre-#309 behaviour.
+   */
+  private async readTenantRates(
+    ownerId: string,
+  ): Promise<{ serviceChargeRate: number; taxRate: number }> {
+    try {
+      const row = await this.prisma.user.findUnique({
+        where: { id: ownerId },
+        select: { serviceChargeRate: true, taxRate: true },
+      });
+      return {
+        serviceChargeRate: num(row?.serviceChargeRate),
+        taxRate: num(row?.taxRate),
+      };
+    } catch (err) {
+      this.logger.warn(
+        `Tenant rates unreadable for owner ${ownerId}: ${String(err)}`,
+      );
+      return { serviceChargeRate: 0, taxRate: 0 };
     }
   }
 
@@ -1581,12 +1615,23 @@ export class OrderService {
         ? await this.resolveOrderDiscount(ownerId, dto.discountCode, subtotal)
         : null;
     const discount = applied?.amount ?? 0;
-    const total = subtotal - discount;
+    // #309: the receipt is priced on the discounted net. Both rates come from
+    // the tenant row and are basis points (10000 = 100%); tax is computed on
+    // the same net base as the service charge, never on top of it.
+    const { serviceChargeRate, taxRate } = await this.readTenantRates(ownerId);
+    const net = subtotal - discount;
+    const serviceCharge = Math.round((net * serviceChargeRate) / 10000);
+    const tax = Math.round((net * taxRate) / 10000);
+    const tip = dto.tip ?? 0;
+    const total = net + serviceCharge + tax + tip;
 
     const INT4_MAX = 2147483647;
     if (
       lines.some((l) => l.lineTotal > INT4_MAX) ||
       subtotal > INT4_MAX ||
+      serviceCharge > INT4_MAX ||
+      tax > INT4_MAX ||
+      tip > INT4_MAX ||
       total > INT4_MAX
     ) {
       throw new BadRequestException('order.total_too_large');
@@ -1633,6 +1678,9 @@ export class OrderService {
               items: lines,
               subtotal,
               discount,
+              serviceCharge,
+              tax,
+              tip,
               total,
               status: 'pending',
               notes: dto.notes?.trim() ?? '',
@@ -2699,6 +2747,11 @@ export class OrderService {
       items,
       subtotal: num(order.subtotal),
       discount: num(order.discount),
+      // #309: always on the wire. A pre-migration row (or an old fixture)
+      // reads as zero, the same receipt it always had.
+      serviceCharge: num(order.serviceCharge),
+      tax: num(order.tax),
+      tip: num(order.tip),
       total: num(order.total),
       status: str(order.status, 'pending'),
       statusHistory: history,

@@ -26,6 +26,8 @@ function row(overrides: Record<string, unknown> = {}) {
     telegramHandle: 'rose_cafe',
     menuLanguages: ['fa'],
     pendingOrderTtlMinutes: 60,
+    serviceChargeRate: 1000,
+    taxRate: 500,
     role: 'user',
     isActive: true,
     currentPlanId: null,
@@ -70,6 +72,16 @@ describe('UserSerializer', () => {
       );
 
       expect(result.pendingOrderTtlMinutes).toBe(0);
+    });
+
+    it('exposes the receipt rates in basis points, keeping zero', () => {
+      const result = UserSerializer.serialize(
+        row({ serviceChargeRate: 0, taxRate: 10000 }) as never,
+      );
+
+      // 10000 = 100%. Zero is the off switch, not an absent setting.
+      expect(result.serviceChargeRate).toBe(0);
+      expect(result.taxRate).toBe(10000);
     });
 
     it('maps the row id to the wire _id and the plan scalar to currentPlan', () => {
@@ -170,6 +182,8 @@ describe('UserSerializer', () => {
           'ordering_methods',
           'payment_methods',
           'pendingOrderTtlMinutes',
+          'serviceChargeRate',
+          'taxRate',
           'established_date',
           'business_license_number',
           'tax_id',

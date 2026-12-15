@@ -33,13 +33,44 @@
 - فیلد اختیاری درخواست: `discountCode` (رشته، حداکثر ۴۰ کاراکتر؛ trim و upper-case سمت سرور).
   کلاینت هرگز مبلغ (`discount`/`total`) نمی‌فرستد؛ پیپ استریکت آن را ۴۰۰ می‌کند.
 - سرور کد را از `DiscountCode` حل می‌کند و مبلغ را از پیکربندی ذخیره‌شده حساب می‌کند:
-  `discount = min(max(raw, 0), subtotal)` و `total = subtotal - discount` (می‌تواند صفر شود).
+  `discount = min(max(raw, 0), subtotal)` و `total = subtotal - discount` (می‌تواند صفر شود؛
+  حق سرویس/مالیات/انعام به آن اضافه می‌شوند — بخش #309).
 - پاسخ: همان `order.order_created` با `subtotal`، `discount`، `total` و `discountCode` (فقط وقتی کد اعمال شده باشد).
 - خطاها (۴۰۰، کلید i18n در هر دو لوکال): `order.discount_invalid` (ناشناخته/غیرفعال)،
   `order.discount_expired`، `order.discount_used_up`، `order.discount_not_applicable`.
 - مصرف کد اتمیک با ساخت سفارش در همان تراکنش است؛ لغو سفارش (عمومی یا `POST /order/status` به
   `cancelled`) دقیقاً یک‌بار آزاد می‌کند. کدهای اشتراک (`applicablePlans`) در مسیر سفارش نادیده
   گرفته می‌شوند و کد سفارشی در مسیر خرید اشتراک رد می‌شود.
+
+## انعام، حق سرویس و مالیات سفارش (`POST /order/public/:slug` و `POST /order/create`)
+
+- فیلد اختیاری درخواست: `tip` (عدد صحیح ریال، ۰ تا ۱٬۰۰۰٬۰۰۰٬۰۰۰). این **تنها** فیلد پولی است که
+  کلاینت می‌فرستد؛ `serviceCharge`، `tax`، `serviceChargeRate`، `taxRate`، `subtotal`، `discount`
+  و `total` سمت سرور حساب می‌شوند و پیپ استریکت هر کدام را ۴۰۰ می‌کند. نبودن یا صفر بودن `tip`
+  دقیقاً رفتار قبل از #309 است.
+- نرخ‌ها روی ردیف کسب‌وکار تنظیم می‌شوند: `serviceChargeRate` و `taxRate` بر حسب basis point
+  (۱۰۰۰۰ = ۱۰۰٪، ۱۰۰۰ = ۱۰٪). این دو را با `GET /user/me` می‌خوانید و با `POST /user/update`
+  (یا `POST /admin/user/:id`) می‌نویسید؛ مقدار پیش‌فرض صفر است، یعنی بدون حق سرویس و مالیات.
+  در فرم multipart، کنترل خالی را حذف کنید و هرگز `""` نفرستید: به صفر تبدیل می‌شود و نرخ را پاک می‌کند.
+- محاسبه در زمان ساخت سفارش، با گرد کردن نیم‌به‌بالا (`Math.round`) به ریال صحیح:
+  - `net = subtotal - discount` — تخفیف اول اعمال می‌شود و همیشه در بازهٔ ۰ تا `subtotal` است.
+  - `serviceCharge = round(net * serviceChargeRate / 10000)`
+  - `tax = round(net * taxRate / 10000)` — روی همان `net`، نه روی `net + serviceCharge` (بدون ترکیب).
+  - `tip = tip ?? 0`
+  - `total = net + serviceCharge + tax + tip`
+- سقف‌ها: نرخ‌ها ۰ تا ۱۰۰۰۰ و `tip` تا ۱٬۰۰۰٬۰۰۰٬۰۰۰؛ `lineTotal`، `subtotal`، `serviceCharge`،
+  `tax`، `tip` و `total` هر کدام باید حداکثر `INT4_MAX` (۲۱۴۷۴۸۳۶۴۷) باشند، وگرنه ۴۰۰
+  `order.total_too_large`.
+- پاسخ `order.order_created` علاوه بر فیلدهای فعلی، `serviceCharge`، `tax` و `tip` را همیشه دارد
+  (عدد صحیح ریال؛ سفارش قدیمی صفر). `total` همان مبلغی است که مشتری می‌پردازد، پس `tip` داخل آن
+  است: ردیف بدهی سفارش نسیه و سقف بازپرداخت هم آن را شامل می‌شوند (قواعدشان عوض نشده).
+- انعام جدا گزارش می‌شود، اما جمع‌های درآمد (`GET /orders/summary` و `GET /orders/trend`) همچنان
+  `sum(total)` هستند.
+- `tip` بخشی از بدنهٔ اعتبارسنجی‌شده است، پس در fingerprint کلید idempotency هم هست: همان
+  `idempotencyKey` با `tip` متفاوت → ۴۰۹ `order.create_idempotency_conflict`.
+- خطا (۴۰۰، هر دو لوکال): `order.tip_invalid` برای `tip` منفی، غیرصحیح یا بیشتر از سقف.
+- سفارش‌های قدیمی backfill نمی‌شوند: هر پنج ستون پیش‌فرض صفر دارند، پس
+  `total = subtotal - discount` آن‌ها تغییر نمی‌کند و نرخ صفر هیچ کسب‌وکاری را گران‌تر نمی‌کند.
 
 ## کلید idempotency ساخت سفارش (`POST /order/create`)
 
