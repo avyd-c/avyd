@@ -195,6 +195,52 @@ void main() {
       expect(harness.clears, 0);
       expect(harness.expiries, 0);
     });
+
+    test('بدنهٔ multipart بعد از ۴۰۱ → refresh → تکرار دوباره ساخته می‌شود', () async {
+      // FormData یک‌بارمصرف است؛ بدون بازسازی، دیسپچ دوم در fetch
+      // «already finalized» می‌شکند حتی اگر refresh موفق شده باشد.
+      const fields = <String, String>{
+        'categoryId': 'cat-1',
+        'name': 'چای',
+        'price': '50000',
+        'available': 'true',
+      };
+      var itemCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            return _json('{"ok":true}', 200);
+          }
+          itemCalls += 1;
+          if (itemCalls == 1) {
+            return _json('{"message":"expired"}', 401);
+          }
+          final data = options.data;
+          expect(data, isA<FormData>());
+          expect(<String, String>{
+            for (final field in (data as FormData).fields)
+              field.key: field.value,
+          }, fields);
+          return _json(
+            '{"success":true,"message":"ok","statusCode":200,'
+            '"data":{"id":"menu-1"}}',
+            200,
+          );
+        }),
+      );
+      final client = ApiClient.forTest(harness.dio);
+
+      final response = await client
+          .postMultipart<Map<String, dynamic>>(
+            '/item/create',
+            fields: fields,
+            decode: (raw) => raw as Map<String, dynamic>,
+          )
+          .timeout(const Duration(seconds: 2));
+
+      expect(response.success, isTrue);
+      expect(itemCalls, 2, reason: 'یک نوشتن، یک تکرار بعد از refresh');
+    });
   });
 
   group('AuthInterceptor — ۴۰۱ مسیرهای auth همان پاسخ است', () {

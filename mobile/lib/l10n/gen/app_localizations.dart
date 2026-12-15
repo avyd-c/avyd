@@ -1361,7 +1361,7 @@ abstract class AppLocalizations {
   /// No description provided for @menuDetailEmptyBody.
   ///
   /// In fa, this message translates to:
-  /// **'آیتم‌ها را از پنل وب اضافه کنید و دوباره تلاش کنید.'**
+  /// **'با دکمهٔ «آیتم تازه» اولین آیتم را بسازید.'**
   String get menuDetailEmptyBody;
 
   /// No description provided for @menuItemNotFound.
@@ -1657,6 +1657,288 @@ abstract class AppLocalizations {
   /// In fa, this message translates to:
   /// **'درخواست ویرایش پذیرفته نشد'**
   String get menuEditErrorForm;
+
+  /// No description provided for @menuItemCreateAction.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم تازه'**
+  String get menuItemCreateAction;
+
+  /// No description provided for @menuItemCreateTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت آیتم منو'**
+  String get menuItemCreateTitle;
+
+  /// No description provided for @menuItemCreateTitleNamed.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم تازه در «{name}»'**
+  String menuItemCreateTitleNamed(String name);
+
+  /// No description provided for @menuItemCreateLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت دسته‌های منو…'**
+  String get menuItemCreateLoading;
+
+  /// No description provided for @menuItemCreateLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت این منو برای ساخت آیتم ناموفق بود'**
+  String get menuItemCreateLoadFailed;
+
+  /// No description provided for @menuItemCreateNoCategories.
+  ///
+  /// In fa, this message translates to:
+  /// **'این منو هنوز دسته‌ای ندارد'**
+  String get menuItemCreateNoCategories;
+
+  /// No description provided for @menuItemCreateNoCategoriesBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'هر آیتم باید در یک دسته باشد؛ اول یک دسته بسازید.'**
+  String get menuItemCreateNoCategoriesBody;
+
+  /// No description provided for @menuItemCreateCategoryLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسته'**
+  String get menuItemCreateCategoryLabel;
+
+  /// No description provided for @menuItemCreateNameLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام آیتم'**
+  String get menuItemCreateNameLabel;
+
+  /// No description provided for @menuItemCreateNameHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'مثلاً پیتزا پپرونی'**
+  String get menuItemCreateNameHint;
+
+  /// No description provided for @menuItemCreateCreated.
+  ///
+  /// In fa, this message translates to:
+  /// **'آیتم ساخته شد'**
+  String get menuItemCreateCreated;
+
+  /// No description provided for @menuItemCreateInvalidForm.
+  ///
+  /// In fa, this message translates to:
+  /// **'فرم کامل نیست؛ فیلدهای مشخص‌شده را بررسی کنید'**
+  String get menuItemCreateInvalidForm;
+
+  /// No description provided for @menuItemCreateUnpublishedBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این آیتم هنوز روی سرور نیست؛ فقط با «ساخت آیتم» به منو اضافه می‌شود.'**
+  String get menuItemCreateUnpublishedBody;
+
+  /// No description provided for @menuItemCreateDiffName.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام: {name}'**
+  String menuItemCreateDiffName(String name);
+
+  /// No description provided for @menuItemCreateDiffPrice.
+  ///
+  /// In fa, this message translates to:
+  /// **'قیمت: {price}'**
+  String menuItemCreateDiffPrice(String price);
+
+  /// No description provided for @menuItemCreateDiffDescription.
+  ///
+  /// In fa, this message translates to:
+  /// **'توضیحات: {description}'**
+  String menuItemCreateDiffDescription(String description);
+
+  /// No description provided for @menuItemCreateDiffAvailable.
+  ///
+  /// In fa, this message translates to:
+  /// **'وضعیت: {available}'**
+  String menuItemCreateDiffAvailable(String available);
+
+  /// No description provided for @menuItemCreatePublish.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت آیتم'**
+  String get menuItemCreatePublish;
+
+  /// No description provided for @menuItemCreatePublishing.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال ساخت…'**
+  String get menuItemCreatePublishing;
+
+  /// No description provided for @menuItemCreateRevert.
+  ///
+  /// In fa, this message translates to:
+  /// **'پاک کردن فرم'**
+  String get menuItemCreateRevert;
+
+  /// No description provided for @menuCategoryManageAction.
+  ///
+  /// In fa, this message translates to:
+  /// **'مدیریت دسته‌ها'**
+  String get menuCategoryManageAction;
+
+  /// No description provided for @menuCategoryTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'مدیریت دسته‌ها'**
+  String get menuCategoryTitle;
+
+  /// No description provided for @menuCategoryTitleNamed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسته‌های «{name}»'**
+  String menuCategoryTitleNamed(String name);
+
+  /// No description provided for @menuCategoryLoadFailed.
+  ///
+  /// In fa, this message translates to:
+  /// **'دریافت دسته‌های این منو ناموفق بود'**
+  String get menuCategoryLoadFailed;
+
+  /// No description provided for @menuCategoryLoading.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال دریافت دسته‌ها…'**
+  String get menuCategoryLoading;
+
+  /// No description provided for @menuCategoryListTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسته‌های منو ({count})'**
+  String menuCategoryListTitle(String count);
+
+  /// No description provided for @menuCategoryEmpty.
+  ///
+  /// In fa, this message translates to:
+  /// **'هنوز دسته‌ای ندارید'**
+  String get menuCategoryEmpty;
+
+  /// No description provided for @menuCategoryEmptyBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'اولین دسته را از فرم بالا بسازید تا آیتم‌ها به آن اضافه شوند.'**
+  String get menuCategoryEmptyBody;
+
+  /// No description provided for @menuCategoryNewLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'دستهٔ تازه'**
+  String get menuCategoryNewLabel;
+
+  /// No description provided for @menuCategoryRenameTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییر نام «{name}»'**
+  String menuCategoryRenameTitle(String name);
+
+  /// No description provided for @menuCategoryNameLabel.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام دسته'**
+  String get menuCategoryNameLabel;
+
+  /// No description provided for @menuCategoryNewHint.
+  ///
+  /// In fa, this message translates to:
+  /// **'مثلاً نوشیدنی'**
+  String get menuCategoryNewHint;
+
+  /// No description provided for @menuCategoryUnpublishedBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'این تغییر فقط روی گوشی شماست؛ تا انتشار روی منو اعمال نمی‌شود.'**
+  String get menuCategoryUnpublishedBody;
+
+  /// No description provided for @menuCategorySave.
+  ///
+  /// In fa, this message translates to:
+  /// **'ذخیرهٔ نام'**
+  String get menuCategorySave;
+
+  /// No description provided for @menuCategorySaving.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال ذخیره…'**
+  String get menuCategorySaving;
+
+  /// No description provided for @menuCategoryCreate.
+  ///
+  /// In fa, this message translates to:
+  /// **'ساخت دسته'**
+  String get menuCategoryCreate;
+
+  /// No description provided for @menuCategoryCreating.
+  ///
+  /// In fa, this message translates to:
+  /// **'در حال ساخت…'**
+  String get menuCategoryCreating;
+
+  /// No description provided for @menuCategoryRevert.
+  ///
+  /// In fa, this message translates to:
+  /// **'بازگردانی'**
+  String get menuCategoryRevert;
+
+  /// No description provided for @menuCategoryCreated.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسته ساخته شد'**
+  String get menuCategoryCreated;
+
+  /// No description provided for @menuCategoryRenamed.
+  ///
+  /// In fa, this message translates to:
+  /// **'نام دسته ذخیره شد'**
+  String get menuCategoryRenamed;
+
+  /// No description provided for @menuCategoryInvalidForm.
+  ///
+  /// In fa, this message translates to:
+  /// **'فرم کامل نیست؛ نام دسته را بررسی کنید'**
+  String get menuCategoryInvalidForm;
+
+  /// No description provided for @menuCategoryDeleteTitle.
+  ///
+  /// In fa, this message translates to:
+  /// **'حذف «{name}»؟'**
+  String menuCategoryDeleteTitle(String name);
+
+  /// No description provided for @menuCategoryDeleteBody.
+  ///
+  /// In fa, this message translates to:
+  /// **'همهٔ آیتم‌های این دسته هم حذف می‌شوند. این عمل قابل بازگشت نیست.'**
+  String get menuCategoryDeleteBody;
+
+  /// No description provided for @menuCategoryDeleteConfirm.
+  ///
+  /// In fa, this message translates to:
+  /// **'بله، حذف کن'**
+  String get menuCategoryDeleteConfirm;
+
+  /// No description provided for @menuCategoryDeleted.
+  ///
+  /// In fa, this message translates to:
+  /// **'دسته حذف شد'**
+  String get menuCategoryDeleted;
+
+  /// No description provided for @menuCategoryRename.
+  ///
+  /// In fa, this message translates to:
+  /// **'تغییر نام'**
+  String get menuCategoryRename;
+
+  /// No description provided for @menuCategoryDelete.
+  ///
+  /// In fa, this message translates to:
+  /// **'حذف دسته'**
+  String get menuCategoryDelete;
 }
 
 class _AppLocalizationsDelegate

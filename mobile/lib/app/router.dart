@@ -6,6 +6,8 @@ import 'package:avyd_mobile/features/auth/login_screen.dart';
 import 'package:avyd_mobile/features/auth/splash_page.dart';
 import 'package:avyd_mobile/features/debts/debt_detail_screen.dart';
 import 'package:avyd_mobile/features/debts/debts_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_categories_screen.dart';
+import 'package:avyd_mobile/features/menu/menu_create_item_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_detail_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_item_detail_screen.dart';
 import 'package:avyd_mobile/features/menu/menu_item_edit_screen.dart';
@@ -102,6 +104,20 @@ final routerProvider = Provider<GoRouter>((ref) {
                       menuId: state.pathParameters['id'] ?? '',
                     ),
                     routes: <RouteBase>[
+                      GoRoute(
+                        path: 'categories',
+                        builder: (context, state) => MenuCategoriesScreen(
+                          menuId: state.pathParameters['id'] ?? '',
+                        ),
+                      ),
+                      // `item/new` قبل از `item/:itemId` اعلان می‌شود؛
+                      // go_router به ترتیب تطبیق می‌دهد و «new» شناسه نیست.
+                      GoRoute(
+                        path: 'item/new',
+                        builder: (context, state) => MenuCreateItemScreen(
+                          menuId: state.pathParameters['id'] ?? '',
+                        ),
+                      ),
                       GoRoute(
                         path: 'item/:itemId',
                         builder: (context, state) => MenuItemDetailScreen(

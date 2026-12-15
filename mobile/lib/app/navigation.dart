@@ -32,6 +32,14 @@ abstract final class AppRoutes {
   /// یک منو با دسته‌ها و آیتم‌ها.
   static String menuDetail(String id) => '$menu/$id';
 
+  /// مدیریت دسته‌های یک منو (#305)؛ زیرمسیر صفحهٔ منو.
+  static String menuCategories(String menuId) =>
+      '${menuDetail(menuId)}/categories';
+
+  /// ساخت یک آیتم تازه (#305)؛ `item/new` قبل از `item/:itemId` اعلان می‌شود.
+  static String menuItemCreate(String menuId) =>
+      '${menuDetail(menuId)}/item/new';
+
   /// یک آیتم داخل منوی مشخص؛ `item` یک قطعهٔ ثابت است، پس با `:id`
   /// قاطی نمی‌شود.
   static String menuItem(String menuId, String itemId) =>

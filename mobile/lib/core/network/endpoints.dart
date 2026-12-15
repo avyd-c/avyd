@@ -79,8 +79,9 @@ abstract final class Endpoints {
   static const String createOrder = '/order/create';
 
   // ── منو ──────────────────────────────────────────────────────────────────
-  // خواندن‌های منو برای انتخابگر سفارش دستی و مرور، و تنها نوشتن این برش:
-  // ویرایش یک آیتم (#304). create/delete هنوز در اپ نیستند.
+  // خواندن‌های منو برای انتخابگر سفارش دستی و مرور، و نوشتن‌های این برش‌ها:
+  // ویرایش یک آیتم (#304)، ساخت آیتم و مدیریت دسته‌ها (#305). حذف آیتم هنوز
+  // در اپ نیست.
 
   /// `GET /menu?page=&limit=&search=` — فهرست صفحه‌ای منوهای مالک. بدون سقف.
   static const String menus = '/menu';
@@ -94,6 +95,25 @@ abstract final class Endpoints {
   /// `whitelist + forbidNonWhitelisted` دارد و هر کلید اضافه ۴۰۰ است. پاسخ
   /// کل درخت منوی تازه است (هم‌شکل `GET /menu/:id`).
   static const String updateMenuItem = '/item/update';
+
+  /// `POST /item/create` — ساخت آیتم (`CreateItemDto`). سقف ۳۰ در دقیقه.
+  /// مسیر multipart است (`@UploadForm` روی کنترلر)؛ بدنه فقط از
+  /// `MenuItemCreateDraft.buildCreateItemBody` و به شکل `toMultipart` بیاید.
+  /// پاسخ کل درخت منوی تازه است.
+  static const String createMenuItem = '/item/create';
+
+  /// `POST /category/create` — ساخت دسته (`CreateCategoryDto`). سقف ۳۰ در
+  /// دقیقه. multipart؛ بدنه فقط از `MenuCategoryDraft.buildCreateCategoryBody`.
+  static const String createMenuCategory = '/category/create';
+
+  /// `POST /category/update` — تغییر نام دسته (`UpdateCategoryDto`).
+  /// multipart؛ بدنه فقط از `MenuCategoryDraft.buildUpdateCategoryBody`.
+  static const String updateMenuCategory = '/category/update';
+
+  /// `DELETE /category/:id` — حذف دسته و آیتم‌هایش. `id` روی سیم UUID است
+  /// ولی مثل بقیه encode می‌شود. پاسخ کل درخت منوی تازه است.
+  static String menuCategoryOf(String id) =>
+      '/category/${Uri.encodeComponent(id)}';
 
   // ── دفتر بدهی مشتری (#226) ───────────────────────────────────────────────
   // سه مسیر از `OrderController`: فهرست و جزئیات با قابلیت `debts:read` و

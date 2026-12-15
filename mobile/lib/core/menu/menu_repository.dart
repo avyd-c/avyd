@@ -1,3 +1,4 @@
+import 'package:avyd_mobile/core/menu/menu_create_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_edit_draft.dart';
 import 'package:avyd_mobile/core/menu/menu_models.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
@@ -5,7 +6,8 @@ import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// دسترسی خواندنی منو برای انتخابگر سفارش دستی و مرور، و ویرایش یک آیتم (#304).
+/// دسترسی خواندنی منو برای انتخابگر سفارش دستی و مرور، ویرایش یک آیتم (#304)
+/// و ساخت آیتم/مدیریت دسته‌ها (#305).
 ///
 /// تنها جایی که `/menu` صدا زده می‌شود؛ درخواست از همان `ApiClient` می‌رود
 /// (قاعدهٔ `mobile/AGENTS.md` §۱) و خطا به `ApiFailure` نگاشت می‌شود.
@@ -77,6 +79,48 @@ class MenuRepository {
     final response = await _client.post<MenuDetail>(
       Endpoints.updateMenuItem,
       body: body.toJson(),
+      decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
+  }
+
+  /// `POST /item/create` — ساخت آیتم (#305).
+  ///
+  /// مسیر multipart است؛ بدنهٔ براکتی از [CreateItemBody.toMultipart] می‌آید
+  /// و اینجا فقط به `FormData` تبدیل می‌شود. پاسخ کل درخت منوی تازه است.
+  Future<MenuDetail> createItem(CreateItemBody body) async {
+    final response = await _client.postMultipart<MenuDetail>(
+      Endpoints.createMenuItem,
+      fields: body.toMultipart(),
+      decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
+  }
+
+  /// `POST /category/create` — ساخت دسته (#305)؛ پاسخ کل درخت منو.
+  Future<MenuDetail> createCategory(CreateCategoryBody body) async {
+    final response = await _client.postMultipart<MenuDetail>(
+      Endpoints.createMenuCategory,
+      fields: body.toMultipart(),
+      decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
+  }
+
+  /// `POST /category/update` — تغییر نام دسته (#305)؛ پاسخ کل درخت منو.
+  Future<MenuDetail> updateCategory(UpdateCategoryBody body) async {
+    final response = await _client.postMultipart<MenuDetail>(
+      Endpoints.updateMenuCategory,
+      fields: body.toMultipart(),
+      decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
+    );
+    return response.requireData();
+  }
+
+  /// `DELETE /category/:id` — حذف دسته (#305)؛ پاسخ کل درخت منو.
+  Future<MenuDetail> deleteCategory(String categoryId) async {
+    final response = await _client.delete<MenuDetail>(
+      Endpoints.menuCategoryOf(categoryId),
       decode: (raw) => MenuDetail.fromJson(asJsonMap(raw)),
     );
     return response.requireData();

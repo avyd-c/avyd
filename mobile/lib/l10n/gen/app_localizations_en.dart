@@ -684,7 +684,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get menuDetailEmptyBody =>
-      'Add items from the web panel and try again.';
+      'Create the first item with the “New item” button.';
 
   @override
   String get menuItemNotFound => 'This item was not found in the menu';
@@ -853,4 +853,171 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get menuEditErrorForm => 'The edit request was not accepted';
+
+  @override
+  String get menuItemCreateAction => 'New item';
+
+  @override
+  String get menuItemCreateTitle => 'Create menu item';
+
+  @override
+  String menuItemCreateTitleNamed(String name) {
+    return 'New item in “$name”';
+  }
+
+  @override
+  String get menuItemCreateLoading => 'Loading menu categories…';
+
+  @override
+  String get menuItemCreateLoadFailed =>
+      'Could not load this menu to create an item';
+
+  @override
+  String get menuItemCreateNoCategories => 'This menu has no categories yet';
+
+  @override
+  String get menuItemCreateNoCategoriesBody =>
+      'Every item belongs to a category; create one first.';
+
+  @override
+  String get menuItemCreateCategoryLabel => 'Category';
+
+  @override
+  String get menuItemCreateNameLabel => 'Item name';
+
+  @override
+  String get menuItemCreateNameHint => 'e.g. Pepperoni pizza';
+
+  @override
+  String get menuItemCreateCreated => 'Item created';
+
+  @override
+  String get menuItemCreateInvalidForm =>
+      'The form is incomplete; check the marked fields';
+
+  @override
+  String get menuItemCreateUnpublishedBody =>
+      'This item is not on the server yet; it is added to the menu only when you create it.';
+
+  @override
+  String menuItemCreateDiffName(String name) {
+    return 'Name: $name';
+  }
+
+  @override
+  String menuItemCreateDiffPrice(String price) {
+    return 'Price: $price';
+  }
+
+  @override
+  String menuItemCreateDiffDescription(String description) {
+    return 'Description: $description';
+  }
+
+  @override
+  String menuItemCreateDiffAvailable(String available) {
+    return 'Status: $available';
+  }
+
+  @override
+  String get menuItemCreatePublish => 'Create item';
+
+  @override
+  String get menuItemCreatePublishing => 'Creating…';
+
+  @override
+  String get menuItemCreateRevert => 'Clear the form';
+
+  @override
+  String get menuCategoryManageAction => 'Manage categories';
+
+  @override
+  String get menuCategoryTitle => 'Manage categories';
+
+  @override
+  String menuCategoryTitleNamed(String name) {
+    return 'Categories of “$name”';
+  }
+
+  @override
+  String get menuCategoryLoadFailed => 'Could not load this menu\'s categories';
+
+  @override
+  String get menuCategoryLoading => 'Loading categories…';
+
+  @override
+  String menuCategoryListTitle(String count) {
+    return 'Menu categories ($count)';
+  }
+
+  @override
+  String get menuCategoryEmpty => 'No categories yet';
+
+  @override
+  String get menuCategoryEmptyBody =>
+      'Create the first category above so items can be added to it.';
+
+  @override
+  String get menuCategoryNewLabel => 'New category';
+
+  @override
+  String menuCategoryRenameTitle(String name) {
+    return 'Rename “$name”';
+  }
+
+  @override
+  String get menuCategoryNameLabel => 'Category name';
+
+  @override
+  String get menuCategoryNewHint => 'e.g. Drinks';
+
+  @override
+  String get menuCategoryUnpublishedBody =>
+      'This change only lives on your phone; nothing is applied to the menu until you publish.';
+
+  @override
+  String get menuCategorySave => 'Save name';
+
+  @override
+  String get menuCategorySaving => 'Saving…';
+
+  @override
+  String get menuCategoryCreate => 'Create category';
+
+  @override
+  String get menuCategoryCreating => 'Creating…';
+
+  @override
+  String get menuCategoryRevert => 'Revert';
+
+  @override
+  String get menuCategoryCreated => 'Category created';
+
+  @override
+  String get menuCategoryRenamed => 'Category name saved';
+
+  @override
+  String get menuCategoryInvalidForm =>
+      'The form is incomplete; check the category name';
+
+  @override
+  String menuCategoryDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get menuCategoryDeleteBody =>
+      'Every item in this category is deleted too. This cannot be undone.';
+
+  @override
+  String get menuCategoryDeleteConfirm => 'Yes, delete';
+
+  @override
+  String get menuCategoryDeleted => 'Category deleted';
+
+  @override
+  String get menuCategoryRename => 'Rename';
+
+  @override
+  String get menuCategoryDelete => 'Delete category';
 }
