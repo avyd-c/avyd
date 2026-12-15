@@ -5,6 +5,7 @@ import {
   businessSchema,
   BusinessInput,
   BusinessValues,
+  BusinessPayload,
   businessTypes,
   orderingMethodValues,
   orderingMethods,
@@ -13,6 +14,7 @@ import {
   workingDaysOptions,
 } from "../schemas";
 import { methodsToForm, workingHoursToForm } from "../business-config";
+import { basisPointsToPercent, percentToBasisPoints } from "../rates";
 import { useEffect, useState } from "react";
 import { InputField } from "@/components/forms/fields/InputField";
 import { NumericField } from "@/components/forms/fields/NumericField";
@@ -31,6 +33,7 @@ import {
   Users,
   Globe,
   Map,
+  Percent,
 } from "lucide-react";
 import {
   getUser,
@@ -67,6 +70,8 @@ export function BusinessForm() {
       instagramHandle: undefined,
       telegramHandle: undefined,
       menuLanguages: ["fa"],
+      serviceChargeRate: undefined,
+      taxRate: undefined,
     },
     mode: "onChange",
   });
@@ -99,13 +104,25 @@ export function BusinessForm() {
         instagramHandle: user.instagramHandle || undefined,
         telegramHandle: user.telegramHandle || undefined,
         menuLanguages: user.menuLanguages || ["fa"],
+        // Stored basis points → the percent the control edits (#312). An
+        // absent rate stays blank, which means "leave it unchanged".
+        serviceChargeRate: basisPointsToPercent(user.serviceChargeRate),
+        taxRate: basisPointsToPercent(user.taxRate),
       });
     }
   }, [user, form]);
 
   const onSubmit = async (data: BusinessValues) => {
     try {
-      const res = await dispatch(updateBusinessInfo(data)).unwrap();
+      // The two rate controls are percent; the wire is basis points (#312).
+      // A blank control converts to `undefined` and is dropped from the
+      // multipart body, so the stored rate is never cleared by an empty box.
+      const payload: BusinessPayload = {
+        ...data,
+        serviceChargeRate: percentToBasisPoints(data.serviceChargeRate),
+        taxRate: percentToBasisPoints(data.taxRate),
+      };
+      const res = await dispatch(updateBusinessInfo(payload)).unwrap();
       setError(null);
       setSuccess(res.message);
       // The endpoint answers with `{ otpSent }` and no user, so the store keeps
@@ -189,6 +206,36 @@ export function BusinessForm() {
         options={paymentMethods}
         Icon={CreditCard}
       />
+      {/*
+        #312: the tenant rates behind the order receipt. The wire stores basis
+        points; these controls are percent and the submit converts. A blank
+        control sends nothing, so saving the rest of the form never clears a
+        stored rate.
+      */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <InputField
+          control={form.control}
+          name="serviceChargeRate"
+          label="حق سرویس (درصد)"
+          placeholder="مثلاً ۱۰"
+          inputMode="decimal"
+          dir="ltr"
+          Icon={Percent}
+        />
+        <InputField
+          control={form.control}
+          name="taxRate"
+          label="مالیات (درصد)"
+          placeholder="مثلاً ۹"
+          inputMode="decimal"
+          dir="ltr"
+          Icon={Percent}
+        />
+      </div>
+      <p className="text-xs text-stone-500 dark:text-stone-400">
+        درصدها هنگام ذخیره به واحد پایه (basis point) تبدیل می‌شوند؛ فیلد خالی
+        مقدار قبلی را تغییر نمی‌دهد.
+      </p>
       <InputField
         control={form.control}
         name="province"

@@ -9,10 +9,27 @@ import {
   getOrdersFeed,
   getOrdersSummary,
   getOrdersTrend,
+  initiateOrderPayment,
   refundOrder,
+  registerTender,
   trackPublicOrder,
+  verifyOrderPayment,
   TREND_DEFAULT_DAYS,
 } from "./action";
+
+/** One payment row on an order (`GET /order/:id` → `tenders[]`). */
+export type OrderTenderType = {
+  id: string;
+  /** `cash` | `card` | `credit` | `online`. */
+  method: string;
+  /** Whole rials. */
+  amount: number;
+  /** ISO 8601, server clock. */
+  paidAt?: string;
+  gatewayRef?: string;
+  /** Present on the register-tender answer only. */
+  orderId?: string;
+};
 
 export type OrderItemSnapshotType = {
   menuItemId: string;
@@ -45,6 +62,14 @@ export type OrderType = {
   discount: number;
   /** Promo code applied by the server (#197); absent when none was used. */
   discountCode?: string;
+  /**
+   * Service charge and tax the server computed when the order was created
+   * (#309), in rials. Absent on a payload that predates them - read as 0.
+   */
+  serviceCharge?: number;
+  tax?: number;
+  /** Tip the customer chose (#309), already inside `total`. */
+  tip?: number;
   total: number;
   status: string;
   statusHistory: OrderStatusEntryType[];
@@ -60,6 +85,16 @@ export type OrderType = {
   /** Optional prep estimate in minutes (#122); absent means unknown. */
   etaMinutes?: number;
   /**
+   * Payment state carried by the detail payload (#312): how much the tenders
+   * have covered, what is left and whether the order is settled. The server
+   * owns all three; nothing here is derived on the client.
+   */
+  paidAmount?: number;
+  remaining?: number;
+  isPaid?: boolean;
+  /** Every tender of this order, oldest first. Detail payload only. */
+  tenders?: OrderTenderType[];
+  /**
    * Refund ledger totals carried by the detail payload (#198): how much has
    * already been refunded and how much is still refundable. The server owns
    * both numbers and `fullyRefunded`; nothing here is derived on the client.
@@ -74,6 +109,46 @@ export type OrderType = {
 
 export type OrderCreateResultType = OrderType & {
   cancelToken: string;
+};
+
+/** `POST /order/tender` answer: the new row plus the order's payment state. */
+export type TenderResultType = {
+  tender: OrderTenderType;
+  orderNumber: string;
+  total: number;
+  paidAmount: number;
+  remaining: number;
+  isPaid: boolean;
+  status: string;
+};
+
+/** `POST /order/payment/initiate` answer - where the gateway takes the payer. */
+export type PaymentIntentType = {
+  intentId: string;
+  orderId: string;
+  orderNumber: string;
+  authority: string;
+  paymentUrl: string;
+  amount: number;
+};
+
+/**
+ * `POST /order/payment/verify` answer. A managed outcome is always 200, so
+ * `status` is the decision: `paid` or `failed`. `redirectUrl` is the frontend
+ * result page the server wants the visitor sent to.
+ */
+export type PaymentVerifyResultType = {
+  status: "paid" | "failed";
+  orderId: string;
+  orderNumber: string;
+  amount: number;
+  paidAmount: number;
+  remaining: number;
+  isPaid: boolean;
+  orderStatus: string;
+  tenderId?: string;
+  refId?: string;
+  redirectUrl?: string;
 };
 
 export type OrdersSummaryType = {
@@ -180,6 +255,16 @@ export interface OrderState {
    * already left, so the reducer drops it instead of overwriting the current one.
    */
   trendRequestDays: number | null;
+  /** Last accepted `POST /order/tender` answer. */
+  lastTender: TenderResultType | null;
+  /** `POST /order/payment/initiate` answer - the URL to redirect the payer to. */
+  paymentIntent: PaymentIntentType | null;
+  /** `POST /order/payment/verify` answer - the callback page's outcome. */
+  paymentResult: PaymentVerifyResultType | null;
+  // The gateway calls run beside the board's requests, so they keep their own
+  // flags: a payment spinner must not grey the whole POS or the board.
+  paymentPending: boolean;
+  paymentError: SerializedError | null;
   pending: boolean;
   error: SerializedError | null;
 }
@@ -204,6 +289,11 @@ const initialState: OrderState = {
   trendPending: false,
   trendError: null,
   trendRequestDays: null,
+  lastTender: null,
+  paymentIntent: null,
+  paymentResult: null,
+  paymentPending: false,
+  paymentError: null,
   pending: false,
   error: null,
 };
@@ -296,6 +386,14 @@ const orderSlice = createSlice({
     clearLastCreated(state) {
       state.lastCreated = null;
     },
+    /** Drop the gateway outcome (leaving the callback page, starting over). */
+    clearPayment(state) {
+      state.lastTender = null;
+      state.paymentIntent = null;
+      state.paymentResult = null;
+      state.paymentPending = false;
+      state.paymentError = null;
+    },
   },
   extraReducers(builder) {
     const all = [
@@ -307,6 +405,7 @@ const orderSlice = createSlice({
       changeOrderStatus,
       getOrdersSummary,
       refundOrder,
+      registerTender,
     ];
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
@@ -481,6 +580,86 @@ const orderSlice = createSlice({
       setDone(state);
     });
 
+    /*
+      A tender answers the order's payment state, not the whole order. The row
+      is merged into `current` and the matching board row so the receipt and
+      the detail modal see the new paid/remaining immediately; the list payload
+      is never replaced with this projection.
+    */
+    builder.addCase(registerTender.fulfilled, (state, action) => {
+      setDone(state);
+      const data = dataOf<TenderResultType>(action.payload);
+      if (!data) return;
+      state.lastTender = data;
+      const orderId = action.meta.arg.orderId;
+      const patch = (order: OrderType): OrderType => ({
+        ...order,
+        total: data.total,
+        paidAmount: data.paidAmount,
+        remaining: data.remaining,
+        isPaid: data.isPaid,
+        status: data.status,
+        tenders: [
+          ...(order.tenders ?? []).filter((t) => t.id !== data.tender.id),
+          data.tender,
+        ],
+      });
+      if (state.current?.id === orderId) state.current = patch(state.current);
+      state.orders = state.orders.map((order) =>
+        order.id === orderId ? patch(order) : order
+      );
+    });
+
+    /*
+      The gateway pair keeps its own flags (like the feed and the trend): the
+      callback page and the POS payment panel run beside the board's requests
+      and must not flip its shared spinner.
+    */
+    builder.addCase(initiateOrderPayment.pending, (state) => {
+      state.paymentPending = true;
+      state.paymentError = null;
+      state.paymentIntent = null;
+    });
+    builder.addCase(initiateOrderPayment.rejected, (state, action) => {
+      state.paymentPending = false;
+      state.paymentError = action.error;
+    });
+    builder.addCase(initiateOrderPayment.fulfilled, (state, action) => {
+      state.paymentPending = false;
+      state.paymentError = null;
+      state.paymentIntent = dataOf<PaymentIntentType>(action.payload) ?? null;
+    });
+
+    builder.addCase(verifyOrderPayment.pending, (state) => {
+      state.paymentPending = true;
+      state.paymentError = null;
+      state.paymentResult = null;
+    });
+    builder.addCase(verifyOrderPayment.rejected, (state, action) => {
+      state.paymentPending = false;
+      state.paymentError = action.error;
+    });
+    builder.addCase(verifyOrderPayment.fulfilled, (state, action) => {
+      state.paymentPending = false;
+      state.paymentError = null;
+      const data = dataOf<PaymentVerifyResultType>(action.payload) ?? null;
+      state.paymentResult = data;
+      if (!data) return;
+      const patch = (order: OrderType): OrderType => ({
+        ...order,
+        paidAmount: data.paidAmount,
+        remaining: data.remaining,
+        isPaid: data.isPaid,
+        status: data.orderStatus,
+      });
+      if (state.current?.id === data.orderId) {
+        state.current = patch(state.current);
+      }
+      state.orders = state.orders.map((order) =>
+        order.id === data.orderId ? patch(order) : order
+      );
+    });
+
     builder.addCase(getOrdersSummary.fulfilled, (state, action) => {
       setDone(state);
       state.summary = dataOf<OrdersSummaryType>(action.payload);
@@ -523,6 +702,6 @@ const orderSlice = createSlice({
   },
 });
 
-export const { clearCurrent, clearTracked, clearLastCreated } =
+export const { clearCurrent, clearTracked, clearLastCreated, clearPayment } =
   orderSlice.actions;
 export default orderSlice.reducer;

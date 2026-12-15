@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parsePercentInput } from "./rates";
 
 /**
  * Convert Persian (۰-۹) and Arabic-Indic (٠-٩) digits to Latin (0-9).
@@ -150,6 +151,19 @@ const logoSchema = z
   .union([z.file(), z.string()], { error: "لوگو معتبر نیست" })
   .optional();
 
+/**
+ * A tenant rate control in percent (#309/#312). The stored field is basis
+ * points; the form shows a percent and `BusinessForm` converts on submit with
+ * `percentToBasisPoints`. Blank is valid and means "do not touch the stored
+ * rate" - never send it as "" (the backend coerces that to 0 and clears it).
+ */
+const percentRateSchema = z
+  .union([z.string(), z.number()])
+  .optional()
+  .refine((value) => parsePercentInput(value) !== null, {
+    message: "درصد باید عددی بین ۰ و ۱۰۰ باشد",
+  });
+
 export const businessSchema = z.object({
   province: z.string().optional(),
   city: z.string().optional(),
@@ -176,6 +190,8 @@ export const businessSchema = z.object({
   instagramHandle: z.string().optional().or(z.literal("")),
   telegramHandle: z.string().optional().or(z.literal("")),
   menuLanguages: z.array(z.string()).optional(),
+  serviceChargeRate: percentRateSchema,
+  taxRate: percentRateSchema,
 });
 
 export const otpSchema = z.string().length(6, "کد را درست وارد کنید.");
@@ -231,3 +247,16 @@ export type OtpValues = z.infer<typeof otpSchema>;
 // Use as: useForm<BusinessInput, unknown, BusinessValues>
 export type BusinessInput = z.input<typeof businessSchema>;
 export type editUserInput = z.input<typeof editUserSchema>;
+
+/**
+ * What `updateBusinessInfo` sends: the form's `BusinessValues` with the two
+ * percent controls already converted to basis points (#312). Blank controls
+ * are `undefined` and therefore dropped from the multipart body.
+ */
+export type BusinessPayload = Omit<
+  BusinessValues,
+  "serviceChargeRate" | "taxRate"
+> & {
+  serviceChargeRate?: number;
+  taxRate?: number;
+};
