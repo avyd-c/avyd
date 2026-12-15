@@ -4,6 +4,7 @@ import { ConsoleSmsAdapter } from './providers/console-sms.adapter';
 import { ConsolePushAdapter } from './providers/console-push.adapter';
 import { MelipayamakSmsAdapter } from './providers/melipayamak-sms.adapter';
 import { SmtpEmailAdapter } from './providers/smtp-email.adapter';
+import { FcmPushAdapter } from './providers/fcm-push.adapter';
 import { MessagingModule } from './messaging.module';
 import { CHANNEL_ADAPTERS, MESSAGE_STRATEGIES, MessageStrategy } from './types';
 
@@ -32,12 +33,49 @@ describe('MessagingModule.register', () => {
 
       expect(adapters.map((a) => a.name).sort()).toEqual([
         'email',
+        'fcm',
         'push',
         'sms',
       ]);
-      expect(adapters[0]).toBeInstanceOf(ConsoleEmailAdapter);
-      expect(adapters[1]).toBeInstanceOf(ConsoleSmsAdapter);
-      expect(adapters[2]).toBeInstanceOf(ConsolePushAdapter);
+      expect(adapters.find((a) => a.name === 'email')).toBeInstanceOf(
+        ConsoleEmailAdapter,
+      );
+      expect(adapters.find((a) => a.name === 'sms')).toBeInstanceOf(
+        ConsoleSmsAdapter,
+      );
+      expect(adapters.find((a) => a.name === 'push')).toBeInstanceOf(
+        ConsolePushAdapter,
+      );
+      expect(adapters.find((a) => a.name === 'fcm')).toBeInstanceOf(
+        ConsolePushAdapter,
+      );
+    });
+
+    it('selects the FCM adapter once the service account is configured', () => {
+      const adapters = adaptersFor({
+        FCM_PROJECT_ID: 'avyd-test',
+        FCM_CLIENT_EMAIL: 'sender@avyd-test.iam.gserviceaccount.com',
+        FCM_PRIVATE_KEY: 'key',
+      });
+
+      expect(adapters.find((a) => a.name === 'fcm')).toBeInstanceOf(
+        FcmPushAdapter,
+      );
+      // Web Push is a separate decision: configuring FCM must not enable it.
+      expect(adapters.find((a) => a.name === 'push')).toBeInstanceOf(
+        ConsolePushAdapter,
+      );
+    });
+
+    it('keeps the console FCM adapter while one credential is missing', () => {
+      const adapters = adaptersFor({
+        FCM_PROJECT_ID: 'avyd-test',
+        FCM_CLIENT_EMAIL: 'sender@avyd-test.iam.gserviceaccount.com',
+      });
+
+      expect(adapters.find((a) => a.name === 'fcm')).toBeInstanceOf(
+        ConsolePushAdapter,
+      );
     });
 
     it('uses the SMTP adapter once a host is configured', () => {

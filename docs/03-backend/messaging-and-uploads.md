@@ -4,8 +4,8 @@
 
 ## پیام‌رسانی (`messaging/`)
 
-- استراتژی OTP و تبلیغاتی + آداپتور SMS/Email/Web Push.
-- آداپتورهای: console (dev), Melipayamak (SMS), SMTP (Email), Web Push (VAPID).
+- استراتژی OTP و تبلیغاتی + آداپتور SMS/Email/Web Push/FCM Push.
+- آداپتورهای: console (dev), Melipayamak (SMS), SMTP (Email), Web Push (VAPID), FCM HTTP v1 (service account، بدون وابستگی npm).
 - بدون کنترلر (service فقط) — issue #57 (پیام‌رسانی مشتری) باز.
 - OTP در لاگ چاپ نمی‌شود (issue #31/#78 بسته).
 

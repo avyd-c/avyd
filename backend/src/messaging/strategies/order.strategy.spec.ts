@@ -207,4 +207,42 @@ describe('OrderStrategy', () => {
       expect(compiled.data).toEqual({ subscription: {} });
     });
   });
+
+  describe('fcm', () => {
+    it('forwards the event title, body, collapse tag and deep-link data', () => {
+      const compiled = strategy.compile({
+        channel: 'fcm',
+        kind: 'transactional',
+        address: { to: 'device-token' },
+        payload: {
+          title: 'سفارش آماده شد',
+          body: 'سفارش A-1001 آماده تحویل است.',
+          tag: 'order-ord1',
+          data: { orderId: 'ord1', status: 'ready' },
+        },
+      });
+
+      expect(compiled.subject).toBe('سفارش آماده شد');
+      expect(compiled.text).toBe('سفارش A-1001 آماده تحویل است.');
+      // FCM owns delivery to the device token: no web-push subscription is
+      // compiled into the native payload.
+      expect(compiled.data).toEqual({
+        tag: 'order-ord1',
+        data: { orderId: 'ord1', status: 'ready' },
+      });
+    });
+
+    it('keeps the order-created wording when no event title is sent', () => {
+      const compiled = strategy.compile({
+        channel: 'fcm',
+        kind: 'transactional',
+        address: { to: 'device-token' },
+        payload,
+      });
+
+      expect(compiled.subject).toBe('آوید — سفارش جدید');
+      expect(compiled.text).toContain('سفارش جدید ثبت شد');
+      expect(compiled.data).toEqual({});
+    });
+  });
 });

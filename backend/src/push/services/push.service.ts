@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { MessagingService } from '../../messaging/messaging.service';
 import { I18nService } from 'nestjs-i18n';
 import { PushSubscriptionRepository } from './push-subscription.repository';
+import { DeviceRepository } from './device.repository';
 import { ExpiringBatch } from '../push.types';
 import { isAllowedPushEndpoint } from '../push-endpoint.util';
 
@@ -35,6 +36,7 @@ export class PushService {
 
   constructor(
     private readonly repo: PushSubscriptionRepository,
+    private readonly deviceRepo: DeviceRepository,
     private readonly messaging: MessagingService,
     private readonly config: ConfigService,
     private readonly i18n: I18nService,
@@ -94,9 +96,11 @@ export class PushService {
   }
 
   /**
-   * Fan-out order-created push to every active subscription of the owner.
-   * One attempt per subscription; deactivation policy on 404/410.
-   * Never throws — errors are logged and swallowed so the order flow is unaffected.
+   * Fan-out order-created push to every live target of the owner: browser
+   * subscriptions and registered devices. One attempt per target;
+   * deactivation policy on 404/410 (Web Push) and UNREGISTERED (FCM).
+   * Never throws — errors are logged and swallowed so the order flow is
+   * unaffected.
    */
   async notifyOrderCreated(
     ownerId: string,
@@ -115,6 +119,8 @@ export class PushService {
       total: order.total,
       orderType: order.type,
       table: order.table,
+      // Deep link for the app: the order id is what a notification tap opens.
+      data: { orderId: order.id },
     });
   }
 
@@ -150,7 +156,7 @@ export class PushService {
         body: this.i18n.t(keys.body, { args }),
         // A newer status collapses the older notification on the device.
         tag: `order-${order.id}`,
-        data: { orderId: order.id },
+        data: { orderId: order.id, status: order.status },
       },
     );
   }
@@ -217,15 +223,35 @@ export class PushService {
   }
 
   /**
-   * One event to every active device of the owner.
+   * One event to every live target of the owner: browser subscriptions and
+   * native devices.
    *
-   * One attempt per subscription, settled independently: a dead device is
-   * deactivated on 404/410, any other failure is logged and the remaining
-   * devices still receive the event. The caller decides the idempotency key;
-   * a repeated key means a repeated business event, which this layer does not
-   * suppress on its own.
+   * The two transports are independent and both best effort: a failing
+   * lookup or send on one never stops the other, and nothing here throws.
+   * The caller decides the idempotency key; a repeated key means a repeated
+   * business event, which this layer does not suppress on its own.
    */
   private async fanOut(
+    ownerId: string,
+    event: string,
+    idempotencyKey: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const outcomes = await Promise.allSettled([
+      this.fanOutSubscriptions(ownerId, event, idempotencyKey, payload),
+      this.fanOutDevices(ownerId, event, idempotencyKey, payload),
+    ]);
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') {
+        this.logger.warn(
+          `Push: fan-out failed for owner ${ownerId} event=${event}: ${String(outcome.reason)}`,
+        );
+      }
+    }
+  }
+
+  /** The browser half: one Web Push attempt per active subscription. */
+  private async fanOutSubscriptions(
     ownerId: string,
     event: string,
     idempotencyKey: string,
@@ -286,6 +312,63 @@ export class PushService {
         // Network/crypto throw
         this.logger.warn(
           `Push: send threw for subscription ${sub.id} err=${String(res.reason)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * The native half: one FCM message per live device token.
+   *
+   * A token FCM reports as unregistered is revoked on the spot - that is the
+   * device saying it will never receive again - while every other failure
+   * only warns: a transient FCM outage must not unregister a phone.
+   */
+  private async fanOutDevices(
+    ownerId: string,
+    event: string,
+    idempotencyKey: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const devices = await this.deviceRepo.findActiveByOwner(ownerId);
+    if (!devices.length) {
+      this.logger.debug(`Push: no active devices for owner ${ownerId}`);
+      return;
+    }
+
+    const results = await Promise.allSettled(
+      devices.map((device) =>
+        this.messaging.send({
+          channel: 'fcm',
+          kind: 'transactional',
+          // The token is a capability: never logged, only sent to FCM.
+          address: { to: device.token },
+          payload,
+          idempotencyKey,
+          meta: { event, ownerId },
+        }),
+      ),
+    );
+
+    for (let i = 0; i < results.length; i++) {
+      const res = results[i];
+      const device = devices[i];
+
+      if (res.status === 'fulfilled') {
+        const sendRes = res.value;
+        if (sendRes.success) continue;
+        const code = sendRes.error?.code;
+        if (code === 'push_unregistered') {
+          this.logger.debug(`Push: revoking device ${device.id} (${code})`);
+          await this.deviceRepo.revoke(device.id, ownerId);
+        } else {
+          this.logger.warn(
+            `Push: FCM send failed for device ${device.id} code=${code} msg=${sendRes.error?.message}`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          `Push: FCM send threw for device ${device.id} err=${String(res.reason)}`,
         );
       }
     }

@@ -134,6 +134,12 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       VAPID_EXPIRY_SECONDS: ${VAPID_EXPIRY_SECONDS:-43200}
+      # Android push (FCM HTTP v1). All three enable real FCM delivery to
+      # registered devices; with any one blank the console push adapter is
+      # selected. No npm dependency: the backend signs the service-account JWT.
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_CLIENT_EMAIL: ${FCM_CLIENT_EMAIL:-}
+      FCM_PRIVATE_KEY: ${FCM_PRIVATE_KEY:-}
       # AI assistant (OpenAI-compatible). Empty AI_API_KEY means POST
       # /assistant/message answers 503; the default frontend build shows a
       # "not configured" message, never fabricated data (W0-08).

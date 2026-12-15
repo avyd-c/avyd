@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import {
   ChannelAdapter,
   ChannelName,
@@ -8,9 +8,13 @@ import {
 } from '../types';
 import { maskPhone } from './mask';
 
-@Injectable()
+// No @Injectable(): the constructor takes a ChannelName, and if Nest ever
+// resolved this class it would try to inject String. It is only ever built
+// by hand in MessagingModule's adapter factory.
 export class ConsolePushAdapter implements ChannelAdapter {
-  readonly name: ChannelName = 'push';
+  // Parameterised so the `fcm` channel can reuse this adapter as its
+  // unconfigured fallback instead of growing a second console class.
+  constructor(readonly name: ChannelName = 'push') {}
 
   private readonly logger = new Logger(ConsolePushAdapter.name);
 

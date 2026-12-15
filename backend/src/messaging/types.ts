@@ -1,4 +1,6 @@
-export type ChannelName = 'sms' | 'email' | 'push';
+// `fcm` is the native push channel (FCM HTTP v1, one device token per send);
+// `push` stays the browser Web Push channel.
+export type ChannelName = 'sms' | 'email' | 'push' | 'fcm';
 export type MessageKind = 'otp' | 'promotion' | 'transactional';
 
 export interface Address {
