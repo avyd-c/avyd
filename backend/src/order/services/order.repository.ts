@@ -87,6 +87,10 @@ export interface OrderCreateInput {
   items: OrderLineSnapshotInput[];
   subtotal: number;
   discount: number;
+  /** #309: frozen receipt breakdown, integer Rial. */
+  serviceCharge: number;
+  tax: number;
+  tip: number;
   total: number;
   status: OrderStatus;
   notes: string;
@@ -302,6 +306,9 @@ export class OrderRepository {
       lang: input.lang,
       subtotal: input.subtotal,
       discount: input.discount,
+      serviceCharge: input.serviceCharge,
+      tax: input.tax,
+      tip: input.tip,
       total: input.total,
       status: input.status,
       notes: input.notes,

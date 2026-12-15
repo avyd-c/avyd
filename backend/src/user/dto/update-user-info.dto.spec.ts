@@ -136,3 +136,41 @@ describe('UpdateUserInfoDto pending-order window (#215)', () => {
     expect(dto.pendingOrderTtlMinutes).toBe(60);
   });
 });
+
+describe('UpdateUserInfoDto receipt rates (#309)', () => {
+  it('accepts zero (off) and the 10000 cap (100%)', async () => {
+    const off = await validateBody({ serviceChargeRate: 0, taxRate: 0 });
+    const full = await validateBody({
+      serviceChargeRate: 10000,
+      taxRate: 10000,
+    });
+
+    expect(off).toHaveLength(0);
+    expect(full).toHaveLength(0);
+  });
+
+  it('coerces the multipart strings to basis points', () => {
+    const dto = plainToInstance(UpdateUserInfoDto, {
+      serviceChargeRate: '1000',
+      taxRate: '500',
+    });
+
+    expect(dto.serviceChargeRate).toBe(1000);
+    expect(dto.taxRate).toBe(500);
+  });
+
+  it.each([
+    ['serviceChargeRate', 'user.service_charge_rate_invalid'],
+    ['taxRate', 'user.tax_rate_invalid'],
+  ])(
+    'rejects a negative, fractional or over-cap %s with its own key',
+    async (field, key) => {
+      for (const value of [-1, 1.5, 10001]) {
+        const errors = await validateBody({ [field]: value });
+        expect(errors).toHaveLength(1);
+        expect(errors[0].property).toBe(field);
+        expect(Object.values(errors[0].constraints ?? {})).toContain(key);
+      }
+    },
+  );
+});

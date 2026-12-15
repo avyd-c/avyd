@@ -11,5 +11,7 @@
   "phone_invalid": "Invalid phone number.",
   "working_hours_invalid": "Working hours must use the HH:MM-HH:MM format.",
   "pending_order_ttl_invalid": "Pending order timeout must be a number between 0 and 10080 minutes (7 days).",
+  "service_charge_rate_invalid": "The service-charge rate must be an integer from 0 to 10000 (10000 means 100%).",
+  "tax_rate_invalid": "The tax rate must be an integer from 0 to 10000 (10000 means 100%).",
   "seating_capacity_invalid": "Seating capacity cannot be negative."
 }

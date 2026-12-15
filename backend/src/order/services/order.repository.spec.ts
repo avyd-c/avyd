@@ -154,6 +154,10 @@ function createInput(overrides: Record<string, unknown> = {}) {
     ],
     subtotal: 300000,
     discount: 0,
+    // #309: frozen receipt breakdown, integer Rial.
+    serviceCharge: 0,
+    tax: 0,
+    tip: 0,
     total: 300000,
     status: 'pending',
     notes: '',
@@ -326,6 +330,30 @@ describe('OrderRepository', () => {
         }
       ).data;
       expect(data.customerId).toBe(customerId);
+    });
+
+    it('freezes the receipt breakdown on the order', async () => {
+      const ctx = setup();
+      ctx.order.create.mockResolvedValue(storedOrder());
+      const breakdown = {
+        subtotal: 200000,
+        discount: 0,
+        serviceCharge: 20000,
+        tax: 20000,
+        tip: 5000,
+        total: 245000,
+      };
+
+      await ctx.repository.create(createInput(breakdown));
+
+      const data = (
+        (ctx.order.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      // The three columns are part of the order row, not recomputed on read:
+      // a later rate change must never rewrite an old receipt.
+      expect(data).toMatchObject(breakdown);
     });
   });
 

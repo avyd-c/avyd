@@ -104,6 +104,12 @@ describe('orderIdempotencyFingerprint (#290)', () => {
     );
   });
 
+  it('includes the tip (#309) in the payload', () => {
+    expect(orderIdempotencyFingerprint(dto({ tip: 5000 }))).not.toBe(
+      orderIdempotencyFingerprint(dto({ tip: 0 })),
+    );
+  });
+
   it('walks class instances by their own enumerable props, ignoring the prototype', () => {
     class Line {
       menuItemId = itemA;

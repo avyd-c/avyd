@@ -112,6 +112,22 @@ export class CreatePublicOrderDto {
   )
   discountCode?: string;
 
+  /**
+   * Optional tip in integer Rial (#309). This is the ONLY client-supplied
+   * money field on an order: `serviceCharge` and `tax` are computed by the
+   * server from the tenant's configured rates, and the strict whitelist
+   * rejects either of them with a 400. Absent (or 0) keeps the pre-#309
+   * behaviour. Bounded so a tip alone can never overflow the Int4 money
+   * columns; the combined receipt total is still checked by
+   * `order.total_too_large`.
+   */
+  @IsOptional()
+  @IsInt({ message: 'order.tip_invalid' })
+  @Min(0, { message: 'order.tip_invalid' })
+  @Max(1000000000, { message: 'order.tip_invalid' })
+  @Type(() => Number)
+  tip?: number;
+
   @IsOptional()
   @IsString()
   lang?: string;

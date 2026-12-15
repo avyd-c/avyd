@@ -351,6 +351,23 @@ function publicMenu() {
   };
 }
 
+/** A one-item menu at `price`, for the receipt arithmetic (#309). */
+function pricedMenu(price: number) {
+  return {
+    id: menuId,
+    userId: ownerId,
+    languages: ['fa'],
+    defaultLanguage: 'fa',
+    categories: [
+      {
+        id: randomUUID(),
+        name: 'غذاها',
+        items: [{ id: itemA, name: 'غذا', price, available: true }],
+      },
+    ],
+  };
+}
+
 /** What `consumeSale` reports: the batches it actually took. */
 function saleResult(
   allocations: { batchId: string | null; qtyBase: number; unitCost: number }[],
@@ -1221,6 +1238,262 @@ describe('OrderService', () => {
       // round(999 * 12.5 / 100) = round(124.875) = 125.
       expect(applied.amount).toBe(125);
       expect(applied.code).toBe('WELCOME10');
+    });
+  });
+
+  describe('receipt breakdown (#309)', () => {
+    it('prices net + serviceCharge + tax + tip', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(200000));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      // 1000 basis points = 10%.
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 1000,
+        taxRate: 1000,
+      });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemA, qty: 1 }], tip: 5000 }),
+      );
+
+      // 200000 + 20000 + 20000 + 5000: the contract's worked example.
+      expect(result).toMatchObject({
+        subtotal: 200000,
+        discount: 0,
+        serviceCharge: 20000,
+        tax: 20000,
+        tip: 5000,
+        total: 245000,
+      });
+    });
+
+    it('freezes the breakdown on the order write', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(200000));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 1000,
+        taxRate: 1000,
+      });
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemA, qty: 1 }], tip: 5000 }),
+      );
+
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subtotal: 200000,
+          serviceCharge: 20000,
+          tax: 20000,
+          tip: 5000,
+          total: 245000,
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('reads the rates from the tenant row', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(200000));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemA, qty: 1 }] }),
+      );
+
+      expect(ctx.prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { id: ownerId },
+        select: { serviceChargeRate: true, taxRate: true },
+      });
+    });
+
+    it('applies the discount before the rates', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(200000));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 50000 }),
+      );
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 1000,
+        taxRate: 1000,
+      });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({
+          items: [{ menuItemId: itemA, qty: 1 }],
+          discountCode: 'WELCOME10',
+        }),
+      );
+
+      // net = 150000, not 200000: both rates see the discounted base.
+      expect(result.serviceCharge).toBe(15000);
+      expect(result.tax).toBe(15000);
+      expect(result.total).toBe(180000);
+    });
+
+    it('computes tax on the net, not on the service charge', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(200000));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 1000,
+        taxRate: 1000,
+      });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemA, qty: 1 }] }),
+      );
+
+      // 10% of 200000, not 10% of the 220000 that already includes the
+      // service charge.
+      expect(result.tax).toBe(20000);
+      expect(result.tax).not.toBe(22000);
+    });
+
+    it('rounds each rate line half-up to whole Rial', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(pricedMenu(100));
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      // 100 * 50 / 10000 = 0.5 -> 1; 100 * 40 / 10000 = 0.4 -> 0.
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 50,
+        taxRate: 40,
+      });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ items: [{ menuItemId: itemA, qty: 1 }] }),
+      );
+
+      expect(result.serviceCharge).toBe(1);
+      expect(result.tax).toBe(0);
+      expect(result.total).toBe(101);
+    });
+
+    it('keeps the pre-#309 total with no rates and no tip', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      expect(result).toMatchObject({
+        subtotal: 360000,
+        serviceCharge: 0,
+        tax: 0,
+        tip: 0,
+        total: 360000,
+      });
+    });
+
+    it('charges zero when the tenant rates are unreadable', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockRejectedValue(new Error('db down'));
+
+      const result = await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto(),
+      );
+
+      // Fail-open like the order settings: an unreadable row can only
+      // undercharge, never close a business that is still taking orders.
+      expect(result.serviceCharge).toBe(0);
+      expect(result.tax).toBe(0);
+      expect(result.total).toBe(360000);
+      expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('carries the tip into a credit order debt row', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({
+          menuId,
+          paymentMethod: 'credit',
+          customerPhone: '09123456789',
+          tip: 5000,
+        }),
+      );
+
+      // The customer owes the tip too: 360000 + 5000.
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({ total: 365000 }),
+        expect.anything(),
+      );
+    });
+
+    it('rejects a receipt total over Int4 and writes nothing', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(
+        pricedMenu(2_000_000_000),
+      );
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        serviceChargeRate: 10000,
+        taxRate: 10000,
+      });
+
+      await expect(
+        ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({
+            items: [{ menuItemId: itemA, qty: 1 }],
+            tip: 1_000_000_000,
+          }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.total_too_large' });
+
+      // 2e9 + 2e9 + 2e9 + 1e9 overflows the money columns: no number, no
+      // reservation and no order may be written.
+      expect(ctx.orderRepository.nextOrderNumber).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('echoes the stored breakdown on the detail read', async () => {
+      const ctx = setup();
+      const base = orderRow({
+        serviceCharge: 20000,
+        tax: 20000,
+        tip: 5000,
+        total: 245000,
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(detail.serviceCharge).toBe(20000);
+      expect(detail.tax).toBe(20000);
+      expect(detail.tip).toBe(5000);
+      expect(detail.total).toBe(245000);
+    });
+
+    it('reports a legacy order as three zeros', async () => {
+      const ctx = setup();
+      const base = orderRow();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      // Pre-migration rows (and old fixtures) have no breakdown: the wire
+      // stays additive with zeros, never undefined.
+      expect(detail.serviceCharge).toBe(0);
+      expect(detail.tax).toBe(0);
+      expect(detail.tip).toBe(0);
     });
   });
 
@@ -2641,11 +2914,14 @@ describe('OrderService', () => {
         'orderNumber',
         'refundable',
         'refunded',
+        'serviceCharge',
         'source',
         'status',
         'statusHistory',
         'subtotal',
         'table',
+        'tax',
+        'tip',
         'total',
         'type',
         'updatedAt',
