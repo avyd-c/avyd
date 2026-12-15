@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۳۲ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۵** — **۱۸۴ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۵** — **۱۸۶ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۸۴).
+> (خروجی امروز: ۱۸۶).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -127,6 +127,8 @@
 | `/order/debt/settle` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
 | `/order/refund` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۳۰/دقیقه |
 | `/order/tender` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۳۰/دقیقه |
+| `/order/payment/initiate` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۲۰/دقیقه |
+| `/order/payment/verify` | POST | عمومی | ۶۰/دقیقه |
 
 ## `orders` — `/orders` (مجموعه)
 
@@ -465,7 +467,7 @@
 | گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
 | انبار | GETهای `/inventory/*` | `inventory:read` |
 | انبار | `POST /inventory/proposal/create` | `inventory:write` |
-| سفارش | `/order/create`، `/order/status`، `/order/tender` | `orders:write` |
+| سفارش | `/order/create`، `/order/status`، `/order/tender`، `/order/payment/initiate` | `orders:write` |
 | سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
 | بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
 | بدهی | `POST /order/debt/settle` | `debts:write` |
@@ -483,7 +485,7 @@
 | `auth` | ۱۲ |
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
-| `order` + `orders` | ۱۶ |
+| `order` + `orders` | ۱۸ |
 | `customer` | ۹ |
 | `inventory` + `recipe` | ۲۵ |
 | `media` | ۷ |
@@ -502,7 +504,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۸۴** |
+| **جمع** | **۱۸۶** |
 
 ## به‌روزرسانی
 

@@ -61,9 +61,13 @@ export class RegisterTenderDto {
   amount: number;
 
   /**
-   * Optional gateway/terminal reference for this tender (Zarinpal authority,
-   * card-terminal receipt number, ...). Trimmed, stored verbatim when given.
-   * The online slice (#311) will require it for verified `online` payments.
+   * Optional gateway/terminal reference for this tender (card-terminal
+   * receipt number, ...). Trimmed, stored verbatim when given.
+   *
+   * Since #311 an `online` tender is written only by the verified payment
+   * callback (`POST /order/payment/verify`), never by this route: the service
+   * refuses `method: 'online'` with `order.tender_online_requires_verification`
+   * so a gateway authority cannot be self-declared as paid.
    */
   @IsOptional()
   @IsString()

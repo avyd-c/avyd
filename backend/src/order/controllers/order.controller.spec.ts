@@ -49,6 +49,8 @@ function setup() {
     settleDebt: jest.fn(),
     refundOrder: jest.fn(),
     registerTender: jest.fn(),
+    initiateOrderPayment: jest.fn(),
+    verifyOrderPayment: jest.fn(),
     listDebts: jest.fn(),
     getDebtDetail: jest.fn(),
     listOrders: jest.fn(),
@@ -473,6 +475,87 @@ describe('OrderController', () => {
     });
   });
 
+  it('initiates an online payment with a message key and forwards the caller identity', async () => {
+    const { controller, orderService } = setup();
+    orderService.initiateOrderPayment.mockResolvedValue({
+      intentId: randomUUID(),
+      authority: 'AUTH-1',
+    });
+    const dto = { orderId } as never;
+
+    const result = await controller.initiateOrderPayment(
+      dto,
+      { userId: ownerId, role: 'user' } as never,
+      { id: 'req-13' } as never,
+    );
+
+    expect(orderService.initiateOrderPayment).toHaveBeenCalledWith(
+      ownerId,
+      dto,
+      {
+        employeeId: undefined,
+        actorRole: 'user',
+        requestId: 'req-13',
+      },
+    );
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('order.payment_initiated');
+  });
+
+  it('derives the owner and employee id for a cashier payment initiate', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    orderService.initiateOrderPayment.mockResolvedValue({
+      intentId: randomUUID(),
+    });
+    const dto = { orderId } as never;
+
+    await controller.initiateOrderPayment(
+      dto,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+      { id: 'req-14' } as never,
+    );
+
+    expect(orderService.initiateOrderPayment).toHaveBeenCalledWith(
+      ownerId,
+      dto,
+      {
+        employeeId,
+        actorRole: 'employee',
+        requestId: 'req-14',
+      },
+    );
+  });
+
+  it('verifies a callback and answers the paid message key', async () => {
+    const { controller, orderService } = setup();
+    const dto = { Authority: 'AUTH-1', Status: 'OK' } as never;
+    orderService.verifyOrderPayment.mockResolvedValue({
+      status: 'paid',
+      orderId,
+    });
+
+    const result = await controller.verifyOrderPayment(dto);
+
+    expect(orderService.verifyOrderPayment).toHaveBeenCalledWith(dto);
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('order.payment_verified');
+  });
+
+  it('answers the failed message key for a handled failure', async () => {
+    const { controller, orderService } = setup();
+    const dto = { Authority: 'AUTH-1', Status: 'NOK' } as never;
+    orderService.verifyOrderPayment.mockResolvedValue({
+      status: 'failed',
+      orderId,
+    });
+
+    const result = await controller.verifyOrderPayment(dto);
+
+    expect(result).toBeInstanceOf(MessageResult);
+    expect(result.messageKey).toBe('order.payment_failed');
+  });
+
   it('lists debts with a message key and forwards the search', async () => {
     const { controller, orderService } = setup();
     orderService.listDebts.mockResolvedValue({ items: [], totals: {} });
@@ -670,6 +753,7 @@ describe('OrderController capability enforcement (#258)', () => {
     ['changeStatus', OrderController.prototype.changeStatus],
     ['refundOrder', OrderController.prototype.refundOrder],
     ['registerTender', OrderController.prototype.registerTender],
+    ['initiateOrderPayment', OrderController.prototype.initiateOrderPayment],
   ];
 
   function guardsOf(handler: Handler) {
@@ -740,6 +824,13 @@ describe('OrderController capability enforcement (#258)', () => {
     expect(guards.indexOf(ThrottlerGuard)).toBeGreaterThan(
       guards.indexOf(CapabilitiesGuard),
     );
+  });
+
+  it('keeps the payment callback public but throttled', () => {
+    const handler: Handler = OrderController.prototype.verifyOrderPayment;
+
+    expect(guardsOf(handler)).toEqual([ThrottlerGuard]);
+    expect(requiredOf(handler)).toBeUndefined();
   });
 
   it('denies an employee without debts:read', async () => {

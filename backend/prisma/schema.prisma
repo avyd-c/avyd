@@ -115,6 +115,15 @@ enum OrderTenderMethod {
   online
 }
 
+// #311: the online-payment intent lifecycle. One intent is one gateway
+// authority: `pending` until the callback verifies it (or it fails), then
+// `verified` or `failed` for good — an intent is never reopened.
+enum OrderPaymentIntentStatus {
+  pending
+  verified
+  failed
+}
+
 enum ShiftStatus {
   open
   closed
@@ -801,6 +810,7 @@ model Order {
   complaints    Complaint[]
   refunds       OrderRefund[]
   tenders       OrderTender[]
+  paymentIntents OrderPaymentIntent[]
 
   @@unique([userId, orderNumber])
   // #290: one order per (owner, client key); NULL keys stay unlimited.
@@ -996,12 +1006,63 @@ model OrderTender {
 
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
+  // #311: the online-payment intent this tender settled, when it came from
+  // a verified gateway callback.
+  paymentIntent OrderPaymentIntent?
+
   @@unique([orderId, idempotencyKey])
   // The detail read: one order's tenders, oldest first.
   @@index([orderId, paidAt])
   // Tenant-wide tender history, newest first.
   @@index([userId, paidAt(sort: Desc)])
   @@map("order_tenders")
+}
+
+// #311: one online-payment attempt for an order (slice 3 of #228).
+//
+// `authority` is the Zarinpal token and the callback's ONLY identifier: it is
+// unique, so POST /order/payment/verify resolves its intent without trusting a
+// client-supplied order id. `amount` is frozen when the intent is created (the
+// order's remaining balance at that moment, in the app's money unit) and is
+// what the gateway
+// is asked to verify, so a later cash tender can never silently upgrade this
+// payment. The lifecycle is pending -> verified | failed, one way: a verified
+// intent owns exactly one tender (`tenderId`), a failed one owns none.
+//
+// `userId` is the tenant dimension as a plain column (same reasoning as
+// OrderRefund.userId): the row already cascades through its Order.
+model OrderPaymentIntent {
+  id String @id @default(uuid()) @db.Uuid
+
+  orderId String @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+
+  // The gateway authority; null until Zarinpal answers the request.
+  authority String? @unique
+
+  // The remaining balance at initiate time, in the app's money unit (INT4,
+  // like every money column in this schema).
+  amount Int
+
+  status OrderPaymentIntentStatus @default(pending)
+
+  // The gateway reference, kept as soon as the gateway returns one.
+  refId String?
+
+  // Set exactly once, by the callback that created the tender.
+  tenderId String?      @unique @db.Uuid
+  tender   OrderTender? @relation(fields: [tenderId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  // The newest intent of one order (initiate's replay read) and one tenant's
+  // intents, newest first.
+  @@index([orderId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("order_payment_intents")
 }
 
 // ─── Expense ledger (#271) ──────────────────────────────────────────────────

@@ -96,6 +96,11 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
       CORS_ORIGIN: ${CORS_ORIGIN}
+      # Deploy profile as a runtime signal: the payment sandbox guard refuses
+      # to activate real value when this is `server-production` and the
+      # gateway is sandbox/unconfigured. Empty on a laptop and in the dev
+      # stack, `server-staging` on staging (sandbox payments stay testable).
+      DEPLOY_PROFILE: ${DEPLOY_PROFILE:-}
       # Messaging. Left empty on purpose: an unset SMTP_HOST selects the
       # console email adapter, and an unset SMS trio selects the console SMS
       # adapter, so a deployment that has not configured a vendor still boots
