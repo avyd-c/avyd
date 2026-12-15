@@ -162,6 +162,8 @@ function setup() {
       requestPayment: jest.fn(),
       verifyPayment: jest.fn(),
     } as never,
+    // #322: expiry cancels, it never completes, so no points are earned.
+    { earnForCompletedOrder: jest.fn() } as never,
     cache as never,
   );
   return {

@@ -204,6 +204,8 @@ function setupOrderInvalidation() {
       requestPayment: jest.fn(),
       verifyPayment: jest.fn(),
     } as never,
+    // #322: these tests never complete an order through the loyalty path.
+    { earnForCompletedOrder: jest.fn() } as never,
     cache as never,
   );
   return {

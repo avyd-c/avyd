@@ -1,0 +1,232 @@
+import { randomUUID } from 'crypto';
+import { PointsRepository } from './points.repository';
+
+const ownerId = randomUUID();
+const customerId = randomUUID();
+const orderId = randomUUID();
+
+function setup() {
+  const pointsLedger = {
+    createMany: jest.fn(),
+    aggregate: jest.fn(),
+    findMany: jest.fn().mockResolvedValue([]),
+    count: jest.fn().mockResolvedValue(0),
+  };
+  const prisma = { pointsLedger };
+  const repository = new PointsRepository(prisma as never);
+  return { repository, prisma, pointsLedger };
+}
+
+/** One ledger row as PostgreSQL stores it. */
+function ledgerRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    userId: ownerId,
+    customerId,
+    orderId,
+    delta: 100,
+    reason: 'earn',
+    reference: `earn:${orderId}`,
+    expiresAt: null,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+/** The single argument of the first call to a mock. */
+function firstArg(mock: jest.Mock): Record<string, unknown> {
+  return (mock.mock.calls[0] as unknown as unknown[])[0] as Record<
+    string,
+    unknown
+  >;
+}
+
+describe('PointsRepository', () => {
+  describe('createEarnOnce', () => {
+    it('inserts one earn row with the idempotency reference and returns the count', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.createMany.mockResolvedValue({ count: 1 });
+      const expiresAt = new Date('2026-02-01T10:00:00.000Z');
+
+      const written = await ctx.repository.createEarnOnce({
+        userId: ownerId,
+        customerId,
+        orderId,
+        delta: 1000,
+        reference: `earn:${orderId}`,
+        expiresAt,
+      });
+
+      expect(ctx.pointsLedger.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            userId: ownerId,
+            customerId,
+            orderId,
+            delta: 1000,
+            reason: 'earn',
+            reference: `earn:${orderId}`,
+            expiresAt,
+          },
+        ],
+        // ON CONFLICT DO NOTHING, never a caught P2002: a unique violation
+        // caught inside a transaction would leave it aborted.
+        skipDuplicates: true,
+      });
+      expect(written).toBe(1);
+    });
+
+    it('reports zero when the reference already exists, without throwing', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.createMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        ctx.repository.createEarnOnce({
+          userId: ownerId,
+          customerId,
+          orderId,
+          delta: 1000,
+          reference: `earn:${orderId}`,
+          expiresAt: null,
+        }),
+      ).resolves.toBe(0);
+    });
+
+    it('joins the caller’s transaction when one is given', async () => {
+      const ctx = setup();
+      const tx = { pointsLedger: { createMany: jest.fn() } };
+      tx.pointsLedger.createMany.mockResolvedValue({ count: 1 });
+
+      await ctx.repository.createEarnOnce(
+        {
+          userId: ownerId,
+          customerId,
+          orderId,
+          delta: 10,
+          reference: `earn:${orderId}`,
+          expiresAt: null,
+        },
+        tx as never,
+      );
+
+      expect(tx.pointsLedger.createMany).toHaveBeenCalledTimes(1);
+      expect(ctx.pointsLedger.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('balance', () => {
+    it('sums the deltas inside one tenant and customer', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.aggregate.mockResolvedValue({ _sum: { delta: 250 } });
+
+      const balance = await ctx.repository.balance(ownerId, customerId);
+
+      expect(balance).toBe(250);
+      expect(ctx.pointsLedger.aggregate).toHaveBeenCalledWith({
+        where: { userId: ownerId, customerId },
+        _sum: { delta: true },
+      });
+    });
+
+    it('reports zero for a customer with no ledger rows', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.aggregate.mockResolvedValue({ _sum: { delta: null } });
+
+      await expect(ctx.repository.balance(ownerId, customerId)).resolves.toBe(
+        0,
+      );
+    });
+  });
+
+  describe('expiringBetween', () => {
+    it('sums only earn rows whose expiry falls inside the window', async () => {
+      const ctx = setup();
+      const from = new Date('2026-01-01T00:00:00.000Z');
+      const to = new Date('2026-01-31T00:00:00.000Z');
+      ctx.pointsLedger.aggregate.mockResolvedValue({ _sum: { delta: 80 } });
+
+      const expiring = await ctx.repository.expiringBetween(
+        ownerId,
+        customerId,
+        from,
+        to,
+      );
+
+      expect(expiring).toBe(80);
+      expect(ctx.pointsLedger.aggregate).toHaveBeenCalledWith({
+        where: {
+          userId: ownerId,
+          customerId,
+          reason: 'earn',
+          // Half-open at the start, inclusive at the end: a point expiring
+          // exactly now is already gone, one expiring at the boundary counts.
+          expiresAt: { gt: from, lte: to },
+        },
+        _sum: { delta: true },
+      });
+    });
+
+    it('reports zero when nothing expires in the window', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.aggregate.mockResolvedValue({ _sum: { delta: null } });
+
+      await expect(
+        ctx.repository.expiringBetween(
+          ownerId,
+          customerId,
+          new Date(),
+          new Date(),
+        ),
+      ).resolves.toBe(0);
+    });
+  });
+
+  describe('list', () => {
+    it('pages newest first inside the tenant and customer', async () => {
+      const ctx = setup();
+      ctx.pointsLedger.findMany.mockResolvedValue([ledgerRow()]);
+      ctx.pointsLedger.count.mockResolvedValue(1);
+
+      const page = await ctx.repository.list(ownerId, customerId, {
+        skip: 20,
+        limit: 10,
+      });
+
+      expect(ctx.pointsLedger.findMany).toHaveBeenCalledWith({
+        where: { userId: ownerId, customerId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: 20,
+        take: 10,
+      });
+      expect(ctx.pointsLedger.count).toHaveBeenCalledWith({
+        where: { userId: ownerId, customerId },
+      });
+      expect(page).toMatchObject({ total: 1 });
+      expect(page.items).toHaveLength(1);
+    });
+
+    it('narrows both the page and the count to one reason', async () => {
+      const ctx = setup();
+
+      await ctx.repository.list(ownerId, customerId, {
+        reason: 'redeem',
+        skip: 0,
+        limit: 20,
+      });
+
+      const where = { userId: ownerId, customerId, reason: 'redeem' };
+      expect(firstArg(ctx.pointsLedger.findMany).where).toEqual(where);
+      expect(firstArg(ctx.pointsLedger.count).where).toEqual(where);
+    });
+
+    it('leaves the reason out when the filter is absent', async () => {
+      const ctx = setup();
+
+      await ctx.repository.list(ownerId, customerId, { skip: 0, limit: 20 });
+
+      const args = firstArg(ctx.pointsLedger.findMany);
+      expect(args.where).toEqual({ userId: ownerId, customerId });
+      expect((args.where as Record<string, unknown>).reason).toBeUndefined();
+    });
+  });
+});

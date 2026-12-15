@@ -332,6 +332,11 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     requestPayment: jest.fn(),
     verifyPayment: jest.fn(),
   };
+  // #322: the loyalty boundary. These tests are about the order flow, so the
+  // default credits nothing; the completion cases assert the exact call.
+  const loyaltyService = {
+    earnForCompletedOrder: jest.fn().mockResolvedValue(undefined),
+  };
   const prisma = {
     $transaction: jest.fn(),
     // #205: the owner's business settings. Null is the unconfigured owner,
@@ -371,6 +376,7 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     tableService as never,
     config as never,
     zarinpal as never,
+    loyaltyService as never,
     cache as never,
   );
   return {
@@ -391,6 +397,7 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     tableService,
     config,
     zarinpal,
+    loyaltyService,
   };
 }
 
@@ -2446,6 +2453,43 @@ describe('OrderService', () => {
       await ctx.service.changeStatus(ownerId, base.id, 'completed');
 
       expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('credits loyalty once when an order completes', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'served', customerId: randomUUID() });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'completed');
+
+      // The earn shares the completion transaction and reads the order row.
+      expect(ctx.loyaltyService.earnForCompletedOrder).toHaveBeenCalledTimes(1);
+      expect(ctx.loyaltyService.earnForCompletedOrder).toHaveBeenCalledWith(
+        ctx.prisma,
+        base,
+      );
+    });
+
+    it('never credits loyalty on a cancellation', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'confirmed' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeStatus(ownerId, base.id, 'cancelled');
+
+      expect(ctx.loyaltyService.earnForCompletedOrder).not.toHaveBeenCalled();
+    });
+
+    it('does not credit loyalty when the completion is rejected', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'pending', customerId: randomUUID() });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.changeStatus(ownerId, base.id, 'completed'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(ctx.loyaltyService.earnForCompletedOrder).not.toHaveBeenCalled();
     });
 
     it('rejects invalid jumps (pending -> ready)', async () => {
@@ -5493,6 +5537,45 @@ describe('OrderService', () => {
       );
     });
 
+    it('credits loyalty when this tender completes the order', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({
+        status: 'served',
+        customerId: randomUUID(),
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(60000);
+      ctx.orderRepository.createTender.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 40000 }),
+      );
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 40000 }),
+      );
+
+      expect(ctx.loyaltyService.earnForCompletedOrder).toHaveBeenCalledWith(
+        ctx.prisma,
+        base,
+      );
+    });
+
+    it('never credits loyalty when the tender leaves the order open', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ status: 'served' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 40000 }),
+      );
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 40000 }),
+      );
+
+      expect(ctx.loyaltyService.earnForCompletedOrder).not.toHaveBeenCalled();
+    });
+
     it('never completes an order that is not served, even when fully paid', async () => {
       const ctx = setup();
       const base = tenderableOrder({ status: 'ready' });
@@ -5511,6 +5594,7 @@ describe('OrderService', () => {
       // Skipping the kitchen flow is what a forced completion would do.
       expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
       expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+      expect(ctx.loyaltyService.earnForCompletedOrder).not.toHaveBeenCalled();
     });
 
     it('collects after the fact on a completed order that is not fully paid', async () => {
@@ -7864,6 +7948,24 @@ describe('OrderService', () => {
         );
       });
 
+      it('credits loyalty when the verified payment completes the order', async () => {
+        const { ctx, base } = wired({
+          order: { status: 'served', customerId: randomUUID() },
+          intent: { authority: 'AUTH-1' },
+        });
+        ctx.orderRepository.createTender.mockResolvedValue(
+          tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
+        );
+
+        await ctx.service.verifyOrderPayment(verifyDto());
+
+        // Same transaction as the tender, the intent claim and the audit row.
+        expect(ctx.loyaltyService.earnForCompletedOrder).toHaveBeenCalledWith(
+          ctx.prisma,
+          base,
+        );
+      });
+
       it('closes a NOK callback as failed with no tender, no status move and no audit', async () => {
         const { ctx, base, intent } = wired();
 
@@ -7878,6 +7980,7 @@ describe('OrderService', () => {
         expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
         expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
         expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(ctx.loyaltyService.earnForCompletedOrder).not.toHaveBeenCalled();
         expect(result).toMatchObject({
           status: 'failed',
           orderId: base.id,

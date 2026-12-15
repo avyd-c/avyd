@@ -219,6 +219,21 @@ describe('PlanSeederService', () => {
       expect(pro).toMatchObject({ storageBytes: null });
     });
 
+    it('seeds the loyalty club on the paid plans only', async () => {
+      const ctx = setup();
+
+      await ctx.seeder.onModuleInit();
+
+      const free = ctx.plans.rows.find((row) => row.key === 'free');
+      const plus = ctx.plans.rows.find((row) => row.key === 'plus');
+      const pro = ctx.plans.rows.find((row) => row.key === 'pro');
+      // The migration flips plus/pro on an existing database because this seed
+      // is insert-only; a fresh one must agree with it.
+      expect(free).toMatchObject({ loyalty: false });
+      expect(plus).toMatchObject({ loyalty: true });
+      expect(pro).toMatchObject({ loyalty: true });
+    });
+
     it('orders the catalogue رایگان, پلاس, پرو and prices it in Toman', async () => {
       const ctx = setup();
 

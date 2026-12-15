@@ -282,6 +282,15 @@ enum DevicePlatform {
   android
 }
 
+// #322: why one loyalty ledger row exists. Mirrors POINTS_REASONS in
+// src/customer/dto/list-customer-points.dto.ts, in the same order.
+enum PointsReason {
+  earn
+  redeem
+  expire
+  adjust
+}
+
 // ─── Business owner ─────────────────────────────────────────────────────────
 
 model User {
@@ -314,6 +323,14 @@ model User {
   // priced. Zero (the default) charges nothing, exactly the pre-#309 behaviour.
   serviceChargeRate       Int                 @default(0)
   taxRate                 Int                 @default(0)
+  // #322: loyalty programme settings. `loyaltyEarnRate` is basis points
+  // (10000 = 100%); `loyaltyExpiryDays` 0 means points never expire;
+  // `loyaltyRedemptionValue` is the app money unit (Toman) per point (read by
+  // the redemption slice).
+  loyaltyEnabled          Boolean             @default(false)
+  loyaltyEarnRate         Int                 @default(0)
+  loyaltyRedemptionValue  Int                 @default(1)
+  loyaltyExpiryDays       Int                 @default(0)
   established_date        DateTime?           @db.Timestamptz(3)
   business_license_number String?
   tax_id                  String?
@@ -342,6 +359,8 @@ model User {
   expenses                     Expense[]
   customerDebts                CustomerDebt[]
   customers                    Customer[]
+  // #322: the tenant dimension of the loyalty ledger.
+  pointsLedger                 PointsLedger[]
   retentionPolicies            RetentionPolicy[]
   inventoryItems               InventoryItem[]
   inventoryTransactions        InventoryTransaction[]  @relation("InventoryTransactionOwner")
@@ -818,6 +837,8 @@ model Order {
   refunds       OrderRefund[]
   tenders       OrderTender[]
   paymentIntents OrderPaymentIntent[]
+  // #322: loyalty points earned on this order (one earn row at most).
+  pointsLedger  PointsLedger[]
 
   @@unique([userId, orderNumber])
   // #290: one order per (owner, client key); NULL keys stay unlimited.
@@ -1138,13 +1159,56 @@ model Customer {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  orders Order[]
-  debts  CustomerDebt[]
+  orders       Order[]
+  debts        CustomerDebt[]
+  // #322: the points this customer earned and spent.
+  pointsLedger PointsLedger[]
 
   @@unique([userId, phone])
   @@index([userId, deletedAt])
   @@index([userId, name])
   @@map("customers")
+}
+
+// #322: the append-only loyalty points ledger.
+//
+// One row per movement; the balance is SUM(delta) over a customer's rows and is
+// deliberately not stored anywhere (no balanceAfter column), so there is no
+// second copy to drift. `reference` is the idempotency key and is unique:
+// earn:<orderId>, redeem:<orderId> (#323), expire:<earnEntryId>, adjust:<uuid>.
+// A replay inserts nothing (ON CONFLICT DO NOTHING), so an order can never
+// double-credit.
+//
+// History is immutable: no updatedAt, and the repository exposes no update or
+// delete. A correction is a new `adjust` row.
+model PointsLedger {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  customerId String   @db.Uuid
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  // SetNull, not Cascade: the points earned by an order outlive the order row.
+  orderId String? @db.Uuid
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  delta     Int
+  reason    PointsReason
+  reference String       @unique
+  expiresAt DateTime?    @db.Timestamptz(3)
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+
+  // The customer's ledger page, newest first.
+  @@index([customerId, createdAt(sort: Desc)])
+  // Tenant-scoped balance/read paths.
+  @@index([userId, customerId])
+  // The future expiry sweep.
+  @@index([expiresAt])
+  // The SetNull FK: deleting an order must not scan the ledger.
+  @@index([orderId])
+  @@map("points_ledger")
 }
 
 // Per-tenant data-retention window (#229).
@@ -1426,6 +1490,8 @@ model SubscriptionPlan {
   inventory          Boolean
   receipts           Boolean
   ai                 Boolean
+  // #322: the loyalty programme is an on/off capability, not a counter.
+  loyalty            Boolean @default(false)
   aiRequestsPerMonth Int?
   employees          Int?
   cashRegisters      Int?

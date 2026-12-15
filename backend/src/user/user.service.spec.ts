@@ -361,6 +361,34 @@ describe('UserService', () => {
       );
     });
 
+    it('persists the loyalty settings, including the off switches', async () => {
+      const ctx = setup();
+      ctx.userRepo.findById.mockResolvedValue(userDoc());
+
+      await ctx.service.updateUserInfo(
+        userId,
+        await throughPipe({
+          loyaltyEnabled: 'true',
+          loyaltyEarnRate: '100',
+          loyaltyRedemptionValue: 0,
+          loyaltyExpiryDays: '0',
+        }),
+      );
+
+      // Zero is a value: a zero rate or expiry disables earning/expiry and
+      // must reach the row instead of being dropped as "empty".
+      expect(ctx.userRepo.updateUser).toHaveBeenCalledWith(
+        userId,
+        {
+          loyaltyEnabled: true,
+          loyaltyEarnRate: 100,
+          loyaltyRedemptionValue: 0,
+          loyaltyExpiryDays: 0,
+        },
+        ctx.prisma,
+      );
+    });
+
     it('does not ask for a verification code for a blank email', async () => {
       const ctx = setup();
       ctx.userRepo.findById.mockResolvedValue(userDoc({ email }));

@@ -34,6 +34,7 @@ function planRow(overrides: Record<string, unknown> = {}) {
     inventory: true,
     receipts: true,
     ai: true,
+    loyalty: true,
     aiRequestsPerMonth: null,
     employees: null,
     cashRegisters: null,
@@ -71,6 +72,7 @@ function freePlanRow(overrides: Record<string, unknown> = {}) {
     inventory: false,
     receipts: false,
     ai: false,
+    loyalty: false,
     aiRequestsPerMonth: 0,
     employees: 0,
     cashRegisters: 0,
@@ -277,8 +279,14 @@ describe('limit vocabulary', () => {
     ]);
   });
 
-  it('gates the four capability flags separately, since a flag is not a count', () => {
-    expect(LIMIT_FEATURES).toEqual(['orders', 'inventory', 'receipts', 'ai']);
+  it('gates the five capability flags separately, since a flag is not a count', () => {
+    expect(LIMIT_FEATURES).toEqual([
+      'orders',
+      'inventory',
+      'receipts',
+      'ai',
+      'loyalty',
+    ]);
   });
 });
 
@@ -501,6 +509,46 @@ describe('PlanLimitsService', () => {
         },
       });
       expect(ctx.prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('resolves and downgrades through the caller’s transaction when one is open (#322)', async () => {
+      const ctx = setup();
+      const expired = new Date('2026-01-01T00:00:00.000Z');
+      const tx = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            currentPlanId: plusPlanId,
+            subscriptionEndDate: expired,
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        subscriptionPlan: {
+          findFirst: fakePlanFindFirst([planRow(), freePlanRow()]),
+        },
+      };
+
+      const resolved = await ctx.service.resolvePlan(userId, tx as never);
+
+      expect(resolved.id).toBe(freePlanId);
+      // Every read and the downgrade write join the open transaction; the
+      // root client is never touched (a second connection could exhaust the
+      // pool while the interactive transaction holds one).
+      expect(tx.user.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.user.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: userId,
+          currentPlanId: plusPlanId,
+          subscriptionEndDate: { lt: anyValue(Date) },
+        },
+        data: {
+          currentPlanId: freePlanId,
+          subscriptionStartDate: null,
+          subscriptionEndDate: null,
+        },
+      });
+      expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
+      expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
+      expect(ctx.prisma.user.updateMany).not.toHaveBeenCalled();
     });
 
     it('throws plan_not_found when even the free row is missing', async () => {
@@ -751,6 +799,75 @@ describe('PlanLimitsService', () => {
       expect(err).toBeInstanceOf(PlanLimitExceededException);
       expect(err.message).toContain('subscription.plan_limit_exceeded');
       expect(err.requiredPlan).toBeNull();
+    });
+
+    it('rejects the loyalty club on رایگان and names the upgrade', async () => {
+      const ctx = setup();
+      onFreeFallback(ctx);
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([freePlanRow(), planRow()]),
+      );
+
+      const err = await denial(
+        ctx.service.assertFeatureAllowed(userId, 'loyalty'),
+      );
+
+      expect(err).toBeInstanceOf(PlanLimitExceededException);
+      expect(err.requiredPlan).toBe('plus');
+    });
+  });
+
+  describe('isFeatureAllowed', () => {
+    it('reports true for a capability the plan includes', async () => {
+      const ctx = setup();
+      onActivePlan(ctx);
+
+      await expect(
+        ctx.service.isFeatureAllowed(userId, 'loyalty'),
+      ).resolves.toBe(true);
+    });
+
+    it('reports false instead of throwing when the plan lacks the capability', async () => {
+      const ctx = setup();
+      // The default `plus` fixture now carries loyalty, so deny it explicitly.
+      onActivePlan(ctx, planRow({ loyalty: false }), [proPlanRow()]);
+
+      // Non-throwing by contract: order completion must never fail for it.
+      await expect(
+        ctx.service.isFeatureAllowed(userId, 'loyalty'),
+      ).resolves.toBe(false);
+      expectNoUsageQueries(ctx);
+    });
+
+    it('reads the fallback plan when the owner has no plan of their own', async () => {
+      const ctx = setup();
+      onFreeFallback(ctx);
+
+      await expect(
+        ctx.service.isFeatureAllowed(userId, 'loyalty'),
+      ).resolves.toBe(false);
+    });
+
+    it('forwards the caller’s transaction to the plan read (#322)', async () => {
+      const ctx = setup();
+      const doc = planRow({ loyalty: false });
+      const tx = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({ currentPlanId: doc.id }),
+        },
+        subscriptionPlan: { findFirst: fakePlanFindFirst([doc]) },
+      };
+
+      await expect(
+        ctx.service.isFeatureAllowed(userId, 'loyalty', tx as never),
+      ).resolves.toBe(false);
+
+      expect(tx.user.findUnique).toHaveBeenCalledWith({
+        where: { id: userId },
+        select: { currentPlanId: true, subscriptionEndDate: true },
+      });
+      expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
+      expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
     });
   });
 

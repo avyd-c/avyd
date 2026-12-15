@@ -18,15 +18,18 @@ import { User } from '../../common/decorators/User';
 import { payloadType } from '../../auth/interfaces/jwt-payload.interface';
 import { ResponseFactory } from '../../common/response/response.factory';
 import { CustomerService } from '../services/customer.service';
+import { LoyaltyService } from '../services/loyalty.service';
 import { CreateCustomerDto } from '../dto/create-customer.dto';
 import { UpdateCustomerDto } from '../dto/update-customer.dto';
 import { ListCustomersDto } from '../dto/list-customers.dto';
+import { ListCustomerPointsDto } from '../dto/list-customer-points.dto';
 import { CustomerIdParamDto } from '../dto/customer-id.param.dto';
 
 @Controller('/customer')
 export class CustomerController {
   constructor(
     private readonly customerService: CustomerService,
+    private readonly loyaltyService: LoyaltyService,
     private readonly results: ResponseFactory,
   ) {}
 
@@ -59,6 +62,29 @@ export class CustomerController {
     const tenantId = user.ownerId || user.userId;
     return this.results.data(
       await this.customerService.getById(tenantId, params.id),
+    );
+  }
+
+  /**
+   * The loyalty balance and ledger page of one customer (#322).
+   *
+   * Same guard stack as `GET /customer/:id` (an employee needs
+   * `customers:read`), no throttle, and the tenant is `ownerId || userId`:
+   * the service resolves the customer inside that tenant, so a foreign id is
+   * a 404. The plan gate (`loyalty` capability) is the service's 403.
+   */
+  @Get('/:id/points')
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('customers:read')
+  async getCustomerPoints(
+    @Param() params: CustomerIdParamDto,
+    @Query() query: ListCustomerPointsDto,
+    @User() user: payloadType,
+  ) {
+    const tenantId = user.ownerId || user.userId;
+    return this.results.message(
+      await this.loyaltyService.getCustomerPoints(tenantId, params.id, query),
+      'customer.loyalty_points_retrieved',
     );
   }
 

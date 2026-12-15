@@ -10,6 +10,7 @@ import {
   IsDate,
   IsNumber,
   IsInt,
+  IsBoolean,
   Max,
   Min,
   ValidateNested,
@@ -227,6 +228,58 @@ export class UpdateUserInfoDto {
   @Max(10000, { message: 'user.tax_rate_invalid' })
   @Type(() => Number)
   taxRate?: number;
+
+  /**
+   * Loyalty programme on/off (#322). Off stops future earning; points already
+   * earned stay readable and redeemable. Multipart sends the string
+   * `'true'`/`'false'`, so this is the same transform `isActive` uses.
+   */
+  @IsOptional()
+  @IsBoolean()
+  @Transform(
+    ({ value }: { value: unknown }) => value === true || value === 'true',
+  )
+  loyaltyEnabled?: boolean;
+
+  /**
+   * Earn rate in basis points (#322): 10000 = 100%, so 100 = 1%.
+   * Integer only; a completed order credits
+   * `floor((subtotal - discount) * rate / 10000)` points.
+   * 0 (the default) earns nothing.
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.loyalty_earn_rate_invalid' })
+  @Min(0, { message: 'user.loyalty_earn_rate_invalid' })
+  @Max(10000, { message: 'user.loyalty_earn_rate_invalid' })
+  @Type(() => Number)
+  loyaltyEarnRate?: number;
+
+  /**
+   * The app money unit (Toman) one point is worth when redeemed (#322),
+   * integer.
+   *
+   * Money per point, not a percent of the order: the outstanding balance is a
+   * liability (`balance * value`) the owner report can price, and one point is
+   * worth the same on every order. 0 makes points unredeemable; the default 1
+   * makes a 1% earn redeem for exactly what it earned.
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.loyalty_redemption_value_invalid' })
+  @Min(0, { message: 'user.loyalty_redemption_value_invalid' })
+  @Max(1000000, { message: 'user.loyalty_redemption_value_invalid' })
+  @Type(() => Number)
+  loyaltyRedemptionValue?: number;
+
+  /**
+   * Days an earned point stays valid (#322). 0 (the default) means it never
+   * expires. The cap matches the data-retention window (10 years).
+   */
+  @IsOptional()
+  @IsInt({ message: 'user.loyalty_expiry_days_invalid' })
+  @Min(0, { message: 'user.loyalty_expiry_days_invalid' })
+  @Max(3650, { message: 'user.loyalty_expiry_days_invalid' })
+  @Type(() => Number)
+  loyaltyExpiryDays?: number;
 
   @IsOptional()
   @IsString()

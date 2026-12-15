@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۳۳ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۵** — **۱۸۸ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۵** — **۱۸۹ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۸۸).
+> (خروجی امروز: ۱۸۹).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -162,6 +162,7 @@
 | --- | --- | --- | --- |
 | `/customer` | GET | JWT | — |
 | `/customer/:id` | GET | JWT | — |
+| `/customer/:id/points` | GET | JWT | — |
 | `/customer/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/customer/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
 | `/customer/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
@@ -173,6 +174,8 @@
 > مشتری با جفت `[کسب‌وکار، شماره تلفن]` یکتاست و هر درخواست فقط به مشتریان همان
 > کسب‌وکار دسترسی دارد (شناسهٔ مشتری دیگران → ۴۰۴). `DELETE` حذف نرم است:
 > همان شماره دوباره ثبت شود، رکورد قبلی بازیابی می‌شود نه اینکه ردیف تکراری بسازد.
+> `GET /customer/:id/points` ماندهٔ امتیاز باشگاه مشتریان، امتیازهای نزدیک انقضا (۳۰ روز) و
+> دفتر امتیازها را صفحه‌بندی می‌کند؛ پلن بدون قابلیت loyalty → ۴۰۳ و مشتری دیگران → ۴۰۴.
 
 ## `inventory` — `/inventory`
 
@@ -481,7 +484,7 @@
 | شیفت | `POST /shift/clock-in`، `POST /shift/clock-out` | `shifts:write` |
 | شیفت | `/shift/open`، `/shift` | `shifts:read` |
 | صندوق | `GET /cash-register` | `registers:read` |
-| مشتری | `/customer`، `/customer/:id` | `customers:read` |
+| مشتری | `/customer`، `/customer/:id`، `/customer/:id/points` | `customers:read` |
 | هزینه | `GET /expense`، `GET /expense/:id` | `expenses:read` |
 | هزینه | `POST /expense/create`، `POST /expense/update`، `DELETE /expense/:id` | `expenses:write` |
 
@@ -493,7 +496,7 @@
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
 | `order` + `orders` | ۱۸ |
-| `customer` | ۹ |
+| `customer` | ۱۰ |
 | `inventory` + `recipe` | ۲۵ |
 | `media` | ۷ |
 | `assistant` | ۶ |
@@ -512,7 +515,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۸۸** |
+| **جمع** | **۱۸۹** |
 
 ## به‌روزرسانی
 

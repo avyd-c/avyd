@@ -84,6 +84,10 @@ export const AUDIT_ACTIONS = [
   'customer.data_erased',
   'customer.retention_updated',
   'customer.retention_purged',
+  // #322: a completed order credited loyalty points to its customer, recorded
+  // in the completion transaction. Reuses an i18n message key like every
+  // tenant action, so both locales resolve it.
+  'customer.loyalty_points_earned',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
