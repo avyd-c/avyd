@@ -19,10 +19,16 @@ import { checkoutTypesFor } from "@/features/order/checkout-types";
 import {
   formatString,
   matchOptionOrderError,
+  type PublicStrings,
 } from "@/features/i18n/public-strings";
 import { usePublicStrings } from "@/features/i18n/public-strings-context";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import { saveOrder } from "@/features/order/order-store";
+import {
+  parseTip,
+  receiptLines,
+  type ReceiptLineKey,
+} from "@/features/order/payment";
 import { createPublicOrder } from "@/store/order/action";
 import { useAppDispatch } from "@/store/hooks";
 import { InputField } from "@/components/forms/fields/InputField";
@@ -46,6 +52,30 @@ function typeOptions(lang: string, types: readonly OrderTypeCode[]) {
     value,
     label: orderTypeLabelFor(lang, value),
   }));
+}
+
+/**
+ * The public label of one receipt row. `paidAmount` / `remaining` are
+ * dashboard-only lines: the checkout confirmation never sends their inputs,
+ * so `receiptLines` cannot return them here.
+ */
+function publicReceiptLabel(s: PublicStrings, key: ReceiptLineKey): string {
+  switch (key) {
+    case "subtotal":
+      return s.checkout_subtotal;
+    case "discount":
+      return s.checkout_discount;
+    case "serviceCharge":
+      return s.checkout_service_charge;
+    case "tax":
+      return s.checkout_tax;
+    case "tip":
+      return s.checkout_tip;
+    case "total":
+      return s.checkout_total;
+    default:
+      return "";
+  }
 }
 
 /**
@@ -74,9 +104,13 @@ export default function CheckoutClient({
     id: string;
     orderNumber: string;
     cancelToken: string;
-    total: number;
+    subtotal?: number;
     discount?: number;
     discountCode?: string;
+    serviceCharge?: number;
+    tax?: number;
+    tip?: number;
+    total: number;
   } | null>(null);
 
   const cart = useCart(slug);
@@ -113,6 +147,7 @@ export default function CheckoutClient({
       customerPhone: "",
       notes: "",
       discountCode: "",
+      tip: "",
     },
   });
 
@@ -180,6 +215,9 @@ export default function CheckoutClient({
             notes: values.notes?.trim() || undefined,
             // #197: the promo code is optional and never sent blank.
             discountCode: values.discountCode?.trim() || undefined,
+            // #309: the only money field the client sends. Blank or zero is
+            // omitted; the server computes service charge and tax itself.
+            tip: parseTip(values.tip).tip,
             lang,
             source: "qr",
           },
@@ -191,9 +229,13 @@ export default function CheckoutClient({
             id: string;
             orderNumber: string;
             cancelToken: string;
-            total: number;
+            subtotal?: number;
             discount?: number;
             discountCode?: string;
+            serviceCharge?: number;
+            tax?: number;
+            tip?: number;
+            total: number;
           };
         }
       )?.data;
@@ -282,20 +324,43 @@ export default function CheckoutClient({
             <div
               className={`rounded-xl ${tokens.field} border ${tokens.fieldBorder} p-3 space-y-1 text-sm`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className={tokens.muted}>{s.checkout_total}</span>
-                <span className={`font-bold ${tokens.accent}`}>
-                  {formatPriceFor(lang, result.total)}
-                </span>
-              </div>
-              {result.discount != null && result.discount > 0 && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className={tokens.muted}>{s.checkout_discount}</span>
-                  <span className={`font-semibold ${tokens.success}`}>
-                    {formatPriceFor(lang, result.discount)}
+              {/*
+                #309/#312: the receipt is the server's breakdown, never a
+                client recomputation. Rows the order does not carry (no
+                service charge, no tip) are simply absent.
+              */}
+              {receiptLines({
+                subtotal: result.subtotal,
+                discount: result.discount,
+                serviceCharge: result.serviceCharge,
+                tax: result.tax,
+                tip: result.tip,
+                total: result.total,
+              }).map((line) => (
+                <div
+                  key={line.key}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <span className={tokens.muted}>
+                    {publicReceiptLabel(s, line.key)}
+                  </span>
+                  <span
+                    className={`${
+                      line.key === "total"
+                        ? "font-bold"
+                        : "font-semibold"
+                    } ${
+                      line.tone === "discount"
+                        ? tokens.success
+                        : line.tone === "total"
+                          ? tokens.accent
+                          : tokens.text
+                    }`}
+                  >
+                    {formatPriceFor(lang, line.amount)}
                   </span>
                 </div>
-              )}
+              ))}
               {result.discountCode && (
                 <p className={`text-xs ${tokens.muted}`}>
                   {s.checkout_discount_code}:{" "}
@@ -443,7 +508,7 @@ export default function CheckoutClient({
             className={`flex items-center justify-between gap-3 flex-wrap pt-3 border-t ${tokens.surfaceBorder}`}
           >
             <span className={`text-sm font-medium ${tokens.text}`}>
-              {s.checkout_total}
+              {s.checkout_subtotal}
             </span>
             <span className={`text-xl font-bold ${tokens.accent}`}>
               {formatPriceFor(lang, cart.subtotal)}
@@ -535,6 +600,21 @@ export default function CheckoutClient({
             optionalLabel={s.common_optional}
             dir="ltr"
             placeholder={s.checkout_discount_code_placeholder}
+          />
+          {/*
+            #309: the tip is optional and the only money field the visitor
+            sends; the server adds it to the total it computes.
+          */}
+          <InputField
+            control={control}
+            id="checkout-tip"
+            name="tip"
+            label={s.checkout_tip}
+            requirement="optional"
+            optionalLabel={s.common_optional}
+            dir="ltr"
+            inputMode="numeric"
+            placeholder={s.checkout_tip_placeholder}
           />
           <div className="flex flex-col space-y-1">
             <label className={`text-sm font-medium ${tokens.text}`}>

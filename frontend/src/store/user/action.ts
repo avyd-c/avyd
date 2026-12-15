@@ -4,7 +4,7 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import type { AxiosProgressEvent } from "axios";
 import { ErrorResponse, handleError } from "../handleError";
 import { reportUploadProgress, resetUploadProgress } from "@/libs/upload-progress";
-import { BusinessValues, ProfileValues } from "../../features/user/schemas";
+import { BusinessPayload, ProfileValues } from "../../features/user/schemas";
 import { objectToFormData } from "@/libs/utils";
 
 /**
@@ -110,7 +110,7 @@ export const updateProfileInfo = createAsyncThunk(
 
 export const updateBusinessInfo = createAsyncThunk(
   "User/updateBusiness",
-  async (body: BusinessValues, ThunkAPI) => {
+  async (body: BusinessPayload, ThunkAPI) => {
     try {
       const response = await api.post("/user/update", toUpdateFormData(body), {
         onUploadProgress: (e: AxiosProgressEvent) => {

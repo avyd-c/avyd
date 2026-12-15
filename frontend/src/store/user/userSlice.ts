@@ -27,6 +27,12 @@ export type UserType = {
   instagramHandle?: string;
   telegramHandle?: string;
   menuLanguages?: string[];
+  /**
+   * Tenant rates in basis points (10000 = 100%), set through the profile form
+   * (#309/#312). Absent means 0 - no service charge, no tax.
+   */
+  serviceChargeRate?: number;
+  taxRate?: number;
   role: "user" | "admin" | "employee";
   password?: boolean;
   currentPlan?: string;

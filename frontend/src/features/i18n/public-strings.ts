@@ -137,6 +137,12 @@ export interface PublicStrings {
   checkout_discount_code_placeholder: string;
   /** Discount amount row; the value always comes from the server. */
   checkout_discount: string;
+  /** Receipt lines on the confirmation (#309/#312). */
+  checkout_subtotal: string;
+  checkout_service_charge: string;
+  checkout_tax: string;
+  checkout_tip: string;
+  checkout_tip_placeholder: string;
   /** Hint under the form while the cart is still empty. */
   checkout_empty_hint: string;
   /** Submit button; `{type}` is the resolved order-type label. */
@@ -319,7 +325,32 @@ export interface PublicStrings {
   checkout_notes_too_long: string;
   checkout_discount_code_too_long: string;
   checkout_table_required: string;
+  checkout_tip_invalid: string;
   track_cancel_reason_too_long: string;
+
+  // ── order payment callback / result (#312) ─────────────────────────────
+  payment_callback_title: string;
+  payment_callback_verifying: string;
+  /** No usable Authority in the URL - nothing can be verified. */
+  payment_callback_invalid: string;
+  payment_callback_retry: string;
+  payment_callback_back: string;
+  /** Shown when the gateway reports NOK without a server error. */
+  payment_callback_failed: string;
+  payment_verify_error_conflict: string;
+  payment_verify_error_gateway: string;
+  payment_verify_error_unavailable: string;
+  payment_verify_error_auth: string;
+  payment_verify_error_unknown: string;
+  payment_result_title: string;
+  payment_result_paid_title: string;
+  payment_result_paid_body: string;
+  payment_result_failed_title: string;
+  payment_result_failed_body: string;
+  /** Label of the order UUID shown on the result page. */
+  payment_result_order_id: string;
+  payment_result_orders: string;
+  payment_result_home: string;
 
   // ── order status / type ────────────────────────────────────────────────
   // `ORDER_STATUS_FA` / `ORDER_TYPE_FA` stay the dashboard's Persian source; these
@@ -418,6 +449,11 @@ export const PUBLIC_STRINGS: Record<
     checkout_discount_code: "کد تخفیف",
     checkout_discount_code_placeholder: "مثلاً AVID10",
     checkout_discount: "تخفیف",
+    checkout_subtotal: "جمع اقلام",
+    checkout_service_charge: "حق سرویس",
+    checkout_tax: "مالیات",
+    checkout_tip: "انعام",
+    checkout_tip_placeholder: "مثلاً ۵۰۰۰",
     checkout_empty_hint:
       "برای ثبت سفارش ابتدا از منو دست‌کم یک آیتم به سبد اضافه کنید.",
     checkout_submit: "ثبت سفارش ({type})",
@@ -432,6 +468,31 @@ export const PUBLIC_STRINGS: Record<
       "یک گزینه ضروری انتخاب نشده است؛ لطفاً انتخاب‌ها را بررسی کنید",
     checkout_invalid_option_selection:
       "برخی گزینه‌ها معتبر نیستند؛ لطفاً دوباره انتخاب کنید",
+
+    payment_callback_title: "نتیجه پرداخت",
+    payment_callback_verifying: "در حال تأیید پرداخت...",
+    payment_callback_invalid:
+      "اطلاعات پرداخت در این صفحه دیده نشد. اگر مبلغی از حساب شما کسر شده، وضعیت سفارش را از صفحهٔ سفارش‌ها بررسی کنید.",
+    payment_callback_retry: "تلاش دوباره",
+    payment_callback_back: "بازگشت به سفارش‌های من",
+    payment_callback_failed: "پرداخت ناموفق بود.",
+    payment_verify_error_conflict:
+      "وضعیت این پرداخت تغییر کرده است؛ سفارش را دوباره بررسی کنید.",
+    payment_verify_error_gateway:
+      "تأیید پرداخت از سمت درگاه انجام نشد؛ کمی بعد دوباره تلاش کنید.",
+    payment_verify_error_unavailable:
+      "پرداخت آنلاین روی این سرور فعال نیست.",
+    payment_verify_error_auth: "برای بررسی این پرداخت دوباره وارد شوید.",
+    payment_verify_error_unknown: "تأیید پرداخت انجام نشد؛ دوباره تلاش کنید.",
+    payment_result_title: "نتیجه پرداخت",
+    payment_result_paid_title: "پرداخت با موفقیت انجام شد",
+    payment_result_paid_body: "مبلغ پرداخت روی سفارش شما ثبت شد.",
+    payment_result_failed_title: "پرداخت انجام نشد",
+    payment_result_failed_body:
+      "اگر مبلغی از حساب شما کسر شده، کمی بعد وضعیت سفارش را بررسی کنید یا دوباره تلاش کنید.",
+    payment_result_order_id: "شناسه سفارش",
+    payment_result_orders: "سفارش‌های من",
+    payment_result_home: "بازگشت به خانه",
 
     orders_my: "سفارشات من",
     orders_loading: "در حال بارگذاری سفارشات...",
@@ -574,6 +635,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_notes_too_long: "یادداشت طولانی است",
     checkout_discount_code_too_long: "کد تخفیف طولانی است",
     checkout_table_required: "برای سفارش حضوری، شماره میز الزامی است",
+    checkout_tip_invalid: "مبلغ انعام معتبر نیست",
     track_cancel_reason_too_long: "دلیل طولانی است",
 
     order_status_pending: "در انتظار تایید",
@@ -661,6 +723,11 @@ export const PUBLIC_STRINGS: Record<
     checkout_discount_code: "Discount code",
     checkout_discount_code_placeholder: "e.g. AVID10",
     checkout_discount: "Discount",
+    checkout_subtotal: "Items total",
+    checkout_service_charge: "Service charge",
+    checkout_tax: "Tax",
+    checkout_tip: "Tip",
+    checkout_tip_placeholder: "e.g. 5000",
     checkout_empty_hint:
       "Add at least one item from the menu to your cart before placing the order.",
     checkout_submit: "Place order ({type})",
@@ -675,6 +742,32 @@ export const PUBLIC_STRINGS: Record<
       "A required option is missing — please review your selections",
     checkout_invalid_option_selection:
       "Some selections are invalid — please choose again",
+
+    payment_callback_title: "Payment result",
+    payment_callback_verifying: "Confirming the payment...",
+    payment_callback_invalid:
+      "Payment information was not found on this page. If you were charged, check the order status on your orders page.",
+    payment_callback_retry: "Try again",
+    payment_callback_back: "Back to my orders",
+    payment_callback_failed: "The payment failed.",
+    payment_verify_error_conflict:
+      "This payment has changed state; please check the order again.",
+    payment_verify_error_gateway:
+      "The gateway could not confirm the payment; please try again in a moment.",
+    payment_verify_error_unavailable:
+      "Online payment is not enabled on this server.",
+    payment_verify_error_auth: "Sign in again to check this payment.",
+    payment_verify_error_unknown:
+      "The payment could not be confirmed; please try again.",
+    payment_result_title: "Payment result",
+    payment_result_paid_title: "Payment completed",
+    payment_result_paid_body: "The amount was recorded on your order.",
+    payment_result_failed_title: "Payment failed",
+    payment_result_failed_body:
+      "If you were charged, check the order status in a moment or try again.",
+    payment_result_order_id: "Order ID",
+    payment_result_orders: "My orders",
+    payment_result_home: "Back to home",
 
     orders_my: "My orders",
     orders_loading: "Loading your orders...",
@@ -819,6 +912,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_notes_too_long: "The note is too long",
     checkout_discount_code_too_long: "The discount code is too long",
     checkout_table_required: "A table number is required for a dine-in order",
+    checkout_tip_invalid: "The tip amount is not valid",
     track_cancel_reason_too_long: "The reason is too long",
 
     order_status_pending: "Awaiting confirmation",
@@ -906,6 +1000,11 @@ export const PUBLIC_STRINGS: Record<
     checkout_discount_code: "رمز الخصم",
     checkout_discount_code_placeholder: "مثلاً AVID10",
     checkout_discount: "الخصم",
+    checkout_subtotal: "إجمالي العناصر",
+    checkout_service_charge: "رسوم الخدمة",
+    checkout_tax: "الضريبة",
+    checkout_tip: "البقشيش",
+    checkout_tip_placeholder: "مثلاً ٥٠٠٠",
     checkout_empty_hint: "أضف عنصراً واحداً على الأقل من القائمة إلى السلة قبل تقديم الطلب.",
     checkout_submit: "تأكيد الطلب ({type})",
     checkout_success_title: "تم تسجيل طلبك",
@@ -919,6 +1018,32 @@ export const PUBLIC_STRINGS: Record<
       "يوجد خيار مطلوب غير محدد؛ يرجى مراجعة اختياراتك",
     checkout_invalid_option_selection:
       "بعض الخيارات غير صالحة؛ يرجى الاختيار مرة أخرى",
+
+    payment_callback_title: "نتيجة الدفع",
+    payment_callback_verifying: "جارٍ تأكيد الدفع...",
+    payment_callback_invalid:
+      "لم تُعرض معلومات الدفع في هذه الصفحة. إذا خُصم مبلغ من حسابك، تحقق من حالة الطلب في صفحة طلباتك.",
+    payment_callback_retry: "إعادة المحاولة",
+    payment_callback_back: "العودة إلى طلباتي",
+    payment_callback_failed: "فشل الدفع.",
+    payment_verify_error_conflict:
+      "تغيّرت حالة هذا الدفع؛ يرجى مراجعة الطلب مرة أخرى.",
+    payment_verify_error_gateway:
+      "لم تؤكد البوابة الدفع؛ حاول مرة أخرى بعد قليل.",
+    payment_verify_error_unavailable:
+      "الدفع الإلكتروني غير مفعّل على هذا الخادم.",
+    payment_verify_error_auth:
+      "سجّل الدخول مرة أخرى للتحقق من هذا الدفع.",
+    payment_verify_error_unknown: "لم يتم تأكيد الدفع؛ حاول مرة أخرى.",
+    payment_result_title: "نتيجة الدفع",
+    payment_result_paid_title: "تم الدفع بنجاح",
+    payment_result_paid_body: "تم تسجيل المبلغ على طلبك.",
+    payment_result_failed_title: "لم يتم الدفع",
+    payment_result_failed_body:
+      "إذا خُصم مبلغ من حسابك، تحقق من حالة الطلب بعد قليل أو حاول مرة أخرى.",
+    payment_result_order_id: "معرّف الطلب",
+    payment_result_orders: "طلباتي",
+    payment_result_home: "العودة إلى الرئيسية",
 
     orders_my: "طلباتي",
     orders_loading: "جارٍ تحميل الطلبات...",
@@ -1055,6 +1180,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_notes_too_long: "الملاحظة طويلة جدًا",
     checkout_discount_code_too_long: "رمز الخصم طويل جدًا",
     checkout_table_required: "رقم الطاولة مطلوب لطلبات داخل المطعم",
+    checkout_tip_invalid: "مبلغ البقشيش غير صالح",
     track_cancel_reason_too_long: "السبب طويل جدًا",
 
     order_status_pending: "في انتظار التأكيد",
@@ -1142,6 +1268,11 @@ export const PUBLIC_STRINGS: Record<
     checkout_discount_code: "İndirim kodu",
     checkout_discount_code_placeholder: "örn. AVID10",
     checkout_discount: "İndirim",
+    checkout_subtotal: "Ürün toplamı",
+    checkout_service_charge: "Servis ücreti",
+    checkout_tax: "Vergi",
+    checkout_tip: "Bahşiş",
+    checkout_tip_placeholder: "örn. 5000",
     checkout_empty_hint:
       "Siparişi vermeden önce menüden en az bir ürünü sepete ekleyin.",
     checkout_submit: "Siparişi onayla ({type})",
@@ -1156,6 +1287,33 @@ export const PUBLIC_STRINGS: Record<
       "Zorunlu bir seçenek eksik; lütfen seçimlerinizi gözden geçirin",
     checkout_invalid_option_selection:
       "Bazı seçimler geçersiz; lütfen yeniden seçin",
+
+    payment_callback_title: "Ödeme sonucu",
+    payment_callback_verifying: "Ödeme doğrulanıyor...",
+    payment_callback_invalid:
+      "Bu sayfada ödeme bilgisi bulunamadı. Hesabınızdan tutar çekildiyse sipariş durumunu siparişler sayfanızdan kontrol edin.",
+    payment_callback_retry: "Tekrar dene",
+    payment_callback_back: "Siparişlerime dön",
+    payment_callback_failed: "Ödeme başarısız oldu.",
+    payment_verify_error_conflict:
+      "Bu ödemenin durumu değişti; lütfen siparişi yeniden kontrol edin.",
+    payment_verify_error_gateway:
+      "Ödeme geçidi ödemeyi doğrulayamadı; birazdan tekrar deneyin.",
+    payment_verify_error_unavailable:
+      "Bu sunucuda çevrimiçi ödeme etkin değil.",
+    payment_verify_error_auth:
+      "Bu ödemeyi kontrol etmek için yeniden giriş yapın.",
+    payment_verify_error_unknown:
+      "Ödeme doğrulanamadı; lütfen tekrar deneyin.",
+    payment_result_title: "Ödeme sonucu",
+    payment_result_paid_title: "Ödeme tamamlandı",
+    payment_result_paid_body: "Tutar siparişinize işlendi.",
+    payment_result_failed_title: "Ödeme gerçekleşmedi",
+    payment_result_failed_body:
+      "Hesabınızdan tutar çekildiyse birazdan sipariş durumunu kontrol edin veya tekrar deneyin.",
+    payment_result_order_id: "Sipariş kimliği",
+    payment_result_orders: "Siparişlerim",
+    payment_result_home: "Ana sayfaya dön",
 
     orders_my: "Siparişlerim",
     orders_loading: "Siparişler yükleniyor...",
@@ -1296,6 +1454,7 @@ export const PUBLIC_STRINGS: Record<
     checkout_notes_too_long: "Not çok uzun",
     checkout_discount_code_too_long: "İndirim kodu çok uzun",
     checkout_table_required: "Restoranda siparişler için masa numarası gereklidir",
+    checkout_tip_invalid: "Bahşiş tutarı geçerli değil",
     track_cancel_reason_too_long: "Neden çok uzun",
 
     order_status_pending: "Onay bekleniyor",

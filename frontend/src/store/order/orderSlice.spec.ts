@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createPublicOrder, getOrder } from "./action";
-import reducer, { clearCurrent } from "./orderSlice";
+import {
+  createPublicOrder,
+  getOrder,
+  initiateOrderPayment,
+  registerTender,
+  verifyOrderPayment,
+} from "./action";
+import reducer, { clearCurrent, clearPayment } from "./orderSlice";
 import type { OrderType } from "./orderSlice";
 import { detailForId } from "./detail-state";
 
@@ -198,5 +204,140 @@ describe("order discount fields (#197)", () => {
       )
     );
     expect(state.lastCreated).toEqual(created);
+  });
+});
+
+/**
+ * #312 - tender and gateway state. The tender answer is a projection: it
+ * patches the payment fields of the open order and appends its row, and never
+ * replaces the payload. The gateway pair keeps its own pending/error so the
+ * callback page cannot fight the board's spinner.
+ */
+describe("order payment state (#312)", () => {
+  const tender = { id: "t1", method: "cash", amount: 50000 };
+  const tenderResult = {
+    tender,
+    orderNumber: A.orderNumber,
+    total: A.total,
+    paidAmount: 50000,
+    remaining: 50000,
+    isPaid: false,
+    status: "pending",
+  };
+  const intent = {
+    intentId: "i1",
+    orderId: "A",
+    orderNumber: A.orderNumber,
+    authority: "AUTH-1",
+    paymentUrl: "https://gateway/1",
+    amount: 50000,
+  };
+  const verifyResult = {
+    status: "paid" as const,
+    orderId: "A",
+    orderNumber: A.orderNumber,
+    amount: 50000,
+    paidAmount: 50000,
+    remaining: 0,
+    isPaid: true,
+    orderStatus: "served",
+    tenderId: "t1",
+    refId: "ref-1",
+    redirectUrl: "/order/payment/result?status=paid&orderId=A",
+  };
+
+  const withDetail = () => {
+    let state = reducer(undefined, getOrder.pending("req-a", "A"));
+    state = reducer(state, getOrder.fulfilled({ data: A }, "req-a", "A"));
+    return state;
+  };
+
+  it("patches the open order with the tender's payment state", () => {
+    let state = withDetail();
+    state = reducer(
+      state,
+      registerTender.fulfilled({ data: tenderResult }, "req-t", {
+        orderId: "A",
+        method: "cash",
+        amount: 50000,
+        idempotencyKey: "key-1",
+      })
+    );
+    expect(state.lastTender).toEqual(tenderResult);
+    expect(state.current?.paidAmount).toBe(50000);
+    expect(state.current?.remaining).toBe(50000);
+    expect(state.current?.isPaid).toBe(false);
+    expect(state.current?.tenders).toEqual([tender]);
+    // The projection never replaces the whole detail.
+    expect(state.current?.items).toEqual(A.items);
+    expect(state.pending).toBe(false);
+  });
+
+  it("does not touch another order's detail", () => {
+    let state = withDetail();
+    state = reducer(
+      state,
+      registerTender.fulfilled({ data: tenderResult }, "req-t", {
+        orderId: "B",
+        method: "cash",
+        amount: 50000,
+        idempotencyKey: "key-1",
+      })
+    );
+    expect(state.current?.paidAmount).toBeUndefined();
+    expect(state.current?.tenders).toBeUndefined();
+  });
+
+  it("keeps the initiated intent and the verified result", () => {
+    let state = withDetail();
+    state = reducer(
+      state,
+      initiateOrderPayment.fulfilled({ data: intent }, "req-i", {
+        orderId: "A",
+      })
+    );
+    expect(state.paymentIntent).toEqual(intent);
+    expect(state.paymentPending).toBe(false);
+
+    state = reducer(
+      state,
+      verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
+        Authority: "AUTH-1",
+      })
+    );
+    expect(state.paymentResult).toEqual(verifyResult);
+    expect(state.current?.isPaid).toBe(true);
+    expect(state.current?.remaining).toBe(0);
+  });
+
+  it("owns its pending/error flags instead of the shared ones", () => {
+    let state = reducer(
+      undefined,
+      initiateOrderPayment.pending("req-i", { orderId: "A" })
+    );
+    expect(state.paymentPending).toBe(true);
+    expect(state.pending).toBe(false);
+
+    state = reducer(
+      state,
+      initiateOrderPayment.rejected(new Error("۵۰۳"), "req-i", { orderId: "A" })
+    );
+    expect(state.paymentPending).toBe(false);
+    expect(state.paymentError?.message).toBe("۵۰۳");
+    expect(state.error).toBeNull();
+  });
+
+  it("clears the gateway state between attempts", () => {
+    let state = reducer(
+      undefined,
+      verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
+        Authority: "AUTH-1",
+      })
+    );
+    state = reducer(state, clearPayment());
+    expect(state.paymentResult).toBeNull();
+    expect(state.paymentIntent).toBeNull();
+    expect(state.paymentError).toBeNull();
+    expect(state.paymentPending).toBe(false);
   });
 });

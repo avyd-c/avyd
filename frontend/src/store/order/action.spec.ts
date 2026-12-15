@@ -434,3 +434,35 @@ describe("buildModalManualOrderBody (#31)", () => {
     expect(blank.body).not.toHaveProperty("discountCode");
   });
 });
+
+/**
+ * #309 - the tip is the only money field the client sends. The builder
+ * validates it (the server's 0..1,000,000,000 whole-rial rule) and omits a
+ * blank/zero one, so an untouched form sends exactly what it sent before.
+ */
+describe("buildManualOrderBody tip (#309)", () => {
+  const base = {
+    isEmployee: false,
+    items: LINES,
+    type: "dine_in",
+    customerName: "علی",
+  };
+
+  it("sends a positive tip and omits a blank or zero one", () => {
+    expect(buildManualOrderBody({ ...base, tip: "۱۵۰۰" }).body?.tip).toBe(1500);
+    expect(buildManualOrderBody({ ...base, tip: 2500 }).body?.tip).toBe(2500);
+    for (const blank of ["", "   ", "0", 0, undefined]) {
+      const res = buildManualOrderBody({ ...base, tip: blank });
+      expect(res.error).toBeUndefined();
+      expect(res.body).not.toHaveProperty("tip");
+    }
+  });
+
+  it("rejects a negative, fractional or over-cap tip with its own message", () => {
+    for (const bad of ["-1", "1.5", "1000000001"]) {
+      const res = buildManualOrderBody({ ...base, tip: bad });
+      expect(res.body).toBeUndefined();
+      expect(res.error).toContain("انعام");
+    }
+  });
+});

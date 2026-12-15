@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { publicStrings, type PublicStrings } from "@/features/i18n/public-strings";
 import { ORDER_TYPES, type OrderTypeCode } from "./constants";
+import { isValidTipInput } from "./payment";
 
 /**
  * The backend's mobile-number rule, unchanged: an Iranian `09xxxxxxxxx`. It is
@@ -47,6 +48,11 @@ export function createCheckoutSchema(
         .refine((v) => !v || phoneRegex.test(v), s.checkout_phone_invalid),
       notes: z.string().max(500, s.checkout_notes_too_long),
       discountCode: z.string().max(40, s.checkout_discount_code_too_long),
+      // #309: optional tip. Blank is an absent tip; anything else must be a
+      // whole rial amount the server will accept.
+      tip: z
+        .string()
+        .refine((v) => isValidTipInput(v), s.checkout_tip_invalid),
     })
     .refine((v) => v.type !== "dine_in" || v.table?.trim(), {
       message: s.checkout_table_required,

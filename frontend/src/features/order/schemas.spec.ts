@@ -12,6 +12,7 @@ describe("createCheckoutSchema", () => {
     customerPhone: "",
     notes: "",
     discountCode: "",
+    tip: "",
   };
 
   it("accepts a dine_in order with a table", () => {
@@ -82,6 +83,22 @@ describe("createCheckoutSchema", () => {
         type: "takeaway",
         discountCode: "x".repeat(41),
       }).success,
+    ).toBe(false);
+  });
+
+  // #309: the tip is optional but has to be a whole amount the server accepts.
+  it("accepts a blank or Persian-digit tip and rejects an invalid one", () => {
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", tip: "" }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", tip: "۱۵۰۰" }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", tip: "-1" }).success,
+    ).toBe(false);
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", tip: "1.5" }).success,
     ).toBe(false);
   });
 

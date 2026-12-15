@@ -682,7 +682,7 @@ Do not merge them into one spec.
   `docs/04-frontend/routing-and-structure.md` points at `admin/` for this reason.
 - **(C) Customer surfaces (translated).** Same routes as ever (`src/app/menu/[slug]`
   SSR three themes, `CartBar`, checkout, `/orders`, `/order/track/[id]`,
-  `/complaint/[token]`), but their
+  `/complaint/[token]`, `/order/payment/callback`, `/order/payment/result`), but their
   dead DS v2 utilities were migrated to DS v3 in the close-out (`brand-*→ember-*`,
   `dashboard-800→ink/night/white`, `cream-50→sand-50`, `sage-300→stone-200`):
   the storefront now shares the espresso/caramel palette instead of rendering

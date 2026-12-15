@@ -8,6 +8,7 @@ import {
   validateLineSelections,
   type LineSelection,
 } from "@/features/order/line-options";
+import { parseTip, type TenderMethod } from "@/features/order/payment";
 
 /**
  * One single-select pick on an order line. Must exactly match a group and an
@@ -48,6 +49,12 @@ export interface CreatePublicOrderBody {
    * and answers the discount/total on the created order.
    */
   discountCode?: string;
+  /**
+   * Optional tip in rials (#309). The only money field the client sends: the
+   * server computes service charge and tax from the tenant rates and folds
+   * the tip into the total. Omitted when zero.
+   */
+  tip?: number;
 }
 
 export interface CreateManualOrderBody {
@@ -78,6 +85,8 @@ export interface CreateManualOrderBody {
   paymentMethod?: "cash" | "card" | "credit";
   /** Optional promo code (#197); omitted when empty. */
   discountCode?: string;
+  /** Optional tip in rials (#309); omitted when zero, like the public route. */
+  tip?: number;
   /**
    * Optional client-generated replay key (#290). A retried submit with the
    * same key answers the order the first call created instead of a duplicate;
@@ -110,6 +119,8 @@ export interface BuildManualOrderInput {
   paymentMethod?: string;
   /** Optional promo code (#197); blank is omitted from the body. */
   discountCode?: string;
+  /** Optional tip in rials (#309); blank or 0 is omitted, a bad value errors. */
+  tip?: number | string;
 }
 
 export interface BuildManualOrderResult {
@@ -189,6 +200,11 @@ export function buildManualOrderBody(
   const lang = trimOrUndefined(input.lang);
   const source = trimOrUndefined(input.source);
   const discountCode = trimOrUndefined(input.discountCode);
+  // #309: the tip is the only money field the client sends. The server owns
+  // service charge and tax, so a bad tip is rejected here with its own
+  // message instead of becoming a 400 after the whole form was filled.
+  const tip = parseTip(input.tip);
+  if (tip.error) return { error: tip.error };
   // Employee calls never carry a register: the server resolves it from the
   // caller's own open shift. An owner call carries it only when picked.
   const cashRegisterId = input.isEmployee
@@ -218,6 +234,7 @@ export function buildManualOrderBody(
     ...(paymentMethod
       ? { paymentMethod: paymentMethod as ManualOrderPaymentMethod }
       : {}),
+    ...(tip.tip ? { tip: tip.tip } : {}),
   };
   return { body };
 }
@@ -486,6 +503,85 @@ export const getOrdersTrend = createAsyncThunk(
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Payment: split tender and the online gateway (#312)
+// ---------------------------------------------------------------------------
+
+/**
+ * One manual payment on an order. `online` is part of the wire enum but the
+ * server refuses it here (`order.tender_online_requires_verification`) - an
+ * online payment only exists through initiate/verify.
+ */
+export interface RegisterTenderBody {
+  orderId: string;
+  method: TenderMethod;
+  /** Whole rials, 1..the remaining balance at the time of this row. */
+  amount: number;
+  /** 1..100 chars; one key per logical payment (`stableSubmitKey`). */
+  idempotencyKey: string;
+  /** Optional gateway reference, at most 100 chars. */
+  gatewayRef?: string;
+}
+
+export interface InitiateOrderPaymentBody {
+  orderId: string;
+}
+
+/**
+ * The gateway's return parameters, sent verbatim from the callback URL.
+ * `Authority` identifies the intent (never the order id); `Status` is only
+ * forwarded when it is exactly `OK` / `NOK`.
+ */
+export interface VerifyOrderPaymentBody {
+  Authority: string;
+  Status?: "OK" | "NOK";
+}
+
+export const registerTender = createAsyncThunk(
+  "order/registerTender",
+  async (body: RegisterTenderBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/tender", body);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * Start an online payment for the unpaid remainder. The amount is the
+ * server's (remaining), never the client's: the body carries only the id.
+ */
+export const initiateOrderPayment = createAsyncThunk(
+  "order/initiateOrderPayment",
+  async (body: InitiateOrderPaymentBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/payment/initiate", body);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * Confirm what the gateway did, on the public callback page. PUBLIC on
+ * purpose: the returning visitor has no session to lose, so a 401 rejects
+ * locally instead of logging anyone out.
+ */
+export const verifyOrderPayment = createAsyncThunk(
+  "order/verifyOrderPayment",
+  async (body: VerifyOrderPaymentBody, ThunkAPI) => {
+    try {
+      const response = await api.post("/order/payment/verify", body);
+      return response.data;
+    } catch (error) {
+      return rejectPublic(error, ThunkAPI);
     }
   }
 );

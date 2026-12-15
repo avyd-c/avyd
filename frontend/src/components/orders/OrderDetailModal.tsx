@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ClipboardList,
   CheckCircle2,
+  CreditCard,
   Loader2,
   RotateCcw,
 } from "lucide-react";
@@ -31,6 +32,13 @@ import {
 import { clearCurrent } from "@/store/order/orderSlice";
 import { detailForId } from "@/store/order/detail-state";
 import { refundAmountError } from "@/store/order/refund-state";
+import {
+  RECEIPT_LABELS_FA,
+  RECEIPT_TONE_CLASS,
+  TENDER_METHOD_FA,
+  isTenderMethod,
+  receiptLines,
+} from "@/features/order/payment";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 
 interface OrderDetailModalProps {
@@ -397,42 +405,99 @@ export default function OrderDetailModal({
                   ))}
                 </tbody>
                 <tfoot>
-                  {detail.discount > 0 && (
-                    <>
-                      <tr className="border-t border-stone-100 dark:border-white/5">
-                        <td colSpan={2} className="px-4 py-2 text-start text-stone-600 dark:text-stone-300">
-                          جمع اقلام
-                        </td>
-                        <td className="px-4 py-2 text-center text-stone-600 dark:text-stone-300">
-                          {formatPrice(detail.subtotal)}
-                        </td>
-                      </tr>
-                      <tr className="border-t border-stone-100 dark:border-white/5">
-                        <td colSpan={2} className="px-4 py-2 text-start text-stone-600 dark:text-stone-300">
-                          تخفیف
-                          {detail.discountCode && (
-                            <span dir="ltr" className="ms-2 text-xs text-stone-500 dark:text-stone-400">
-                              ({detail.discountCode})
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2 text-center font-semibold text-green-600 dark:text-green-400">
-                          {formatPrice(detail.discount)}
-                        </td>
-                      </tr>
-                    </>
-                  )}
-                  <tr className="border-t border-stone-200 dark:border-white/10">
-                    <td colSpan={2} className="px-4 py-3 text-start font-semibold text-stone-900 dark:text-stone-100">
-                      مبلغ کل
-                    </td>
-                    <td className="px-4 py-3 text-center font-bold text-stone-900 dark:text-stone-100">
-                      {formatPrice(detail.total)}
-                    </td>
-                  </tr>
+                  {/*
+                    #312: the same receipt breakdown as the POS, straight from
+                    the detail payload. Zero-valued extras (no service charge,
+                    no tip) are absent, never printed as «0».
+                  */}
+                  {receiptLines({
+                    subtotal: detail.subtotal,
+                    discount: detail.discount,
+                    serviceCharge: detail.serviceCharge,
+                    tax: detail.tax,
+                    tip: detail.tip,
+                    total: detail.total,
+                    paidAmount: detail.paidAmount,
+                    remaining: detail.remaining,
+                    isPaid: detail.isPaid,
+                  }).map((line) => (
+                    <tr
+                      key={line.key}
+                      className={
+                        line.tone === "total"
+                          ? "border-t border-stone-200 dark:border-white/10"
+                          : "border-t border-stone-100 dark:border-white/5"
+                      }
+                    >
+                      <td
+                        colSpan={2}
+                        className={`px-4 py-2 text-start ${
+                          line.tone === "total"
+                            ? "font-semibold text-stone-900 dark:text-stone-100"
+                            : "text-stone-600 dark:text-stone-300"
+                        }`}
+                      >
+                        {RECEIPT_LABELS_FA[line.key]}
+                        {line.key === "discount" && detail.discountCode && (
+                          <span
+                            dir="ltr"
+                            className="ms-2 text-xs text-stone-500 dark:text-stone-400"
+                          >
+                            ({detail.discountCode})
+                          </span>
+                        )}
+                      </td>
+                      <td
+                        className={`px-4 py-2 text-center ${RECEIPT_TONE_CLASS[line.tone]}`}
+                      >
+                        {formatPrice(line.amount)}
+                      </td>
+                    </tr>
+                  ))}
                 </tfoot>
               </table>
             </div>
+
+            {/*
+              #312: the tenders behind paidAmount, and the settled badge. The
+              detail payload is the only place they exist.
+            */}
+            {((detail.tenders?.length ?? 0) > 0 || detail.isPaid) && (
+              <div>
+                <h4 className="text-sm font-semibold text-stone-900 dark:text-stone-100 mb-2 flex flex-wrap items-center gap-2">
+                  <CreditCard
+                    size={16}
+                    className="text-ember-600 dark:text-ember-200"
+                  />
+                  پرداخت‌ها
+                  {detail.isPaid && <Badge tone="success">تسویه‌شده</Badge>}
+                </h4>
+                {(detail.tenders?.length ?? 0) > 0 && (
+                  <ul className="space-y-1 text-sm">
+                    {(detail.tenders ?? []).map((tender, index) => (
+                      <li
+                        key={tender.id || index}
+                        className="flex items-center justify-between gap-2 text-stone-600 dark:text-stone-300"
+                      >
+                        <span>
+                          {isTenderMethod(tender.method)
+                            ? TENDER_METHOD_FA[tender.method]
+                            : tender.method}
+                          {tender.paidAt && (
+                            <span className="ms-2 text-xs text-stone-500 dark:text-stone-400">
+                              {formatFaDateTime(tender.paidAt)}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-semibold text-stone-900 dark:text-stone-100">
+                          {formatPrice(tender.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             {detail.statusHistory.length > 0 && (
               <div>

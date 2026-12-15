@@ -2,14 +2,32 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Minus, Plus, Search, ShoppingCart, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  CreditCard,
+  Minus,
+  Plus,
+  Search,
+  ShoppingCart,
+  Trash2,
+} from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getMenu, getMenus } from "@/store/menu/action";
 import {
   buildManualOrderBody,
   createManualOrder,
+  getOrder,
+  initiateOrderPayment,
+  registerTender,
   type OrderLineSelection,
 } from "@/store/order/action";
+import {
+  clearPayment,
+  type OrderCreateResultType,
+  type OrderTenderType,
+  type PaymentIntentType,
+  type TenderResultType,
+} from "@/store/order/orderSlice";
 import { getOpenShift } from "@/store/shift/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
 import { getCurrentPlan } from "@/store/subscription/action";
@@ -35,6 +53,28 @@ import {
   replayErrorInput,
   shouldEnqueueOnCreateFailure,
 } from "@/features/order/offline-replay";
+import {
+  MANUAL_TENDER_METHODS,
+  RECEIPT_LABELS_FA,
+  RECEIPT_TONE_CLASS,
+  TENDER_ERROR_MESSAGES,
+  TENDER_METHOD_FA,
+  VERIFY_ERROR_MESSAGES,
+  allocateTenders,
+  classifyTenderError,
+  classifyVerifyError,
+  defaultTenderAmount,
+  estimateOrderCharges,
+  isTenderMethod,
+  orderErrorInput,
+  parseMoneyInput,
+  parseTip,
+  receiptLines,
+  stableSubmitKey,
+  withoutTenderRow,
+  type ManualTenderMethod,
+  type SubmitKey,
+} from "@/features/order/payment";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
@@ -130,6 +170,32 @@ export default function StaffPosPage() {
   const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
     null
   );
+
+  // --- #312: the created order and its payment -----------------------------
+  // The ticket is not thrown away on create any more: the order id is what the
+  // tender/gateway calls need, and the receipt is the server's own breakdown.
+  const [createdOrder, setCreatedOrder] =
+    useState<OrderCreateResultType | null>(null);
+  const [payment, setPayment] = useState<{
+    paidAmount: number;
+    remaining: number;
+    isPaid: boolean;
+    tenders: OrderTenderType[];
+  } | null>(null);
+  const [tipInput, setTipInput] = useState("");
+  const [tenderMethod, setTenderMethod] =
+    useState<ManualTenderMethod>("cash");
+  const [tenderAmount, setTenderAmount] = useState("");
+  // Draft split rows; each is one `POST /order/tender` on submit.
+  const [tenderRows, setTenderRows] = useState<
+    { id: number; method: ManualTenderMethod; amount: number }[]
+  >([]);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  // One replay key per row, reused while that row's body is unchanged.
+  const tenderKeysRef = useRef<Map<string, SubmitKey>>(new Map());
+  const tenderRowSeqRef = useRef(1);
+  const user = useAppSelector((state) => state.user.user);
 
   /*
     The plan is the gate for the whole page: `POST /order/create` asserts the
@@ -239,6 +305,22 @@ export default function StaffPosPage() {
     );
   }, 0);
 
+  /*
+    #312 preview of the server's service charge / tax / tip. It is labelled as
+    an estimate on purpose: only the created order's own numbers are truth.
+  */
+  const tipParsed = parseTip(tipInput);
+  const estimate = estimateOrderCharges({
+    net: total,
+    serviceChargeRate: user?.serviceChargeRate,
+    taxRate: user?.taxRate,
+    tip: tipParsed.tip ?? 0,
+  });
+  const tenderAllocation = allocateTenders(
+    tenderRows,
+    payment?.remaining ?? 0
+  );
+
   const registerName = useMemo(() => {
     const openRegisterId = (openShift as { cashRegisterId?: unknown } | null)
       ?.cashRegisterId;
@@ -323,11 +405,27 @@ export default function StaffPosPage() {
     setOrderType("");
     setTable("");
     setFormError(null);
+    setCreatedOrder(null);
+    setPayment(null);
+    setTipInput("");
+    setTenderMethod("cash");
+    setTenderAmount("");
+    setTenderRows([]);
+    setPaymentBusy(false);
+    setPaymentError(null);
+    tenderKeysRef.current.clear();
+    tenderRowSeqRef.current = 1;
+    // The gateway outcome must not leak into the next ticket.
+    dispatch(clearPayment());
   };
 
   const handleSubmit = async () => {
     if (orderType === "dine_in" && !table.trim()) {
       setFormError("برای سفارش سالن شماره میز الزامی است.");
+      return;
+    }
+    if (tipParsed.error) {
+      setFormError(tipParsed.error);
       return;
     }
     const built = buildManualOrderBody({
@@ -350,6 +448,8 @@ export default function StaffPosPage() {
       paymentMethod: paymentMethod || undefined,
       // #197: optional promo code; the builder trims it and drops a blank one.
       discountCode,
+      // #309: optional tip; the builder validates and omits a zero one.
+      tip: tipInput,
     });
     if (!built.body) {
       // Employees without an open shift hit the same wall the server would
@@ -383,8 +483,33 @@ export default function StaffPosPage() {
         createManualOrder({ ...body, idempotencyKey })
       ).unwrap();
       const envelope = res as { message?: string };
+      const created = (res as { data?: OrderCreateResultType })?.data;
       notifySuccess(envelope?.message, "سفارش ثبت شد");
-      resetForm();
+      pendingSubmitRef.current = null;
+      /*
+        #312: keep the created order instead of resetting. Its id drives the
+        tender/gateway calls and its own subtotal/serviceCharge/tax/tip/total
+        are the receipt - the client never recomputes them. The cart is
+        consumed so the same items cannot be submitted twice.
+      */
+      if (!created) {
+        resetForm();
+        return;
+      }
+      const paidAmount = created.paidAmount ?? 0;
+      const remaining =
+        created.remaining ?? Math.max(0, created.total - paidAmount);
+      setCreatedOrder(created);
+      setPayment({
+        paidAmount,
+        remaining,
+        isPaid: created.isPaid ?? false,
+        tenders: created.tenders ?? [],
+      });
+      setTenderAmount(defaultTenderAmount(remaining));
+      setCart({});
+      setPicks({});
+      setPickerNotice(null);
     } catch (err) {
       // The server may have created the order even though this attempt
       // failed: keep the key so the next submit of the same body is a replay.
@@ -419,6 +544,138 @@ export default function StaffPosPage() {
       } else {
         notifyError("ذخیرهٔ سفارش در صف ممکن نشد؛ سبد را دوباره بررسی کنید.");
       }
+    }
+  };
+
+  /** Add the current amount/method as one split row, if the sum still fits. */
+  const addTenderRow = () => {
+    if (!payment) return;
+    const amount = parseMoneyInput(tenderAmount);
+    if (amount === null || !Number.isInteger(amount) || amount <= 0) {
+      setPaymentError("مبلغ پرداخت را وارد کنید.");
+      return;
+    }
+    const id = tenderRowSeqRef.current++;
+    const rows = [...tenderRows, { id, method: tenderMethod, amount }];
+    const allocation = allocateTenders(rows, payment.remaining);
+    if (!allocation.ok) {
+      setPaymentError(allocation.error ?? "مبلغ معتبر نیست.");
+      return;
+    }
+    setTenderRows(rows);
+    setPaymentError(null);
+    setTenderAmount(defaultTenderAmount(allocation.remaining));
+  };
+
+  const removeTenderRow = (id: number) => {
+    tenderKeysRef.current.delete(String(id));
+    const rows = tenderRows.filter((row) => row.id !== id);
+    setTenderRows(rows);
+    setTenderAmount(
+      defaultTenderAmount(
+        allocateTenders(rows, payment?.remaining ?? 0).remaining
+      )
+    );
+  };
+
+  /**
+   * Submit the split rows in order. Each row is its own `POST /order/tender`
+   * (the server validates each against the then-current remaining), and each
+   * keeps one idempotency key while its body is unchanged - a retry after a
+   * lost response is a server-side replay, never a second tender.
+   */
+  const submitTenders = async () => {
+    if (!createdOrder || !payment || paymentBusy) return;
+    const allocation = allocateTenders(tenderRows, payment.remaining);
+    if (!allocation.ok) {
+      setPaymentError(allocation.error ?? "مبلغ معتبر نیست.");
+      return;
+    }
+    setPaymentBusy(true);
+    setPaymentError(null);
+    let paid = payment;
+    try {
+      for (const row of allocation.rows) {
+        const rowKey = String(row.id);
+        const fingerprint = `${createdOrder.id}|${row.method}|${row.amount}`;
+        const nextKey = stableSubmitKey(
+          tenderKeysRef.current.get(rowKey) ?? null,
+          fingerprint,
+          newIdempotencyKey
+        );
+        tenderKeysRef.current.set(rowKey, nextKey);
+        const res = await dispatch(
+          registerTender({
+            orderId: createdOrder.id,
+            method: row.method,
+            amount: row.amount,
+            idempotencyKey: nextKey.key,
+          })
+        ).unwrap();
+        const data = (res as { data?: TenderResultType })?.data;
+        if (data) {
+          paid = {
+            paidAmount: data.paidAmount,
+            remaining: data.remaining,
+            isPaid: data.isPaid,
+            tenders: [
+              ...paid.tenders.filter((t) => t.id !== data.tender.id),
+              data.tender,
+            ],
+          };
+          setPayment(paid);
+        }
+        /*
+          The row's money is on the order now, so it leaves the draft. If a
+          later row fails, the retry allocates only the unsucceeded rows
+          against the remaining balance the server already reported - keeping
+          it would re-allocate paid money and refuse with a false over-tender.
+          Its idempotency key stays in the ref until the batch completes.
+        */
+        setTenderRows((rows) => withoutTenderRow(rows, row.id));
+      }
+      tenderKeysRef.current.clear();
+      setTenderRows([]);
+      setTenderAmount(defaultTenderAmount(paid.remaining));
+      notifySuccess("پرداخت ثبت شد");
+      // The tender answer is a projection; the detail payload is the full list.
+      dispatch(getOrder(createdOrder.id));
+    } catch (err) {
+      // The failed row keeps its key: retrying the same body must replay.
+      const kind = classifyTenderError(orderErrorInput(err));
+      setPaymentError(TENDER_ERROR_MESSAGES[kind]);
+      notifyError(err, TENDER_ERROR_MESSAGES[kind]);
+      // The succeeded rows already shrank the balance; default the next row
+      // to what is actually left instead of the stale amount.
+      setTenderAmount(defaultTenderAmount(paid.remaining));
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  /** Ask the server for a gateway URL, then hand the browser to it. */
+  const startOnlinePayment = async () => {
+    if (!createdOrder || paymentBusy) return;
+    setPaymentBusy(true);
+    setPaymentError(null);
+    try {
+      const res = await dispatch(
+        initiateOrderPayment({ orderId: createdOrder.id })
+      ).unwrap();
+      const data = (res as { data?: PaymentIntentType })?.data;
+      if (data?.paymentUrl) {
+        // Event handler, never render: `window` is safe here.
+        window.location.assign(data.paymentUrl);
+        return;
+      }
+      setPaymentError("لینک پرداخت دریافت نشد؛ دوباره تلاش کنید.");
+    } catch (err) {
+      // Initiate is the same gateway machine as verify, so it shares its kinds.
+      const kind = classifyVerifyError(orderErrorInput(err));
+      setPaymentError(VERIFY_ERROR_MESSAGES[kind]);
+      notifyError(err, VERIFY_ERROR_MESSAGES[kind]);
+    } finally {
+      setPaymentBusy(false);
     }
   };
 
@@ -753,6 +1010,208 @@ export default function StaffPosPage() {
         </Card>
 
         <Card className="space-y-4">
+          {createdOrder && payment ? (
+            /*
+              #312: the ticket is created; this panel is its payment. The
+              receipt is the server's breakdown of the created order, and the
+              tender rows are submitted one by one against the remaining
+              balance the server reports back.
+            */
+            <>
+              <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                <CreditCard
+                  size={20}
+                  className="text-ember-600 dark:text-ember-200"
+                />
+                پرداخت سفارش
+              </h2>
+
+              <p className="text-sm text-stone-500 dark:text-stone-400">
+                سفارش{" "}
+                <span
+                  dir="ltr"
+                  className="font-bold text-stone-700 dark:text-stone-200"
+                >
+                  {createdOrder.orderNumber}
+                </span>{" "}
+                ثبت شد؛ پرداخت را تکمیل کنید.
+              </p>
+
+              <div className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3 space-y-1 text-sm">
+                {receiptLines({
+                  subtotal: createdOrder.subtotal,
+                  discount: createdOrder.discount,
+                  serviceCharge: createdOrder.serviceCharge,
+                  tax: createdOrder.tax,
+                  tip: createdOrder.tip,
+                  total: createdOrder.total,
+                  paidAmount: payment.paidAmount,
+                  remaining: payment.remaining,
+                  isPaid: payment.isPaid,
+                }).map((line) => (
+                  <div
+                    key={line.key}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="text-stone-500 dark:text-stone-400">
+                      {RECEIPT_LABELS_FA[line.key]}
+                    </span>
+                    <span className={RECEIPT_TONE_CLASS[line.tone]}>
+                      {formatPrice(line.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {payment.tenders.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                    پرداخت‌های ثبت‌شده
+                  </p>
+                  <ul className="space-y-1 text-sm">
+                    {payment.tenders.map((tender, index) => (
+                      <li
+                        key={tender.id || index}
+                        className="flex items-center justify-between gap-2 text-stone-600 dark:text-stone-300"
+                      >
+                        <span>
+                          {isTenderMethod(tender.method)
+                            ? TENDER_METHOD_FA[tender.method]
+                            : tender.method}
+                        </span>
+                        <span>{formatPrice(tender.amount)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {payment.isPaid ? (
+                <p className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
+                  <CheckCircle2 size={16} className="shrink-0" />
+                  این سفارش کاملاً پرداخت شده است.
+                </p>
+              ) : (
+                <>
+                  <div
+                    role="radiogroup"
+                    aria-label="روش پرداخت"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {MANUAL_TENDER_METHODS.map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        role="radio"
+                        aria-checked={tenderMethod === method}
+                        onClick={() => setTenderMethod(method)}
+                        disabled={paymentBusy}
+                        className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          tenderMethod === method
+                            ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                            : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                        }`}
+                      >
+                        {TENDER_METHOD_FA[method]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-2">
+                    <input
+                      value={tenderAmount}
+                      onChange={(e) => setTenderAmount(e.target.value)}
+                      placeholder="مبلغ پرداخت"
+                      aria-label="مبلغ پرداخت"
+                      inputMode="numeric"
+                      dir="ltr"
+                      disabled={paymentBusy}
+                      className="flex-1 min-w-40 py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200 disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={addTenderRow}
+                      disabled={paymentBusy}
+                    >
+                      افزودن ردیف
+                    </Button>
+                  </div>
+
+                  {tenderRows.length > 0 && (
+                    <>
+                      <ul className="space-y-1">
+                        {tenderRows.map((row) => (
+                          <li
+                            key={row.id}
+                            className="flex items-center gap-2 text-sm"
+                          >
+                            <span className="flex-1 min-w-0 truncate text-stone-700 dark:text-stone-200">
+                              {TENDER_METHOD_FA[row.method]} —{" "}
+                              {formatPrice(row.amount)}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="حذف ردیف پرداخت"
+                              onClick={() => removeTenderRow(row.id)}
+                              disabled={paymentBusy}
+                              className="w-9 h-9 grid place-items-center rounded-lg hover:bg-red-500/10 text-red-600 dark:text-red-400 transition motion-reduce:transition-none cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        جمع ردیف‌ها:{" "}
+                        {formatPrice(tenderAllocation.allocated)} — مانده پس
+                        از پرداخت: {formatPrice(tenderAllocation.remaining)}
+                      </p>
+                    </>
+                  )}
+
+                  {paymentError && (
+                    <p
+                      role="alert"
+                      className="text-sm text-red-600 dark:text-red-400"
+                    >
+                      {paymentError}
+                    </p>
+                  )}
+
+                  <Button
+                    type="button"
+                    onClick={submitTenders}
+                    disabled={paymentBusy || tenderRows.length === 0}
+                    className="w-full"
+                  >
+                    {paymentBusy ? "لطفا صبر کنید..." : "ثبت پرداخت"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={startOnlinePayment}
+                    disabled={paymentBusy}
+                    className="w-full"
+                  >
+                    <CreditCard size={16} className="me-1" />
+                    پرداخت آنلاین
+                  </Button>
+                </>
+              )}
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={resetForm}
+                disabled={paymentBusy}
+                className="w-full"
+              >
+                سفارش جدید
+              </Button>
+            </>
+          ) : (
+            <>
           <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
             <ShoppingCart size={20} className="text-ember-600 dark:text-ember-200" />
             سبد
@@ -809,6 +1268,58 @@ export default function StaffPosPage() {
               {formatPrice(total)}
             </span>
           </p>
+
+          {/*
+            #309/#312: the only money field the cashier sends. Blank or zero is
+            omitted; the server computes service charge and tax from the
+            tenant rates and folds the tip into the total.
+          */}
+          <input
+            value={tipInput}
+            onChange={(e) => setTipInput(e.target.value)}
+            placeholder="انعام (اختیاری)"
+            aria-label="مبلغ انعام"
+            inputMode="numeric"
+            dir="ltr"
+            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+          />
+          {tipParsed.error && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              {tipParsed.error}
+            </p>
+          )}
+
+          {/*
+            The pre-create preview of the server formula. Labelled تقریبی on
+            purpose: the created order's own serviceCharge/tax/tip replace it.
+          */}
+          {lines.length > 0 &&
+            ((user?.serviceChargeRate ?? 0) > 0 ||
+              (user?.taxRate ?? 0) > 0 ||
+              (tipParsed.tip ?? 0) > 0) && (
+            <div className="space-y-1 text-xs text-stone-500 dark:text-stone-400">
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  حق سرویس ({formatNumber((user?.serviceChargeRate ?? 0) / 100)}٪)
+                </span>
+                <span>{formatPrice(estimate.serviceCharge)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>مالیات ({formatNumber((user?.taxRate ?? 0) / 100)}٪)</span>
+                <span>{formatPrice(estimate.tax)}</span>
+              </div>
+              {estimate.tip > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>انعام</span>
+                  <span>{formatPrice(estimate.tip)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 font-semibold text-stone-700 dark:text-stone-200">
+                <span>مبلغ قابل پرداخت (تقریبی)</span>
+                <span>{formatPrice(estimate.total)}</span>
+              </div>
+            </div>
+          )}
 
           <input
             value={customerName}
@@ -920,6 +1431,8 @@ export default function StaffPosPage() {
           >
             {orderPending ? "لطفا صبر کنید..." : "ثبت سفارش"}
           </Button>
+            </>
+          )}
         </Card>
       </div>
     </div>
