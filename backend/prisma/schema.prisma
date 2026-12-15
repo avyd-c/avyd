@@ -276,6 +276,12 @@ enum WaitlistStatus {
   cancelled
 }
 
+// #317: platforms a push device token may be registered for. Mirrors
+// DEVICE_PLATFORMS in src/push/dto/register-device.dto.ts, in the same order.
+enum DevicePlatform {
+  android
+}
+
 // ─── Business owner ─────────────────────────────────────────────────────────
 
 model User {
@@ -350,6 +356,7 @@ model User {
   media                        Media[]
   messages                     Message[]
   pushSubscriptions            PushSubscription[]
+  devices                      Device[]
   assistantConversations       AssistantConversation[]
   auditLogs                    AuditLog[]
   complaints                   Complaint[]
@@ -1680,6 +1687,39 @@ model PushSubscription {
   @@unique([userId, endpoint])
   @@index([userId, active])
   @@map("push_subscriptions")
+}
+
+// #317: one registered push device (an FCM token) of one user/session.
+//
+// The owner is the authenticated User, never an employee: an employee JWT
+// carries an Employee id, so the devices routes are closed to that role.
+// `token` is globally unique and stored as-is (FCM needs the raw value; the
+// same posture as PushSubscription.endpoint). A token that moves between
+// accounts keeps its row and only changes `userId`. `revokedAt` is the
+// soft delete: a revoked device is never sent to, and the row stays so the
+// same token is recognised on a later register.
+model Device {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  token     String         @unique
+  platform  DevicePlatform @default(android)
+  // The access-token session that registered the token; logout revokes by it.
+  sessionId String?
+  // Refreshed on every register; the client uses it to tell a replay from a
+  // first registration.
+  lastSeenAt DateTime  @default(now()) @db.Timestamptz(3)
+  // Set on logout or explicit revocation; a revoked token receives nothing.
+  revokedAt  DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([userId, revokedAt])
+  @@index([userId, sessionId])
+  @@map("devices")
 }
 
 model Rating {

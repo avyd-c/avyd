@@ -1,10 +1,12 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { UserService } from 'src/user/services/user.service';
+import { DeviceService } from 'src/push/services/device.service';
 import { OtpService } from './otp.service';
 import { TokenService, type DeviceInfo } from './token.service';
 import { UserSerializer } from 'src/user/services/user.serializer';
@@ -16,12 +18,15 @@ import type { User } from 'src/generated/prisma/client';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly userService: UserService,
     private readonly otpService: OtpService,
     private readonly tokenService: TokenService,
     private readonly employeeService: EmployeeService,
     private readonly sessionService: SessionService,
+    private readonly deviceService: DeviceService,
   ) {}
 
   /** The user subject is its own tenant; an employee belongs to an owner. */
@@ -202,13 +207,28 @@ export class AuthService {
 
   /**
    * Signs one session out. The session comes from the refresh cookie's session
-   * id, so other devices survive; without it only the access token dies and
-   * every refresh session is left alone.
+   * id, or from the access token's `sid` when no refresh cookie was sent, so
+   * other devices survive; without either only the access token dies and every
+   * refresh session is left alone.
+   *
+   * Revoking the session's push devices is best effort: a stale device row is
+   * revoked by the next register or logout, while a failed token invalidation
+   * would leave the session alive. A device error is logged and never blocks
+   * the sign-out.
    */
-  async logout(userId: string, accessToken?: string, refreshToken?: string) {
-    const sessionId = refreshToken
-      ? this.tokenService.extractSessionId(refreshToken)
-      : null;
+  async logout(
+    userId: string,
+    accessToken?: string,
+    refreshToken?: string,
+    accessSessionId?: string,
+  ) {
+    const sessionId =
+      (refreshToken
+        ? this.tokenService.extractSessionId(refreshToken)
+        : null) ??
+      accessSessionId ??
+      null;
+    if (sessionId) await this.revokeDevicesOfSession(userId, sessionId);
     await this.tokenService.invalidateTokens(
       userId,
       accessToken,
@@ -222,6 +242,16 @@ export class AuthService {
     accessToken?: string,
     sessionIds: string[] = [],
   ) {
+    // Every device of the account stops receiving notifications, matching the
+    // every-session token invalidation that follows. Best effort for the same
+    // reason as logout.
+    try {
+      await this.deviceService.revokeAll(userId);
+    } catch (err) {
+      this.logger.warn(
+        `Push device revocation failed on logout-all: ${String(err)}`,
+      );
+    }
     await this.tokenService.invalidateAllTokens(
       userId,
       accessToken,
@@ -242,12 +272,32 @@ export class AuthService {
     isCurrent = false,
   ) {
     await this.sessionService.revokeSession(userId, sessionId);
+    // The session is proven the caller's: its devices go with it, before the
+    // session tokens are invalidated, and a device failure never leaves the
+    // session alive.
+    await this.revokeDevicesOfSession(userId, sessionId);
     await this.tokenService.invalidateSession(
       userId,
       sessionId,
       accessToken,
       isCurrent,
     );
+  }
+
+  /**
+   * Best-effort device revocation shared by logout and revoke-session. The
+   * caller has already decided the session is being closed; a push failure
+   * only leaves a row the next register or logout revokes.
+   */
+  private async revokeDevicesOfSession(
+    userId: string,
+    sessionId: string,
+  ): Promise<void> {
+    try {
+      await this.deviceService.revokeBySession(userId, sessionId);
+    } catch (err) {
+      this.logger.warn(`Push device revocation failed: ${String(err)}`);
+    }
   }
 
   /** Revokes every live session of an account and returns how many were live. */

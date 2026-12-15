@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-14**: 32 controllers / 186 routes / 21 feature
+Verified against the working tree on **2026-12-14**: 33 controllers / 188 routes / 21 feature
 modules plus `common/` on the backend, 52 `page.tsx` files and 23 store slices on the frontend,
-209 backend specs, 125 frontend specs, 29 admin specs, 49 mobile test files.
+213 backend specs, 125 frontend specs, 29 admin specs, 49 mobile test files.
 
 ---
 
@@ -38,8 +38,8 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 `recommendations`, `reports`, `expense`, `table` — plus the cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (186 routes).
-[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 32
+prefix — Nginx strips `/api`. The authoritative source is the controllers (188 routes).
+[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 33
 of them) — regenerate it there when a route changes before relying on the table.
 
 Deepest references: `src/order/` (most layered and best tested), `src/menu/`, and

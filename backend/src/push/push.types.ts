@@ -1,7 +1,21 @@
+import type { DevicePlatform } from './dto/register-device.dto';
+
 /** Subscription as returned to the frontend after upsert. */
 export interface PushSubscriptionResponse {
   id: string;
   endpoint: string;
+  createdAt: string;
+}
+
+/**
+ * A registered device as returned to the client. Deliberately without the
+ * token (not even masked): the client already holds it, and a response is the
+ * easiest place for a capability to leak into logs.
+ */
+export interface DeviceResponse {
+  id: string;
+  platform: DevicePlatform;
+  lastSeenAt: string;
   createdAt: string;
 }
 

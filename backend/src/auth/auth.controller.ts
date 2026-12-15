@@ -192,12 +192,18 @@ export class AuthController {
       req.headers.authorization?.replace('Bearer ', '') ||
       req.cookies?.['accessToken'] ||
       '';
-    // The session to revoke comes from the refresh cookie's session id, so
-    // signing out of one device leaves the others alone. Without it only the
-    // access token is blacklisted and every refresh session survives.
+    // The session to revoke comes from the refresh cookie's session id, or
+    // from the access token's `sid` when no refresh cookie was sent, so
+    // signing out of one device leaves the others alone. Without either only
+    // the access token is blacklisted and every refresh session survives.
     const refreshToken = req.cookies?.['refreshToken'];
     this.authCookies.clearAuthCookies(res);
-    await this.authService.logout(req.user.userId, accessToken, refreshToken);
+    await this.authService.logout(
+      req.user.userId,
+      accessToken,
+      refreshToken,
+      req.user.sid,
+    );
     return this.results.messageOnly('auth.logout');
   }
 
