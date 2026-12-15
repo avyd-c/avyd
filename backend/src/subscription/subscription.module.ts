@@ -30,6 +30,8 @@ import { ZarinpalService } from './services/zarinpal.service';
     ZarinpalService,
   ],
   controllers: [SubscriptionController],
-  exports: [PlanLimitsService, SubscriptionService],
+  // #311: the order payment flow reuses the one Zarinpal client instead of
+  // registering a second provider.
+  exports: [PlanLimitsService, SubscriptionService, ZarinpalService],
 })
 export class SubscriptionModule {}

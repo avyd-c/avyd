@@ -1,8 +1,10 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { randomUUID } from 'crypto';
@@ -155,7 +157,7 @@ function tenderDto(orderId: string, overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
-function setup(cache?: unknown) {
+function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
   const orderRepository = {
     create: jest.fn(),
     findById: jest.fn(),
@@ -196,6 +198,16 @@ function setup(cache?: unknown) {
     listTenders: jest.fn().mockResolvedValue([]),
     createTender: jest.fn(),
     lockDebtByOrderId: jest.fn().mockResolvedValue(null),
+    // #311: online payment intents. Defaults describe a first initiate with a
+    // healthy gateway and an unclaimed callback; each test overrides what it
+    // is about.
+    findPaymentIntentByAuthority: jest.fn().mockResolvedValue(null),
+    findLatestPendingPaymentIntent: jest.fn().mockResolvedValue(null),
+    createPaymentIntent: jest.fn(),
+    failPaymentIntent: jest.fn().mockResolvedValue(1),
+    attachPaymentIntentAuthority: jest.fn().mockResolvedValue(1),
+    storePaymentIntentRef: jest.fn().mockResolvedValue(1),
+    verifyPaymentIntent: jest.fn().mockResolvedValue(1),
   };
   // A create copies the submitted snapshot back, giving it the UUID the
   // database would mint, so the response mapper sees a real aggregate.
@@ -310,6 +322,16 @@ function setup(cache?: unknown) {
       return Promise.resolve(typeof raw === 'string' ? raw.trim() : '');
     }),
   };
+  // #311: the gateway guard's env, per test. Nothing set means a laptop in
+  // sandbox: the guard only refuses under DEPLOY_PROFILE=server-production.
+  const config = {
+    get: jest.fn((key: string) => env[key]),
+  };
+  const zarinpal = {
+    startPayUrl: 'https://sandbox.zarinpal.com/pg/StartPay/',
+    requestPayment: jest.fn(),
+    verifyPayment: jest.fn(),
+  };
   const prisma = {
     $transaction: jest.fn(),
     // #205: the owner's business settings. Null is the unconfigured owner,
@@ -347,6 +369,8 @@ function setup(cache?: unknown) {
     customerService as never,
     auditService as never,
     tableService as never,
+    config as never,
+    zarinpal as never,
     cache as never,
   );
   return {
@@ -365,6 +389,8 @@ function setup(cache?: unknown) {
     customerService,
     auditService,
     tableService,
+    config,
+    zarinpal,
   };
 }
 
@@ -7296,6 +7322,949 @@ describe('OrderService', () => {
           expect.anything(),
         );
       });
+    });
+  });
+
+  describe('online order payment (#311)', () => {
+    /** A 100000-unit order with nothing tendered yet. */
+    function payableOrder(overrides: Record<string, unknown> = {}) {
+      return orderRow({ total: 100000, status: 'pending', ...overrides });
+    }
+
+    /** One payment intent row as Prisma returns it (#311). */
+    function intentRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: randomUUID(),
+        orderId: randomUUID(),
+        userId: ownerId,
+        authority: 'A0000000000000000000000000000000001',
+        amount: 100000,
+        status: 'pending',
+        refId: null,
+        tenderId: null,
+        createdAt: new Date('2026-01-01T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T10:00:00.000Z'),
+        ...overrides,
+      };
+    }
+
+    function initiateDto(orderId: string) {
+      return { orderId } as never;
+    }
+
+    function verifyDto(overrides: Record<string, unknown> = {}) {
+      return { Authority: 'AUTH-1', ...overrides } as never;
+    }
+
+    describe('initiate', () => {
+      it('opens one intent for the remaining balance and attaches the gateway authority', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const intent = intentRow({
+          orderId: base.id,
+          amount: 60000,
+          authority: null,
+        });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        // 40000 already tendered: only 60000 is left to charge.
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(40000);
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(intent);
+        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-1' });
+
+        const result = await ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        expect(ctx.orderRepository.createPaymentIntent).toHaveBeenCalledWith(
+          { orderId: base.id, userId: ownerId, amount: 60000 },
+          expect.anything(),
+        );
+        // The gateway call runs after the locked transaction, with the amount
+        // the server derived (never a client value).
+        expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(
+          ctx.zarinpal.requestPayment.mock.invocationCallOrder[0],
+        ).toBeGreaterThan(ctx.prisma.$transaction.mock.invocationCallOrder[0]);
+        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith({
+          amount: 60000,
+          callbackUrl: 'http://localhost:3000/order/payment/callback',
+          description: 'avyd order A-1001',
+        });
+        // The tenant plan gates the write, like every other order write.
+        expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+          ownerId,
+          'orders',
+        );
+        expect(
+          ctx.orderRepository.attachPaymentIntentAuthority,
+        ).toHaveBeenCalledWith(intent.id, 'AUTH-1');
+        expect(result).toMatchObject({
+          intentId: intent.id,
+          orderId: base.id,
+          orderNumber: 'A-1001',
+          authority: 'AUTH-1',
+          paymentUrl: 'https://sandbox.zarinpal.com/pg/StartPay/AUTH-1',
+          amount: 60000,
+        });
+      });
+
+      it('builds the callback from FRONTEND_URL, stripping the trailing slash', async () => {
+        const ctx = setup(undefined, {
+          FRONTEND_URL: 'https://panel.avyd.example/',
+        });
+        const base = payableOrder();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(
+          intentRow({ orderId: base.id }),
+        );
+        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-2' });
+
+        await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
+
+        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith(
+          expect.objectContaining({
+            callbackUrl: 'https://panel.avyd.example/order/payment/callback',
+          }),
+        );
+      });
+
+      it('answers a matching pending intent unchanged, without calling the gateway', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const pending = intentRow({
+          orderId: base.id,
+          authority: 'AUTH-R',
+          amount: 100000,
+        });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.findLatestPendingPaymentIntent.mockResolvedValue(
+          pending,
+        );
+
+        const result = await ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        expect(result).toMatchObject({
+          intentId: pending.id,
+          authority: 'AUTH-R',
+          paymentUrl: 'https://sandbox.zarinpal.com/pg/StartPay/AUTH-R',
+        });
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
+      });
+
+      it('supersedes a pending intent whose amount no longer matches the balance', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const stale = intentRow({
+          orderId: base.id,
+          authority: 'AUTH-OLD',
+          amount: 50000,
+        });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.findLatestPendingPaymentIntent.mockResolvedValue(
+          stale,
+        );
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(
+          intentRow({ orderId: base.id, authority: null }),
+        );
+        ctx.zarinpal.requestPayment.mockResolvedValue({
+          authority: 'AUTH-NEW',
+        });
+
+        await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
+
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          stale.id,
+          undefined,
+          expect.anything(),
+        );
+        expect(ctx.orderRepository.createPaymentIntent).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 100000 }),
+          expect.anything(),
+        );
+      });
+
+      it('supersedes a pending intent that never received an authority', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const abandoned = intentRow({ orderId: base.id, authority: null });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.findLatestPendingPaymentIntent.mockResolvedValue(
+          abandoned,
+        );
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(
+          intentRow({ orderId: base.id, authority: null }),
+        );
+        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-N' });
+
+        await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
+
+        // No authority means the customer was never sent anywhere: it cannot
+        // be replayed, it is replaced.
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          abandoned.id,
+          undefined,
+          expect.anything(),
+        );
+        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+      });
+
+      it('refuses the initiate when the owner plan has no orders, before any read', async () => {
+        const ctx = setup();
+        ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+          new ForbiddenException('subscription.feature_not_available'),
+        );
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(randomUUID()),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('rejects a cancelled order before any intent write', async () => {
+        const ctx = setup();
+        const base = payableOrder({ status: 'cancelled' });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.tender_order_cancelled',
+        });
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('rejects an order that is already fully paid', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.tender_already_paid',
+        });
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('marks the intent failed when the gateway request throws', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const intent = intentRow({ orderId: base.id, authority: null });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(intent);
+        ctx.zarinpal.requestPayment.mockRejectedValue(
+          new Error('gateway down'),
+        );
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.zarinpal_request_failed',
+        });
+        // No authority was obtained: the intent can never be verified.
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+        );
+        expect(
+          ctx.orderRepository.attachPaymentIntentAuthority,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('reports a foreign order as absent, never forbidden, without writing', async () => {
+        const ctx = setup();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(randomUUID()),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+        await expect(failure).rejects.toThrow('order.order_not_found');
+        await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('reports an order outside the employee’s registers as absent', async () => {
+        const ctx = setup();
+        const employeeId = randomUUID();
+        const base = payableOrder({ cashRegisterId: randomUUID() });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([]);
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+          { employeeId },
+        );
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.order_not_found',
+        });
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('answers 409 when the intent was resolved while the gateway was answering', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(
+          intentRow({ orderId: base.id, authority: null }),
+        );
+        ctx.zarinpal.requestPayment.mockResolvedValue({
+          authority: 'AUTH-LATE',
+        });
+        ctx.orderRepository.attachPaymentIntentAuthority.mockResolvedValue(0);
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(base.id),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_pending',
+        });
+      });
+
+      it('refuses in production when the gateway is still sandbox, writing nothing', async () => {
+        const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(randomUUID()),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_gateway_not_configured',
+        });
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('refuses in production when the merchant id is the test placeholder', async () => {
+        const ctx = setup(undefined, {
+          DEPLOY_PROFILE: 'server-production',
+          ZARINPAL_SANDBOX: 'false',
+        });
+
+        const failure = ctx.service.initiateOrderPayment(
+          ownerId,
+          initiateDto(randomUUID()),
+        );
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_gateway_not_configured',
+        });
+        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      });
+
+      it('lets a production profile through when sandbox is off and a merchant id is set', async () => {
+        const ctx = setup(undefined, {
+          DEPLOY_PROFILE: 'server-production',
+          ZARINPAL_SANDBOX: 'false',
+          ZARINPAL_MERCHANT_ID: randomUUID(),
+        });
+        const base = payableOrder();
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.createPaymentIntent.mockResolvedValue(
+          intentRow({ orderId: base.id }),
+        );
+        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-P' });
+
+        await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
+
+        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('verify', () => {
+      /**
+       * An intent whose owner may pay: the order is readable, the gateway
+       * verifies successfully, and nothing else is tendered yet.
+       */
+      function wired(
+        overrides: {
+          order?: Record<string, unknown>;
+          intent?: Record<string, unknown>;
+        } = {},
+      ) {
+        const ctx = setup();
+        const base = payableOrder(overrides.order);
+        const intent = intentRow({ orderId: base.id, ...overrides.intent });
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intent,
+        );
+        ctx.orderRepository.findById.mockResolvedValue(base);
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.zarinpal.verifyPayment.mockResolvedValue({
+          code: 100,
+          refId: 'REF-1',
+        });
+        return { ctx, base, intent };
+      }
+
+      it('writes the online tender and reports the order as paid', async () => {
+        const { ctx, base, intent } = wired({
+          intent: { authority: 'AUTH-1' },
+        });
+        const tender = tenderRow({
+          orderId: base.id,
+          method: 'online',
+          amount: 100000,
+          gatewayRef: 'AUTH-1',
+        });
+        ctx.orderRepository.createTender.mockResolvedValue(tender);
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        // The callback is public: an expired plan must never fail a captured payment.
+        expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
+        // The stored amount, never a client value.
+        expect(ctx.zarinpal.verifyPayment).toHaveBeenCalledWith({
+          amount: 100000,
+          authority: 'AUTH-1',
+        });
+        expect(ctx.orderRepository.storePaymentIntentRef).toHaveBeenCalledWith(
+          intent.id,
+          'REF-1',
+        );
+        expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+          expect.objectContaining({
+            orderId: base.id,
+            userId: ownerId,
+            method: 'online',
+            amount: 100000,
+            gatewayRef: 'AUTH-1',
+            idempotencyKey: `online:${intent.id}`,
+            actorId: ownerId,
+            actorRole: 'user',
+          }),
+          expect.anything(),
+        );
+        expect(ctx.orderRepository.verifyPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+          tender.id,
+          expect.anything(),
+        );
+        // The tender, its intent claim and its audit row share one transaction.
+        expect(ctx.auditService.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actorId: ownerId,
+            ownerId,
+            action: 'order.online_payment_verified',
+            targetType: 'order',
+            targetId: base.id,
+            details: expect.objectContaining({
+              intentId: intent.id,
+              authority: 'AUTH-1',
+              refId: 'REF-1',
+              tenderId: tender.id,
+              amount: 100000,
+              paidAmount: 100000,
+              isPaid: true,
+            }) as never,
+          }),
+          expect.anything(),
+        );
+        expect(result).toMatchObject({
+          status: 'paid',
+          orderId: base.id,
+          orderNumber: 'A-1001',
+          amount: 100000,
+          paidAmount: 100000,
+          remaining: 0,
+          isPaid: true,
+          orderStatus: 'pending',
+          tenderId: tender.id,
+          refId: 'REF-1',
+          redirectUrl: `http://localhost:3000/order/payment/result?status=paid&orderId=${base.id}`,
+        });
+      });
+
+      it('completes a served order when the verified payment fills it', async () => {
+        const { ctx, base } = wired({
+          order: { status: 'served' },
+          intent: { authority: 'AUTH-1' },
+        });
+        ctx.orderRepository.createTender.mockResolvedValue(
+          tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
+        );
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(result.orderStatus).toBe('completed');
+        expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+          base.id,
+          ownerId,
+          expect.objectContaining({ status: 'completed', from: 'served' }),
+          expect.anything(),
+        );
+        expect(ctx.auditService.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            details: expect.objectContaining({
+              statusFrom: 'served',
+              statusTo: 'completed',
+            }) as never,
+          }),
+          expect.anything(),
+        );
+        // A committed served -> completed move announces itself once.
+        expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+          ownerId,
+          expect.objectContaining({ id: base.id, status: 'completed' }),
+        );
+      });
+
+      it('closes a NOK callback as failed with no tender, no status move and no audit', async () => {
+        const { ctx, base, intent } = wired();
+
+        const result = await ctx.service.verifyOrderPayment(
+          verifyDto({ Status: 'NOK' }),
+        );
+
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+        );
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+          status: 'failed',
+          orderId: base.id,
+          amount: 100000,
+        });
+        expect(result).not.toHaveProperty('tenderId');
+        expect(result.redirectUrl).toBe(
+          `http://localhost:3000/order/payment/result?status=failed&orderId=${base.id}`,
+        );
+      });
+
+      it('answers the winner’s outcome when a NOK callback loses the claim race', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const pending = intentRow({ orderId: base.id });
+        const winner = intentRow({
+          ...pending,
+          status: 'verified',
+          tenderId: randomUUID(),
+          refId: 'REF-W',
+        });
+        ctx.orderRepository.findPaymentIntentByAuthority
+          .mockResolvedValueOnce(pending)
+          .mockResolvedValueOnce(winner);
+        ctx.orderRepository.failPaymentIntent.mockResolvedValue(0);
+        ctx.orderRepository.findById.mockResolvedValue(base);
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
+
+        const result = await ctx.service.verifyOrderPayment(
+          verifyDto({ Status: 'NOK' }),
+        );
+
+        expect(result.status).toBe('paid');
+        expect(result.tenderId).toBe(winner.tenderId);
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      });
+
+      it('replays a verified intent without a gateway call or a write', async () => {
+        const cache = memoryCache();
+        const ctx = setup(cache);
+        const base = payableOrder();
+        const tenderId = randomUUID();
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intentRow({
+            orderId: base.id,
+            status: 'verified',
+            tenderId,
+            refId: 'REF-1',
+          }),
+        );
+        ctx.orderRepository.findById.mockResolvedValue(base);
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(result).toMatchObject({
+          status: 'paid',
+          tenderId,
+          refId: 'REF-1',
+          paidAmount: 100000,
+          isPaid: true,
+        });
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        // A replay wrote nothing: no cached projection to invalidate.
+        expect(cache.del).not.toHaveBeenCalled();
+      });
+
+      it('replays a failed intent on NOK', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intentRow({
+            orderId: base.id,
+            status: 'failed',
+            refId: 'REF-X',
+          }),
+        );
+        ctx.orderRepository.findById.mockResolvedValue(base);
+
+        const result = await ctx.service.verifyOrderPayment(
+          verifyDto({ Status: 'NOK' }),
+        );
+
+        expect(result).toMatchObject({ status: 'failed', refId: 'REF-X' });
+        expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      });
+
+      it('rejects an OK callback on an already failed intent with a conflict', async () => {
+        const ctx = setup();
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intentRow({ status: 'failed' }),
+        );
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_not_pending',
+        });
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      });
+
+      it('keeps the intent pending when the gateway verify throws (timeout)', async () => {
+        const { ctx } = wired();
+        ctx.zarinpal.verifyPayment.mockRejectedValue(new Error('ETIMEDOUT'));
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(BadGatewayException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_verify_failed',
+        });
+        // Verify is retryable: an outage never strands a captured payment.
+        expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
+        expect(
+          ctx.orderRepository.storePaymentIntentRef,
+        ).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      });
+
+      it('closes the intent when the gateway declines the payment', async () => {
+        const { ctx, intent } = wired();
+        ctx.zarinpal.verifyPayment.mockResolvedValue({
+          code: -9,
+          refId: 'REF-X',
+        });
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+          'REF-X',
+        );
+        expect(
+          ctx.orderRepository.storePaymentIntentRef,
+        ).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ status: 'failed', refId: 'REF-X' });
+      });
+
+      it('rejects a balance that shrank below the verified amount, writing no tender', async () => {
+        const { ctx } = wired();
+        // A cash tender came in after the intent was created.
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(50000);
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_amount_changed',
+        });
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.verifyPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+      });
+
+      it('settles the order debt by the verified amount in the same transaction', async () => {
+        const { ctx, base } = wired();
+        ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+          debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+        );
+        ctx.orderRepository.incrementDebtPaid.mockResolvedValue(
+          debtRow({ orderId: base.id, total: 100000, paid: 100000 }),
+        );
+        ctx.orderRepository.createTender.mockResolvedValue(
+          tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
+        );
+
+        await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledWith(
+          base.id,
+          ownerId,
+          100000,
+          expect.anything(),
+        );
+      });
+
+      it('rolls the tender back when the debt increment matches nothing', async () => {
+        const { ctx, base } = wired();
+        ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+          debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+        );
+        ctx.orderRepository.incrementDebtPaid.mockResolvedValue(null);
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_amount_changed',
+        });
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+      });
+
+      it('reports an unknown authority as a missing payment', async () => {
+        const ctx = setup();
+
+        const failure = ctx.service.verifyOrderPayment(
+          verifyDto({ Authority: 'AUTH-NOPE' }),
+        );
+
+        await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_not_found',
+        });
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      });
+
+      it('refuses in production when the gateway is sandbox, leaving the intent pending', async () => {
+        const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intentRow(),
+        );
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_gateway_not_configured',
+        });
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
+        expect(
+          ctx.orderRepository.storePaymentIntentRef,
+        ).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('still closes a NOK intent in production even when the gateway is sandbox', async () => {
+        const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
+        const intent = intentRow();
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intent,
+        );
+
+        const result = await ctx.service.verifyOrderPayment(
+          verifyDto({ Status: 'NOK' }),
+        );
+
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+        );
+        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(result.status).toBe('failed');
+      });
+
+      it('rolls the whole transaction back when the intent claim is lost', async () => {
+        const { ctx, base } = wired();
+        ctx.orderRepository.createTender.mockResolvedValue(
+          tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
+        );
+        ctx.orderRepository.verifyPaymentIntent.mockResolvedValue(0);
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_not_pending',
+        });
+        // The mock transaction cannot roll back, so assert the writes that
+        // would follow the claim: none happened.
+        expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+      });
+
+      it('never writes a second tender when the callback is replayed', async () => {
+        const cache = memoryCache();
+        const ctx = setup(cache);
+        const base = payableOrder();
+        const prior = tenderRow({
+          orderId: base.id,
+          method: 'online',
+          amount: 100000,
+          // The replay is credible only for this intent's own online tender
+          // carrying this gateway authority.
+          gatewayRef: 'AUTH-1',
+        });
+        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+          intentRow({ orderId: base.id }),
+        );
+        ctx.zarinpal.verifyPayment.mockResolvedValue({
+          code: 101,
+          refId: 'REF-1',
+        });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+        ctx.orderRepository.findTenderByKey.mockResolvedValue(prior);
+        ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(result).toMatchObject({ status: 'paid', tenderId: prior.id });
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+        expect(cache.del).not.toHaveBeenCalled();
+      });
+
+      it('refuses a pre-claimed tender key: a cash tender is not this payment’s replay', async () => {
+        const { ctx } = wired();
+        // The `online:<intentId>` key is returned by initiate, so a client
+        // could plant an unrelated tender under it before the callback.
+        ctx.orderRepository.findTenderByKey.mockResolvedValue(
+          tenderRow({ method: 'cash', gatewayRef: null }),
+        );
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(ConflictException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.payment_not_pending',
+        });
+        expect(ctx.orderRepository.verifyPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+      });
+
+      it('re-reads instead of trusting a stale intent when the ref store loses', async () => {
+        const ctx = setup();
+        const base = payableOrder();
+        const pending = intentRow({ orderId: base.id, authority: 'AUTH-1' });
+        const failed = intentRow({
+          ...pending,
+          status: 'failed',
+          refId: 'REF-1',
+        });
+        ctx.orderRepository.findPaymentIntentByAuthority
+          .mockResolvedValueOnce(pending)
+          .mockResolvedValueOnce(failed);
+        ctx.zarinpal.verifyPayment.mockResolvedValue({
+          code: 100,
+          refId: 'REF-1',
+        });
+        // Another callback resolved the intent while the gateway answered.
+        ctx.orderRepository.storePaymentIntentRef.mockResolvedValue(0);
+        ctx.orderRepository.findById.mockResolvedValue(base);
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(result.status).toBe('failed');
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects a cancelled order, leaving the intent pending and writing no tender', async () => {
+        const { ctx } = wired({ order: { status: 'cancelled' } });
+
+        const failure = ctx.service.verifyOrderPayment(verifyDto());
+
+        await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+        await expect(failure).rejects.toMatchObject({
+          message: 'order.tender_order_cancelled',
+        });
+        // The gateway captured the money: the intent stays pending so a
+        // refund can reconcile it, and no tender or audit was written.
+        expect(ctx.orderRepository.verifyPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+      });
+
+      it('verifies the stored intent amount, not the order’s remaining balance', async () => {
+        // The intent froze 30000 when it was created; the order still shows
+        // 100000 remaining. The gateway must confirm the stored amount.
+        const { ctx } = wired({
+          intent: { amount: 30000, authority: 'AUTH-1' },
+        });
+        ctx.orderRepository.createTender.mockResolvedValue(
+          tenderRow({ method: 'online', amount: 30000 }),
+        );
+
+        await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(ctx.zarinpal.verifyPayment).toHaveBeenCalledWith({
+          amount: 30000,
+          authority: 'AUTH-1',
+        });
+        expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 30000 }),
+          expect.anything(),
+        );
+      });
+    });
+
+    it('refuses a direct online tender: online money only comes from a verified callback', async () => {
+      const ctx = setup();
+      const base = payableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const failure = ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { method: 'online' }),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toMatchObject({
+        message: 'order.tender_online_requires_verification',
+      });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.sumTenderAmount).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
   });
 });

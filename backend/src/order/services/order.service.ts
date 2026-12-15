@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Inject,
@@ -6,8 +7,10 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
+import { ConfigService } from '@nestjs/config';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { MenuRepository } from '../../menu/services/menu.repository';
 import { ItemRepository } from '../../menu/services/item.repository';
@@ -27,6 +30,8 @@ import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
 import { RegisterTenderDto } from '../dto/register-tender.dto';
+import { InitiateOrderPaymentDto } from '../dto/initiate-order-payment.dto';
+import { VerifyOrderPaymentDto } from '../dto/verify-order-payment.dto';
 import {
   allowedNext,
   isOrderPaymentMethodAllowed,
@@ -44,6 +49,7 @@ import { OrderRepository } from './order.repository';
 import type {
   CustomerDebtRow,
   OrderFeedRow,
+  OrderPaymentIntentRow,
   OrderRefundRow,
   OrderRow,
   OrderTenderRow,
@@ -52,6 +58,8 @@ import { orderIdempotencyFingerprint } from '../order-idempotency';
 import { CustomerService } from '../../customer/services/customer.service';
 import { AuditService } from '../../audit/services/audit.service';
 import { TableService } from '../../table/services/table.service';
+import { ZarinpalService } from '../../subscription/services/zarinpal.service';
+import type { ZarinpalVerifyResult } from '../../subscription/services/zarinpal.service';
 import {
   isUniqueViolation,
   uniqueViolationTargets,
@@ -68,6 +76,13 @@ import type { Prisma } from '../../generated/prisma/client';
  * the client poll interval.
  */
 const ORDER_SUMMARY_TTL_MS = 10_000;
+
+/**
+ * Zarinpal's public test merchant, the value `ZarinpalService` falls back to
+ * when `ZARINPAL_MERCHANT_ID` is unset. A payment "configured" with it targets
+ * the sandbox, so it counts as a placeholder, never as a real merchant (#311).
+ */
+const ZARINPAL_TEST_MERCHANT_ID = '00000000-0000-0000-0000-000000000000';
 
 interface OrderLineInput {
   menuItemId: string;
@@ -158,6 +173,44 @@ export interface OrderTenderResponse {
   isPaid: boolean;
   /** OrderStatus after this call (`completed` when this call completed it). */
   status: string;
+}
+
+/**
+ * The initiate-online-payment answer (#311): where to send the customer and
+ * for how much. `amount` is server-derived (the remaining balance), in the
+ * app's money unit; the client never proposes it.
+ */
+export interface OrderPaymentInitiateResponse {
+  intentId: string;
+  orderId: string;
+  orderNumber: string;
+  authority: string;
+  /** Gateway redirect URL the customer's browser is sent to. */
+  paymentUrl: string;
+  amount: number;
+}
+
+/**
+ * One handled callback outcome (#311). Both outcomes are 200: the order and
+ * the payment state ride along so the result page renders without a second
+ * read, and `redirectUrl` is the page the customer's browser lands on.
+ */
+export interface OrderPaymentVerifyResponse {
+  status: 'paid' | 'failed';
+  orderId: string;
+  orderNumber: string;
+  /** The amount this online payment was for, in the app's money unit. */
+  amount: number;
+  /** Sum of the order's tenders now (gross, like the tender route). */
+  paidAmount: number;
+  remaining: number;
+  isPaid: boolean;
+  orderStatus: string;
+  /** Paid only: the tender this callback wrote (or already had). */
+  tenderId?: string;
+  /** The gateway reference, when the gateway gave one. */
+  refId?: string;
+  redirectUrl: string;
 }
 
 export interface OrderItemResponse {
@@ -486,6 +539,12 @@ export class OrderService {
     // #277: canonicalises a submitted table against the tenant's dining-room
     // map. `TableModule` is imported by `OrderModule`.
     private readonly tableService: TableService,
+    // #311: the gateway guard reads DEPLOY_PROFILE/ZARINPAL_* and the callback
+    // base reads FRONTEND_URL/CORS_ORIGIN. ConfigModule is global.
+    private readonly config: ConfigService,
+    // #311: the existing Zarinpal client. `SubscriptionModule` exports it; no
+    // second provider and no second HTTP client is introduced.
+    private readonly zarinpal: ZarinpalService,
     // Appended last. Clears the assistant context snapshot on creates and
     // status changes; CacheModule is global. Optional keeps older manual
     // constructions working; the helper no-ops without it.
@@ -1360,6 +1419,15 @@ export class OrderService {
             await this.employeeRegisterIds(employeeId, tx),
           );
         }
+        // #311: `online` money is written only by the verified payment
+        // callback (POST /order/payment/verify). Refused after ownership
+        // resolution and before any write, so a caller can never declare a
+        // gateway authority as paid.
+        if (method === 'online') {
+          throw new BadRequestException(
+            'order.tender_online_requires_verification',
+          );
+        }
         // A retry finds its own row before any cap check: the original tender
         // may have consumed the whole balance, and a replay must still answer
         // 201 instead of "amount invalid".
@@ -1548,6 +1616,555 @@ export class OrderService {
       });
     }
     return response;
+  }
+
+  // ------------------------------------------- online order payment (#311)
+
+  /**
+   * Starts one online payment for an order (#311, slice 3 of #228).
+   *
+   * The charged amount is the order's remaining balance, read under the same
+   * order row lock `/order/tender` uses and never taken from the client. The
+   * intent row is the payment's identity: its authority is what the callback
+   * comes back with, and the tender is written only after the gateway
+   * verifies it.
+   *
+   * Idempotent per balance: a retry that finds a pending intent for the same
+   * remaining balance (already carrying an authority) answers it unchanged,
+   * without a gateway call. A stale intent is superseded with a guarded
+   * update, so a callback that resolved it meanwhile is never overwritten.
+   * The gateway call runs OUTSIDE every transaction: a slow gateway must
+   * never hold the order row lock.
+   *
+   * Ownership is reported as absence, never `Forbidden`: a missing or foreign
+   * order is `order_not_found` (404), also for an employee whose registers do
+   * not include it.
+   */
+  async initiateOrderPayment(
+    ownerId: string,
+    dto: InitiateOrderPaymentDto,
+    actor: TenderActor = {},
+  ): Promise<OrderPaymentInitiateResponse> {
+    // Same plan gate as every other order write (registerTender, create,
+    // settle). Verify is deliberately NOT gated: it is the public gateway
+    // callback, and an expired plan must never fail a captured payment.
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const orderId = dto.orderId;
+    const employeeId = actor.employeeId;
+    // The #4 guard: nothing is written when the gateway cannot be trusted
+    // to charge real money.
+    this.assertPaymentGatewayConfigured();
+
+    const prepared = await this.prisma.$transaction(async (tx) => {
+      // FIRST statement: serialize with every other money/stock write on
+      // this order (tender, verify, refund, cancellation).
+      await this.orderRepo.lockOrder(orderId, tx);
+      // Re-read AFTER the lock: a foreign or vanished order is absent (404).
+      const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+      if (!order) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      if (employeeId) {
+        // Register scope, exactly like registerTender: an order outside the
+        // employee's registers is absent for them, and nothing is written.
+        this.assertEmployeeRegisterAccess(
+          order,
+          await this.employeeRegisterIds(employeeId, tx),
+        );
+      }
+      if (order.status === 'cancelled') {
+        throw new BadRequestException('order.tender_order_cancelled');
+      }
+      const paidBefore = await this.orderRepo.sumTenderAmount(orderId, tx);
+      const remaining = Math.max(0, num(order.total) - paidBefore);
+      if (remaining === 0) {
+        throw new BadRequestException('order.tender_already_paid');
+      }
+      const pending = await this.orderRepo.findLatestPendingPaymentIntent(
+        orderId,
+        tx,
+      );
+      if (pending && pending.authority && num(pending.amount) === remaining) {
+        // Replay: the same live intent for the same balance, unchanged and
+        // with no gateway call.
+        return { order, intent: pending, remaining, replay: true };
+      }
+      if (pending) {
+        // Superseded: the balance moved, or the authority was never attached
+        // (a crashed initiate). Guarded, so a resolved intent is untouched.
+        await this.orderRepo.failPaymentIntent(pending.id, undefined, tx);
+      }
+      const intent = await this.orderRepo.createPaymentIntent(
+        { orderId, userId: ownerId, amount: remaining },
+        tx,
+      );
+      return { order, intent, remaining, replay: false };
+    });
+
+    const orderNumber = str(prepared.order.orderNumber);
+    if (prepared.replay) {
+      return this.toPaymentInitiateResponse(prepared.intent, orderNumber);
+    }
+
+    let authority: string;
+    try {
+      const request = await this.zarinpal.requestPayment({
+        amount: prepared.remaining,
+        callbackUrl: `${this.paymentCallbackBase()}/order/payment/callback`,
+        description: `avyd order ${orderNumber}`,
+      });
+      authority = request.authority;
+    } catch {
+      // No authority was obtained, so this intent can never be verified.
+      await this.orderRepo.failPaymentIntent(prepared.intent.id);
+      throw new BadRequestException('order.zarinpal_request_failed');
+    }
+
+    // Attach the authority to the still-pending intent. 0 means a callback
+    // resolved it while the gateway was answering: the authority is real but
+    // no longer belongs to a live intent.
+    const attached = await this.orderRepo.attachPaymentIntentAuthority(
+      prepared.intent.id,
+      authority,
+    );
+    if (attached === 0) {
+      throw new ConflictException('order.payment_pending');
+    }
+
+    return this.toPaymentInitiateResponse(
+      { ...prepared.intent, authority },
+      orderNumber,
+    );
+  }
+
+  /**
+   * Handles the gateway callback (#311): verifies one online payment and, only
+   * when the gateway confirms it, writes the tender.
+   *
+   * Public by design: the customer's browser comes back from Zarinpal with no
+   * session. `Authority` is the capability (a gateway token) and the ONLY
+   * identifier: the intent is resolved by its unique authority, never by a
+   * client-supplied order id. `Status` is advisory — absent is verified like
+   * OK, and only `NOK` closes the intent early; the gateway's verify call is
+   * what decides money in both cases.
+   *
+   * Every handled outcome answers 200 (paid or failed). A gateway outage
+   * keeps the intent pending (retryable, 502); a `NOK` or a declined code
+   * closes it as failed; a captured payment is written in one order-locked
+   * transaction whose tender, intent claim and audit row commit together.
+   */
+  async verifyOrderPayment(
+    dto: VerifyOrderPaymentDto,
+  ): Promise<OrderPaymentVerifyResponse> {
+    const authority = dto.Authority;
+    const status = dto.Status;
+    const intent = await this.orderRepo.findPaymentIntentByAuthority(authority);
+    if (!intent) {
+      throw new NotFoundException('order.payment_not_found');
+    }
+
+    // 1. Already paid: a replay answers the same, no gateway call, no writes.
+    if (intent.status === 'verified') {
+      return this.paidPaymentAnswer(intent);
+    }
+    // 2. Already failed: a NOK callback is a replay; anything else cannot
+    // revive a closed intent.
+    if (intent.status === 'failed') {
+      if (status === 'NOK') return this.failedPaymentAnswer(intent);
+      throw new ConflictException('order.payment_not_pending');
+    }
+
+    // 3. Pending.
+    if (status === 'NOK') {
+      // The customer cancelled or the gateway says it failed. Guarded: only
+      // the callback that actually closes it answers the failed outcome.
+      const closed = await this.orderRepo.failPaymentIntent(intent.id);
+      if (closed === 0) {
+        // Another callback resolved it meanwhile: answer its outcome.
+        const fresh =
+          await this.orderRepo.findPaymentIntentByAuthority(authority);
+        if (fresh?.status === 'verified') return this.paidPaymentAnswer(fresh);
+        if (fresh?.status === 'failed') return this.failedPaymentAnswer(fresh);
+        throw new ConflictException('order.payment_not_pending');
+      }
+      return this.failedPaymentAnswer({ ...intent, status: 'failed' });
+    }
+
+    // OK or absent Status: the gateway verify decides, never the query string.
+    // The sandbox guard leaves the intent untouched when it refuses.
+    this.assertPaymentGatewayConfigured();
+
+    let gateway: ZarinpalVerifyResult;
+    try {
+      // The STORED amount, not a client value: the gateway confirms exactly
+      // what was requested.
+      gateway = await this.zarinpal.verifyPayment({
+        amount: num(intent.amount),
+        authority,
+      });
+    } catch {
+      // Keep it pending: verify is retryable, so a gateway outage never
+      // strands a captured payment on a dead intent.
+      throw new BadGatewayException('order.payment_verify_failed');
+    }
+
+    const refId = str(gateway.refId);
+    if (gateway.code !== 100 && gateway.code !== 101) {
+      // The gateway declined: close the intent and keep its reference.
+      await this.orderRepo.failPaymentIntent(intent.id, refId || undefined);
+      return this.failedPaymentAnswer({
+        ...intent,
+        status: 'failed',
+        refId: refId || null,
+      });
+    }
+
+    // Store the reference now, status still pending: if the tender
+    // transaction below fails, a retry still has the gateway's answer.
+    const stored = await this.orderRepo.storePaymentIntentRef(intent.id, refId);
+    if (stored === 0) {
+      // Decision: 0 means the intent moved under us (a concurrent callback
+      // resolved it) while the gateway was answering. Never write a tender off
+      // that stale read: answer the outcome that actually committed.
+      const fresh =
+        await this.orderRepo.findPaymentIntentByAuthority(authority);
+      if (fresh?.status === 'verified') return this.paidPaymentAnswer(fresh);
+      if (fresh?.status === 'failed') return this.failedPaymentAnswer(fresh);
+      throw new ConflictException('order.payment_not_pending');
+    }
+
+    const outcome = await this.prisma.$transaction((tx) =>
+      this.settleVerifiedPayment(intent, authority, refId, tx),
+    );
+
+    if (!outcome.replayed) {
+      await this.invalidateOrderCaches(intent.userId);
+      // A verified payment that completed the order is a committed status
+      // move: announce it exactly like registerTender. Never on a replay.
+      if (outcome.completed) {
+        this.notifyOrderStatusChanged(intent.userId, {
+          ...outcome.order,
+          status: 'completed',
+        });
+      }
+    }
+
+    return this.toPaymentVerifyResponse({
+      status: 'paid',
+      orderId: idStr(intent.orderId),
+      order: outcome.order,
+      amount: num(intent.amount),
+      paidAmount: outcome.paidAmount,
+      orderStatus: outcome.completed ? 'completed' : str(outcome.order.status),
+      tenderId: idStr(outcome.tender.id),
+      ...(refId ? { refId } : {}),
+    });
+  }
+
+  /**
+   * The order-locked half of a verified callback (#311), inside one
+   * transaction: tender, intent claim, optional completion and audit.
+   *
+   * Writes nothing on a replay (the tender key `online:<intentId>` already
+   * exists) and rolls the whole transaction back on every conflict, so a
+   * payment is never half-recorded.
+   */
+  private async settleVerifiedPayment(
+    intent: OrderPaymentIntentRow,
+    authority: string,
+    refId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<{
+    order: OrderRow;
+    tender: OrderTenderRow;
+    paidAmount: number;
+    completed: boolean;
+    replayed: boolean;
+  }> {
+    // FIRST statement: serialize with every other money/stock write.
+    await this.orderRepo.lockOrder(intent.orderId, tx);
+    const order = await this.orderRepo.findOwnedById(
+      intent.userId,
+      intent.orderId,
+      tx,
+    );
+    if (!order) {
+      throw new NotFoundException('order.order_not_found');
+    }
+
+    const prior = await this.orderRepo.findTenderByKey(
+      intent.orderId,
+      `online:${intent.id}`,
+      tx,
+    );
+    if (prior) {
+      // The `online:<intentId>` key is returned by initiate, so a client could
+      // pre-claim it with an unrelated tender and make the callback look like
+      // a replay without ever claiming the intent. Only this intent's own
+      // online tender, carrying this gateway authority, is a credible replay.
+      if (prior.method !== 'online' || prior.gatewayRef !== authority) {
+        throw new ConflictException('order.payment_not_pending');
+      }
+      // A callback replay finds the tender it already wrote: no second row.
+      return {
+        order,
+        tender: prior,
+        paidAmount: await this.orderRepo.sumTenderAmount(intent.orderId, tx),
+        completed: false,
+        replayed: true,
+      };
+    }
+
+    // A cancelled order is terminal: the intent stays pending (refunding the
+    // captured charge is the owner's path) and nothing is written.
+    if (order.status === 'cancelled') {
+      throw new BadRequestException('order.tender_order_cancelled');
+    }
+
+    const paidBefore = await this.orderRepo.sumTenderAmount(intent.orderId, tx);
+    const total = num(order.total);
+    const remaining = Math.max(0, total - paidBefore);
+    // The balance shrank below the verified amount (a cash tender came in
+    // between): never overpay the ledger.
+    if (remaining < num(intent.amount)) {
+      throw new ConflictException('order.payment_amount_changed');
+    }
+
+    const debt = await this.orderRepo.findDebtByOrderId(intent.orderId, tx);
+    if (debt) {
+      // Collected money reduces the tab in the same transaction, exactly like
+      // any other tender. The guarded increment matching nothing rolls the
+      // tender back.
+      const updated = await this.orderRepo.incrementDebtPaid(
+        intent.orderId,
+        intent.userId,
+        num(intent.amount),
+        tx,
+      );
+      if (!updated) {
+        throw new ConflictException('order.payment_amount_changed');
+      }
+    }
+
+    const tender = await this.orderRepo.createTender(
+      {
+        orderId: intent.orderId,
+        userId: intent.userId,
+        method: 'online',
+        amount: num(intent.amount),
+        gatewayRef: authority,
+        idempotencyKey: `online:${intent.id}`,
+        // The gateway is the actor: the customer paid without a staff member.
+        actorId: intent.userId,
+        actorRole: 'user',
+      },
+      tx,
+    );
+
+    // The intent and its tender commit together: a concurrent callback that
+    // already claimed it rolls this whole transaction back.
+    const claimed = await this.orderRepo.verifyPaymentIntent(
+      intent.id,
+      tender.id,
+      tx,
+    );
+    if (claimed === 0) {
+      throw new ConflictException('order.payment_not_pending');
+    }
+
+    const paidAmount = paidBefore + num(intent.amount);
+    const isPaid = paidAmount >= total;
+    // Same completion rule as registerTender: only ever served -> completed,
+    // and never past the kitchen flow.
+    let completed = false;
+    if (
+      isPaid &&
+      order.status === 'served' &&
+      isValidTransition('served', 'completed')
+    ) {
+      const changed = await this.orderRepo.applyStatusChange(
+        intent.orderId,
+        intent.userId,
+        {
+          status: 'completed',
+          from: 'served',
+          history: {
+            from: 'served',
+            to: 'completed',
+            at: new Date(),
+            by: intent.userId,
+            note: '',
+          },
+        },
+        tx,
+      );
+      if (!changed) {
+        // Locked and served a moment ago: a lost CAS is a broken invariant.
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      completed = true;
+    }
+
+    // The tender, the intent claim and their audit row share the transaction:
+    // a payment is never committed without its trail, nor audited without
+    // happening.
+    await this.auditService.record(
+      {
+        actorId: intent.userId,
+        ownerId: intent.userId,
+        action: 'order.online_payment_verified',
+        targetType: 'order',
+        targetId: intent.orderId,
+        details: {
+          intentId: intent.id,
+          authority,
+          refId,
+          tenderId: tender.id,
+          amount: num(intent.amount),
+          paidAmount,
+          isPaid,
+          ...(completed ? { statusFrom: 'served', statusTo: 'completed' } : {}),
+        },
+      },
+      tx,
+    );
+
+    return { order, tender, paidAmount, completed, replayed: false };
+  }
+
+  /**
+   * Read-only answer for an intent the gateway already verified (#311): the
+   * stored tender and the order as it is now. Never writes, never calls the
+   * gateway.
+   */
+  private async paidPaymentAnswer(
+    intent: OrderPaymentIntentRow,
+  ): Promise<OrderPaymentVerifyResponse> {
+    const order = await this.orderRepo.findById(intent.orderId);
+    const paidAmount = await this.orderRepo.sumTenderAmount(intent.orderId);
+    const tenderId = str(intent.tenderId);
+    return this.toPaymentVerifyResponse({
+      status: 'paid',
+      orderId: idStr(intent.orderId),
+      order,
+      amount: num(intent.amount),
+      paidAmount,
+      ...(tenderId ? { tenderId } : {}),
+      ...(intent.refId ? { refId: str(intent.refId) } : {}),
+    });
+  }
+
+  /** Read-only answer for a closed intent (#311): no tender, no status move. */
+  private async failedPaymentAnswer(
+    intent: OrderPaymentIntentRow,
+  ): Promise<OrderPaymentVerifyResponse> {
+    const order = await this.orderRepo.findById(intent.orderId);
+    const paidAmount = await this.orderRepo.sumTenderAmount(intent.orderId);
+    return this.toPaymentVerifyResponse({
+      status: 'failed',
+      orderId: idStr(intent.orderId),
+      order,
+      amount: num(intent.amount),
+      paidAmount,
+      ...(intent.refId ? { refId: str(intent.refId) } : {}),
+    });
+  }
+
+  /**
+   * #4 stays: a sandbox gateway accepts its own verify() as paid, so a
+   * production process left in sandbox would activate real value for free.
+   *
+   * `DEPLOY_PROFILE=server-production` is the only production signal (read
+   * from the backend's own process env, which its compose service passes);
+   * on a laptop or the dev stack sandbox is the normal state and nothing
+   * refuses. This deliberately does not weaken the other layers
+   * (preflight.sh, the compose required env, ZarinpalService's own boot log) —
+   * it is one more check at the money boundary.
+   */
+  private assertPaymentGatewayConfigured(): void {
+    if (this.config.get<string>('DEPLOY_PROFILE') !== 'server-production') {
+      return;
+    }
+    const merchantId = this.config.get<string>('ZARINPAL_MERCHANT_ID');
+    const merchant = (merchantId ?? '').trim();
+    const placeholder =
+      merchant === '' || merchant === ZARINPAL_TEST_MERCHANT_ID;
+    if (this.isZarinpalSandbox() || placeholder) {
+      this.logger.error(
+        'Zarinpal is in SANDBOX (or has no merchant id) under DEPLOY_PROFILE=server-production: refusing to start or verify an order payment. Set ZARINPAL_SANDBOX=false and a real ZARINPAL_MERCHANT_ID.',
+      );
+      throw new ServiceUnavailableException(
+        'order.payment_gateway_not_configured',
+      );
+    }
+  }
+
+  /** ZarinpalService's exact sandbox rule: true, empty or absent = sandbox. */
+  private isZarinpalSandbox(): boolean {
+    const v = this.config.get<string>('ZARINPAL_SANDBOX');
+    return v === undefined || v === null || v === '' || v === 'true';
+  }
+
+  /**
+   * Customer-facing base URL: the same fallback chain as subscription.service
+   * (FRONTEND_URL, then CORS_ORIGIN, then the local dev frontend), without a
+   * trailing slash so path joins stay clean. No new env var.
+   */
+  private paymentCallbackBase(): string {
+    return (
+      this.config.get<string>('FRONTEND_URL') ||
+      this.config.get<string>('CORS_ORIGIN') ||
+      'http://localhost:3000'
+    ).replace(/\/$/, '');
+  }
+
+  /** The initiate wire shape (#311). */
+  private toPaymentInitiateResponse(
+    intent: OrderPaymentIntentRow,
+    orderNumber: string,
+  ): OrderPaymentInitiateResponse {
+    const authority = str(intent.authority);
+    return {
+      intentId: idStr(intent.id),
+      orderId: idStr(intent.orderId),
+      orderNumber,
+      authority,
+      paymentUrl: this.zarinpal.startPayUrl + authority,
+      amount: num(intent.amount),
+    };
+  }
+
+  /**
+   * The verify wire shape (#311): the order's payment state as it is now,
+   * plus the result-page redirect. `remaining`/`isPaid` are derived from the
+   * gross tender sum, exactly like the tender route.
+   */
+  private toPaymentVerifyResponse(input: {
+    status: 'paid' | 'failed';
+    orderId: string;
+    order: OrderRow | null;
+    amount: number;
+    paidAmount: number;
+    orderStatus?: string;
+    tenderId?: string;
+    refId?: string;
+  }): OrderPaymentVerifyResponse {
+    const total = input.order ? num(input.order.total) : 0;
+    const paidAmount = num(input.paidAmount);
+    return {
+      status: input.status,
+      orderId: input.orderId,
+      orderNumber: input.order ? str(input.order.orderNumber) : '',
+      amount: num(input.amount),
+      paidAmount,
+      remaining: Math.max(0, total - paidAmount),
+      isPaid: input.order ? paidAmount >= total : false,
+      orderStatus:
+        input.orderStatus ?? (input.order ? str(input.order.status) : ''),
+      ...(input.tenderId ? { tenderId: input.tenderId } : {}),
+      ...(input.refId ? { refId: input.refId } : {}),
+      redirectUrl: `${this.paymentCallbackBase()}/order/payment/result?status=${input.status}&orderId=${input.orderId}`,
+    };
   }
 
   /**

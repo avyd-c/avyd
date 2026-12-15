@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   CustomerDebt,
+  OrderPaymentIntent,
   OrderPaymentMethod,
   OrderRefund,
   OrderSource,
@@ -214,6 +215,18 @@ export interface OrderTenderInput {
   /** Who registered it: an owner id or an Employee id (no FK either way). */
   actorId: string;
   actorRole: string;
+}
+
+/** One online-payment intent row as Prisma returns it (#311). */
+export type OrderPaymentIntentRow = OrderPaymentIntent;
+
+/** Everything a new payment intent carries (#311). */
+export interface OrderPaymentIntentInput {
+  orderId: string;
+  /** Tenant dimension, a plain column (no relation). */
+  userId: string;
+  /** The order's remaining balance at initiate time, in the app's money unit. */
+  amount: number;
 }
 
 /** Order fields the debt ledger actually renders (#212). */
@@ -868,6 +881,125 @@ export class OrderRepository {
         actorRole: input.actorRole,
       },
     });
+  }
+
+  // -------------------------------------------------- payment intents (#311)
+
+  /**
+   * One online-payment intent by its gateway authority: the callback's only
+   * identifier. `authority` is unique, so the first match is the row; an
+   * empty authority matches nothing (many NULLs are allowed, none equal '').
+   */
+  async findPaymentIntentByAuthority(
+    authority: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderPaymentIntentRow | null> {
+    if (!authority) return null;
+    const db = tx ?? this.prisma;
+    return db.orderPaymentIntent.findUnique({ where: { authority } });
+  }
+
+  /** The newest pending intent of one order: what a retried initiate replays. */
+  async findLatestPendingPaymentIntent(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderPaymentIntentRow | null> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return null;
+    const db = tx ?? this.prisma;
+    return db.orderPaymentIntent.findFirst({
+      where: { orderId: oid, status: 'pending' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  /**
+   * Opens one pending intent. `authority` stays null until the gateway
+   * answers, so a crash between the two leaves a recognisable row instead of
+   * a payment nobody can verify.
+   */
+  async createPaymentIntent(
+    input: OrderPaymentIntentInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderPaymentIntentRow> {
+    const db = tx ?? this.prisma;
+    return db.orderPaymentIntent.create({
+      data: {
+        orderId: input.orderId,
+        userId: input.userId,
+        amount: input.amount,
+        status: 'pending',
+      },
+    });
+  }
+
+  /**
+   * Closes a pending intent as failed (guarded: only while still pending).
+   * Returns how many rows moved: 0 means another writer resolved it first,
+   * so a superseded or abandoned intent can never overwrite a verification.
+   */
+  async failPaymentIntent(
+    id: string,
+    refId?: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prisma;
+    const { count } = await db.orderPaymentIntent.updateMany({
+      where: { id, status: 'pending' },
+      data: { status: 'failed', ...(refId ? { refId } : {}) },
+    });
+    return count;
+  }
+
+  /**
+   * Stores the gateway authority on the still-pending intent (guarded).
+   * 0 means the intent was resolved while the gateway was answering.
+   */
+  async attachPaymentIntentAuthority(
+    id: string,
+    authority: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prisma;
+    const { count } = await db.orderPaymentIntent.updateMany({
+      where: { id, status: 'pending' },
+      data: { authority },
+    });
+    return count;
+  }
+
+  /**
+   * Stores the gateway reference now, leaving the status pending: verify is
+   * retryable, and a crash before the tender transaction must not lose it.
+   */
+  async storePaymentIntentRef(
+    id: string,
+    refId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prisma;
+    const { count } = await db.orderPaymentIntent.updateMany({
+      where: { id, status: 'pending' },
+      data: { refId },
+    });
+    return count;
+  }
+
+  /**
+   * Claims the pending intent for one tender (guarded). Returns 0 when
+   * another callback already claimed it, so exactly one tender is written.
+   */
+  async verifyPaymentIntent(
+    id: string,
+    tenderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prisma;
+    const { count } = await db.orderPaymentIntent.updateMany({
+      where: { id, status: 'pending' },
+      data: { status: 'verified', tenderId },
+    });
+    return count;
   }
 
   /**

@@ -115,6 +115,31 @@
 - `GET /order/:id` (فقط جزئیات) حالا `paidAmount`، `remaining`، `isPaid` و `tenders` (قدیمی‌ترین
   اول) را هم دارد؛ فهرست‌ها، فید و `/admin/order/:id` تغییر نمی‌کنند.
 
+## پرداخت آنلاین سفارش (`POST /order/payment/initiate` و `POST /order/payment/verify`)
+
+- `initiate` (JWT، `orders:write`، ۲۰/دقیقه) فقط `orderId` می‌گیرد؛ **مبلغ از سرور** است
+  (ماندهٔ قابل پرداخت = `max(0, total - paidAmount)`)، نه از کلاینت. پاسخ ۲۰۱ با
+  `order.payment_initiated`: `intentId`، `orderId`، `orderNumber`، `authority`، `paymentUrl`،
+  `amount`.
+- `verify` عمومی است (۶۰/دقیقه، `200` برای هر نتیجهٔ مدیریت‌شده) و فقط `Authority` و `Status`
+  (`OK`/`NOK`، اختیاری) می‌گیرد؛ سفارش از روی `authority` یکتا پیدا می‌شود، نه شناسهٔ کلاینت.
+  کلاینت پس از بازگشت از درگاه، همان پارامترها را به این مسیر می‌فرستد.
+- پاسخ موفق `order.payment_verified` با `status: 'paid'`، `paidAmount`، `remaining`، `isPaid`،
+  `orderStatus`، `tenderId`، `refId` و `redirectUrl`؛ پاسخ ناموفق `order.payment_failed` با
+  `status: 'failed'` و وضعیت فعلی سفارش. هر دو `redirectUrl` صفحهٔ نتیجهٔ فرانت را می‌دهند.
+- ماشین حالت intent: `pending` → `verified` | `failed`. فقط callback تأییدشدهٔ درگاه آن را
+  `verified` می‌کند و تنها تأیید درگاه می‌تواند tender بسازد؛ callback تکراری idempotent است و
+  tender دوم نمی‌سازد.
+- خطاها: `404 order.payment_not_found` (authority ناشناخته)،
+  `409 order.payment_not_pending` / `409 order.payment_amount_changed` /
+  `409 order.payment_pending` (درخواست پرداخت دیگری در جریان است),
+  `400 order.tender_order_cancelled`، `502 order.payment_verify_failed` (قطعی درگاه، قابل تلاش مجدد)،
+  `503 order.payment_gateway_not_configured` (sandbox در محیط production هرگز ارزش واقعی فعال نمی‌کند).
+- پرداخت آنلاین فقط از همین مسیر ثبت می‌شود: `POST /order/tender` با `method: 'online'` ۴۰۰
+  `order.tender_online_requires_verification` است.
+- واحد مبلغ‌ها همان واحد ذخیره‌شدهٔ برنامه است (همان `Order.total`؛ آداپتر درگاه خودش تبدیل را
+  انجام می‌دهد) و کلید `amount` هرگز از کلاینت پذیرفته نمی‌شود.
+
 ## فید سفارش‌ها (`GET /orders/feed`)
 
 پولینگ دلتای تختهٔ زنده. وقتی تغییرهای یک بازه از `limit` بیشتر شوند، کلاینت
