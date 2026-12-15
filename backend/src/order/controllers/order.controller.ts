@@ -28,6 +28,7 @@ import { OrderIdParamDto } from '../dto/order-id.param.dto';
 import { SettleDebtDto } from '../dto/settle-debt.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
+import { RegisterTenderDto } from '../dto/register-tender.dto';
 
 @Controller('/order')
 export class OrderController {
@@ -252,5 +253,30 @@ export class OrderController {
       requestId: req.id,
     });
     return this.results.message(data, 'order.refund_created');
+  }
+
+  // Owner/employee tender against an order (#310): one payment per call,
+  // replay-safe through the caller's idempotency key. `ThrottlerGuard` is what
+  // applies the limit — `@Throttle` alone enforces nothing under the global
+  // `ThrottlerSkipGuard`. The service keeps ownership and register scope, so a
+  // foreign order is a 404, never a 403.
+  @Post('/tender')
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
+  @Roles('user', 'admin', 'employee')
+  @RequireCapabilities('orders:write')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async registerTender(
+    @Body() dto: RegisterTenderDto,
+    @User() user: payloadType,
+    @Req() req: FastifyRequest,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    const employeeId = user.role === 'employee' ? user.userId : undefined;
+    const data = await this.orderService.registerTender(ownerId, dto, {
+      employeeId,
+      actorRole: user.role,
+      requestId: req.id,
+    });
+    return this.results.message(data, 'order.tender_registered');
   }
 }

@@ -10,7 +10,7 @@
 | 401 | احراز هویت ناموفق / توکن منقضی | |
 | 403 | — (استفاده نمی‌شود؛ مالکیت → 404) | |
 | 404 | منبع یافت نشد / عدم مالکیت | |
-| 409 | تعارض با وضعیت موجود (مثلاً کلید idempotency با بدنهٔ دیگر) | `order.create_idempotency_conflict` |
+| 409 | تعارض با وضعیت موجود (مثلاً کلید idempotency با بدنهٔ دیگر) | `order.create_idempotency_conflict`، `order.tender_idempotency_conflict` |
 | 429 | محدودسازی (throttle) | |
 | 500 | خطای داخلی | |
 | 503 | سرویس موقتاً در دسترس نیست (Redis) | |

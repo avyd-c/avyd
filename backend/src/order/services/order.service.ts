@@ -26,6 +26,7 @@ import { ListDebtDto } from '../dto/list-debt.dto';
 import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
+import { RegisterTenderDto } from '../dto/register-tender.dto';
 import {
   allowedNext,
   isOrderPaymentMethodAllowed,
@@ -45,6 +46,7 @@ import type {
   OrderFeedRow,
   OrderRefundRow,
   OrderRow,
+  OrderTenderRow,
 } from './order.repository';
 import { orderIdempotencyFingerprint } from '../order-idempotency';
 import { CustomerService } from '../../customer/services/customer.service';
@@ -123,6 +125,39 @@ export interface RefundActor {
   actorRole?: string;
   /** Fastify request id, copied onto the audit row. */
   requestId?: string;
+}
+
+/** Caller identity the controller forwards for one tender (#310). */
+export interface TenderActor {
+  /** Employee id when an employee asked; the tenant owner otherwise. */
+  employeeId?: string;
+  /** Token role stored on the ledger row (`user|admin|employee`). */
+  actorRole?: string;
+  /** Fastify request id, copied onto the audit row. */
+  requestId?: string;
+}
+
+/** One tender as the receipt breakdown renders it (#310). */
+export interface OrderTenderSummary {
+  id: string;
+  method: string;
+  amount: number;
+  /** ISO 8601, server clock. */
+  paidAt: string;
+  /** Present only when one was stored. */
+  gatewayRef?: string;
+}
+
+/** The register-tender answer: the ledger row plus the order's payment state. */
+export interface OrderTenderResponse {
+  tender: OrderTenderSummary & { orderId: string };
+  orderNumber: string;
+  total: number;
+  paidAmount: number;
+  remaining: number;
+  isPaid: boolean;
+  /** OrderStatus after this call (`completed` when this call completed it). */
+  status: string;
 }
 
 export interface OrderItemResponse {
@@ -206,6 +241,11 @@ export interface OrderResponse {
   refunded?: number;
   refundable?: number;
   fullyRefunded?: boolean;
+  /** #310: tender ledger view, present on the single-order detail only. */
+  paidAmount?: number;
+  remaining?: number;
+  isPaid?: boolean;
+  tenders?: OrderTenderSummary[];
   createdAt?: unknown;
   updatedAt?: unknown;
   [key: string]: unknown;
@@ -1264,6 +1304,253 @@ export class OrderService {
   }
 
   /**
+   * Registers one tender against an order (#310).
+   *
+   * The order's tender rows are its payment ledger: their sum is `paidAmount`
+   * (gross — a refund or a debt settlement never changes it) and the order is
+   * paid once that sum reaches its total. One transaction, whose first
+   * statement locks the order row, serialises tenders with each other and with
+   * every stock-reversing path, so a failed tender writes nothing at all: no
+   * row, no debt move, no status move, no audit.
+   *
+   * Ownership is reported as absence, never `Forbidden`: a missing or foreign
+   * order is `order_not_found` (404), also for an employee whose registers do
+   * not include it. `(orderId, idempotencyKey)` makes a retry a replay rather
+   * than a second payment; the same key with another amount or method is a
+   * 409, never a second row.
+   */
+  async registerTender(
+    ownerId: string,
+    dto: RegisterTenderDto,
+    actor: TenderActor = {},
+  ): Promise<OrderTenderResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const orderId = dto.orderId;
+    const amount = dto.amount;
+    const method = dto.method;
+    // The DTO trims; an empty reference is "no reference", never ''.
+    const gatewayRef = dto.gatewayRef?.trim() || undefined;
+    const key = dto.idempotencyKey;
+    const employeeId = actor.employeeId;
+
+    let outcome: {
+      tender: OrderTenderRow;
+      order: OrderRow;
+      /** Sum of the order's tenders now (after this call on a fresh write). */
+      paidAmount: number;
+      completed: boolean;
+      replayed: boolean;
+    };
+    try {
+      outcome = await this.prisma.$transaction(async (tx) => {
+        // FIRST statement: serialize with every other money/stock write on
+        // this order (tender, refund, public cancel, cancel status).
+        await this.orderRepo.lockOrder(orderId, tx);
+        // Re-read AFTER the lock: the row is stable now, and a foreign or
+        // vanished order is absent (404, never 403).
+        const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+        if (!order) {
+          throw new NotFoundException('order.order_not_found');
+        }
+        if (employeeId) {
+          // Register scope: an order outside the employee's registers is
+          // absent for them, and nothing is written.
+          this.assertEmployeeRegisterAccess(
+            order,
+            await this.employeeRegisterIds(employeeId, tx),
+          );
+        }
+        // A retry finds its own row before any cap check: the original tender
+        // may have consumed the whole balance, and a replay must still answer
+        // 201 instead of "amount invalid".
+        const prior = await this.orderRepo.findTenderByKey(orderId, key, tx);
+        const paidBefore = await this.orderRepo.sumTenderAmount(orderId, tx);
+        if (prior) {
+          if (prior.amount !== amount || prior.method !== method) {
+            throw new ConflictException('order.tender_idempotency_conflict');
+          }
+          return {
+            tender: prior,
+            order,
+            paidAmount: paidBefore,
+            completed: false,
+            replayed: true,
+          };
+        }
+        // A cancelled order is terminal: refused before any amount check so
+        // the caller learns why instead of "amount invalid".
+        if (order.status === 'cancelled') {
+          throw new BadRequestException('order.tender_order_cancelled');
+        }
+        const total = num(order.total);
+        const remaining = Math.max(0, total - paidBefore);
+        if (remaining === 0) {
+          throw new BadRequestException('order.tender_already_paid');
+        }
+        // No change-due field exists: the ledger invariant is
+        // paidAmount <= total, so an over-tender is rejected, never kept.
+        if (!Number.isInteger(amount) || amount < 1 || amount > remaining) {
+          throw new BadRequestException('order.tender_amount_invalid');
+        }
+        if (method === 'credit') {
+          // Credit is the collection path of exactly the debt row the order
+          // opened at creation. It never writes that row: it is a receivable.
+          // The cap is read under a row lock: a settlement raises `paid`
+          // without taking the order lock, so a plain read could pass while
+          // one commits and the tender would exceed the outstanding balance.
+          const locked = await this.orderRepo.lockDebtByOrderId(orderId, tx);
+          if (!locked) {
+            throw new BadRequestException('order.tender_credit_unavailable');
+          }
+          const balance = num(locked.total) - num(locked.paid);
+          if (amount > balance) {
+            throw new BadRequestException('order.tender_amount_invalid');
+          }
+        } else {
+          const debt = await this.orderRepo.findDebtByOrderId(orderId, tx);
+          if (debt) {
+            // Collected money reduces the tab in the same transaction, so the
+            // balance always equals the still-owed credit part. The guarded
+            // increment matching nothing rolls the tender back.
+            const updated = await this.orderRepo.incrementDebtPaid(
+              orderId,
+              ownerId,
+              amount,
+              tx,
+            );
+            if (!updated) {
+              throw new BadRequestException('order.tender_amount_invalid');
+            }
+          }
+        }
+        const tender = await this.orderRepo.createTender(
+          {
+            orderId,
+            userId: ownerId,
+            method,
+            amount,
+            ...(gatewayRef ? { gatewayRef } : {}),
+            idempotencyKey: key,
+            // Who asked: an employee id has no User FK and is kept here, the
+            // same way the audit details keep it.
+            actorId: employeeId ?? ownerId,
+            actorRole: actor.actorRole ?? 'user',
+          },
+          tx,
+        );
+        const paidAmount = paidBefore + amount;
+        const isPaid = paidAmount >= total;
+        // Completion is only ever served -> completed, through the existing
+        // rule: a tender never forces an order past the kitchen flow. Every
+        // other status keeps its own transition (POST /order/status).
+        let completed = false;
+        if (
+          isPaid &&
+          order.status === 'served' &&
+          isValidTransition('served', 'completed')
+        ) {
+          const changed = await this.orderRepo.applyStatusChange(
+            orderId,
+            ownerId,
+            {
+              status: 'completed',
+              from: 'served',
+              history: {
+                from: 'served',
+                to: 'completed',
+                at: new Date(),
+                by: employeeId ?? ownerId,
+                note: '',
+              },
+            },
+            tx,
+          );
+          if (!changed) {
+            // The row is locked and was served a moment ago: a lost CAS here
+            // is a broken invariant, and silence would leave the order open
+            // while reporting it paid.
+            throw new BadRequestException('order.invalid_status_transition');
+          }
+          completed = true;
+        }
+        // The ledger row and its audit row share the transaction: a tender is
+        // never committed without its trail, nor audited without happening.
+        await this.auditService.record(
+          {
+            actorId: ownerId,
+            ownerId,
+            action: 'order.tender_registered',
+            targetType: 'order',
+            targetId: orderId,
+            details: {
+              tenderId: tender.id,
+              orderId,
+              method,
+              amount,
+              paidAmount,
+              remaining: Math.max(0, total - paidAmount),
+              isPaid,
+              ...(gatewayRef ? { gatewayRef } : {}),
+              ...(employeeId ? { employeeId } : {}),
+              ...(completed
+                ? { statusFrom: 'served', statusTo: 'completed' }
+                : {}),
+            },
+            ...(actor.requestId ? { requestId: actor.requestId } : {}),
+          },
+          tx,
+        );
+        return { tender, order, paidAmount, completed, replayed: false };
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      // Two first-time requests with the same key raced: the loser's whole
+      // transaction rolled back (no tender, no debt move, no audit) and it
+      // reads the winner's row instead of writing a second one.
+      const existing = await this.orderRepo.findTenderByKey(orderId, key);
+      if (!existing) throw err;
+      if (existing.amount !== amount || existing.method !== method) {
+        throw new ConflictException('order.tender_idempotency_conflict');
+      }
+      const order = await this.orderRepo.findOwnedById(ownerId, orderId);
+      if (!order) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      outcome = {
+        tender: existing,
+        order,
+        paidAmount: await this.orderRepo.sumTenderAmount(orderId),
+        completed: false,
+        replayed: true,
+      };
+    }
+
+    const response = this.toTenderResponse({
+      tender: outcome.tender,
+      orderNumber: str(outcome.order.orderNumber),
+      total: num(outcome.order.total),
+      paidAmount: outcome.paidAmount,
+      // A replay reports the order as it is NOW; a fresh write that completed
+      // it is `completed` even though the locked read still said `served`.
+      status: outcome.completed ? 'completed' : str(outcome.order.status),
+    });
+    // A replay wrote nothing: there is no cached projection to invalidate.
+    if (!outcome.replayed) {
+      await this.invalidateOrderCaches(ownerId);
+    }
+    // A tender that completed the order is a committed status move: announce
+    // it exactly like changeStatus does, and never on a replay (which writes
+    // nothing and can never complete).
+    if (outcome.completed) {
+      this.notifyOrderStatusChanged(ownerId, {
+        ...outcome.order,
+        status: 'completed',
+      });
+    }
+    return response;
+  }
+
+  /**
    * Ledger read (#153): list + detail with the payment history.
    * `balance` is always computed as `total - paid`, never stored, so it
    * cannot drift. Search matches the ledger key `customerPhone` and — after
@@ -1955,6 +2242,18 @@ export class OrderService {
     response.refundable = Math.max(0, paid - refunded);
     response.fullyRefunded =
       num(order.total) > 0 && refunded >= num(order.total);
+    // #310: the tender ledger rides here too, and only here. `paidAmount` is
+    // gross (refunds and debt settlements deliberately do not enter it), so
+    // the receipt can show what was actually handed over.
+    const tenders = await this.orderRepo.listTenders(order.id);
+    const paidAmount = tenders.reduce(
+      (sum, tender) => sum + num(tender.amount),
+      0,
+    );
+    response.paidAmount = paidAmount;
+    response.remaining = Math.max(0, num(order.total) - paidAmount);
+    response.isPaid = paidAmount >= num(order.total);
+    response.tenders = tenders.map((tender) => this.toTenderSummary(tender));
     return response;
   }
 
@@ -2838,6 +3137,45 @@ export class OrderService {
       total: num(order.total),
       createdAt: iso(order.createdAt),
       updatedAt: iso(order.updatedAt),
+    };
+  }
+
+  /**
+   * The tender wire shape (#310): the ledger row plus the order's current
+   * payment state. `remaining`/`isPaid` are derived from the gross sum, so a
+   * replay after later tenders is not stale.
+   */
+  private toTenderResponse(input: {
+    tender: OrderTenderRow;
+    orderNumber: string;
+    total: number;
+    paidAmount: number;
+    status: string;
+  }): OrderTenderResponse {
+    const total = num(input.total);
+    const paidAmount = num(input.paidAmount);
+    return {
+      tender: {
+        ...this.toTenderSummary(input.tender),
+        orderId: idStr(input.tender.orderId),
+      },
+      orderNumber: input.orderNumber,
+      total,
+      paidAmount,
+      remaining: Math.max(0, total - paidAmount),
+      isPaid: paidAmount >= total,
+      status: input.status,
+    };
+  }
+
+  /** One receipt-breakdown row: the order is the context, so no order id. */
+  private toTenderSummary(tender: OrderTenderRow): OrderTenderSummary {
+    return {
+      id: idStr(tender.id),
+      method: str(tender.method),
+      amount: num(tender.amount),
+      paidAt: iso(tender.paidAt),
+      ...(tender.gatewayRef ? { gatewayRef: str(tender.gatewayRef) } : {}),
     };
   }
 

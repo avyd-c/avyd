@@ -60,6 +60,13 @@ function setup() {
       _count: { _all: 0 },
     }),
   };
+  // #310: the tender ledger.
+  const orderTender = {
+    findUnique: jest.fn(),
+    findMany: jest.fn().mockResolvedValue([]),
+    aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+    create: jest.fn(),
+  };
 
   const prisma: Record<string, unknown> = {
     order,
@@ -69,6 +76,7 @@ function setup() {
     orderStockDebit,
     customerDebt,
     orderRefund,
+    orderTender,
     user,
     $queryRaw,
   };
@@ -92,6 +100,7 @@ function setup() {
     orderStockDebit,
     customerDebt,
     orderRefund,
+    orderTender,
     user,
     $queryRaw,
   };
@@ -181,6 +190,24 @@ function refundRow(overrides: Record<string, unknown> = {}) {
     idempotencyKey: 'refund-1',
     refundedAfter: 25000,
     stockReversed: false,
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+/** One tender ledger row as Prisma returns it (#310). */
+function tenderRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    orderId,
+    userId: ownerId,
+    method: 'cash',
+    amount: 25000,
+    paidAt: new Date('2026-01-01T10:00:00.000Z'),
+    gatewayRef: null,
+    idempotencyKey: 'tender-1',
+    actorId: ownerId,
+    actorRole: 'user',
     createdAt: new Date('2026-01-01T10:00:00.000Z'),
     ...overrides,
   };
@@ -1609,6 +1636,175 @@ describe('OrderRepository', () => {
       // ever invented for a caller that sent none.
       expect(data).not.toHaveProperty('idempotencyKey');
       expect(data).not.toHaveProperty('idempotencyFingerprint');
+    });
+  });
+
+  describe('tender ledger (#310)', () => {
+    it('reads a tender by the unique (order, key) pair', async () => {
+      const ctx = setup();
+      const row = tenderRow();
+      ctx.orderTender.findUnique.mockResolvedValue(row);
+
+      await expect(
+        ctx.repository.findTenderByKey(orderId, 'tender-1'),
+      ).resolves.toBe(row);
+
+      expect(ctx.orderTender.findUnique).toHaveBeenCalledWith({
+        where: {
+          orderId_idempotencyKey: { orderId, idempotencyKey: 'tender-1' },
+        },
+      });
+    });
+
+    it('never queries for a malformed order or an empty key', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findTenderByKey('nope', 'k'),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findTenderByKey(orderId, ''),
+      ).resolves.toBeNull();
+      expect(ctx.orderTender.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('locks the order debt row with FOR UPDATE and returns it', async () => {
+      const ctx = setup();
+      const row = {
+        id: randomUUID(),
+        userId: ownerId,
+        orderId,
+        customerId: null,
+        customerPhone: '09123456789',
+        total: 100000,
+        paid: 0,
+        createdAt: new Date('2026-01-01T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T10:00:00.000Z'),
+      };
+      ctx.$queryRaw.mockResolvedValue([row]);
+
+      const locked = await ctx.repository.lockDebtByOrderId(orderId);
+
+      expect(locked).toBe(row);
+
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      const sql = (call[0] as string[]).join('?');
+      // The lock is what serialises the credit cap with a settlement.
+      expect(sql).toContain('FROM customer_debts');
+      expect(sql).toContain('FOR UPDATE');
+      expect(call.slice(1)).toEqual([orderId]);
+    });
+
+    it('locks nothing for a malformed order and reports a missing row', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.lockDebtByOrderId('nope'),
+      ).resolves.toBeNull();
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+
+      ctx.$queryRaw.mockResolvedValue([]);
+      await expect(
+        ctx.repository.lockDebtByOrderId(orderId),
+      ).resolves.toBeNull();
+    });
+
+    it('sums one order tenders as the gross paid amount', async () => {
+      const ctx = setup();
+      ctx.orderTender.aggregate.mockResolvedValue({
+        _sum: { amount: 120000 },
+      });
+
+      await expect(ctx.repository.sumTenderAmount(orderId)).resolves.toBe(
+        120000,
+      );
+
+      expect(ctx.orderTender.aggregate).toHaveBeenCalledWith({
+        where: { orderId },
+        _sum: { amount: true },
+      });
+    });
+
+    it('reads a no-tender order as zero and skips a malformed id', async () => {
+      const ctx = setup();
+
+      await expect(ctx.repository.sumTenderAmount(orderId)).resolves.toBe(0);
+      await expect(ctx.repository.sumTenderAmount('nope')).resolves.toBe(0);
+      expect(ctx.orderTender.aggregate).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists one order tenders oldest first for the receipt', async () => {
+      const ctx = setup();
+      const rows = [tenderRow(), tenderRow({ method: 'card' })];
+      ctx.orderTender.findMany.mockResolvedValue(rows);
+
+      await expect(ctx.repository.listTenders(orderId)).resolves.toBe(rows);
+
+      expect(ctx.orderTender.findMany).toHaveBeenCalledWith({
+        where: { orderId },
+        // paidAt is the payment order; the id breaks same-millisecond ties.
+        orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+      });
+    });
+
+    it('lists nothing for a malformed order without querying', async () => {
+      const ctx = setup();
+
+      await expect(ctx.repository.listTenders('nope')).resolves.toEqual([]);
+      expect(ctx.orderTender.findMany).not.toHaveBeenCalled();
+    });
+
+    it('appends the ledger row with its actor, replay key and tenant', async () => {
+      const ctx = setup();
+      const row = tenderRow();
+      ctx.orderTender.create.mockResolvedValue(row);
+      const input = {
+        orderId,
+        userId: ownerId,
+        method: 'card' as const,
+        amount: 25000,
+        gatewayRef: 'ZP-123',
+        idempotencyKey: 'tender-7',
+        actorId: randomUUID(),
+        actorRole: 'employee',
+      };
+
+      await expect(ctx.repository.createTender(input)).resolves.toBe(row);
+
+      expect(ctx.orderTender.create).toHaveBeenCalledWith({
+        data: {
+          orderId,
+          userId: ownerId,
+          method: 'card',
+          amount: 25000,
+          gatewayRef: 'ZP-123',
+          idempotencyKey: 'tender-7',
+          actorId: input.actorId,
+          actorRole: 'employee',
+        },
+      });
+    });
+
+    it('omits the gateway reference when none was given', async () => {
+      const ctx = setup();
+      ctx.orderTender.create.mockResolvedValue(tenderRow());
+
+      await ctx.repository.createTender({
+        orderId,
+        userId: ownerId,
+        method: 'cash',
+        amount: 1000,
+        idempotencyKey: 'tender-8',
+        actorId: ownerId,
+        actorRole: 'user',
+      });
+
+      const data = (
+        (ctx.orderTender.create.mock.calls[0] as unknown as unknown[])[0] as {
+          data: Record<string, unknown>;
+        }
+      ).data;
+      expect(data).not.toHaveProperty('gatewayRef');
     });
   });
 });

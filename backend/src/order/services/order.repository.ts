@@ -5,6 +5,7 @@ import type {
   OrderRefund,
   OrderSource,
   OrderStatus,
+  OrderTender,
   OrderType,
   Prisma,
 } from '../../generated/prisma/client';
@@ -194,6 +195,25 @@ export interface OrderRefundInput {
   refundedAfter: number;
   /** True only when this refund gave the order's stock back. */
   stockReversed: boolean;
+}
+
+/** One tender row as Prisma returns it. Append-only: never updated. */
+export type OrderTenderRow = OrderTender;
+
+/** Everything one tender ledger row carries (#310). */
+export interface OrderTenderInput {
+  orderId: string;
+  /** Tenant dimension, a plain column (no relation). */
+  userId: string;
+  /** Same literal union as `ORDER_TENDER_METHODS` in the DTO. */
+  method: OrderTender['method'];
+  /** Whole Rial, already capped by the service at the order's remaining. */
+  amount: number;
+  gatewayRef?: string;
+  idempotencyKey: string;
+  /** Who registered it: an owner id or an Employee id (no FK either way). */
+  actorId: string;
+  actorRole: string;
 }
 
 /** Order fields the debt ledger actually renders (#212). */
@@ -746,6 +766,108 @@ export class OrderRepository {
       _count: { _all: true },
     });
     return { refunded: agg._sum?.amount ?? 0, count: agg._count._all };
+  }
+
+  // ------------------------------------------------------ tenders (#310)
+
+  /**
+   * The tender recorded for one `(orderId, idempotencyKey)` pair, if any.
+   *
+   * This unique pair is the replay authority: a retried request reads the
+   * winner's row here, and a concurrent loser of the insert reads it back.
+   */
+  async findTenderByKey(
+    orderId: string,
+    idempotencyKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderTenderRow | null> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid || !idempotencyKey) return null;
+    const db = tx ?? this.prisma;
+    return db.orderTender.findUnique({
+      where: { orderId_idempotencyKey: { orderId: oid, idempotencyKey } },
+    });
+  }
+
+  /**
+   * Sum of one order's tenders: its gross paid amount. Refunds and debt
+   * settlements deliberately do not enter it.
+   */
+  async sumTenderAmount(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return 0;
+    const db = tx ?? this.prisma;
+    const agg = await db.orderTender.aggregate({
+      where: { orderId: oid },
+      _sum: { amount: true },
+    });
+    return agg._sum?.amount ?? 0;
+  }
+
+  /**
+   * Row lock on one order's debt row for the rest of the transaction (#310).
+   *
+   * A credit tender caps itself at the debt's outstanding balance, while a
+   * settlement raises `paid` without ever taking the order lock. Locking the
+   * debt row here makes the cap read and the settlement's guarded UPDATE
+   * serialize on the same row, so the cap can never be computed from a
+   * balance a concurrent settlement already spent.
+   *
+   * Returns the locked row (the cap's authority), or `null` when the order has
+   * no debt row or the id is malformed.
+   */
+  async lockDebtByOrderId(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CustomerDebtRow | null> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return null;
+    const db: Pick<Prisma.TransactionClient, '$queryRaw'> = tx ?? this.prisma;
+    const rows = await db.$queryRaw<CustomerDebtRow[]>`
+      SELECT id, "userId", "orderId", "customerId", "customerPhone", "total",
+             "paid", "createdAt", "updatedAt"
+      FROM customer_debts
+      WHERE "orderId" = ${oid}::uuid
+      FOR UPDATE
+    `;
+    return rows[0] ?? null;
+  }
+
+  /** One order's tenders, oldest first: the receipt breakdown. */
+  async listTenders(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderTenderRow[]> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return [];
+    const db = tx ?? this.prisma;
+    return db.orderTender.findMany({
+      where: { orderId: oid },
+      orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** Appends one tender ledger row. The unique pair is the replay guard. */
+  async createTender(
+    input: OrderTenderInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrderTenderRow> {
+    const db = tx ?? this.prisma;
+    return db.orderTender.create({
+      data: {
+        orderId: input.orderId,
+        userId: input.userId,
+        method: input.method,
+        amount: input.amount,
+        ...(input.gatewayRef ? { gatewayRef: input.gatewayRef } : {}),
+        idempotencyKey: input.idempotencyKey,
+        actorId: input.actorId,
+        actorRole: input.actorRole,
+      },
+    });
   }
 
   /**

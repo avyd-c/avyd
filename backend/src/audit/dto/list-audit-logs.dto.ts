@@ -47,6 +47,9 @@ export const AUDIT_ACTIONS = [
   // #198: a refund, recorded in the refund transaction (same key as the
   // route's message).
   'order.refund_created',
+  // #310: a tender, recorded in the tender transaction (same key as the
+  // route's message).
+  'order.tender_registered',
   // #271: expense ledger writes, recorded in the same transaction as the row
   // (same keys as the route messages).
   'expense.created',

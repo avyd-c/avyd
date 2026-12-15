@@ -126,6 +126,35 @@ function refundDto(orderId: string, overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
+/** One tender ledger row as Prisma returns it (#310). */
+function tenderRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    orderId: randomUUID(),
+    userId: ownerId,
+    method: 'cash',
+    amount: 50000,
+    paidAt: new Date('2026-01-01T10:00:00.000Z'),
+    gatewayRef: null,
+    idempotencyKey: 'tender-1',
+    actorId: ownerId,
+    actorRole: 'user',
+    createdAt: new Date('2026-01-01T10:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+/** A tender request body for one order (#310). */
+function tenderDto(orderId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    orderId,
+    method: 'cash',
+    amount: 50000,
+    idempotencyKey: 'tender-1',
+    ...overrides,
+  } as never;
+}
+
 function setup(cache?: unknown) {
   const orderRepository = {
     create: jest.fn(),
@@ -160,6 +189,13 @@ function setup(cache?: unknown) {
     createRefund: jest.fn(),
     deleteStockDebits: jest.fn().mockResolvedValue(0),
     listRefundTotals: jest.fn().mockResolvedValue({ refunded: 0, count: 0 }),
+    // #310: the tender ledger. Defaults describe a first payment on an
+    // unpaid order; each test overrides what it is about.
+    findTenderByKey: jest.fn().mockResolvedValue(null),
+    sumTenderAmount: jest.fn().mockResolvedValue(0),
+    listTenders: jest.fn().mockResolvedValue([]),
+    createTender: jest.fn(),
+    lockDebtByOrderId: jest.fn().mockResolvedValue(null),
   };
   // A create copies the submitted snapshot back, giving it the UUID the
   // database would mint, so the response mapper sees a real aggregate.
@@ -2907,13 +2943,16 @@ describe('OrderService', () => {
         'discount',
         'fullyRefunded',
         'id',
+        'isPaid',
         'items',
         'lang',
         'menuId',
         'notes',
         'orderNumber',
+        'paidAmount',
         'refundable',
         'refunded',
+        'remaining',
         'serviceCharge',
         'source',
         'status',
@@ -2921,6 +2960,7 @@ describe('OrderService', () => {
         'subtotal',
         'table',
         'tax',
+        'tenders',
         'tip',
         'total',
         'type',
@@ -5170,6 +5210,698 @@ describe('OrderService', () => {
       await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
       expect(ctx.orderRepository.incrementRefundedTotal).not.toHaveBeenCalled();
       expect(ctx.orderRepository.createRefund).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('order tenders (#310)', () => {
+    /** An unpaid order of 100000 Rial. */
+    function tenderableOrder(overrides: Record<string, unknown> = {}) {
+      return orderRow({
+        total: 100000,
+        status: 'pending',
+        paymentMethod: 'cash',
+        ...overrides,
+      });
+    }
+
+    it('rejects an over-tender without writing', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // 40000 already paid: only 60000 is left.
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(40000);
+
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { amount: 60001 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_amount_invalid' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('rejects a tender on an order that is already fully paid', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
+
+      await expect(
+        ctx.service.registerTender(ownerId, tenderDto(base.id, { amount: 1 })),
+      ).rejects.toMatchObject({ message: 'order.tender_already_paid' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('rejects a cancelled order before the amount check', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ status: 'cancelled' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+      );
+
+      // The amount is also over the remaining balance: the state wins.
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { amount: 999999 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_order_cancelled' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      // A cancelled order never reaches the debt branch, even with a row.
+      expect(ctx.orderRepository.findDebtByOrderId).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('answers a zero-total order as already paid with no tender', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ total: 0 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await expect(
+        ctx.service.registerTender(ownerId, tenderDto(base.id, { amount: 1 })),
+      ).rejects.toMatchObject({ message: 'order.tender_already_paid' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('records a partial tender and reports the remaining balance', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      const row = tenderRow({ orderId: base.id, amount: 20000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(30000);
+      ctx.orderRepository.createTender.mockResolvedValue(row);
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 20000 }),
+      );
+
+      expect(result).toMatchObject({
+        tender: {
+          id: row.id,
+          orderId: base.id,
+          method: 'cash',
+          amount: 20000,
+          paidAt: '2026-01-01T10:00:00.000Z',
+        },
+        orderNumber: 'A-1001',
+        total: 100000,
+        paidAmount: 50000,
+        remaining: 50000,
+        isPaid: false,
+        status: 'pending',
+      });
+      // No gateway reference was sent, so none is on the wire.
+      expect(result.tender).not.toHaveProperty('gatewayRef');
+      // A partial tender never completes the order, so no status push.
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('writes the tender and its audit row in the same transaction', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      const row = tenderRow({ orderId: base.id, amount: 20000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(30000);
+      ctx.orderRepository.createTender.mockResolvedValue(row);
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 20000 }),
+        { requestId: 'req-310' },
+      );
+
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: base.id,
+          userId: ownerId,
+          method: 'cash',
+          amount: 20000,
+          idempotencyKey: 'tender-1',
+          actorId: ownerId,
+          actorRole: 'user',
+        }),
+        expect.anything(),
+      );
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        {
+          actorId: ownerId,
+          ownerId,
+          action: 'order.tender_registered',
+          targetType: 'order',
+          targetId: base.id,
+          details: {
+            tenderId: row.id,
+            orderId: base.id,
+            method: 'cash',
+            amount: 20000,
+            paidAmount: 50000,
+            remaining: 50000,
+            isPaid: false,
+          },
+          requestId: 'req-310',
+        },
+        expect.anything(),
+      );
+    });
+
+    it('stores and audits the gateway reference when one was given', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(
+        tenderRow({ gatewayRef: 'ZP-9' }),
+      );
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { gatewayRef: '  ZP-9  ' }),
+      );
+
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+        expect.objectContaining({ gatewayRef: 'ZP-9' }),
+        expect.anything(),
+      );
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          details: expect.objectContaining({ gatewayRef: 'ZP-9' }) as never,
+        }),
+        expect.anything(),
+      );
+      expect(result.tender.gatewayRef).toBe('ZP-9');
+    });
+
+    it('completes a served order when this tender pays it in full', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ status: 'served' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(60000);
+      ctx.orderRepository.createTender.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 40000 }),
+      );
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 40000 }),
+      );
+
+      expect(result).toMatchObject({
+        paidAmount: 100000,
+        remaining: 0,
+        isPaid: true,
+        status: 'completed',
+      });
+      // The existing served -> completed rule, with its history entry.
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.objectContaining({
+          status: 'completed',
+          from: 'served',
+          history: expect.objectContaining({
+            from: 'served',
+            to: 'completed',
+            note: '',
+          }) as never,
+        }),
+        expect.anything(),
+      );
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          details: expect.objectContaining({
+            statusFrom: 'served',
+            statusTo: 'completed',
+          }) as never,
+        }),
+        expect.anything(),
+      );
+      // A committed served -> completed move announces itself once, exactly
+      // like changeStatus (the feed alone is not the only channel).
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ id: base.id, status: 'completed' }),
+      );
+    });
+
+    it('never completes an order that is not served, even when fully paid', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ status: 'ready' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(60000);
+      ctx.orderRepository.createTender.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 40000 }),
+      );
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 40000 }),
+      );
+
+      expect(result).toMatchObject({ isPaid: true, status: 'ready' });
+      // Skipping the kitchen flow is what a forced completion would do.
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('collects after the fact on a completed order that is not fully paid', async () => {
+      const ctx = setup();
+      const base = tenderableOrder({ status: 'completed' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id),
+      );
+
+      expect(result.status).toBe('completed');
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('rejects a credit tender on an order without a debt row', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.lockDebtByOrderId.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { method: 'credit' }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_credit_unavailable' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('rejects a credit tender above the debt balance', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.lockDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 60000 }),
+      );
+
+      // 50000 is within the order remaining (100000) but over the tab's 40000.
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { method: 'credit', amount: 50000 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_amount_invalid' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('caps a credit tender on the locked debt row, not a plain read', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      // The locked row says only 10000 is outstanding, even though the order
+      // itself still has 100000 remaining.
+      ctx.orderRepository.lockDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 90000 }),
+      );
+
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { method: 'credit', amount: 50000 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_amount_invalid' });
+
+      // The cap reads the row under SELECT ... FOR UPDATE, so a settlement
+      // committing between a plain read and the insert can never be exceeded.
+      expect(ctx.orderRepository.lockDebtByOrderId).toHaveBeenCalledWith(
+        base.id,
+        expect.anything(),
+      );
+      expect(ctx.orderRepository.findDebtByOrderId).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('records a credit tender without moving the debt', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.lockDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+      );
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { method: 'credit', amount: 30000 }),
+      );
+
+      // The debt IS this receivable's collection path: tendering it must not
+      // pay it, or POST /order/debt/settle would collect the same money twice.
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledTimes(1);
+    });
+
+    it('never rewrites Order.paymentMethod from a tender', async () => {
+      const ctx = setup();
+      // The order was created as a credit order; a cash tender collects it.
+      const base = tenderableOrder({
+        paymentMethod: 'credit',
+        status: 'served',
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 100000 }),
+      );
+
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+        expect.not.objectContaining({
+          paymentMethod: expect.anything() as unknown,
+        }) as never,
+        expect.anything(),
+      );
+      // The completion move carries no paymentMethod either: it is locked at
+      // creation for reporting (#141).
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.not.objectContaining({
+          paymentMethod: expect.anything() as unknown,
+        }) as never,
+        expect.anything(),
+      );
+    });
+
+    it('reduces the debt tab for a non-credit tender in the same transaction', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+      );
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 50000 }),
+      );
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 50000 }),
+      );
+
+      expect(ctx.orderRepository.incrementDebtPaid).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        50000,
+        expect.anything(),
+      );
+    });
+
+    it('rolls the whole tender back when the debt guard matches nothing', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 0 }),
+      );
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.registerTender(
+          ownerId,
+          tenderDto(base.id, { amount: 50000 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.tender_amount_invalid' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('replays the original tender for a repeated key instead of charging twice', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      const existing = tenderRow({
+        orderId: base.id,
+        amount: 50000,
+        idempotencyKey: 'tender-1',
+      });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey.mockResolvedValue(existing);
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(50000);
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id),
+      );
+
+      expect(result).toMatchObject({
+        tender: { id: existing.id },
+        paidAmount: 50000,
+        remaining: 50000,
+        isPaid: false,
+        status: 'pending',
+      });
+      // A replay is a read: no row, no audit, no debt move.
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    });
+
+    it('replays the current payment state, not the row snapshot', async () => {
+      const ctx = setup();
+      // The original tender was 40000; a later one raised the sum to 90000.
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 40000 }),
+      );
+      ctx.orderRepository.sumTenderAmount.mockResolvedValue(90000);
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 40000 }),
+      );
+
+      expect(result).toMatchObject({ paidAmount: 90000, remaining: 10000 });
+    });
+
+    it('refuses the same key with a different amount as a conflict', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey.mockResolvedValue(
+        tenderRow({ orderId: base.id, amount: 50000 }),
+      );
+
+      const failure = ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { amount: 30000 }),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.tender_idempotency_conflict',
+      );
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same key with a different method as a conflict', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey.mockResolvedValue(
+        tenderRow({ orderId: base.id, method: 'cash' }),
+      );
+
+      const failure = ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id, { method: 'card' }),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.tender_idempotency_conflict',
+      );
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('replays the winner when the ledger insert loses the unique race', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      const existing = tenderRow({ orderId: base.id, amount: 50000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(existing);
+      ctx.orderRepository.sumTenderAmount
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(50000);
+      ctx.orderRepository.createTender.mockRejectedValue({ code: 'P2002' });
+
+      const result = await ctx.service.registerTender(
+        ownerId,
+        tenderDto(base.id),
+      );
+
+      expect(result.tender.id).toBe(existing.id);
+      // The loser wrote no second row and no audit of its own.
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledTimes(1);
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('reports a conflict when the raced key was used with another amount', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findTenderByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(tenderRow({ orderId: base.id, amount: 70000 }));
+      ctx.orderRepository.createTender.mockRejectedValue({ code: 'P2002' });
+
+      const failure = ctx.service.registerTender(ownerId, tenderDto(base.id));
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.tender_idempotency_conflict',
+      );
+    });
+
+    it('takes the order row lock before re-reading the order', async () => {
+      const ctx = setup();
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      await ctx.service.registerTender(ownerId, tenderDto(base.id));
+
+      const lock = ctx.orderRepository.lockOrder.mock.invocationCallOrder[0];
+      const read =
+        ctx.orderRepository.findOwnedById.mock.invocationCallOrder[0];
+      // A read before the lock could miss a tender committing concurrently.
+      expect(lock).toBeLessThan(read);
+    });
+
+    it('reports a foreign order as absent, never as forbidden, without writing', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+      const failure = ctx.service.registerTender(
+        ownerId,
+        tenderDto(randomUUID()),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+      await expect(failure).rejects.toThrow('order.order_not_found');
+      await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('reads an order on another register as absent for an employee', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const base = tenderableOrder({ cashRegisterId: randomUUID() });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+        { cashRegisterId: randomUUID() },
+      ]);
+
+      await expect(
+        ctx.service.registerTender(ownerId, tenderDto(base.id), { employeeId }),
+      ).rejects.toMatchObject({ message: 'order.order_not_found' });
+      expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+    });
+
+    it('lets an employee tender an order on an assigned register and audits the employee', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const registerId = randomUUID();
+      const base = tenderableOrder({ cashRegisterId: registerId });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+      ctx.prisma.employeeCashRegister.findMany.mockResolvedValue([
+        { cashRegisterId: registerId },
+      ]);
+
+      await ctx.service.registerTender(ownerId, tenderDto(base.id), {
+        employeeId,
+        actorRole: 'employee',
+      });
+
+      // The employee is the actor of the ledger row; the tenant is the owner.
+      expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
+        expect.objectContaining({ actorId: employeeId, actorRole: 'employee' }),
+        expect.anything(),
+      );
+      // An employee is not a User row: the owner stays the audit actor and
+      // the employee is recorded in the details.
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: ownerId,
+          details: expect.objectContaining({ employeeId }) as never,
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('invalidates the owner caches after a fresh write but not on a replay', async () => {
+      const cache = memoryCache();
+      const ctx = setup(cache);
+      const base = tenderableOrder();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.createTender.mockResolvedValue(tenderRow());
+
+      await ctx.service.registerTender(ownerId, tenderDto(base.id));
+      expect(cache.del).toHaveBeenCalledWith(`order:summary:${ownerId}`);
+
+      cache.del.mockClear();
+      ctx.orderRepository.findTenderByKey.mockResolvedValue(tenderRow());
+      await ctx.service.registerTender(ownerId, tenderDto(base.id));
+      expect(cache.del).not.toHaveBeenCalled();
+    });
+
+    it('exposes the tender ledger on the single-order detail', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 100000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.listTenders.mockResolvedValue([
+        tenderRow({ orderId: base.id, amount: 30000, method: 'cash' }),
+        tenderRow({ orderId: base.id, amount: 50000, method: 'card' }),
+      ]);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(detail).toMatchObject({
+        paidAmount: 80000,
+        remaining: 20000,
+        isPaid: false,
+      });
+      expect(detail.tenders).toHaveLength(2);
+      expect(detail.tenders?.[1]).toMatchObject({
+        method: 'card',
+        amount: 50000,
+      });
+    });
+
+    it('refuses the tender when the owner plan has no orders, before any read', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      const failure = ctx.service.registerTender(
+        ownerId,
+        tenderDto(randomUUID()),
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.lockOrder).not.toHaveBeenCalled();
     });
   });
 

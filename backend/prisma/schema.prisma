@@ -104,6 +104,17 @@ enum OrderPaymentMethod {
   credit
 }
 
+// #310: the payment ledger's method set. Deliberately a different enum from
+// OrderPaymentMethod: one order may be tendered by several methods and
+// `online` only exists here. Mirrors ORDER_TENDER_METHODS in
+// src/order/dto/register-tender.dto.ts in the same order.
+enum OrderTenderMethod {
+  cash
+  card
+  credit
+  online
+}
+
 enum ShiftStatus {
   open
   closed
@@ -789,6 +800,7 @@ model Order {
   customerDebt  CustomerDebt?
   complaints    Complaint[]
   refunds       OrderRefund[]
+  tenders       OrderTender[]
 
   @@unique([userId, orderNumber])
   // #290: one order per (owner, client key); NULL keys stay unlimited.
@@ -948,6 +960,48 @@ model OrderRefund {
   @@index([orderId, createdAt])
   @@index([userId, createdAt(sort: Desc)])
   @@map("order_refunds")
+}
+
+// #310: the tender ledger. Append-only payment history for one order: a
+// correction is a new row, never an update, and a tender row is never deleted.
+//
+// The sum of an order's tenders is its `paidAmount` (gross: refunds and debt
+// settlements never change it); the order is paid once that sum reaches
+// `Order.total`. `userId` is the tenant dimension as a plain column, the same
+// reasoning as OrderRefund.userId, and `actorId` is who registered the tender
+// (an owner id or an Employee id) with no FK.
+//
+// [orderId, idempotencyKey] is unique: a retried request can never tender
+// twice, and a replay reads the winner's row instead of writing a second one.
+model OrderTender {
+  id String @id @default(uuid()) @db.Uuid
+
+  orderId String @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+
+  method OrderTenderMethod
+  // Whole Rial, the same integer unit as Order.total (INT4, like every money
+  // column in this schema).
+  amount Int
+  // Server clock only: a client can never backdate or future-date a payment.
+  paidAt DateTime @default(now()) @db.Timestamptz(3)
+
+  gatewayRef     String?
+  idempotencyKey String
+
+  actorId   String @db.Uuid
+  actorRole String
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([orderId, idempotencyKey])
+  // The detail read: one order's tenders, oldest first.
+  @@index([orderId, paidAt])
+  // Tenant-wide tender history, newest first.
+  @@index([userId, paidAt(sort: Desc)])
+  @@map("order_tenders")
 }
 
 // ─── Expense ledger (#271) ──────────────────────────────────────────────────

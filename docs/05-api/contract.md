@@ -92,6 +92,29 @@
 - کلاینت: کلید را یک‌بار برای هر submit بسازید (`crypto.randomUUID()`) و در همهٔ تلاش‌های
   همان submit دوباره استفاده کنید.
 
+## پرداخت چندبخشی سفارش (`POST /order/tender`)
+
+- ثبت یک پرداخت (tender) روی سفارش: `orderId` (UUID)، `method` (`cash`/`card`/`credit`/
+  `online`)، `amount` (ریال صحیح، ۱ تا ماندهٔ قابل پرداخت)، `idempotencyKey` (اجباری، ۱ تا ۱۰۰
+  کاراکتر بعد از trim) و `gatewayRef` اختیاری (حداکثر ۱۰۰). هر فیلد اضافی ۴۰۰ است.
+- پاسخ `201` با `order.tender_registered`: ردیف `tender`، `orderNumber`، `total`، `paidAmount`،
+  `remaining`، `isPaid` و `status` فعلی سفارش.
+- `paidAmount` جمع کل tenderهای سفارش است (ناخالص؛ بازپرداخت یا تسویهٔ بدهی آن را عوض نمی‌کند) و
+  `remaining = max(0, total - paidAmount)`. پرداخت جزئی مجاز است.
+- بیشتر از مانده ۴۰۰ `order.tender_amount_invalid`؛ سفارش کاملاً پرداخت‌شده ۴۰۰
+  `order.tender_already_paid`؛ سفارش لغوشده ۴۰۰ `order.tender_order_cancelled`؛ سفارش دیگری یا
+  خارج از صندوق‌های کارمند ۴۰۴ `order.order_not_found`.
+- وقتی این پرداخت `isPaid` را true کند و وضعیت `served` باشد، همان تراکنش سفارش را با قاعدهٔ
+  موجود به `completed` می‌برد و میز آزاد می‌شود؛ از وضعیت‌های آشپزخانه‌ای هرگز پرش نمی‌کند.
+- tender `credit` فقط برای سفارش اعتباری دارای ردیف بدهی ثبت می‌شود و از ماندهٔ بدهی بیشتر نمی‌شود
+  (`order.tender_credit_unavailable` / `order.tender_amount_invalid`). هر tender غیرنقدی روی
+  سفارش دارای بدهی، همان مبلغ را در تراکنش از بدهی تسویه می‌کند؛ هیچ tender ای ردیف بدهی نمی‌سازد.
+- idempotency: تکرار همان `(orderId, idempotencyKey)` همان tender اصلی را با وضعیت فعلی سفارش
+  برمی‌گرداند (بدون audit یا جابه‌جایی بدهی)؛ همان کلید با مبلغ/روش متفاوت ۴۰۹
+  `order.tender_idempotency_conflict`.
+- `GET /order/:id` (فقط جزئیات) حالا `paidAmount`، `remaining`، `isPaid` و `tenders` (قدیمی‌ترین
+  اول) را هم دارد؛ فهرست‌ها، فید و `/admin/order/:id` تغییر نمی‌کنند.
+
 ## فید سفارش‌ها (`GET /orders/feed`)
 
 پولینگ دلتای تختهٔ زنده. وقتی تغییرهای یک بازه از `limit` بیشتر شوند، کلاینت
