@@ -28,13 +28,13 @@ export interface StationState {
   total: number;
   page: number;
   limit: number;
+  /**
+   * Request id of the newest list read. A page switch can leave an older read
+   * in flight; only the latest answer may write the list.
+   */
+  listRequestId: string | null;
   pending: boolean;
   error: SerializedError | null;
-  /**
-   * The last successful `POST /station/assign` answer, so the item form can
-   * report what was routed without re-reading the item.
-   */
-  lastAssigned: { itemId: string; stationId: string | null } | null;
 }
 
 const initialState: StationState = {
@@ -42,9 +42,9 @@ const initialState: StationState = {
   total: 0,
   page: 1,
   limit: 100,
+  listRequestId: null,
   pending: false,
   error: null,
-  lastAssigned: null,
 };
 
 const dataOf = <T>(payload: unknown): T =>
@@ -66,19 +66,21 @@ const setPending = (state: StationState) => {
 const stationSlice = createSlice({
   name: "station",
   initialState,
-  reducers: {
-    /** Drop the last assignment answer when leaving the item form. */
-    clearLastAssigned(state) {
-      state.lastAssigned = null;
-    },
-  },
+  reducers: {},
   extraReducers(builder) {
-    builder.addCase(getStations.pending, setPending);
+    builder.addCase(getStations.pending, (state, action) => {
+      setPending(state);
+      state.listRequestId = action.meta.requestId;
+    });
     builder.addCase(getStations.rejected, (state, action) => {
+      if (state.listRequestId !== action.meta.requestId) return;
+      state.listRequestId = null;
       state.pending = false;
       state.error = action.error;
     });
     builder.addCase(getStations.fulfilled, (state, action) => {
+      if (state.listRequestId !== action.meta.requestId) return;
+      state.listRequestId = null;
       state.pending = false;
       state.error = null;
       state.items = dataOf<StationType[]>(action.payload) ?? [];
@@ -97,8 +99,8 @@ const stationSlice = createSlice({
       state.pending = false;
       state.error = null;
       const created = dataOf<StationType>(action.payload);
-      // A created station is active by default; only insert it when the
-      // current list is not filtered to another state.
+      // Inserted at the top so the new station is visible immediately; the
+      // next list read is the authority on the filtered set and the total.
       if (created?.id) {
         state.items = [created, ...state.items.filter((s) => s.id !== created.id)];
         state.total += 1;
@@ -136,19 +138,11 @@ const stationSlice = createSlice({
       state.pending = false;
       state.error = action.error;
     });
-    builder.addCase(assignItemStation.fulfilled, (state, action) => {
+    builder.addCase(assignItemStation.fulfilled, (state) => {
       state.pending = false;
       state.error = null;
-      const assigned = dataOf<{ itemId: string; stationId: string | null }>(
-        action.payload
-      );
-      state.lastAssigned = assigned ?? {
-        itemId: action.meta.arg.itemId,
-        stationId: action.meta.arg.stationId ?? null,
-      };
     });
   },
 });
 
-export const { clearLastAssigned } = stationSlice.actions;
 export default stationSlice.reducer;

@@ -194,22 +194,45 @@ export function elapsedAt(baseSeconds: number, sinceMs: number): number {
 }
 
 /**
- * Ready tickets the board has not announced yet: the cue's trigger. Ids are
- * deduped, and a ticket that left and re-entered the column is only new if the
- * caller dropped its id from the previous set.
+ * The ready cue's state between polls.
+ *
+ * `warmed` is the whole point: the FIRST server answer only seeds the ids
+ * (every already-ready ticket did not "become" ready), and only later answers
+ * can produce a cue. Without it the first poll of an empty store announces the
+ * whole ready column at once.
  */
-export function newlyReadyIds(
-  previous: Iterable<string>,
+export interface ReadyCueState {
+  /** Every ready ticket id announced (or seeded) this session. */
+  announced: Set<string>;
+  /** False until the first server answer has seeded the set. */
+  warmed: boolean;
+}
+
+export function initialReadyCue(): ReadyCueState {
+  return { announced: new Set(), warmed: false };
+}
+
+/**
+ * One server answer folded into the cue state: returns the state to keep and
+ * the ids worth announcing. The first answer returns no fresh ids by design;
+ * ids are remembered even after a ticket leaves the column, so a filter switch
+ * never re-announces an old ticket. Ids are deduped, and a non-ready ticket is
+ * ignored.
+ */
+export function advanceReadyCue(
+  state: ReadyCueState,
   tickets: readonly KitchenTicketLike[]
-): string[] {
-  const seen = new Set(previous);
+): { next: ReadyCueState; fresh: string[] } {
+  const announced = new Set(state.announced);
   const fresh: string[] = [];
   for (const ticket of tickets) {
-    if (ticket.status !== "ready" || !ticket.id || seen.has(ticket.id)) continue;
-    seen.add(ticket.id);
-    fresh.push(ticket.id);
+    if (ticket.status !== "ready" || !ticket.id || announced.has(ticket.id)) {
+      continue;
+    }
+    announced.add(ticket.id);
+    if (state.warmed) fresh.push(ticket.id);
   }
-  return fresh;
+  return { next: { announced, warmed: true }, fresh };
 }
 
 /** The board's poll interval; the queue read is a cheap bounded page. */

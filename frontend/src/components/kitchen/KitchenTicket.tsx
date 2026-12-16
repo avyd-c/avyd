@@ -105,7 +105,7 @@ export function KitchenTicket({
             className={TIMER_TEXT[tone] ?? TIMER_TEXT.neutral}
           />
           <span
-            className={`font-mono text-lg font-bold tabular-nums ${
+            className={`text-lg font-bold tabular-nums ${
               TIMER_TEXT[tone] ?? TIMER_TEXT.neutral
             }`}
           >

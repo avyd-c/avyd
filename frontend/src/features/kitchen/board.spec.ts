@@ -4,15 +4,16 @@ import {
   ELAPSED_WARNING_SECONDS,
   KITCHEN_COLUMNS,
   KITCHEN_POLL_MS,
+  advanceReadyCue,
   canMarkReady,
   elapsedAt,
   elapsedHint,
   elapsedTone,
   formatElapsed,
   groupKitchenTickets,
+  initialReadyCue,
   kitchenColumnCounts,
   kitchenColumnOf,
-  newlyReadyIds,
   nextKitchenPollDelay,
   sortKitchenTickets,
   sortStations,
@@ -197,22 +198,48 @@ describe("elapsedAt", () => {
   });
 });
 
-describe("newlyReadyIds", () => {
-  it("returns only ready tickets the board has not announced", () => {
-    const tickets = [
-      ticket("a", "ready", 1),
-      ticket("b", "preparing", 2),
-      ticket("c", "ready", 3),
-    ];
-    expect(newlyReadyIds([], tickets)).toEqual(["a", "c"]);
-    expect(newlyReadyIds(["a"], tickets)).toEqual(["c"]);
-    expect(newlyReadyIds(["a", "c"], tickets)).toEqual([]);
+describe("advanceReadyCue", () => {
+  const ready = (...ids: string[]) => ids.map((id) => ticket(id, "ready", 1));
+
+  it("seeds silently on the first server answer", () => {
+    // The bug this pins: an empty store warmed the cue on nothing, and the
+    // first poll then announced every already-ready ticket.
+    const { next, fresh } = advanceReadyCue(initialReadyCue(), [
+      ...ready("a", "b"),
+      ticket("c", "preparing", 2),
+    ]);
+    expect(fresh).toEqual([]);
+    expect(next.warmed).toBe(true);
+    expect([...next.announced]).toEqual(["a", "b"]);
   });
 
-  it("dedupes repeated ids inside one response", () => {
+  it("announces only tickets that became ready after the seed", () => {
+    const first = advanceReadyCue(initialReadyCue(), ready("a"));
+    const second = advanceReadyCue(first.next, ready("a", "b"));
+    expect(second.fresh).toEqual(["b"]);
+    expect(advanceReadyCue(second.next, ready("a", "b")).fresh).toEqual([]);
+  });
+
+  it("dedupes repeated ids inside one answer", () => {
+    const seeded = advanceReadyCue(initialReadyCue(), []).next;
+    expect(advanceReadyCue(seeded, ready("a", "a")).fresh).toEqual(["a"]);
+  });
+
+  it("keeps a ticket announced after it leaves the ready column", () => {
+    const seeded = advanceReadyCue(initialReadyCue(), []).next;
+    const announced = advanceReadyCue(seeded, ready("a")).next;
+    // Served: the ready column no longer carries it.
+    const afterServe = advanceReadyCue(announced, [ticket("a", "served", 9)]);
+    // Back on the board (a filter switch re-reads it): not a second cue.
+    expect(advanceReadyCue(afterServe.next, ready("a")).fresh).toEqual([]);
+  });
+
+  it("ignores tickets that are not ready", () => {
+    const seeded = advanceReadyCue(initialReadyCue(), []).next;
     expect(
-      newlyReadyIds([], [ticket("a", "ready", 1), ticket("a", "ready", 2)])
-    ).toEqual(["a"]);
+      advanceReadyCue(seeded, [ticket("p", "preparing", 1)])
+        .next.announced
+    ).toEqual(new Set());
   });
 });
 

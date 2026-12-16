@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { canPoll } from "@/features/order/live-feed";
+import { POLL_RECHECK_MS, canPoll } from "@/features/order/live-feed";
 import { KITCHEN_POLL_MS, nextKitchenPollDelay } from "./board";
 
 /**
@@ -9,9 +9,6 @@ import { KITCHEN_POLL_MS, nextKitchenPollDelay } from "./board";
  * live in the pure `board.ts` / `order/live-feed.ts` helpers; these only own
  * the timers and the monotonic anchor.
  */
-
-/** How long a paused poller sleeps before looking at the clock again. */
-const POLL_RECHECK_MS = 60_000;
 
 /** A hidden tab and a disconnected browser are both reasons not to ask. */
 function isPollable(): boolean {

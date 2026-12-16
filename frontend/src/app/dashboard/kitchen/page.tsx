@@ -25,11 +25,13 @@ import { orderStatusToTone, paginate } from "@/features/order/board";
 import {
   KITCHEN_COLUMNS,
   KITCHEN_POLL_MS,
+  advanceReadyCue,
   groupKitchenTickets,
+  initialReadyCue,
   kitchenColumnCounts,
-  newlyReadyIds,
   sortStations,
 } from "@/features/kitchen/board";
+import type { ReadyCueState } from "@/features/kitchen/board";
 import {
   useKitchenLive,
   useOnlineStatus,
@@ -43,7 +45,8 @@ import {
 import { getStations } from "@/store/station/action";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { formatNumber } from "@/libs/price";
-import { notifyError, notifySuccess } from "@/libs/toast";
+import { notifyError, notifySuccess, notifyWarning } from "@/libs/toast";
+import { statusOf } from "@/features/order/live-feed";
 
 const PAGE_SIZE = 30;
 
@@ -139,27 +142,27 @@ export default function KitchenPage() {
 
   /*
     Ready cue: a ticket that just entered the ready column gets a banner and a
-    chime. The first answer only seeds the set (an order that was already ready
-    did not "become" ready), and announced ids are kept for the session so
-    switching the station filter never re-announces an old ticket.
+    chime. The first SERVER answer only seeds the set (an order that was
+    already ready did not "become" ready) — `version` is 0 until then, and
+    `advanceReadyCue` keeps the warm flag across answers. Announced ids are
+    kept for the session, so switching the station filter never re-announces
+    an old ticket, and a second event appends to the banner instead of
+    replacing the first one within its 10-second life.
   */
-  const announcedReady = useRef<Set<string> | null>(null);
+  const readyCueState = useRef<ReadyCueState>(initialReadyCue());
   useEffect(() => {
-    const currentReady = orders.filter((order) => order.status === "ready");
-    if (announcedReady.current === null) {
-      announcedReady.current = new Set(currentReady.map((order) => order.id));
-      return;
-    }
-    const fresh = newlyReadyIds(announcedReady.current, orders);
-    for (const order of currentReady) announcedReady.current.add(order.id);
+    if (version === 0) return;
+    const { next, fresh } = advanceReadyCue(readyCueState.current, orders);
+    readyCueState.current = next;
     if (fresh.length === 0) return;
-    setReadyCue(
-      currentReady
+    setReadyCue((previous) => [
+      ...previous,
+      ...orders
         .filter((order) => fresh.includes(order.id))
-        .map((order) => order.orderNumber)
-    );
+        .map((order) => order.orderNumber),
+    ]);
     if (soundOn) playReadyChime();
-  }, [orders, soundOn]);
+  }, [orders, version, soundOn]);
 
   useEffect(() => {
     if (readyCue.length === 0) return;
@@ -173,7 +176,19 @@ export default function KitchenPage() {
         markKitchenOrderReady({ orderId, to: "ready" })
       ).unwrap();
       notifySuccess(res.message, "سفارش آماده شد");
+      // The marked ticket's column and timer are re-read from the server
+      // instead of trusting the local patch: another writer may have moved it.
+      void load().catch(() => {});
     } catch (err) {
+      // A kitchen token without `kitchen:write` gets a 403 here. The capability
+      // list is not part of /user/me, so the button cannot be hidden up front;
+      // the refusal gets its own hint instead of a generic failure toast.
+      if (statusOf(err) === 403) {
+        notifyWarning(
+          "دسترسی اعلام آمادگی برای این حساب فعال نیست. از مالک بخواهید دسترسی آشپزخانه را بدهد."
+        );
+        return;
+      }
       notifyError(err);
     }
   };
@@ -357,9 +372,16 @@ export default function KitchenPage() {
                       <Icon size={18} aria-hidden="true" className="shrink-0" />
                       <span className="truncate">{column.label}</span>
                     </h2>
-                    <Badge tone={orderStatusToTone(column.status)}>
-                      {formatNumber(counts[column.status])}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {/* The queue is paged: this number is the column on the
+                          current page, not the tenant's whole column. */}
+                      <span className="text-xs text-stone-500 dark:text-stone-400">
+                        در این صفحه
+                      </span>
+                      <Badge tone={orderStatusToTone(column.status)}>
+                        {formatNumber(counts[column.status])}
+                      </Badge>
+                    </div>
                   </header>
 
                   <div className="flex flex-col gap-3">

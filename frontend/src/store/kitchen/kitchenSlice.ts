@@ -45,6 +45,12 @@ export interface KitchenState {
    * elapsed ticker on it, so a fresh server answer re-anchors every timer.
    */
   version: number;
+  /**
+   * Request id of the newest queue read. A poll for the previous station or
+   * page can resolve late; only the latest answer may write `orders`/`total`
+   * (or re-anchor the timers by bumping `version`).
+   */
+  queueRequestId: string | null;
   pending: boolean;
   error: SerializedError | null;
   /** The ticket whose «آماده شد» is in flight; null when none is. */
@@ -58,6 +64,7 @@ const initialState: KitchenState = {
   page: 1,
   limit: 20,
   version: 0,
+  queueRequestId: null,
   pending: false,
   error: null,
   markingId: null,
@@ -76,17 +83,23 @@ const kitchenSlice = createSlice({
   initialState,
   reducers: {},
   extraReducers(builder) {
-    builder.addCase(getKitchenOrders.pending, (state) => {
+    builder.addCase(getKitchenOrders.pending, (state, action) => {
       state.pending = true;
       state.error = null;
+      state.queueRequestId = action.meta.requestId;
     });
 
     builder.addCase(getKitchenOrders.rejected, (state, action) => {
+      // A late failure for a superseded read must not clear the newer one.
+      if (state.queueRequestId !== action.meta.requestId) return;
+      state.queueRequestId = null;
       state.pending = false;
       state.error = action.error;
     });
 
     builder.addCase(getKitchenOrders.fulfilled, (state, action) => {
+      if (state.queueRequestId !== action.meta.requestId) return;
+      state.queueRequestId = null;
       state.pending = false;
       state.error = null;
       // `GET /kitchen/orders` answers `data: KitchenOrder[]` plus the page
