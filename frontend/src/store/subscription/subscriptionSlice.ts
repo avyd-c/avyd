@@ -29,6 +29,13 @@ export interface PlanLimitsResponse {
   aiRequestsPerMonth: number | null;
   employees: number | null;
   cashRegisters: number | null;
+  /**
+   * #322: the loyalty club capability. Optional because a snapshot cached
+   * before the backend sent it (or a fixture) may lack the field;
+   * `isFeatureAllowed` treats a missing value as allowed, so it never hides the
+   * club, while `planFeatureRows` only shows «فعال» for an explicit true.
+   */
+  loyalty?: boolean;
 }
 
 /** One catalogue entry. `price` is an integer amount in Toman. */

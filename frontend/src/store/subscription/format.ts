@@ -26,7 +26,7 @@ export type LimitCounter =
   | "items"
   | "employees"
   | "cashRegisters";
-export type LimitFeature = "orders" | "inventory" | "receipts" | "ai";
+export type LimitFeature = "orders" | "inventory" | "receipts" | "ai" | "loyalty";
 
 /** `null` cap — there is no ceiling. */
 export const UNLIMITED_LABEL = "نامحدود";
@@ -164,6 +164,7 @@ export function planFeatureRows(limits: PlanLimitsResponse): PlanFeatureRow[] {
     flag("inventory", "انبار", limits.inventory),
     flag("receipts", "رسپی", limits.receipts),
     flag("ai", "هوش مصنوعی", limits.ai),
+    flag("loyalty", "باشگاه مشتریان", limits.loyalty === true),
     counter("employees", "کارمند", limits.employees),
     counter("cashRegisters", "صندوق", limits.cashRegisters),
   ];
@@ -182,6 +183,9 @@ export function isFeatureAllowed(
   if (feature === "orders") return limits.orders === true;
   if (feature === "inventory") return limits.inventory === true;
   if (feature === "receipts") return limits.receipts === true;
+  // Unknown is allowed, like the rest of the plan gate: an old snapshot that
+  // predates the field must not hide the club.
+  if (feature === "loyalty") return limits.loyalty !== false;
   return limits.ai === true;
 }
 

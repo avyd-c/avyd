@@ -28,6 +28,7 @@ describe("toCustomerTab", () => {
     expect(CUSTOMER_TABS.map(customerTabLabel)).toEqual([
       "سفارش‌ها",
       "بدهی‌ها",
+      "امتیازها",
       "یادداشت",
       "شکایت‌ها",
     ]);

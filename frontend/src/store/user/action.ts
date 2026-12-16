@@ -5,6 +5,7 @@ import type { AxiosProgressEvent } from "axios";
 import { ErrorResponse, handleError } from "../handleError";
 import { reportUploadProgress, resetUploadProgress } from "@/libs/upload-progress";
 import { BusinessPayload, ProfileValues } from "../../features/user/schemas";
+import type { LoyaltyPayload } from "@/features/loyalty/settings";
 import { objectToFormData } from "@/libs/utils";
 
 /**
@@ -128,6 +129,25 @@ export const updateBusinessInfo = createAsyncThunk(
       return handleError(error as ErrorResponse, ThunkAPI);
     } finally {
       resetUploadProgress();
+    }
+  }
+);
+
+/**
+ * The loyalty config save (#324): the same `POST /user/update` as the business
+ * form, but its own action type. RTK derives the action type from the prefix
+ * and `builder.addCase` refuses two reducers for one type, so sharing
+ * "User/update" would throw while the slice is built (the same reason the
+ * profile and business saves are separate).
+ */
+export const updateLoyaltyInfo = createAsyncThunk(
+  "User/updateLoyalty",
+  async (body: LoyaltyPayload, ThunkAPI) => {
+    try {
+      const response = await api.post("/user/update", toUpdateFormData(body));
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
     }
   }
 );

@@ -6,6 +6,10 @@ import {
   buildCustomerListQuery,
   type CustomerListArgs,
 } from "@/features/customer/list";
+import {
+  buildCustomerPointsQuery,
+  type CustomerPointsArgs,
+} from "@/features/loyalty/points";
 import type { CustomerNotesBody } from "@/features/customer/types";
 
 /**
@@ -33,6 +37,28 @@ export const getCustomer = createAsyncThunk(
   async (id: string, ThunkAPI) => {
     try {
       const response = await api.get(`/customer/${encodeURIComponent(id)}`);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  },
+);
+
+/**
+ * The loyalty balance and ledger page of one customer (#324/#322).
+ *
+ * The same owner-scoped read as the customer detail: a foreign id is a 404 and
+ * a plan without the loyalty capability is a 403 from the server, so the
+ * panel never decides access itself.
+ */
+export const getCustomerPoints = createAsyncThunk(
+  "customer/getCustomerPoints",
+  async (args: CustomerPointsArgs, ThunkAPI) => {
+    try {
+      const response = await api.get(
+        `/customer/${encodeURIComponent(args.customerId)}/points`,
+        { params: buildCustomerPointsQuery(args) },
+      );
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

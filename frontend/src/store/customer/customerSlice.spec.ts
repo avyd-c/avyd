@@ -4,6 +4,7 @@ import {
   createCustomer,
   deleteCustomer,
   getCustomer,
+  getCustomerPoints,
   getCustomers,
   updateCustomer,
 } from "./action";
@@ -148,5 +149,138 @@ describe("customerSlice", () => {
     );
     expect(rejected.pending).toBe(false);
     expect(rejected.error?.message).toBe("failed");
+  });
+
+  describe("points (#324)", () => {
+    const pointsArgs = { customerId: "c-1", page: 1, limit: 10 };
+    const pointsPayload = {
+      data: {
+        customerId: "c-1",
+        balance: 120,
+        expiringSoon: 20,
+        entries: {
+          items: [{ id: "p-1", delta: 120, reason: "earn" }],
+          total: 1,
+          page: 1,
+          limit: 10,
+        },
+      },
+    };
+
+    it("stores the balance and ledger page of the requested customer", () => {
+      const pending = reducer(
+        undefined,
+        getCustomerPoints.pending("req-p", pointsArgs),
+      );
+      const ready = reducer(
+        pending,
+        getCustomerPoints.fulfilled(pointsPayload, "req-p", pointsArgs),
+      );
+      expect(ready.points.customerId).toBe("c-1");
+      expect(ready.points.balance).toBe(120);
+      expect(ready.points.expiringSoon).toBe(20);
+      expect(ready.points.entries.map((e) => e.id)).toEqual(["p-1"]);
+      expect(ready.points.pending).toBe(false);
+    });
+
+    it("never shows another customer's balance while a page loads", () => {
+      const first = reducer(
+        reducer(
+          undefined,
+          getCustomerPoints.pending("req-1", pointsArgs),
+        ),
+        getCustomerPoints.fulfilled(pointsPayload, "req-1", pointsArgs),
+      );
+      const second = reducer(
+        first,
+        getCustomerPoints.pending("req-2", { ...pointsArgs, customerId: "c-2" }),
+      );
+      expect(second.points.customerId).toBe("c-2");
+      expect(second.points.balance).toBe(0);
+      expect(second.points.entries).toEqual([]);
+    });
+
+    it("ignores a late answer for a replaced request", () => {
+      const pending1 = reducer(
+        undefined,
+        getCustomerPoints.pending("req-1", pointsArgs),
+      );
+      const pending2 = reducer(
+        pending1,
+        getCustomerPoints.pending("req-2", { ...pointsArgs, customerId: "c-2" }),
+      );
+      const late = reducer(
+        pending2,
+        getCustomerPoints.fulfilled(pointsPayload, "req-1", pointsArgs),
+      );
+      expect(late.points.customerId).toBe("c-2");
+      expect(late.points.balance).toBe(0);
+    });
+
+    it("ignores a late rejection for a replaced request", () => {
+      const pending2 = reducer(
+        reducer(undefined, getCustomerPoints.pending("req-1", pointsArgs)),
+        getCustomerPoints.pending("req-2", { ...pointsArgs, customerId: "c-2" }),
+      );
+      const late = reducer(
+        pending2,
+        getCustomerPoints.rejected(
+          new Error("late failure"),
+          "req-1",
+          pointsArgs,
+          { statusCode: 500, message: "خطای سرور" },
+        ),
+      );
+      expect(late.points.pending).toBe(true);
+      expect(late.points.lastError).toBeNull();
+      expect(late.points.customerId).toBe("c-2");
+    });
+
+    it("never paints an unreadable 200 body as an empty ledger", () => {
+      const pending = reducer(
+        undefined,
+        getCustomerPoints.pending("req-p", pointsArgs),
+      );
+      const unreadable = reducer(
+        pending,
+        getCustomerPoints.fulfilled(
+          { data: { balance: 10 } },
+          "req-p",
+          pointsArgs,
+        ),
+      );
+      expect(unreadable.points.pending).toBe(false);
+      expect(unreadable.points.customerId).toBeNull();
+      expect(unreadable.points.lastError).toMatchObject({
+        message: expect.stringContaining("قابل خواندن نبود"),
+      });
+    });
+
+    it("keeps the raw rejection so a 403 can be told from a retryable error", () => {
+      const pending = reducer(
+        undefined,
+        getCustomerPoints.pending("req-p", pointsArgs),
+      );
+      const rejected = reducer(
+        pending,
+        getCustomerPoints.rejected(
+          new Error("Forbidden"),
+          "req-p",
+          pointsArgs,
+          { statusCode: 403, message: "پلن شما این قابلیت را ندارد" },
+        ),
+      );
+      expect(rejected.points.pending).toBe(false);
+      expect(rejected.points.lastError).toMatchObject({ statusCode: 403 });
+    });
+
+    it("drops the points with the customer", () => {
+      const ready = reducer(
+        reducer(undefined, getCustomerPoints.pending("req-p", pointsArgs)),
+        getCustomerPoints.fulfilled(pointsPayload, "req-p", pointsArgs),
+      );
+      expect(reducer(ready, clearCurrent()).points.customerId).toBeNull();
+      expect(reducer(ready, clearCurrent()).points.balance).toBe(0);
+    });
   });
 });

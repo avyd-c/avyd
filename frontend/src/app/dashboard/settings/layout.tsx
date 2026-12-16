@@ -1,4 +1,12 @@
-import { User, Shield, Bell, Palette, CreditCard, Globe } from "lucide-react";
+import {
+  User,
+  Shield,
+  Bell,
+  Palette,
+  CreditCard,
+  Globe,
+  Gift,
+} from "lucide-react";
 import SettingMenu from "./components/SettingMenu";
 
 const links = [
@@ -31,6 +39,12 @@ const links = [
     icon: <CreditCard />,
     label: "صورت‌حساب",
     description: "مدیریت اشتراک و پرداخت‌ها",
+  },
+  {
+    href: "/dashboard/settings/loyalty",
+    icon: <Gift />,
+    label: "باشگاه مشتریان",
+    description: "امتیاز و تخفیف وفاداری مشتریان",
   },
   {
     href: "/dashboard/settings/language",
