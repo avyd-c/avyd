@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../audit/services/audit.service';
 import { PlanLimitsService } from '../../subscription/services/plan-limits.service';
@@ -50,6 +54,31 @@ export interface CustomerPointsResponse {
     page: number;
     limit: number;
   };
+}
+
+/** What an order asks to redeem (#323): points, never a money amount. */
+export interface RedeemOrderInput {
+  userId: string;
+  /** The order's resolved customer link; null rejects with a 400. */
+  customerId: string | null;
+  points: number;
+  /** The order's net after the promo code: the most it can discount. */
+  maxAmount: number;
+}
+
+/**
+ * One priced redemption (#323), before it is written.
+ *
+ * `amount` is `points * redemptionValue` and never exceeds the order net:
+ * the request is rejected, never silently shrunk. The quote is only valid
+ * inside the transaction that produced it (it holds that customer's lock).
+ */
+export interface RedeemQuote {
+  userId: string;
+  customerId: string;
+  points: number;
+  redemptionValue: number;
+  amount: number;
 }
 
 /**
@@ -161,6 +190,125 @@ export class LoyaltyService {
           earnRate: settings.loyaltyEarnRate,
           base,
           ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
+        },
+      },
+      tx,
+    );
+  }
+
+  /**
+   * Prices one order's points redemption and locks the customer (#323).
+   *
+   * Runs inside the order-creation transaction, after the customer link is
+   * resolved and before the order row is written. The client sends points
+   * only; the discount is `points * loyaltyRedemptionValue`, priced from the
+   * tenant row, and the request is rejected (never clamped) when:
+   * - the points are not a positive integer (`order.redeem_points_invalid`);
+   * - the order has no customer link (`order.redeem_customer_required`);
+   * - the programme is off or the plan lacks loyalty
+   *   (`order.loyalty_disabled`);
+   * - one point is worth zero (`order.redeem_value_zero`);
+   * - the value exceeds the order net (`order.redeem_exceeds_total`);
+   * - the customer's balance does not cover the points
+   *   (`order.redeem_insufficient_points`).
+   *
+   * The customer row is locked before the balance is read, so a concurrent
+   * redemption of the same customer waits here instead of reading the same
+   * balance. The lock lives until the transaction commits or rolls back.
+   */
+  async quoteRedemption(
+    tx: Prisma.TransactionClient,
+    input: RedeemOrderInput,
+  ): Promise<RedeemQuote> {
+    if (!Number.isInteger(input.points) || input.points < 1) {
+      throw new BadRequestException('order.redeem_points_invalid');
+    }
+    const customerId = input.customerId;
+    if (!customerId) {
+      throw new BadRequestException('order.redeem_customer_required');
+    }
+
+    const settings = await tx.user.findUnique({
+      where: { id: input.userId },
+      select: { loyaltyEnabled: true, loyaltyRedemptionValue: true },
+    });
+    if (!settings?.loyaltyEnabled) {
+      throw new BadRequestException('order.loyalty_disabled');
+    }
+    // A downgraded tenant keeps the setting row but loses the capability:
+    // the same 400 as a switched-off programme, never a 403 mid-order.
+    if (
+      !(await this.planLimits.isFeatureAllowed(input.userId, 'loyalty', tx))
+    ) {
+      throw new BadRequestException('order.loyalty_disabled');
+    }
+    const redemptionValue = settings.loyaltyRedemptionValue ?? 0;
+    if (redemptionValue <= 0) {
+      throw new BadRequestException('order.redeem_value_zero');
+    }
+    const amount = input.points * redemptionValue;
+    if (amount > input.maxAmount) {
+      throw new BadRequestException('order.redeem_exceeds_total');
+    }
+
+    if (!(await this.pointsRepo.lockCustomer(input.userId, customerId, tx))) {
+      throw new NotFoundException('customer.customer_not_found');
+    }
+    const balance = await this.pointsRepo.balance(input.userId, customerId, tx);
+    if (input.points > balance) {
+      throw new BadRequestException('order.redeem_insufficient_points');
+    }
+
+    return {
+      userId: input.userId,
+      customerId,
+      points: input.points,
+      redemptionValue,
+      amount,
+    };
+  }
+
+  /**
+   * Writes a quoted redemption for the order that was just created (#323).
+   *
+   * Called in the same transaction as the order and the quote, so the debit
+   * and the order commit or roll back together. The guarded insert can only
+   * refuse if the balance moved under the quote (it cannot while the lock from
+   * `quoteRedemption` is held): the throw rolls the order back, so a refused
+   * redemption never leaves an order or a debit behind.
+   */
+  async recordRedemption(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    quote: RedeemQuote,
+  ): Promise<void> {
+    const written = await this.pointsRepo.createRedeemOnce(
+      {
+        userId: quote.userId,
+        customerId: quote.customerId,
+        orderId,
+        points: quote.points,
+        reference: `redeem:${orderId}`,
+      },
+      tx,
+    );
+    if (written !== 1) {
+      throw new BadRequestException('order.redeem_insufficient_points');
+    }
+
+    await this.auditService.record(
+      {
+        actorId: quote.userId,
+        ownerId: quote.userId,
+        action: 'customer.loyalty_points_redeemed',
+        targetType: 'customer',
+        targetId: quote.customerId,
+        details: {
+          orderId,
+          customerId: quote.customerId,
+          points: quote.points,
+          redemptionValue: quote.redemptionValue,
+          amount: quote.amount,
         },
       },
       tx,

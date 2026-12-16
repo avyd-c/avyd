@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import type { PointsLedger, Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { toUuidOrNull } from '../../common/utils/uuid';
 
 /** One ledger row exactly as PostgreSQL stores it. */
 export type PointsLedgerRow = PointsLedger;
@@ -17,6 +19,16 @@ export interface PointsEarnInput {
   delta: number;
   reference: string;
   expiresAt: Date | null;
+}
+
+/** What one redeem writes (#323): the spent points land as a negative delta. */
+export interface PointsRedeemInput {
+  userId: string;
+  customerId: string;
+  orderId: string;
+  /** Positive points to spend; the ledger row stores `-points`. */
+  points: number;
+  reference: string;
 }
 
 /** One page of a customer's ledger, optionally narrowed to one reason. */
@@ -70,9 +82,82 @@ export class PointsRepository {
     return count;
   }
 
+  /**
+   * Inserts one redeem row only while the customer's ledger still covers it
+   * (#323), or nothing.
+   *
+   * The balance is an aggregate, so there is no counter row to guard: the
+   * guard is the `SUM(delta) >= points` subquery of the same INSERT. The
+   * caller must hold the customer lock from `lockCustomer` for the whole
+   * transaction, otherwise two concurrent statements could each pass the
+   * subquery against the same snapshot and overspend together. Under that
+   * lock the guard is a second line of defence: a stale quote writes nothing
+   * instead of a negative balance. A replay of the same order inserts nothing
+   * through the unique `reference`.
+   */
+  async createRedeemOnce(
+    input: PointsRedeemInput,
+    tx: Prisma.TransactionClient,
+  ): Promise<number> {
+    const uid = toUuidOrNull(input.userId);
+    const cid = toUuidOrNull(input.customerId);
+    const oid = toUuidOrNull(input.orderId);
+    if (!uid || !cid || !oid) return 0;
+    if (!Number.isInteger(input.points) || input.points <= 0) return 0;
+    // The id is generated here, like Prisma's `uuid()` default: the table has
+    // no database-side default.
+    const id = randomUUID();
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      INSERT INTO points_ledger
+        ("id", "userId", "customerId", "orderId", "delta", "reason", "reference")
+      SELECT ${id}::uuid, ${uid}::uuid, ${cid}::uuid, ${oid}::uuid,
+             ${-input.points}::int, 'redeem', ${input.reference}
+      WHERE (
+        SELECT COALESCE(SUM("delta"), 0) FROM points_ledger
+        WHERE "userId" = ${uid}::uuid AND "customerId" = ${cid}::uuid
+      ) >= ${input.points}::int
+      ON CONFLICT ("reference") DO NOTHING
+      RETURNING id
+    `;
+    return rows.length;
+  }
+
+  /**
+   * Row lock on one live customer for the rest of the transaction (#323).
+   *
+   * The redeem guard reads a SUM, so two redemptions of one customer must not
+   * run their guard on the same snapshot. Locking the customer first
+   * serializes them: the second waits for the first to commit and its later
+   * statements (READ COMMITTED, one snapshot each) see the committed debit.
+   * Returns false for a foreign, unknown or soft-deleted id; nothing is locked
+   * then.
+   */
+  async lockCustomer(
+    userId: string,
+    customerId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const uid = toUuidOrNull(userId);
+    const cid = toUuidOrNull(customerId);
+    if (!uid || !cid) return false;
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM customers
+      WHERE id = ${cid}::uuid
+        AND "userId" = ${uid}::uuid
+        AND "deletedAt" IS NULL
+      FOR UPDATE
+    `;
+    return rows.length > 0;
+  }
+
   /** SUM(delta) of one customer's ledger; zero when it has no rows. */
-  async balance(userId: string, customerId: string): Promise<number> {
-    const result = await this.prisma.pointsLedger.aggregate({
+  async balance(
+    userId: string,
+    customerId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = tx ?? this.prisma;
+    const result = await db.pointsLedger.aggregate({
       where: { userId, customerId },
       _sum: { delta: true },
     });

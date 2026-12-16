@@ -5,6 +5,7 @@
   "customer_deleted": "Customer deleted.",
   "loyalty_points_retrieved": "Loyalty points retrieved.",
   "loyalty_points_earned": "Loyalty points were credited for this order.",
+  "loyalty_points_redeemed": "Loyalty points were redeemed for this order.",
   "customer_exists": "Another customer with this phone number already exists in this business.",
   "data_exported": "Customer data exported successfully.",
   "data_erased": "Customer personal data erased.",

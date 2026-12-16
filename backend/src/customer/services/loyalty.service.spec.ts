@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PlanLimitExceededException } from '../../subscription/exceptions/plan-limit-exceeded.exception';
 import { ListCustomerPointsDto } from '../dto/list-customer-points.dto';
@@ -11,6 +11,8 @@ const orderId = randomUUID();
 function setup() {
   const pointsRepository = {
     createEarnOnce: jest.fn(),
+    lockCustomer: jest.fn().mockResolvedValue(true),
+    createRedeemOnce: jest.fn().mockResolvedValue(1),
     balance: jest.fn().mockResolvedValue(0),
     expiringBetween: jest.fn().mockResolvedValue(0),
     list: jest.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -308,6 +310,231 @@ describe('LoyaltyService', () => {
 
       // 50 * 100 / 10000 = 0.5 -> 0.
       expect(ctx.pointsRepository.createEarnOnce).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('quoteRedemption (#323)', () => {
+    /** A redeem call wired to succeed: enabled club, value 2, balance 1000. */
+    function redeemable(settings: Record<string, unknown> = {}) {
+      const ctx = setup();
+      ctx.tx.user.findUnique.mockResolvedValue({
+        loyaltyEnabled: true,
+        loyaltyRedemptionValue: 2,
+        ...settings,
+      });
+      ctx.pointsRepository.balance.mockResolvedValue(1000);
+      return ctx;
+    }
+
+    function redeemInput(overrides: Record<string, unknown> = {}) {
+      return {
+        userId: ownerId,
+        customerId,
+        points: 500,
+        maxAmount: 2000,
+        ...overrides,
+      };
+    }
+
+    it('prices the points from the tenant value and locks the customer before reading the balance', async () => {
+      const ctx = redeemable();
+
+      const quote = await ctx.service.quoteRedemption(
+        ctx.tx as never,
+        redeemInput(),
+      );
+
+      expect(quote).toEqual({
+        userId: ownerId,
+        customerId,
+        points: 500,
+        redemptionValue: 2,
+        amount: 1000,
+      });
+      // The lock is the concurrency guarantee: it precedes the SUM read.
+      expect(ctx.pointsRepository.lockCustomer).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+        ctx.tx,
+      );
+      expect(ctx.pointsRepository.balance).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+        ctx.tx,
+      );
+      const lock =
+        ctx.pointsRepository.lockCustomer.mock.invocationCallOrder[0];
+      const balance = ctx.pointsRepository.balance.mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(balance);
+      // Nothing is written while quoting.
+      expect(ctx.pointsRepository.createRedeemOnce).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-positive or fractional request before any read', async () => {
+      const ctx = redeemable();
+
+      for (const points of [0, -1, 1.5, Number.NaN]) {
+        await expect(
+          ctx.service.quoteRedemption(ctx.tx as never, redeemInput({ points })),
+        ).rejects.toMatchObject({ message: 'order.redeem_points_invalid' });
+      }
+      expect(ctx.tx.user.findUnique).not.toHaveBeenCalled();
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('requires a customer link: an anonymous order cannot redeem', async () => {
+      const ctx = redeemable();
+
+      await expect(
+        ctx.service.quoteRedemption(
+          ctx.tx as never,
+          redeemInput({ customerId: null }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.redeem_customer_required' });
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('rejects a switched-off programme even when the customer has points', async () => {
+      const ctx = redeemable({ loyaltyEnabled: false });
+
+      await expect(
+        ctx.service.quoteRedemption(ctx.tx as never, redeemInput()),
+      ).rejects.toMatchObject({ message: 'order.loyalty_disabled' });
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('rejects a plan without the loyalty capability with the same 400', async () => {
+      const ctx = redeemable();
+      ctx.planLimits.isFeatureAllowed.mockResolvedValue(false);
+
+      await expect(
+        ctx.service.quoteRedemption(ctx.tx as never, redeemInput()),
+      ).rejects.toMatchObject({ message: 'order.loyalty_disabled' });
+      expect(ctx.planLimits.isFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'loyalty',
+        ctx.tx,
+      );
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('rejects when one point is worth nothing', async () => {
+      const ctx = redeemable({ loyaltyRedemptionValue: 0 });
+
+      await expect(
+        ctx.service.quoteRedemption(ctx.tx as never, redeemInput()),
+      ).rejects.toMatchObject({ message: 'order.redeem_value_zero' });
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('rejects a value above the order net instead of clamping it', async () => {
+      const ctx = redeemable();
+
+      await expect(
+        ctx.service.quoteRedemption(
+          ctx.tx as never,
+          redeemInput({ points: 1001, maxAmount: 2000 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.redeem_exceeds_total' });
+      expect(ctx.pointsRepository.lockCustomer).not.toHaveBeenCalled();
+    });
+
+    it('rejects more points than the balance holds', async () => {
+      const ctx = redeemable();
+
+      await expect(
+        ctx.service.quoteRedemption(
+          ctx.tx as never,
+          // Within the net cap (1001 * 2 <= 4000), but above the 1000 balance.
+          redeemInput({ points: 1001, maxAmount: 4000 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.redeem_insufficient_points' });
+      // The debit is never attempted on a rejected quote.
+      expect(ctx.pointsRepository.createRedeemOnce).not.toHaveBeenCalled();
+    });
+
+    it('accepts exactly the balance and exactly the net cap', async () => {
+      const ctx = redeemable();
+
+      const quote = await ctx.service.quoteRedemption(
+        ctx.tx as never,
+        redeemInput({ points: 1000, maxAmount: 2000 }),
+      );
+
+      expect(quote.amount).toBe(2000);
+    });
+
+    it('reports a deleted or foreign customer as a 404 after the lock misses', async () => {
+      const ctx = redeemable();
+      ctx.pointsRepository.lockCustomer.mockResolvedValue(false);
+
+      await expect(
+        ctx.service.quoteRedemption(ctx.tx as never, redeemInput()),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(ctx.pointsRepository.balance).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordRedemption (#323)', () => {
+    function quote(overrides: Record<string, unknown> = {}) {
+      return {
+        userId: ownerId,
+        customerId,
+        points: 500,
+        redemptionValue: 2,
+        amount: 1000,
+        ...overrides,
+      };
+    }
+
+    it('writes the redeem row for the order and audits it', async () => {
+      const ctx = setup();
+
+      await ctx.service.recordRedemption(ctx.tx as never, orderId, quote());
+
+      expect(ctx.pointsRepository.createRedeemOnce).toHaveBeenCalledWith(
+        {
+          userId: ownerId,
+          customerId,
+          orderId,
+          points: 500,
+          reference: `redeem:${orderId}`,
+        },
+        ctx.tx,
+      );
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        {
+          actorId: ownerId,
+          ownerId,
+          action: 'customer.loyalty_points_redeemed',
+          targetType: 'customer',
+          targetId: customerId,
+          details: {
+            orderId,
+            customerId,
+            points: 500,
+            redemptionValue: 2,
+            amount: 1000,
+          },
+        },
+        ctx.tx,
+      );
+      const insert =
+        ctx.pointsRepository.createRedeemOnce.mock.invocationCallOrder[0];
+      const audit = ctx.auditService.record.mock.invocationCallOrder[0];
+      expect(insert).toBeLessThan(audit);
+    });
+
+    it('refuses the whole redemption when the guarded insert wrote nothing', async () => {
+      const ctx = setup();
+      // The balance moved under the quote: the guard matched no row.
+      ctx.pointsRepository.createRedeemOnce.mockResolvedValue(0);
+
+      await expect(
+        ctx.service.recordRedemption(ctx.tx as never, orderId, quote()),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      // Nothing was debited, so nothing may be audited.
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
   });
 

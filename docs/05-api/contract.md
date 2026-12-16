@@ -157,6 +157,33 @@
   ۴۰۴ `customer.customer_not_found`.
 - پلن‌های plus/pro قابلیت loyalty را دارند؛ اگر loyalty خاموش یا نرخ صفر باشد کسب امتیاز بی‌صدا
   رد می‌شود و هرگز تکمیل سفارش را نمی‌اندازد.
+- خرج کردن امتیاز هنگام ساخت سفارش (#323): هر دو مسیر `POST /order/public/:slug` و
+  `POST /order/create` فیلد اختیاری `pointsToRedeem` (عدد صحیح، حداقل ۱) را می‌پذیرند؛
+  کلاینت فقط **امتیاز** می‌فرستد و مبلغ تخفیف سمت سرور از `loyaltyRedemptionValue` حساب می‌شود
+  (هرگز `discount` یا `total` از کلاینت پذیرفته نمی‌شود). `null` مثل نبودن فیلد است.
+- پیش‌شرط‌ها: سفارش باید به مشتری وصل باشد (`customerId` یا `customerPhone`)، برنامهٔ loyalty
+  روشن باشد و پلن هم قابلیت loyalty را داشته باشد. مبلغ تخفیف
+  `points * loyaltyRedemptionValue` است و باید از `net = subtotal - تخفیف کد تخفیف` بیشتر
+  نباشد؛ امتیاز درخواستی هم نباید از ماندهٔ مشتری بیشتر باشد. هر تخلف ۴۰۰ است و **هیچ
+  نوشتنی** انجام نمی‌شود: نه سفارشی ساخته می‌شود نه امتیازی کم می‌شود (کل تراکنش برمی‌گردد).
+- کسر امتیاز هم‌زمان با ساخت سفارش و در همان تراکنش نوشته می‌شود: یک ردیف دفتر با
+  `reason: redeem`، `delta` منفی و `reference: redeem:<orderId>`، پس replay سفارش
+  (کلید idempotency) امتیاز را دوباره کم نمی‌کند. ردیف مشتری با `FOR UPDATE` قفل و درج با
+  گارد `SUM(delta) >= points` انجام می‌شود، پس دو درخواست هم‌زمان نمی‌توانند بیشتر از مانده
+  خرج کنند.
+- مبلغ خرج‌شده در همان فیلدهای موجود `discount` و `total` سفارش می‌نشیند:
+  `discount = تخفیف کد + amount` و
+  `total = net + serviceCharge + tax + tip - amount` (حق سرویس و مالیات مثل قبل روی `net`
+  قبل از امتیاز حساب می‌شوند). پایهٔ کسب امتیاز هنگام تکمیل `subtotal - discount` است، پس
+  روی مبلغی که با امتیاز پرداخت شده دوباره امتیاز داده نمی‌شود.
+- `pointsToRedeem` بخشی از بدنهٔ اعتبارسنجی‌شده است، پس در fingerprint کلید idempotency هم
+  هست: همان `idempotencyKey` با امتیاز متفاوت → ۴۰۹ `order.create_idempotency_conflict`.
+- خطاهای ۴۰۰ (هر دو لوکال): `order.redeem_points_invalid` (غیرصحیح یا کمتر از ۱)،
+  `order.redeem_customer_required` (بدون لینک مشتری)، `order.loyalty_disabled` (برنامه خاموش
+  یا پلن بدون loyalty)، `order.redeem_value_zero` (ارزش هر امتیاز صفر)،
+  `order.redeem_exceeds_total` (مبلغ امتیاز بیشتر از net) و
+  `order.redeem_insufficient_points` (بیشتر از مانده).
+- بازگشت امتیاز هنگام لغو سفارش در این برش انجام نمی‌شود؛ فقط کد تخفیف آزاد می‌شود.
 
 ## فید سفارش‌ها (`GET /orders/feed`)
 

@@ -336,6 +336,10 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
   // default credits nothing; the completion cases assert the exact call.
   const loyaltyService = {
     earnForCompletedOrder: jest.fn().mockResolvedValue(undefined),
+    // #323: the redemption boundary. The default quote is null (redeems
+    // nothing); every redemption case overrides it and asserts the exact call.
+    quoteRedemption: jest.fn().mockResolvedValue(null),
+    recordRedemption: jest.fn().mockResolvedValue(undefined),
   };
   const prisma = {
     $transaction: jest.fn(),
@@ -7055,6 +7059,243 @@ describe('OrderService', () => {
 
       expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
         expect.objectContaining({ customerId }),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('loyalty redemption (#323)', () => {
+    const redemptionCustomerId = randomUUID();
+
+    function wireCreate(ctx: ReturnType<typeof setup>) {
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+    }
+
+    /** What LoyaltyService prices: one point at two rials. */
+    function quote(overrides: Record<string, unknown> = {}) {
+      return {
+        userId: ownerId,
+        customerId: redemptionCustomerId,
+        points: 500,
+        redemptionValue: 2,
+        amount: 1000,
+        ...overrides,
+      };
+    }
+
+    function redeemDto(overrides: Record<string, unknown> = {}) {
+      return createDto({
+        menuId,
+        customerId: redemptionCustomerId,
+        pointsToRedeem: 500,
+        ...overrides,
+      });
+    }
+
+    function wireCustomer(ctx: ReturnType<typeof setup>) {
+      ctx.customerService.requireOwned.mockResolvedValue({
+        id: redemptionCustomerId,
+        phone: '09120000000',
+      });
+    }
+
+    it('prices the points and folds them into the order discount and total', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      const priced = quote();
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(priced);
+
+      const result = await ctx.service.createManualOrder(ownerId, redeemDto());
+
+      // The client sent points, the tenant value priced them, and the order
+      // net (360000, no promo) is the cap handed to the loyalty service.
+      expect(ctx.loyaltyService.quoteRedemption).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          userId: ownerId,
+          customerId: redemptionCustomerId,
+          points: 500,
+          maxAmount: 360000,
+        },
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerId: redemptionCustomerId,
+          discount: 1000,
+          total: 359000,
+        }),
+        expect.anything(),
+      );
+      // The ledger row is written for the order it belongs to, in the same tx.
+      expect(ctx.loyaltyService.recordRedemption).toHaveBeenCalledWith(
+        expect.anything(),
+        result.id,
+        priced,
+      );
+    });
+
+    it('stacks on the promo discount and caps by the post-promo net', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'fixed', value: 60000 }),
+      );
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(
+        quote({ amount: 500 }),
+      );
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        redeemDto({ discountCode: 'WELCOME10', pointsToRedeem: 250 }),
+      );
+
+      expect(ctx.loyaltyService.quoteRedemption).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ maxAmount: 300000 }),
+      );
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ discount: 60500, total: 299500 }),
+        expect.anything(),
+      );
+    });
+
+    it('public checkout redeems for the phone-resolved customer', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      const resolved = randomUUID();
+      ctx.customerService.resolveOrCreateByPhone.mockResolvedValue(resolved);
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(
+        quote({ customerId: resolved }),
+      );
+
+      await ctx.service.createPublicOrder(
+        'my-menu',
+        createDto({ customerPhone: '09123456789', pointsToRedeem: 100 }),
+      );
+
+      // The tenant is the menu owner, never the caller (there is none).
+      expect(ctx.loyaltyService.quoteRedemption).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          userId: ownerId,
+          customerId: resolved,
+          points: 100,
+          maxAmount: 360000,
+        },
+      );
+    });
+
+    it('keeps the pre-#323 order when no points are requested', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, customerId: redemptionCustomerId }),
+      );
+
+      expect(ctx.loyaltyService.quoteRedemption).not.toHaveBeenCalled();
+      expect(ctx.loyaltyService.recordRedemption).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ discount: 0, total: 360000 }),
+        expect.anything(),
+      );
+    });
+
+    it('rejects an over-cap redemption before the order is written', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      ctx.loyaltyService.quoteRedemption.mockRejectedValue(
+        new BadRequestException('order.redeem_exceeds_total'),
+      );
+
+      await expect(
+        ctx.service.createManualOrder(ownerId, redeemDto()),
+      ).rejects.toMatchObject({ message: 'order.redeem_exceeds_total' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.loyaltyService.recordRedemption).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unaffordable redemption before the order is written', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      ctx.loyaltyService.quoteRedemption.mockRejectedValue(
+        new BadRequestException('order.redeem_insufficient_points'),
+      );
+
+      await expect(
+        ctx.service.createManualOrder(ownerId, redeemDto()),
+      ).rejects.toMatchObject({ message: 'order.redeem_insufficient_points' });
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+      expect(ctx.loyaltyService.recordRedemption).not.toHaveBeenCalled();
+    });
+
+    it('rejects a redemption with no customer link', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      ctx.loyaltyService.quoteRedemption.mockRejectedValue(
+        new BadRequestException('order.redeem_customer_required'),
+      );
+
+      await expect(
+        ctx.service.createManualOrder(
+          ownerId,
+          createDto({ menuId, pointsToRedeem: 100 }),
+        ),
+      ).rejects.toMatchObject({ message: 'order.redeem_customer_required' });
+      expect(ctx.loyaltyService.quoteRedemption).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ customerId: null }),
+      );
+      expect(ctx.orderRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects the create when the guarded debit loses its race', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(quote());
+      ctx.loyaltyService.recordRedemption.mockRejectedValue(
+        new BadRequestException('order.redeem_insufficient_points'),
+      );
+
+      await expect(
+        ctx.service.createManualOrder(ownerId, redeemDto()),
+      ).rejects.toMatchObject({ message: 'order.redeem_insufficient_points' });
+      // The throw is inside the transaction, so the committed-order
+      // notification never runs even though the row mock was reached.
+      expect(ctx.pushService.notifyOrderCreated).not.toHaveBeenCalled();
+    });
+
+    it('writes the credit ledger for the post-redemption total', async () => {
+      const ctx = setup();
+      wireCreate(ctx);
+      wireCustomer(ctx);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(quote());
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        redeemDto({
+          paymentMethod: 'credit',
+          customerPhone: '09123456789',
+        }),
+      );
+
+      // The receipt total (360000 - 1000), not the pre-redeem one: the debt
+      // ledger must agree with what the customer actually owes.
+      expect(ctx.orderRepository.createDebt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          total: 359000,
+          customerId: redemptionCustomerId,
+        }),
         expect.anything(),
       );
     });

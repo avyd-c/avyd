@@ -88,6 +88,9 @@ export const AUDIT_ACTIONS = [
   // in the completion transaction. Reuses an i18n message key like every
   // tenant action, so both locales resolve it.
   'customer.loyalty_points_earned',
+  // #323: an order spent loyalty points as a discount, recorded in the order
+  // creation transaction. Same rule: the code is the i18n message key.
+  'customer.loyalty_points_redeemed',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,

@@ -128,6 +128,28 @@ export class CreatePublicOrderDto {
   @Type(() => Number)
   tip?: number;
 
+  /**
+   * Optional loyalty points to spend as an order discount (#323), shared by
+   * the public storefront (`POST /order/public/:slug`) and the manual/POS
+   * order (`POST /order/create`).
+   *
+   * The client sends POINTS, never money: one point is worth the tenant's
+   * `loyaltyRedemptionValue`, and the server prices the discount and debits
+   * the customer's ledger atomically with the order. Requires a customer link
+   * (`customerId` or `customerPhone`), a plan with the loyalty feature and an
+   * enabled programme; asking for more points than the balance, or a value
+   * above the order's net (`subtotal - discountCode amount`), is a 400, never
+   * a silent clamp. `null` is treated exactly like absent (no redeem) so a
+   * JSON `null` can never be read as "redeem zero". Absent keeps the
+   * pre-#323 wire byte for byte.
+   */
+  @IsOptional()
+  @IsInt({ message: 'order.redeem_points_invalid' })
+  @Min(1, { message: 'order.redeem_points_invalid' })
+  @Max(2147483647, { message: 'order.redeem_points_invalid' })
+  @Type(() => Number)
+  pointsToRedeem?: number;
+
   @IsOptional()
   @IsString()
   lang?: string;

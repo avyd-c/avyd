@@ -185,3 +185,52 @@ describe('tip (#309)', () => {
     }
   });
 });
+
+describe('pointsToRedeem (#323)', () => {
+  it('accepts an absent field: the pre-#323 wire is unchanged', async () => {
+    expect(await validateDto(manualDto())).toHaveLength(0);
+  });
+
+  it('treats null exactly like absent, so JSON null never reads as redeem zero', async () => {
+    expect(await validateDto(manualDto({ pointsToRedeem: null }))).toHaveLength(
+      0,
+    );
+  });
+
+  it('accepts a positive integer on the manual and the public wire', async () => {
+    expect(await validateDto(manualDto({ pointsToRedeem: 500 }))).toHaveLength(
+      0,
+    );
+
+    const publicDto = plainToInstance(CreatePublicOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+      customerName: 'علی',
+      customerPhone: '09123456789',
+      pointsToRedeem: 500,
+    });
+    expect(await validateDto(publicDto)).toHaveLength(0);
+  });
+
+  it('coerces a numeric string, since form posts send strings', () => {
+    expect(manualDto({ pointsToRedeem: '500' }).pointsToRedeem).toBe(500);
+  });
+
+  it('rejects zero, negative, fractional, non-numeric and over-cap values with the order key', async () => {
+    for (const pointsToRedeem of [0, -1, 1.5, 'abc', 2147483648]) {
+      const errors = await validateDto(manualDto({ pointsToRedeem }));
+      const pointsError = errors.find((e) => e.property === 'pointsToRedeem');
+      expect(pointsError).toBeDefined();
+      expect(Object.values(pointsError?.constraints ?? {})).toContain(
+        'order.redeem_points_invalid',
+      );
+    }
+  });
+
+  it('rejects a client-sent redeem amount: the client sends points, the server prices them', async () => {
+    for (const field of ['redeemAmount', 'pointsDiscount']) {
+      const errors = await validateDto(manualDto({ [field]: 1000 }));
+      expect(errors.some((e) => e.property === field)).toBe(true);
+    }
+  });
+});

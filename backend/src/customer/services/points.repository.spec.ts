@@ -12,9 +12,10 @@ function setup() {
     findMany: jest.fn().mockResolvedValue([]),
     count: jest.fn().mockResolvedValue(0),
   };
-  const prisma = { pointsLedger };
+  const $queryRaw = jest.fn().mockResolvedValue([]);
+  const prisma = { pointsLedger, $queryRaw };
   const repository = new PointsRepository(prisma as never);
-  return { repository, prisma, pointsLedger };
+  return { repository, prisma, pointsLedger, $queryRaw };
 }
 
 /** One ledger row as PostgreSQL stores it. */
@@ -114,6 +115,134 @@ describe('PointsRepository', () => {
     });
   });
 
+  describe('lockCustomer (#323)', () => {
+    it('locks one live customer of the tenant with the ids as bind values', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([{ id: customerId }]);
+
+      await expect(
+        ctx.repository.lockCustomer(ownerId, customerId, ctx.prisma as never),
+      ).resolves.toBe(true);
+
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      const sql = (call[0] as string[]).join('?');
+      // The lock is what serializes two redemptions of one customer.
+      expect(sql).toContain('FOR UPDATE');
+      expect(sql).toContain('"deletedAt" IS NULL');
+      expect(call.slice(1)).toEqual([customerId, ownerId]);
+    });
+
+    it('locks nothing for a malformed id', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.lockCustomer(ownerId, 'nope', ctx.prisma as never),
+      ).resolves.toBe(false);
+      await expect(
+        ctx.repository.lockCustomer('nope', customerId, ctx.prisma as never),
+      ).resolves.toBe(false);
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing, foreign or deleted customer as unlocked', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        ctx.repository.lockCustomer(ownerId, customerId, ctx.prisma as never),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe('createRedeemOnce (#323)', () => {
+    it('writes one redeem row with a guarded balance subquery', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([{ id: randomUUID() }]);
+
+      const written = await ctx.repository.createRedeemOnce(
+        {
+          userId: ownerId,
+          customerId,
+          orderId,
+          points: 500,
+          reference: `redeem:${orderId}`,
+        },
+        ctx.prisma as never,
+      );
+
+      expect(written).toBe(1);
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      const sql = (call[0] as string[]).join('?');
+      // The guard and the insert are one statement: the SUM must still cover
+      // the debit, and a replayed reference inserts nothing.
+      expect(sql).toContain('SUM("delta")');
+      expect(sql).toContain('ON CONFLICT ("reference") DO NOTHING');
+      expect(sql).toContain('RETURNING id');
+      // The generated row id leads; the inputs follow in statement order, and
+      // the guard repeats tenant, customer and points as its own binds.
+      const values = call.slice(1);
+      expect(values.slice(1)).toEqual([
+        ownerId,
+        customerId,
+        orderId,
+        -500,
+        `redeem:${orderId}`,
+        ownerId,
+        customerId,
+        500,
+      ]);
+    });
+
+    it('reports the guard refusal as zero written rows', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        ctx.repository.createRedeemOnce(
+          {
+            userId: ownerId,
+            customerId,
+            orderId,
+            points: 500,
+            reference: `redeem:${orderId}`,
+          },
+          ctx.prisma as never,
+        ),
+      ).resolves.toBe(0);
+    });
+
+    it('refuses to run unguarded for a malformed input', async () => {
+      const ctx = setup();
+      const valid = {
+        userId: ownerId,
+        customerId,
+        orderId,
+        points: 500,
+        reference: `redeem:${orderId}`,
+      };
+
+      await expect(
+        ctx.repository.createRedeemOnce(
+          { ...valid, userId: 'nope' },
+          ctx.prisma as never,
+        ),
+      ).resolves.toBe(0);
+      await expect(
+        ctx.repository.createRedeemOnce(
+          { ...valid, points: 0 },
+          ctx.prisma as never,
+        ),
+      ).resolves.toBe(0);
+      await expect(
+        ctx.repository.createRedeemOnce(
+          { ...valid, points: 1.5 },
+          ctx.prisma as never,
+        ),
+      ).resolves.toBe(0);
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
   describe('balance', () => {
     it('sums the deltas inside one tenant and customer', async () => {
       const ctx = setup();
@@ -135,6 +264,21 @@ describe('PointsRepository', () => {
       await expect(ctx.repository.balance(ownerId, customerId)).resolves.toBe(
         0,
       );
+    });
+
+    it('reads on the caller’s transaction when one is given (#323)', async () => {
+      const ctx = setup();
+      const txLedger = {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { delta: 40 } }),
+      };
+      const tx = { pointsLedger: txLedger } as never;
+
+      await expect(
+        ctx.repository.balance(ownerId, customerId, tx),
+      ).resolves.toBe(40);
+
+      expect(txLedger.aggregate).toHaveBeenCalledTimes(1);
+      expect(ctx.pointsLedger.aggregate).not.toHaveBeenCalled();
     });
   });
 
