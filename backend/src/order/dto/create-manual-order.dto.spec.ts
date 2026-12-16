@@ -192,16 +192,22 @@ describe('pointsToRedeem (#323)', () => {
   });
 
   it('treats null exactly like absent, so JSON null never reads as redeem zero', async () => {
-    expect(await validateDto(manualDto({ pointsToRedeem: null }))).toHaveLength(
-      0,
-    );
+    const nulled = manualDto({ pointsToRedeem: null });
+
+    expect(await validateDto(nulled)).toHaveLength(0);
+    // The transform maps null to undefined: the fingerprint then hashes it
+    // exactly like an absent field.
+    expect(nulled.pointsToRedeem).toBeUndefined();
   });
 
-  it('accepts a positive integer on the manual and the public wire', async () => {
+  it('accepts a positive integer on the manual wire only', async () => {
     expect(await validateDto(manualDto({ pointsToRedeem: 500 }))).toHaveLength(
       0,
     );
 
+    // Staff-only (#323 review): the public checkout has no verified customer
+    // identity, so the field is not on its DTO and the whitelist rejects it
+    // like any unknown field.
     const publicDto = plainToInstance(CreatePublicOrderDto, {
       items: [{ menuItemId: itemId, qty: 1 }],
       type: 'takeaway',
@@ -209,7 +215,8 @@ describe('pointsToRedeem (#323)', () => {
       customerPhone: '09123456789',
       pointsToRedeem: 500,
     });
-    expect(await validateDto(publicDto)).toHaveLength(0);
+    const errors = await validateDto(publicDto);
+    expect(errors.some((e) => e.property === 'pointsToRedeem')).toBe(true);
   });
 
   it('coerces a numeric string, since form posts send strings', () => {

@@ -55,13 +55,10 @@ export interface CreatePublicOrderBody {
    * the tip into the total. Omitted when zero.
    */
   tip?: number;
-  /**
-   * Optional loyalty points to spend as a discount (#323). Points, never
-   * money: the server prices them from the tenant's redemption value, caps
-   * them by the order net and the customer's balance, and debits the ledger
-   * atomically with the order. Omitted when absent.
-   */
-  pointsToRedeem?: number;
+  // No pointsToRedeem here (#323): redemption is staff-only until the public
+  // checkout can verify the customer's identity (#324). The backend public DTO
+  // does not carry the field and rejects it as unknown, so the client must
+  // never send it on this route.
 }
 
 export interface CreateManualOrderBody {
@@ -157,6 +154,8 @@ function trimOrUndefined(value: unknown): string | undefined {
  * builder forwards a positive integer only; blank and zero mean "untouched"
  * (omitted, like the tip) and a malformed value is rejected here with the
  * backend DTO's own rule instead of becoming a 400 after the form was filled.
+ * The upper bound mirrors `@Max(2147483647)` so a count the DTO would reject
+ * never reaches the wire.
  */
 function parsePointsToRedeem(
   value: number | string | undefined
@@ -164,10 +163,10 @@ function parsePointsToRedeem(
   const raw = typeof value === "string" ? value.trim() : value;
   if (raw === undefined || raw === "") return {};
   const n = typeof raw === "string" ? Number(raw) : raw;
-  // Zero is "untouched", exactly like the tip: the server treats absent and
-  // zero identically, and the DTO would reject 0 anyway.
+  // Zero is "untouched", like the tip: the user cleared the field. It is
+  // omitted rather than sent, because the backend DTO's Min(1) rejects 0.
   if (n === 0) return {};
-  if (!Number.isInteger(n) || n < 1) {
+  if (!Number.isInteger(n) || n < 1 || n > 2147483647) {
     return { error: "امتیاز قابل استفاده باید عددی صحیح و حداقل ۱ باشد." };
   }
   return { points: n };

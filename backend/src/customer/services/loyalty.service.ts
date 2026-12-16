@@ -82,13 +82,18 @@ export interface RedeemQuote {
 }
 
 /**
- * Tenant loyalty programme (#322).
+ * Tenant loyalty programme (#322, #323).
  *
- * Two jobs, one rule each:
+ * Four entry points, one rule each:
  * - `earnForCompletedOrder` runs inside the order's completion transaction and
  *   is best-effort by business rule: a disabled programme, a zero rate, a
  *   missing customer, a plan without the feature or a replay all just return,
  *   so completing an order is never refused for loyalty.
+ * - `quoteRedemption` prices a staff order's points inside its creation
+ *   transaction and locks the customer; an invalid, over-cap or unaffordable
+ *   request is a 400 (never a clamp), so a redemption is all or nothing.
+ * - `recordRedemption` writes the guarded debit and its audit row for the
+ *   order that was just created, in that same transaction.
  * - `getCustomerPoints` is the owner-scoped read: the plan gate answers 403
  *   first, then the customer is resolved through `CustomerService`'s ownership
  *   check, so a foreign or soft-deleted id is a 404 and its ledger is never

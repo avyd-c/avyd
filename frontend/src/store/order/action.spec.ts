@@ -468,9 +468,11 @@ describe("buildManualOrderBody tip (#309)", () => {
 });
 
 /**
- * #323 - points redemption is forwarded as POINTS only. The server prices
- * them from the tenant value and debits the ledger; the builder never
- * computes a money amount and rejects a malformed count up front.
+ * #323 - points redemption is forwarded as POINTS only, on the staff order
+ * wire. The public checkout body has no such field (the customer identity is
+ * not verified there; deferred to #324), so this builder is the only place
+ * points can enter a request. The server prices them from the tenant value
+ * and debits the ledger; the client never computes a money amount.
  */
 describe("buildManualOrderBody pointsToRedeem (#323)", () => {
   const base = {
@@ -497,8 +499,8 @@ describe("buildManualOrderBody pointsToRedeem (#323)", () => {
     }
   });
 
-  it("rejects a negative, fractional or non-numeric count with its own message", () => {
-    for (const bad of [-1, 1.5, "abc"]) {
+  it("rejects a negative, fractional, non-numeric or over-cap count with its own message", () => {
+    for (const bad of [-1, 1.5, "abc", 2147483648]) {
       const res = buildManualOrderBody({ ...base, pointsToRedeem: bad });
       expect(res.body).toBeUndefined();
       expect(res.error).toContain("امتیاز");

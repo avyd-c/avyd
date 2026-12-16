@@ -42,6 +42,13 @@ function firstArg(mock: jest.Mock): Record<string, unknown> {
   >;
 }
 
+/**
+ * Unit coverage only (#323): a guarded insert's real behaviour - a rolled-back
+ * order, two concurrent redemptions - is PostgreSQL. CI is unit-only by design
+ * and this host has no local test database (the running stack is off-limits),
+ * so these specs pin the statement, its binds and the lock order instead of
+ * adding an e2e that could never run.
+ */
 describe('PointsRepository', () => {
   describe('createEarnOnce', () => {
     it('inserts one earn row with the idempotency reference and returns the count', async () => {

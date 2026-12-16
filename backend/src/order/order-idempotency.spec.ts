@@ -110,6 +110,22 @@ describe('orderIdempotencyFingerprint (#290)', () => {
     );
   });
 
+  it('includes pointsToRedeem (#323) in the payload', () => {
+    // Same key, different points is a different request: the create answers
+    // 409 instead of replaying an order that spent another amount.
+    expect(orderIdempotencyFingerprint(dto({ pointsToRedeem: 500 }))).not.toBe(
+      orderIdempotencyFingerprint(dto({ pointsToRedeem: 250 })),
+    );
+  });
+
+  it('treats a null pointsToRedeem exactly like an absent one (#323)', () => {
+    // The DTO pipe maps null to undefined; the fingerprint normalises it too,
+    // so a JSON null replays the same order instead of answering 409.
+    expect(orderIdempotencyFingerprint(dto({ pointsToRedeem: null }))).toBe(
+      orderIdempotencyFingerprint(dto()),
+    );
+  });
+
   it('walks class instances by their own enumerable props, ignoring the prototype', () => {
     class Line {
       menuItemId = itemA;
