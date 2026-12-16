@@ -189,6 +189,31 @@ describe('PurchaseOrderService', () => {
       expect((err as Error).message).toBe('inventory.unit_mismatch');
       expect(purchaseOrderRepository.create).not.toHaveBeenCalled();
     });
+
+    it('maps a supplier deleted mid-write to the 404 key instead of a 500', async () => {
+      const { service, purchaseOrderRepository, supplierRepository } = setup();
+      supplierRepository.findOwnedById.mockResolvedValue({
+        id: randomUUID(),
+        name: 'Ali Flour',
+      });
+      purchaseOrderRepository.findInventoryItem.mockResolvedValue({
+        id: randomUUID(),
+        name: 'Flour',
+        baseUnit: 'g',
+      });
+      // The FK rejects the insert: the supplier row vanished after the check.
+      purchaseOrderRepository.create.mockRejectedValue({ code: 'P2003' });
+
+      const err = await service
+        .create(ownerId, {
+          supplierId: randomUUID(),
+          items: [{ itemId: randomUUID(), qty: 1, unit: 'kg', unitPrice: 1 }],
+        } as never)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as Error).message).toBe('inventory.supplier_not_found');
+    });
   });
 
   describe('approve', () => {
@@ -250,7 +275,8 @@ describe('PurchaseOrderService', () => {
         .mockResolvedValueOnce(order)
         .mockResolvedValue(updated);
       purchaseOrderRepository.findReceipt
-        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null) // before the transaction
+        .mockResolvedValueOnce(null) // under the row lock: no concurrent receipt
         .mockResolvedValue({
           ...receipt,
           lines: [
@@ -338,7 +364,8 @@ describe('PurchaseOrderService', () => {
         .mockResolvedValueOnce(order)
         .mockResolvedValue(updated);
       purchaseOrderRepository.findReceipt
-        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null) // before the transaction
+        .mockResolvedValueOnce(null) // under the row lock: no concurrent receipt
         .mockResolvedValue(receipt);
       purchaseOrderRepository.createReceipt.mockResolvedValue(receipt);
       inventoryService.stockIn.mockResolvedValue({
@@ -416,7 +443,8 @@ describe('PurchaseOrderService', () => {
 
       purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
       purchaseOrderRepository.findReceipt
-        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null) // before the transaction
+        .mockResolvedValueOnce(null) // under the row lock: the winner is not committed yet
         .mockResolvedValue(receipt);
       // The concurrent request committed the same key first.
       purchaseOrderRepository.createReceipt.mockRejectedValue(
@@ -542,6 +570,97 @@ describe('PurchaseOrderService', () => {
         'inventory.purchase_order_not_receivable',
       );
     });
+
+    it('answers a same-key retry that committed while it waited for the lock as a replay', async () => {
+      const { service, purchaseOrderRepository, inventoryService } = setup();
+      const line = poItemRow();
+      // The first read is the stale pre-lock snapshot; by the time the lock is
+      // ours the other request has committed and the order is `received`.
+      // A naive status check would answer 409, an over-receive check 400.
+      const stale = poRow({ status: 'approved', items: [line] });
+      const received = poRow({
+        id: stale.id,
+        status: 'received',
+        items: [{ ...line, receivedQty: 10 }],
+      });
+      const receipt = receiptRow({
+        purchaseOrderId: stale.id,
+        lines: [
+          {
+            purchaseOrderItemId: line.id,
+            itemId: line.itemId,
+            qty: 10,
+            batchId: randomUUID(),
+            transactionId: randomUUID(),
+          },
+        ],
+      });
+      purchaseOrderRepository.findOwnedById
+        .mockResolvedValueOnce(stale)
+        .mockResolvedValue(received);
+      purchaseOrderRepository.findReceipt
+        .mockResolvedValueOnce(null) // the first read, before the lock
+        .mockResolvedValue(receipt); // under the lock, and after the rollback
+
+      const result = await service.receive(
+        ownerId,
+        {
+          purchaseOrderId: stale.id,
+          idempotencyKey: 'delivery-1',
+          items: [{ purchaseOrderItemId: line.id, qty: 10 }],
+        } as never,
+        ownerId,
+      );
+
+      expect(result.replayed).toBe(true);
+      expect(purchaseOrderRepository.findReceipt).toHaveBeenCalledWith(
+        stale.id,
+        'delivery-1',
+        expect.anything(),
+      );
+      expect(purchaseOrderRepository.createReceipt).not.toHaveBeenCalled();
+      expect(inventoryService.stockIn).not.toHaveBeenCalled();
+      expect(purchaseOrderRepository.incrementReceived).not.toHaveBeenCalled();
+    });
+
+    it('rolls the whole delivery back when the guarded increment refuses a line', async () => {
+      const { service, purchaseOrderRepository, inventoryService } = setup();
+      const line = poItemRow({ orderedQty: 10, receivedQty: 0 });
+      const order = poRow({ status: 'approved', items: [line] });
+      const receipt = receiptRow({ purchaseOrderId: order.id });
+
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.findReceipt.mockResolvedValue(null);
+      purchaseOrderRepository.createReceipt.mockResolvedValue(receipt);
+      inventoryService.stockIn.mockResolvedValue({
+        batch: { id: randomUUID() },
+        transaction: { id: randomUUID() },
+      });
+      // A concurrent receipt took the open quantity between our read and the
+      // guarded UPDATE: zero rows updated.
+      purchaseOrderRepository.incrementReceived.mockResolvedValue(0);
+
+      const err = await service
+        .receive(
+          ownerId,
+          {
+            purchaseOrderId: order.id,
+            idempotencyKey: 'delivery-1',
+            items: [{ purchaseOrderItemId: line.id, qty: 6 }],
+          } as never,
+          ownerId,
+        )
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect((err as Error).message).toBe(
+        'inventory.purchase_order_over_receive',
+      );
+      // The status update and the receipt freeze run after the guard, so
+      // neither may happen when it refuses.
+      expect(purchaseOrderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(purchaseOrderRepository.finishReceipt).not.toHaveBeenCalled();
+    });
   });
 
   describe('getById', () => {
@@ -555,6 +674,251 @@ describe('PurchaseOrderService', () => {
 
       expect(err).toBeInstanceOf(NotFoundException);
       expect((err as Error).message).toBe('inventory.purchase_order_not_found');
+    });
+  });
+
+  describe('update', () => {
+    it('edits the header of an owned draft', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'draft' });
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.updateDraftHeader.mockResolvedValue({
+        ...order,
+        notes: 'urgent',
+      });
+
+      const result = await service.update(ownerId, {
+        purchaseOrderId: order.id,
+        notes: 'urgent',
+      } as never);
+
+      expect(purchaseOrderRepository.updateDraftHeader).toHaveBeenCalledWith(
+        ownerId,
+        order.id,
+        { notes: 'urgent' },
+      );
+      expect(result.notes).toBe('urgent');
+    });
+
+    it("reports another tenant's order as absent and never writes", async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(null);
+
+      const err = await service
+        .update(ownerId, {
+          purchaseOrderId: randomUUID(),
+          notes: 'x',
+        } as never)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as Error).message).toBe('inventory.purchase_order_not_found');
+      expect(purchaseOrderRepository.updateDraftHeader).not.toHaveBeenCalled();
+    });
+
+    it('refuses to edit an approved order', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(
+        poRow({ status: 'approved' }),
+      );
+
+      await expect(
+        service.update(ownerId, {
+          purchaseOrderId: randomUUID(),
+          notes: 'x',
+        } as never),
+      ).rejects.toThrow('inventory.purchase_order_not_editable');
+      expect(purchaseOrderRepository.updateDraftHeader).not.toHaveBeenCalled();
+    });
+
+    it('reports a lost claim as a conflict after re-reading the order', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'draft' });
+      purchaseOrderRepository.findOwnedById
+        .mockResolvedValueOnce(order)
+        .mockResolvedValue({ ...order, status: 'approved' });
+      purchaseOrderRepository.updateDraftHeader.mockResolvedValue(null);
+
+      const err = await service
+        .update(ownerId, { purchaseOrderId: order.id, notes: 'x' } as never)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toBe(
+        'inventory.purchase_order_not_editable',
+      );
+    });
+
+    it('maps a supplier deleted mid-write to the 404 key instead of a 500', async () => {
+      const { service, purchaseOrderRepository, supplierRepository } = setup();
+      const order = poRow({ status: 'draft' });
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      // The supplier still exists at the ownership read...
+      supplierRepository.findOwnedById.mockResolvedValue({
+        id: randomUUID(),
+        name: 'Ali Flour',
+      });
+      // ...but the FK rejects the header write: it vanished in between.
+      purchaseOrderRepository.updateDraftHeader.mockRejectedValue({
+        code: 'P2003',
+      });
+
+      const err = await service
+        .update(ownerId, {
+          purchaseOrderId: order.id,
+          supplierId: randomUUID(),
+        } as never)
+        .catch((e: unknown) => e);
+
+      expect(purchaseOrderRepository.updateDraftHeader).toHaveBeenCalled();
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as Error).message).toBe('inventory.supplier_not_found');
+    });
+  });
+
+  describe('cancel', () => {
+    it('claims an approved order and records the reason', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'approved' });
+      purchaseOrderRepository.findOwnedById
+        .mockResolvedValueOnce(order)
+        .mockResolvedValue({ ...order, status: 'cancelled' });
+      purchaseOrderRepository.claimStatus.mockResolvedValue(1);
+
+      const result = await service.cancel(ownerId, {
+        purchaseOrderId: order.id,
+        reason: 'wrong supplier',
+      } as never);
+
+      expect(purchaseOrderRepository.claimStatus).toHaveBeenCalledWith(
+        ownerId,
+        order.id,
+        ['draft', 'approved'],
+        expect.objectContaining({
+          status: 'cancelled',
+          cancelReason: 'wrong supplier',
+        }),
+      );
+      expect(result.status).toBe('cancelled');
+    });
+
+    it('refuses to cancel once a receipt has moved stock in', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(
+        poRow({ status: 'partially_received' }),
+      );
+
+      await expect(
+        service.cancel(ownerId, { purchaseOrderId: randomUUID() } as never),
+      ).rejects.toThrow('inventory.purchase_order_not_cancellable');
+      expect(purchaseOrderRepository.claimStatus).not.toHaveBeenCalled();
+    });
+
+    it('reports a lost claim as a conflict', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'approved' });
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.claimStatus.mockResolvedValue(0);
+
+      const err = await service
+        .cancel(ownerId, { purchaseOrderId: order.id } as never)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toBe(
+        'inventory.purchase_order_not_cancellable',
+      );
+    });
+
+    it("reports another tenant's order as absent", async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(null);
+
+      await expect(
+        service.cancel(ownerId, { purchaseOrderId: randomUUID() } as never),
+      ).rejects.toThrow('inventory.purchase_order_not_found');
+      expect(purchaseOrderRepository.claimStatus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remove', () => {
+    it('deletes an owned draft', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'draft' });
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.deleteDraft.mockResolvedValue(true);
+
+      await service.remove(ownerId, order.id);
+
+      expect(purchaseOrderRepository.deleteDraft).toHaveBeenCalledWith(
+        ownerId,
+        order.id,
+      );
+    });
+
+    it('refuses to delete an order that is no longer a draft', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(
+        poRow({ status: 'approved' }),
+      );
+
+      await expect(service.remove(ownerId, randomUUID())).rejects.toThrow(
+        'inventory.purchase_order_not_deletable',
+      );
+      expect(purchaseOrderRepository.deleteDraft).not.toHaveBeenCalled();
+    });
+
+    it('reports a lost delete as a conflict after re-reading', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const order = poRow({ status: 'draft' });
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.deleteDraft.mockResolvedValue(false);
+
+      const err = await service
+        .remove(ownerId, order.id)
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as Error).message).toBe(
+        'inventory.purchase_order_not_deletable',
+      );
+    });
+
+    it("reports another tenant's order as absent", async () => {
+      const { service, purchaseOrderRepository } = setup();
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(null);
+
+      await expect(service.remove(ownerId, randomUUID())).rejects.toThrow(
+        'inventory.purchase_order_not_found',
+      );
+      expect(purchaseOrderRepository.deleteDraft).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('list', () => {
+    it('scopes the page to the tenant and maps the rows', async () => {
+      const { service, purchaseOrderRepository } = setup();
+      const row = poRow({ items: [poItemRow()] });
+      purchaseOrderRepository.list.mockResolvedValue({
+        items: [row],
+        total: 1,
+      });
+
+      const result = await service.list(ownerId, {
+        pageNumber: 2,
+        pageSize: 5,
+        status: 'draft',
+      } as never);
+
+      expect(purchaseOrderRepository.list).toHaveBeenCalledWith(ownerId, {
+        status: 'draft',
+        supplierId: undefined,
+        search: undefined,
+        skip: 5,
+        limit: 5,
+      });
+      expect(result.total).toBe(1);
+      expect(result.items[0].itemCount).toBe(1);
     });
   });
 });

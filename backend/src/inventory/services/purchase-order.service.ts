@@ -10,7 +10,10 @@ import type {
   PurchaseOrderReceipt,
 } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../../common/prisma/prisma-errors';
 import {
   RECEIVABLE_PURCHASE_ORDER_STATUSES,
   type PurchaseOrderStatus,
@@ -173,14 +176,24 @@ export class PurchaseOrderService {
       });
     }
 
-    const created = await this.purchaseOrderRepo.create({
-      ownerId,
-      supplierId: supplier.id,
-      supplierNameSnapshot: supplier.name,
-      notes: dto.notes ?? '',
-      expectedAt: this.parseOptionalDate(dto.expectedAt),
-      items: lines,
-    });
+    let created: PurchaseOrderRow;
+    try {
+      created = await this.purchaseOrderRepo.create({
+        ownerId,
+        supplierId: supplier.id,
+        supplierNameSnapshot: supplier.name,
+        notes: dto.notes ?? '',
+        expectedAt: this.parseOptionalDate(dto.expectedAt),
+        items: lines,
+      });
+    } catch (err) {
+      // The supplier was deleted between the ownership read and the insert:
+      // the FK is the authority, and it still answers 404, never a 500.
+      if (isForeignKeyViolation(err)) {
+        throw new NotFoundException('inventory.supplier_not_found');
+      }
+      throw err;
+    }
     return this.toResponse(created);
   }
 
@@ -206,29 +219,41 @@ export class PurchaseOrderService {
       supplier = found;
     }
 
-    const updated = await this.purchaseOrderRepo.updateDraftHeader(
-      ownerId,
-      order.id,
-      {
-        ...(supplier
-          ? {
-              supplierId: supplier.id,
-              supplierNameSnapshot: supplier.name,
-            }
-          : {}),
-        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
-        ...(dto.expectedAt !== undefined
-          ? { expectedAt: this.parseOptionalDate(dto.expectedAt) }
-          : {}),
-      },
-    );
-    if (!updated)
-      await this.throwLostClaim(
+    let updated: PurchaseOrderRow | null;
+    try {
+      updated = await this.purchaseOrderRepo.updateDraftHeader(
+        ownerId,
+        order.id,
+        {
+          ...(supplier
+            ? {
+                supplierId: supplier.id,
+                supplierNameSnapshot: supplier.name,
+              }
+            : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+          ...(dto.expectedAt !== undefined
+            ? { expectedAt: this.parseOptionalDate(dto.expectedAt) }
+            : {}),
+        },
+      );
+    } catch (err) {
+      // The supplier was deleted between the ownership read and the write:
+      // the FK is the authority, and it still answers 404, never a 500.
+      if (isForeignKeyViolation(err)) {
+        throw new NotFoundException('inventory.supplier_not_found');
+      }
+      throw err;
+    }
+    if (!updated) {
+      // Lost a race with an approve/delete: report the current truth.
+      return this.throwLostClaim(
         ownerId,
         order.id,
         'inventory.purchase_order_not_editable',
       );
-    return this.toResponse(updated as PurchaseOrderRow);
+    }
+    return this.toResponse(updated);
   }
 
   async approve(ownerId: string, dto: PurchaseOrderIdDto) {
@@ -307,12 +332,15 @@ export class PurchaseOrderService {
     const order = await this.findOwned(ownerId, dto.purchaseOrderId);
 
     // Replay: the delivery was already applied. Nothing is written, and the
-    // first call's frozen lines are echoed back.
+    // first call's frozen lines are echoed back. The order is re-read after
+    // the receipt lookup so the answer is not a pre-receipt snapshot.
     const existing = await this.purchaseOrderRepo.findReceipt(
       order.id,
       dto.idempotencyKey,
     );
-    if (existing) return this.replay(order, existing);
+    if (existing) {
+      return this.replay(await this.findOwned(ownerId, order.id), existing);
+    }
 
     if (!this.isReceivable(order.status)) {
       throw new ConflictException('inventory.purchase_order_not_receivable');
@@ -327,6 +355,16 @@ export class PurchaseOrderService {
       .$transaction(async (tx) => {
         // Serialize receipts of the same order before reading open quantities.
         await this.purchaseOrderRepo.lockPurchaseOrder(order.id, tx);
+
+        // A concurrent retry of the same delivery may have committed while
+        // this request waited for the lock. Its receipt is the answer, not a
+        // stale-status conflict or an over-receive: replay it.
+        const raced = await this.purchaseOrderRepo.findReceipt(
+          order.id,
+          dto.idempotencyKey,
+          tx,
+        );
+        if (raced) throw new ReceiptReplayError();
 
         const locked = await this.purchaseOrderRepo.findOwnedById(
           ownerId,

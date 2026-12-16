@@ -230,10 +230,12 @@ export class PurchaseOrderRepository {
   async findReceipt(
     purchaseOrderId: string,
     idempotencyKey: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<PurchaseOrderReceipt | null> {
     const pid = toUuidOrNull(purchaseOrderId);
     if (!pid) return null;
-    return this.prisma.purchaseOrderReceipt.findUnique({
+    const db = tx ?? this.prisma;
+    return db.purchaseOrderReceipt.findUnique({
       where: {
         purchaseOrderId_idempotencyKey: {
           purchaseOrderId: pid,

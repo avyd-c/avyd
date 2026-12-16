@@ -275,7 +275,9 @@
 | `/purchase-order/cancel` | POST | JWT | ۶۰/دقیقه |
 | `/purchase-order/:id` | DELETE | JWT | ۶۰/دقیقه |
 
-> چرخهٔ عمر: `draft` → `approved` → `partially_received`/`received` → `cancelled`.
+> چرخهٔ عمر: `draft` → `approved` → `partially_received`/`received`. لغو (`cancelled`) فقط پیش
+> از نخستین دریافت کالا و از وضعیت `draft` یا `approved` ممکن است؛ پس از هر دریافت، سفارش را
+> دیگر نمی‌توان لغو کرد.
 > فقط پیش‌نویس قابل ویرایش یا حذف است؛ سفارش تأییدشده لغو می‌شود، نه حذف.
 > `receive` برای هر ردیف تحویل، یک تراکنش `STOCK_IN` و یک `StockBatch` با بهای همان ردیف
 > می‌سازد و batch را به ردیف سفارش خرید پیوند می‌دهد. دریافت جزئی مجاز است و تکرار

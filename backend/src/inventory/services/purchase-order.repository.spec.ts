@@ -20,7 +20,11 @@ function setup() {
     $executeRaw: jest.fn(),
     purchaseOrder: delegate(),
     purchaseOrderItem: { findMany: jest.fn() },
-    purchaseOrderReceipt: { create: jest.fn(), update: jest.fn() },
+    purchaseOrderReceipt: {
+      create: jest.fn(),
+      update: jest.fn(),
+      findUnique: jest.fn(),
+    },
   };
   const prisma = {
     purchaseOrder: delegate(),
@@ -158,6 +162,17 @@ describe('PurchaseOrderRepository', () => {
         },
       });
     });
+
+    it('reads through the caller transaction when one is given', async () => {
+      const { repository, prisma, tx } = setup();
+      const orderId = randomUUID();
+      tx.purchaseOrderReceipt.findUnique.mockResolvedValue(null);
+
+      await repository.findReceipt(orderId, 'delivery-1', tx as never);
+
+      expect(tx.purchaseOrderReceipt.findUnique).toHaveBeenCalledTimes(1);
+      expect(prisma.purchaseOrderReceipt.findUnique).not.toHaveBeenCalled();
+    });
   });
 
   describe('createReceipt', () => {
@@ -170,6 +185,115 @@ describe('PurchaseOrderRepository', () => {
 
       expect(tx.purchaseOrderReceipt.create).toHaveBeenCalledWith({
         data: { purchaseOrderId: orderId, idempotencyKey: 'delivery-1' },
+      });
+    });
+  });
+
+  describe('finishReceipt', () => {
+    it('freezes the applied lines on the receipt row', async () => {
+      const { repository, tx } = setup();
+      const receiptId = randomUUID();
+      const lines = [{ purchaseOrderItemId: randomUUID(), qty: 6 }];
+      tx.purchaseOrderReceipt.update.mockResolvedValue({ id: receiptId });
+
+      await repository.finishReceipt(receiptId, lines as never, tx as never);
+
+      expect(tx.purchaseOrderReceipt.update).toHaveBeenCalledWith({
+        where: { id: receiptId },
+        data: { lines },
+      });
+    });
+  });
+
+  describe('list', () => {
+    it('scopes the page to the tenant and applies the filters', async () => {
+      const { repository, prisma } = setup();
+      prisma.purchaseOrder.findMany.mockResolvedValue([]);
+      prisma.purchaseOrder.count.mockResolvedValue(0);
+
+      await repository.list(ownerId, {
+        status: 'draft',
+        skip: 10,
+        limit: 5,
+      });
+
+      expect(prisma.purchaseOrder.findMany).toHaveBeenCalledWith({
+        where: { ownerId, status: 'draft' },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: 10,
+        take: 5,
+      });
+      expect(prisma.purchaseOrder.count).toHaveBeenCalledWith({
+        where: { ownerId, status: 'draft' },
+      });
+    });
+
+    it('returns an empty page for a malformed tenant instead of querying', async () => {
+      const { repository, prisma } = setup();
+
+      await expect(
+        repository.list('not-a-uuid', { skip: 0, limit: 10 }),
+      ).resolves.toEqual({ items: [], total: 0 });
+      expect(prisma.purchaseOrder.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteDraft', () => {
+    it('deletes only a draft of the tenant', async () => {
+      const { repository, prisma } = setup();
+      const id = randomUUID();
+      prisma.purchaseOrder.deleteMany.mockResolvedValue({ count: 1 });
+
+      await expect(repository.deleteDraft(ownerId, id)).resolves.toBe(true);
+      expect(prisma.purchaseOrder.deleteMany).toHaveBeenCalledWith({
+        where: { id, ownerId, status: 'draft' },
+      });
+    });
+
+    it('reports a foreign id as not deleted', async () => {
+      const { repository, prisma } = setup();
+      prisma.purchaseOrder.deleteMany.mockResolvedValue({ count: 0 });
+
+      await expect(repository.deleteDraft(ownerId, randomUUID())).resolves.toBe(
+        false,
+      );
+    });
+  });
+
+  describe('listItems', () => {
+    it('reads the lines of one order in their entered order', async () => {
+      const { repository, tx } = setup();
+      const orderId = randomUUID();
+      tx.purchaseOrderItem.findMany.mockResolvedValue([]);
+
+      await repository.listItems(orderId, tx as never);
+
+      expect(tx.purchaseOrderItem.findMany).toHaveBeenCalledWith({
+        where: { purchaseOrderId: orderId },
+        orderBy: { sortOrder: 'asc' },
+      });
+    });
+  });
+
+  describe('updateStatus', () => {
+    it('writes the recomputed status and the extra lifecycle fields', async () => {
+      const { repository, tx } = setup();
+      const orderId = randomUUID();
+      const receivedAt = new Date('2026-01-03T00:00:00.000Z');
+      tx.purchaseOrder.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        repository.updateStatus(
+          orderId,
+          'received',
+          { receivedAt },
+          tx as never,
+        ),
+      ).resolves.toBe(1);
+      expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith({
+        where: { id: orderId },
+        data: { status: 'received', receivedAt },
       });
     });
   });
