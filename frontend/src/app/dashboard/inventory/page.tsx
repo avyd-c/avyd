@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ClipboardList,
   Clock,
   Edit,
   Package,
@@ -37,6 +38,7 @@ import {
   loadErrorMessage,
 } from "@/features/dashboard/load-state";
 import { InventoryItemForm } from "@/features/inventory/forms/InventoryItemForm";
+import { ValuationSection } from "@/features/inventory/ValuationSection";
 import {
   baseUnitLabel,
   formatBaseQuantity,
@@ -254,11 +256,20 @@ export default function InventoryListPage() {
           </Card>
         </div>
 
+        <ValuationSection valuation={valuation} pending={pending} />
+
         {/* Table */}
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             {pageTitle}
             <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/dashboard/inventory/counts"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none"
+              >
+                <ClipboardList size={16} />
+                شمارش انبار
+              </Link>
               <Link
                 href="/dashboard/inventory/import"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none"
