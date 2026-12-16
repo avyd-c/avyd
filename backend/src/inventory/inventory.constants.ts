@@ -32,3 +32,23 @@ export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 /** Sign of an ADJUSTMENT proposal. IN adds stock, OUT consumes via FIFO. */
 export const ADJUSTMENT_DIRECTIONS = ['IN', 'OUT'] as const;
 export type AdjustmentDirection = (typeof ADJUSTMENT_DIRECTIONS)[number];
+
+/**
+ * #204: purchase-order lifecycle, mirroring the Prisma `PurchaseOrderStatus`
+ * enum. `draft` is the only editable state; a receipt moves an approved order
+ * to `partially_received` and finally `received`; `cancelled` is terminal.
+ */
+export const PURCHASE_ORDER_STATUSES = [
+  'draft',
+  'approved',
+  'partially_received',
+  'received',
+  'cancelled',
+] as const;
+export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
+
+/** Statuses a delivery may still be received against. */
+export const RECEIVABLE_PURCHASE_ORDER_STATUSES = [
+  'approved',
+  'partially_received',
+] as const;

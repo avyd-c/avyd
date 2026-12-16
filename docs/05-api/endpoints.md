@@ -247,6 +247,43 @@
 > `item(s)` یا فعل‌های صریح (`stock-in`, `consume`, `adjust`) هستند.
 > **ورود/خروج CSV پیاده شده است** — `POST /inventory/import` و `GET /inventory/export`.
 
+## `supplier` — `/supplier`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/supplier` | GET | JWT | — |
+| `/supplier/:id` | GET | JWT | — |
+| `/supplier/create` | POST | JWT | ۶۰/دقیقه |
+| `/supplier/update` | POST | JWT | ۶۰/دقیقه |
+| `/supplier/:id` | DELETE | JWT | ۶۰/دقیقه |
+
+> هر تأمین‌کننده به یک کسب‌وکار تعلق دارد؛ شناسهٔ تأمین‌کنندهٔ کسب‌وکار دیگر ۴۰۴ است، نه ۴۰۳.
+> نام تأمین‌کننده در هر کسب‌وکار یکتاست (تکرار → ۴۰۹ `inventory.supplier_name_exists`).
+> حذف تأمین‌کننده سابقهٔ سفارش‌های خرید را حذف نمی‌کند: `supplierId` خالی می‌شود و نام
+> ذخیره‌شده در سفارش باقی می‌ماند.
+
+## `purchase-order` — `/purchase-order`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/purchase-order` | GET | JWT | — |
+| `/purchase-order/:id` | GET | JWT | — |
+| `/purchase-order/create` | POST | JWT | ۶۰/دقیقه |
+| `/purchase-order/update` | POST | JWT | ۶۰/دقیقه |
+| `/purchase-order/approve` | POST | JWT | ۶۰/دقیقه |
+| `/purchase-order/receive` | POST | JWT | ۶۰/دقیقه |
+| `/purchase-order/cancel` | POST | JWT | ۶۰/دقیقه |
+| `/purchase-order/:id` | DELETE | JWT | ۶۰/دقیقه |
+
+> چرخهٔ عمر: `draft` → `approved` → `partially_received`/`received`. لغو (`cancelled`) فقط پیش
+> از نخستین دریافت کالا و از وضعیت `draft` یا `approved` ممکن است؛ پس از هر دریافت، سفارش را
+> دیگر نمی‌توان لغو کرد.
+> فقط پیش‌نویس قابل ویرایش یا حذف است؛ سفارش تأییدشده لغو می‌شود، نه حذف.
+> `receive` برای هر ردیف تحویل، یک تراکنش `STOCK_IN` و یک `StockBatch` با بهای همان ردیف
+> می‌سازد و batch را به ردیف سفارش خرید پیوند می‌دهد. دریافت جزئی مجاز است و تکرار
+> `idempotencyKey` همان تحویل، موجودی را دوباره اضافه نمی‌کند. مثال پذیرش: سفارش ۱۰ واحدی با
+> دریافت ۶ → موجودی ۶ واحد و سفارش برای ۴ واحد باز می‌ماند. دریافت بیشتر از باقی‌مانده → ۴۰۰.
+
 ## `recipe` — `/recipe`
 
 | مسیر | متد | گارد | محدودیت |
@@ -517,8 +554,8 @@
 | گروه | مسیرها | capability |
 | --- | --- | --- |
 | گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
-| انبار | GETهای `/inventory/*` | `inventory:read` |
-| انبار | `POST /inventory/proposal/create` | `inventory:write` |
+| انبار | GETهای `/inventory/*`، `/supplier`، `/purchase-order` | `inventory:read` |
+| انبار | `POST /inventory/proposal/create`، نوشتن‌های `/supplier` و `/purchase-order` | `inventory:write` |
 | سفارش | `/order/create`، `/order/status`، `/order/tender`، `/order/payment/initiate` | `orders:write` |
 | سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
 | بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
@@ -542,6 +579,8 @@
 | `order` + `orders` | ۱۸ |
 | `customer` | ۱۰ |
 | `inventory` + `recipe` | ۲۵ |
+| `supplier` | ۵ |
+| `purchase-order` | ۸ |
 | `media` | ۷ |
 | `assistant` | ۶ |
 | `employee` + `cash-register` + `shift` | ۱۷ |
@@ -561,7 +600,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۹۷** |
+| **جمع** | **۲۱۰** |
 
 ## به‌روزرسانی
 

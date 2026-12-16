@@ -84,6 +84,17 @@ export interface ConsumptionResult {
 }
 
 /**
+ * Provenance for a stock-in that is part of a larger aggregate (#204): the
+ * purchase-order line the batch fulfils and the ledger reference. Absent for
+ * a manual goods receipt, exactly as before.
+ */
+export interface StockInLink {
+  purchaseOrderItemId?: string;
+  referenceType?: string;
+  referenceId?: string;
+}
+
+/**
  * One batch a previous consumption was taken from. A return credits these
  * exact rows: re-deriving the batches with FIFO would credit the wrong stock
  * at the wrong price, because the oldest batches are normally the depleted
@@ -558,6 +569,7 @@ export class InventoryService {
     dto: StockInDto,
     createdBy?: string,
     outerTx?: Prisma.TransactionClient,
+    link?: StockInLink,
   ) {
     await this.assertReceiptsAllowed(userId);
     const item = await this.findOwnedItem(userId, dto.itemId);
@@ -613,6 +625,11 @@ export class InventoryService {
           expiryDate,
           notes: dto.notes ?? '',
           isDepleted: false,
+          // #204: a receipt from a purchase order links its batch back to the
+          // ordered line; a manual stock-in leaves it null.
+          ...(link?.purchaseOrderItemId
+            ? { purchaseOrderItemId: link.purchaseOrderItemId }
+            : {}),
         },
       });
       const transaction = await tx.inventoryTransaction.create({
@@ -630,8 +647,8 @@ export class InventoryService {
           totalCost,
           balanceAfter,
           groupId: null,
-          referenceType: '',
-          referenceId: '',
+          referenceType: link?.referenceType ?? '',
+          referenceId: link?.referenceId ?? '',
           itemNameSnapshot: item.name,
           notes: dto.notes ?? '',
           createdBy: createdBy ?? userId,

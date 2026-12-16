@@ -11,6 +11,12 @@ import { SubscriptionModule } from '../subscription/subscription.module';
 import { AuditModule } from '../audit/audit.module';
 import { PushModule } from '../push/push.module';
 import { ExpiryAlertService } from './services/expiry-alert.service';
+import { SupplierRepository } from './services/supplier.repository';
+import { SupplierService } from './services/supplier.service';
+import { PurchaseOrderRepository } from './services/purchase-order.repository';
+import { PurchaseOrderService } from './services/purchase-order.service';
+import { SupplierController } from './controller/supplier.controller';
+import { PurchaseOrderController } from './controller/purchase-order.controller';
 
 @Module({
   imports: [
@@ -32,8 +38,18 @@ import { ExpiryAlertService } from './services/expiry-alert.service';
     FifoService,
     UnitConversionService,
     ExpiryAlertService,
+    // #204: supplier directory and purchasing.
+    SupplierRepository,
+    SupplierService,
+    PurchaseOrderRepository,
+    PurchaseOrderService,
   ],
-  controllers: [InventoryController, RecipeController],
+  controllers: [
+    InventoryController,
+    RecipeController,
+    SupplierController,
+    PurchaseOrderController,
+  ],
   exports: [InventoryService, RecipeService],
 })
 export class InventoryModule {}
