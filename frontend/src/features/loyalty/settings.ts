@@ -17,7 +17,6 @@ import {
  */
 
 /** `UpdateUserInfoDto` bounds for the three numeric settings. */
-export const LOYALTY_EARN_RATE_MAX_BP = 10_000;
 export const LOYALTY_REDEMPTION_VALUE_MAX = 1_000_000;
 export const LOYALTY_EXPIRY_DAYS_MAX = 3650;
 

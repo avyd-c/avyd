@@ -2,6 +2,7 @@ import { createSlice, SerializedError } from "@reduxjs/toolkit";
 import type { CustomerType } from "@/features/customer/types";
 import { readCustomerPage } from "@/features/customer/list";
 import {
+  POINTS_PAGE_SIZE,
   readCustomerPoints,
   type PointsEntry,
   type PointsReason,
@@ -44,7 +45,7 @@ export function emptyCustomerPoints(): CustomerPointsState {
     entries: [],
     total: 0,
     page: 1,
-    limit: 10,
+    limit: POINTS_PAGE_SIZE,
     reason: null,
     requestId: null,
     pending: false,
@@ -130,9 +131,6 @@ const customerSlice = createSlice({
     },
     clearLastCreated(state) {
       state.lastCreated = null;
-    },
-    clearPoints(state) {
-      state.points = emptyCustomerPoints();
     },
   },
   extraReducers(builder) {
@@ -230,7 +228,15 @@ const customerSlice = createSlice({
       points.error = null;
       points.lastError = null;
       const data = readCustomerPoints(action.payload);
-      if (!data) return;
+      if (!data) {
+        // A 200 whose body cannot be read is not an empty ledger: say so and
+        // keep the panel out of its ready state instead of painting zeros.
+        points.customerId = null;
+        points.lastError = {
+          message: "پاسخ امتیازها قابل خواندن نبود؛ دوباره تلاش کنید.",
+        };
+        return;
+      }
       points.customerId = data.customerId;
       points.balance = data.balance;
       points.expiringSoon = data.expiringSoon;
@@ -250,6 +256,5 @@ const customerSlice = createSlice({
   },
 });
 
-export const { clearCurrent, clearLastCreated, clearPoints } =
-  customerSlice.actions;
+export const { clearCurrent, clearLastCreated } = customerSlice.actions;
 export default customerSlice.reducer;

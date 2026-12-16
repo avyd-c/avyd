@@ -48,13 +48,13 @@ export function LoyaltyForm() {
   }, [user, form]);
 
   // The live disabled-state hint: a real read of the controls the owner is
-  // editing, never a decorative message.
+  // editing, never a decorative message. An explicit 0 is passed through on
+  // purpose: it is the value that makes redemption ineligible, and mapping it
+  // to `undefined` would hide that branch. Only a blank box is unknown.
   const enabled = form.watch("loyaltyEnabled");
   const redemptionValueInput = form.watch("loyaltyRedemptionValue");
   const redemptionValue =
-    typeof redemptionValueInput === "number" && redemptionValueInput > 0
-      ? redemptionValueInput
-      : undefined;
+    typeof redemptionValueInput === "number" ? redemptionValueInput : undefined;
   const redemption = redemptionState({ enabled, redemptionValue });
 
   const onSubmit = async (values: LoyaltySettingsValues) => {
@@ -65,8 +65,15 @@ export function LoyaltyForm() {
       setError(null);
       setSuccess(res.message);
       // The endpoint answers with `{ otpSent }` and no user, so the store
-      // keeps the pre-save copy until it is refetched.
-      dispatch(getUser());
+      // keeps the pre-save copy until it is refetched. The save already
+      // succeeded, so a failed refetch is reported without undoing it.
+      dispatch(getUser())
+        .unwrap()
+        .catch(() =>
+          setError(
+            "تنظیمات ذخیره شد، اما دریافت دوباره اطلاعات انجام نشد؛ صفحه را دوباره بارگذاری کنید.",
+          ),
+        );
     } catch (err) {
       setSuccess(null);
       setError(getApiMessage(err));
@@ -131,8 +138,8 @@ export function LoyaltyForm() {
         role="status"
         className={`rounded-xl border px-3 py-2 text-xs ${
           redemption.canRedeem
-            ? "border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300"
-            : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+            ? "border-green-500/30 bg-green-500/10 text-green-700 dark:border-green-400/30 dark:bg-green-500/15 dark:text-green-300"
+            : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300"
         }`}
       >
         {redemption.canRedeem
@@ -149,14 +156,17 @@ export function LoyaltyForm() {
         <Button
           type="button"
           variant="outline"
+          disabled={isBusy}
           onClick={() => form.reset(loyaltySettingsDefaults(user))}
         >
           لغو
         </Button>
       </div>
 
-      {success && <p className="text-green-600 text-sm">{success}</p>}
-      {error && <p className="text-red-600 text-sm">{error}</p>}
+      {success && (
+        <p className="text-green-600 dark:text-green-400 text-sm">{success}</p>
+      )}
+      {error && <p className="text-red-600 dark:text-red-400 text-sm">{error}</p>}
     </form>
   );
 }

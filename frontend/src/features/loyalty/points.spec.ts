@@ -7,6 +7,7 @@ import {
   normalizePointsEntry,
   pointsPageInfo,
   pointsReasonLabel,
+  pointsReasonTone,
   pointsValueToman,
   readCustomerPoints,
   redemptionState,
@@ -29,6 +30,14 @@ describe("points vocabulary", () => {
       "اصلاح",
     ]);
     expect(pointsReasonLabel(null)).toBe("نامشخص");
+  });
+
+  it("gives each reason its badge tone, with a neutral fallback", () => {
+    expect(pointsReasonTone("earn")).toBe("success");
+    expect(pointsReasonTone("redeem")).toBe("info");
+    expect(pointsReasonTone("expire")).toBe("danger");
+    expect(pointsReasonTone("adjust")).toBe("warning");
+    expect(pointsReasonTone(null)).toBe("neutral");
   });
 });
 

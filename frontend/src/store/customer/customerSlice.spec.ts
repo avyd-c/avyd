@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import reducer, { clearCurrent, clearPoints } from "./customerSlice";
+import reducer, { clearCurrent } from "./customerSlice";
 import {
   createCustomer,
   deleteCustomer,
@@ -217,6 +217,45 @@ describe("customerSlice", () => {
       expect(late.points.balance).toBe(0);
     });
 
+    it("ignores a late rejection for a replaced request", () => {
+      const pending2 = reducer(
+        reducer(undefined, getCustomerPoints.pending("req-1", pointsArgs)),
+        getCustomerPoints.pending("req-2", { ...pointsArgs, customerId: "c-2" }),
+      );
+      const late = reducer(
+        pending2,
+        getCustomerPoints.rejected(
+          new Error("late failure"),
+          "req-1",
+          pointsArgs,
+          { statusCode: 500, message: "خطای سرور" },
+        ),
+      );
+      expect(late.points.pending).toBe(true);
+      expect(late.points.lastError).toBeNull();
+      expect(late.points.customerId).toBe("c-2");
+    });
+
+    it("never paints an unreadable 200 body as an empty ledger", () => {
+      const pending = reducer(
+        undefined,
+        getCustomerPoints.pending("req-p", pointsArgs),
+      );
+      const unreadable = reducer(
+        pending,
+        getCustomerPoints.fulfilled(
+          { data: { balance: 10 } },
+          "req-p",
+          pointsArgs,
+        ),
+      );
+      expect(unreadable.points.pending).toBe(false);
+      expect(unreadable.points.customerId).toBeNull();
+      expect(unreadable.points.lastError).toMatchObject({
+        message: expect.stringContaining("قابل خواندن نبود"),
+      });
+    });
+
     it("keeps the raw rejection so a 403 can be told from a retryable error", () => {
       const pending = reducer(
         undefined,
@@ -235,13 +274,13 @@ describe("customerSlice", () => {
       expect(rejected.points.lastError).toMatchObject({ statusCode: 403 });
     });
 
-    it("drops the points with the customer and on demand", () => {
+    it("drops the points with the customer", () => {
       const ready = reducer(
         reducer(undefined, getCustomerPoints.pending("req-p", pointsArgs)),
         getCustomerPoints.fulfilled(pointsPayload, "req-p", pointsArgs),
       );
-      expect(reducer(ready, clearPoints()).points.balance).toBe(0);
       expect(reducer(ready, clearCurrent()).points.customerId).toBeNull();
+      expect(reducer(ready, clearCurrent()).points.balance).toBe(0);
     });
   });
 });

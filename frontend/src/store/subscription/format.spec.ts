@@ -41,6 +41,7 @@ const FREE_LIMITS: PlanLimitsResponse = {
   aiRequestsPerMonth: 0,
   employees: 0,
   cashRegisters: 0,
+  loyalty: false,
 };
 
 /** `plus` — mixed: unlimited counters, capped seats, all features on. */
@@ -55,6 +56,7 @@ const PLUS_LIMITS: PlanLimitsResponse = {
   aiRequestsPerMonth: 100,
   employees: 2,
   cashRegisters: 2,
+  loyalty: true,
 };
 
 /** `pro` — everything unlimited, every feature on. */
@@ -69,6 +71,7 @@ const PRO_LIMITS: PlanLimitsResponse = {
   aiRequestsPerMonth: 1000,
   employees: null,
   cashRegisters: null,
+  loyalty: true,
 };
 
 const ROW_ORDER = [
@@ -79,6 +82,7 @@ const ROW_ORDER = [
   "inventory",
   "receipts",
   "ai",
+  "loyalty",
   "employees",
   "cashRegisters",
 ];
@@ -291,6 +295,8 @@ describe("planFeatureRows", () => {
     expect(rowOf(PLUS_LIMITS, "orders").allowed).toBe(true);
     expect(rowOf(FREE_LIMITS, "ai").value).toBe(NOT_IN_PLAN_LABEL);
     expect(rowOf(FREE_LIMITS, "ai").allowed).toBe(false);
+    expect(rowOf(PLUS_LIMITS, "loyalty").value).toBe(ENABLED_LABEL);
+    expect(rowOf(FREE_LIMITS, "loyalty").value).toBe(NOT_IN_PLAN_LABEL);
   });
 
   it("renders a zero AI quota as not-in-plan on a plan with AI off", () => {
@@ -336,6 +342,7 @@ describe("featureGate", () => {
     expect(featureGate(FREE_LIMITS, "inventory")).toBe("blocked");
     expect(featureGate(FREE_LIMITS, "receipts")).toBe("blocked");
     expect(featureGate(FREE_LIMITS, "ai")).toBe("blocked");
+    expect(featureGate(FREE_LIMITS, "loyalty")).toBe("blocked");
   });
 
   it("is allowed when the plan includes the feature", () => {
@@ -344,7 +351,16 @@ describe("featureGate", () => {
       expect(featureGate(limits, "inventory")).toBe("allowed");
       expect(featureGate(limits, "receipts")).toBe("allowed");
       expect(featureGate(limits, "ai")).toBe("allowed");
+      expect(featureGate(limits, "loyalty")).toBe("allowed");
     }
+  });
+
+  it("keeps a snapshot without the loyalty field permissive", () => {
+    const withoutField: PlanLimitsResponse = {
+      ...PLUS_LIMITS,
+      loyalty: undefined,
+    };
+    expect(featureGate(withoutField, "loyalty")).toBe("allowed");
   });
 });
 

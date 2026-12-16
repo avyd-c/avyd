@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Gift, RefreshCw, Star, TrendingUp } from "lucide-react";
 import { Badge } from "@/components/Badge";
+import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
 import Pagination from "@/components/dashboard/Pagination";
@@ -79,13 +80,18 @@ export function PointsPanel({ customerId }: { customerId: string }) {
     if (pointsLoaded && page !== safePage) setPage(safePage);
   }, [pointsLoaded, page, safePage]);
 
-  const outstandingValue = pointsValueToman(
-    points.balance,
-    user?.loyaltyRedemptionValue,
-  );
+  // The tenant value lives on the owner row. An employee session carries the
+  // EmployeeSerializer payload instead, which has no loyalty settings, so the
+  // value is *unknown* there - never a 0 Toman liability for a real balance.
+  const redemptionValue =
+    typeof user?.loyaltyRedemptionValue === "number"
+      ? user.loyaltyRedemptionValue
+      : undefined;
+  const valueKnown = redemptionValue !== undefined;
+  const outstandingValue = pointsValueToman(points.balance, redemptionValue);
   const redemption = redemptionState({
     enabled: user?.loyaltyEnabled,
-    redemptionValue: user?.loyaltyRedemptionValue,
+    redemptionValue,
     balance: points.balance,
   });
   const requiredPlan = getPlanLimitRequiredPlan(points.lastError);
@@ -103,18 +109,20 @@ export function PointsPanel({ customerId }: { customerId: string }) {
           <Gift size={18} className="text-ember-600 dark:text-ember-200" />
           امتیازهای باشگاه مشتریان
         </h2>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           onClick={load}
           disabled={points.pending}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="gap-2"
         >
           <RefreshCw
             size={14}
             className={points.pending ? "animate-spin" : ""}
           />
           بروزرسانی
-        </button>
+        </Button>
       </div>
 
       {showLoading && (
@@ -168,8 +176,13 @@ export function PointsPanel({ customerId }: { customerId: string }) {
                 ارزش مانده امتیازها
               </p>
               <p className="mt-1 text-2xl font-bold text-ember-600 dark:text-ember-200">
-                {formatPrice(outstandingValue)}
+                {valueKnown ? formatPrice(outstandingValue) : "—"}
               </p>
+              {!valueKnown && (
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  ارزش هر امتیاز برای این حساب در دسترس نیست
+                </p>
+              )}
             </div>
           </div>
 
@@ -177,13 +190,13 @@ export function PointsPanel({ customerId }: { customerId: string }) {
             role="status"
             className={`rounded-xl border px-3 py-2 text-xs ${
               redemption.canRedeem
-                ? "border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300"
-                : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                ? "border-green-500/30 bg-green-500/10 text-green-700 dark:border-green-400/30 dark:bg-green-500/15 dark:text-green-300"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300"
             }`}
           >
             {redemption.canRedeem
               ? redemption.maxPoints !== null
-                ? `با این مانده، حداکثر ${formatNumber(redemption.maxPoints)} امتیاز در یک سفارش قابل خرج است.`
+                ? `با این مانده، حداکثر ${formatNumber(redemption.maxPoints)} امتیاز قابل خرج است.`
                 : "امتیازهای این مشتری در سفارش‌های پنل کارکنان قابل خرج است."
               : redemption.reason}
           </div>
