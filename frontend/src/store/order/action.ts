@@ -167,7 +167,9 @@ function parsePointsToRedeem(
   // omitted rather than sent, because the backend DTO's Min(1) rejects 0.
   if (n === 0) return {};
   if (!Number.isInteger(n) || n < 1 || n > 2147483647) {
-    return { error: "امتیاز قابل استفاده باید عددی صحیح و حداقل ۱ باشد." };
+    return {
+      error: "امتیاز قابل استفاده باید عددی صحیح بین ۱ تا ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد.",
+    };
   }
   return { points: n };
 }

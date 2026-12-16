@@ -4159,6 +4159,57 @@ describe('OrderService', () => {
       expect(result.paymentMethod).toBe('credit');
     });
 
+    it('redeems points on the cashier path in the order transaction', async () => {
+      const ctx = setup();
+      wireCashierOk(ctx);
+      const customerId = randomUUID();
+      ctx.customerService.requireOwned.mockResolvedValue({
+        id: customerId,
+        phone: '09120000000',
+      });
+      const priced = {
+        userId: ownerId,
+        customerId,
+        points: 500,
+        redemptionValue: 2,
+        amount: 1000,
+      };
+      ctx.loyaltyService.quoteRedemption.mockResolvedValue(priced);
+      // One sentinel tx: the quote, the order write and the debit must all
+      // receive it, so a dropped `allowRedeem` on the cashier path would show
+      // up as a missing call, never as a silently un-redeemed employee order.
+      const tx = {
+        discountCode: ctx.prisma.discountCode,
+        user: ctx.prisma.user,
+      };
+      ctx.prisma.$transaction.mockImplementation(
+        (fn: (client: unknown) => unknown) => fn(tx),
+      );
+
+      const result = await ctx.service.createCashierOrder(
+        ownerId,
+        employeeId,
+        cashierDto({ customerId, pointsToRedeem: 500 }),
+      );
+
+      expect(ctx.loyaltyService.quoteRedemption).toHaveBeenCalledWith(tx, {
+        userId: ownerId,
+        customerId,
+        points: 500,
+        maxAmount: 360000,
+      });
+      expect(ctx.orderRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ discount: 1000, total: 359000 }),
+        tx,
+      );
+      expect(ctx.loyaltyService.recordRedemption).toHaveBeenCalledWith(
+        tx,
+        result.id,
+        priced,
+      );
+      expect(result).toMatchObject({ discount: 1000, total: 359000 });
+    });
+
     it('keeps the dine_in table rule for cashier orders', async () => {
       const ctx = setup();
       wireCashierOk(ctx);
