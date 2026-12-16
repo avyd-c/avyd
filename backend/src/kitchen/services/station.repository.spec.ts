@@ -62,6 +62,27 @@ describe('StationRepository', () => {
     expect(station.findFirst).not.toHaveBeenCalled();
   });
 
+  it('probes an exact name inside the tenant', async () => {
+    const { repository, station } = setup();
+    station.findFirst.mockResolvedValue(null);
+
+    await repository.findOwnedByName(ownerId, 'Grill');
+
+    expect(firstArg(station.findFirst)).toEqual({
+      where: { ownerId, name: 'Grill' },
+    });
+  });
+
+  it('short-circuits an empty name or malformed owner without querying', async () => {
+    const { repository, station } = setup();
+
+    await expect(repository.findOwnedByName(ownerId, '')).resolves.toBeNull();
+    await expect(
+      repository.findOwnedByName('nope', 'Grill'),
+    ).resolves.toBeNull();
+    expect(station.findFirst).not.toHaveBeenCalled();
+  });
+
   it('lists one tenant, ordered for the board', async () => {
     const { repository, station } = setup();
 
@@ -93,6 +114,31 @@ describe('StationRepository', () => {
     });
     // Nothing moved: no follow-up read of another tenant's row.
     expect(station.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('reads the updated row back with its routed-item count', async () => {
+    const { repository, station } = setup();
+    const id = randomUUID();
+    const row = {
+      id,
+      ownerId,
+      name: 'Bar',
+      isActive: true,
+      sortOrder: 0,
+      createdAt: new Date('2026-12-16T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-16T10:05:00.000Z'),
+      _count: { items: 2 },
+    };
+    station.updateMany.mockResolvedValue({ count: 1 });
+    station.findUnique.mockResolvedValue(row);
+
+    await expect(repository.update(ownerId, id, { name: 'Bar' })).resolves.toBe(
+      row,
+    );
+    expect(station.findUnique).toHaveBeenCalledWith({
+      where: { id },
+      include: { _count: { select: { items: true } } },
+    });
   });
 
   it('deletes only inside the tenant', async () => {

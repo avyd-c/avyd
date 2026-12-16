@@ -11,7 +11,7 @@ import { REQUIRED_CAPABILITIES } from '../../auth/decorators/capabilities.decora
 import { CapabilitiesGuard } from '../../auth/guards/capabilities.guard';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { DataResult, MessageResult } from '../../common/response/result';
+import { MessageResult, PaginatedResult } from '../../common/response/result';
 import { ResponseFactory } from '../../common/response/response.factory';
 import { OrderController } from '../../order/controllers/order.controller';
 import { KitchenController } from './kitchen.controller';
@@ -33,17 +33,24 @@ function setup() {
 }
 
 describe('KitchenController', () => {
-  it('returns the queue page as plain data', async () => {
+  it('returns the queue page as a paginated result', async () => {
     const { controller, kitchenService } = setup();
-    const query = { pageNumber: 1, pageSize: 20 } as never;
+    const query = { pageNumber: 2, pageSize: 10 } as never;
 
     const result = await controller.listKitchenOrders(query, {
       userId: ownerId,
     } as never);
 
     expect(kitchenService.listQueue).toHaveBeenCalledWith(ownerId, query);
-    expect(result).toBeInstanceOf(DataResult);
-    expect(result.data).toMatchObject({ items: [], total: 0 });
+    expect(result).toBeInstanceOf(PaginatedResult);
+    // The page arithmetic reaches the envelope's meta, like every other list.
+    expect(result).toMatchObject({
+      items: [],
+      page: 2,
+      limit: 10,
+      total: 0,
+      totalPages: 0,
+    });
   });
 
   it('scopes an employee token to its owner tenant', async () => {

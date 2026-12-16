@@ -78,7 +78,6 @@ describe('KitchenService', () => {
 
       // 9 minutes since the ticket reached the kitchen, not 6 since the last
       // move, and not anything a client sent: the DTO carries no clock.
-      expect(res.serverTime).toBe(now.toISOString());
       expect(res.items[0]).toMatchObject({
         kitchenEnteredAt: '2026-12-16T10:01:00.000Z',
         elapsedSeconds: 540,
@@ -100,7 +99,7 @@ describe('KitchenService', () => {
       });
     });
 
-    it('uses ONE server timestamp for every ticket of a page', async () => {
+    it('measures every ticket of a page against the same now', async () => {
       const { service, kitchenRepo } = setup();
       kitchenRepo.findQueue.mockResolvedValue({
         orders: [
@@ -121,9 +120,12 @@ describe('KitchenService', () => {
       const res = await service.listQueue(ownerId, query());
 
       expect(res.items.map((item) => item.elapsedSeconds)).toEqual([540, 420]);
-      expect(new Set(res.items.map((item) => item.kitchenEnteredAt)).size).toBe(
-        2,
-      );
+      // 9 min vs 7 min: the 2-minute gap is exactly the difference between the
+      // two entry times, so both were measured against one `now`.
+      expect(
+        new Date(res.items[1].kitchenEnteredAt).getTime() -
+          new Date(res.items[0].kitchenEnteredAt).getTime(),
+      ).toBe((540 - 420) * 1000);
     });
 
     it('pages from the DTO bounds', async () => {

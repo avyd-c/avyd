@@ -65,4 +65,14 @@ describe('KitchenRepository', () => {
     ).resolves.toEqual({ orders: [], total: 0 });
     expect(order.findMany).not.toHaveBeenCalled();
   });
+
+  it('reads nothing for a malformed tenant instead of querying', async () => {
+    const { repository, order } = setup();
+
+    await expect(
+      repository.findQueue('nope', { skip: 0, take: 20 }),
+    ).resolves.toEqual({ orders: [], total: 0 });
+    expect(order.findMany).not.toHaveBeenCalled();
+    expect(order.count).not.toHaveBeenCalled();
+  });
 });

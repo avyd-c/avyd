@@ -154,6 +154,28 @@ describe('StationService', () => {
         service.update(ownerId, { id: randomUUID(), isActive: false } as never),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('answers 404 for another tenant’s station before any write', async () => {
+      const { service, stationRepo } = setup();
+      stationRepo.findOwnedById.mockResolvedValue(null);
+
+      await expect(
+        service.update(ownerId, { id: randomUUID(), name: 'Bar' } as never),
+      ).rejects.toThrow(new NotFoundException('kitchen.station_not_found'));
+
+      expect(stationRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('maps a lost unique race on update to the same conflict as create', async () => {
+      const { service, stationRepo } = setup();
+      const existing = stationWithCount();
+      stationRepo.findOwnedById.mockResolvedValue(existing);
+      stationRepo.update.mockRejectedValue({ code: 'P2002' });
+
+      await expect(
+        service.update(ownerId, { id: existing.id, name: 'Bar' } as never),
+      ).rejects.toThrow(new ConflictException('kitchen.station_name_exists'));
+    });
   });
 
   describe('remove', () => {
@@ -250,6 +272,23 @@ describe('StationService', () => {
       ).rejects.toThrow(new NotFoundException('kitchen.station_not_found'));
 
       expect(stationRepo.assignItem).not.toHaveBeenCalled();
+    });
+
+    it('maps a station deleted mid-assignment to 404, never a 500', async () => {
+      const { service, stationRepo } = setup();
+      const itemId = randomUUID();
+      const stationId = randomUUID();
+      stationRepo.findOwnedItem.mockResolvedValue({
+        id: itemId,
+        stationId: null,
+      });
+      // The ownership check still saw it; the FK then refused the write.
+      stationRepo.findOwnedById.mockResolvedValue(stationWithCount());
+      stationRepo.assignItem.mockRejectedValue({ code: 'P2003' });
+
+      await expect(
+        service.assignItem(ownerId, { itemId, stationId } as never),
+      ).rejects.toThrow(new NotFoundException('kitchen.station_not_found'));
     });
   });
 });

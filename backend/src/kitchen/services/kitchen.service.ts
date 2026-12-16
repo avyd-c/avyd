@@ -32,10 +32,8 @@ export interface KitchenOrderView {
   items: KitchenOrderItemView[];
 }
 
-/** The queue page plus the server clock it was measured on (#203). */
-export interface KitchenQueueResponse {
-  /** ISO 8601 server time at which every elapsed value was computed. */
-  serverTime: string;
+/** One page of the kitchen queue; the page arithmetic rides in the meta. */
+export interface KitchenQueuePage {
   items: KitchenOrderView[];
   total: number;
 }
@@ -59,7 +57,7 @@ export class KitchenService {
   async listQueue(
     ownerId: string,
     query: ListKitchenOrdersDto,
-  ): Promise<KitchenQueueResponse> {
+  ): Promise<KitchenQueuePage> {
     const { orders, total } = await this.kitchenRepo.findQueue(ownerId, {
       stationId: query.stationId,
       skip: (query.pageNumber - 1) * query.pageSize,
@@ -69,7 +67,6 @@ export class KitchenService {
     // response must not disagree about "now" because the mapping took time.
     const now = new Date();
     return {
-      serverTime: now.toISOString(),
       items: orders.map((order) => this.toView(order, now, query.stationId)),
       total,
     };

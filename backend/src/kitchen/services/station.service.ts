@@ -4,7 +4,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { isUniqueViolation } from '../../common/prisma/prisma-errors';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../../common/prisma/prisma-errors';
 import { withWireId, withWireIds } from '../../common/utils/wire';
 import type { WithWireId } from '../../common/utils/wire';
 import { CreateStationDto } from '../dto/create-station.dto';
@@ -154,11 +157,18 @@ export class StationService {
       const station = await this.stationRepo.findOwnedById(ownerId, stationId);
       if (!station) throw new NotFoundException('kitchen.station_not_found');
     }
-    const written = await this.stationRepo.assignItem(
-      ownerId,
-      item.id,
-      stationId,
-    );
+    let written: boolean;
+    try {
+      written = await this.stationRepo.assignItem(ownerId, item.id, stationId);
+    } catch (err) {
+      // The station was deleted between the ownership check above and this
+      // write: the FK refuses it (P2003). Same 404 as a foreign station,
+      // never a 500.
+      if (isForeignKeyViolation(err)) {
+        throw new NotFoundException('kitchen.station_not_found');
+      }
+      throw err;
+    }
     if (!written) throw new NotFoundException('menu.item_not_found');
     return { itemId: item.id, stationId };
   }

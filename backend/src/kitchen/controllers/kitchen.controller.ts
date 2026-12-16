@@ -46,8 +46,17 @@ export class KitchenController {
     @User() user: payloadType,
   ) {
     const ownerId = user.ownerId || user.userId;
-    return this.results.data(
-      await this.kitchenService.listQueue(ownerId, query),
+    const { items, total } = await this.kitchenService.listQueue(
+      ownerId,
+      query,
+    );
+    // Same envelope as every other list: the tickets in `data`, the page
+    // arithmetic in `meta`.
+    return this.results.paginated(
+      items,
+      query.pageNumber,
+      query.pageSize,
+      total,
     );
   }
 
