@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ChevronDown } from "lucide-react";
 import { updateItemInput, updateItemSchema, updateItemValues } from "../schemas";
 import { InputField } from "@/components/forms/fields/InputField";
 import { PriceField } from "@/components/forms/fields/PriceField";
@@ -9,6 +10,8 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
 import { CheckBoxField } from "@/components/forms/fields/CheckBoxField";
 import { updateItem } from "@/store/menu/action";
+import { assignItemStation, getStations } from "@/store/station/action";
+import { sortStations } from "@/features/kitchen/board";
 import type { UploadProgress } from "@/store/menu/action";
 import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
 import type { TranslationEntry } from "../languages";
@@ -57,6 +60,9 @@ interface EditItemFormProps {
  */
 const FORM_ERROR = "فرم کامل نیست. فیلدهای مشخص‌شده را بررسی کنید.";
 
+/** Sentinel of the station select: unroute the item instead of routing it. */
+const UNROUTED_STATION = "__none__";
+
 export function EditItemForm({
   onClose,
   defaultValue,
@@ -65,6 +71,7 @@ export function EditItemForm({
   const dispatch = useAppDispatch();
   const pending = useAppSelector((state) => state.menu.pending);
   const currentPlan = useAppSelector((state) => state.subscription.current);
+  const stations = useAppSelector((state) => state.station.items);
   const recipeEnabled =
     !onSubmitProp &&
     (currentPlan === null ||
@@ -85,6 +92,10 @@ export function EditItemForm({
   const [originalRecipe, setOriginalRecipe] =
     useState<RecipeDraft>(emptyRecipeDraft);
   const [recipeError, setRecipeError] = useState<string | null>(null);
+  // The station is a separate `/station/assign` write, not a field of the item
+  // DTO, so it lives in local state: "" leaves the routing untouched,
+  // UNROUTED clears it, any other value is a station id to route to.
+  const [stationChoice, setStationChoice] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
 
   const form = useForm<updateItemInput, unknown, updateItemValues>({
@@ -146,6 +157,20 @@ export function EditItemForm({
     setOriginalRecipe(next);
     setRecipeError(null);
   }, [recipeEnabled, storedRecipe, defaultValue.id]);
+
+  // Station routing is an owner action on a saved item; the draft editor
+  // (`onSubmitProp`) persists the row itself later, so the select is only
+  // offered in the self-contained editor. A failed read leaves the select
+  // with just «بدون تغییر» and never blocks the item save. The boolean (not
+  // the callback) is the dependency: an inline `onSubmit` changes identity on
+  // every parent render and would re-dispatch the read each time.
+  const stationSelectEnabled = !onSubmitProp;
+  useEffect(() => {
+    if (!stationSelectEnabled) return;
+    void dispatch(getStations({ limit: 100, isActive: true }))
+      .unwrap()
+      .catch(() => {});
+  }, [dispatch, stationSelectEnabled]);
 
   const onInvalid = () => {
     setFormError(FORM_ERROR);
@@ -213,6 +238,17 @@ export function EditItemForm({
       if (recipeRemoved) {
         await dispatch(deleteRecipe(defaultValue.id)).unwrap();
       }
+      // A station choice is a second, separate write; a failure keeps the
+      // modal open so the routing can be retried without losing the form.
+      if (stationChoice && !onSubmitProp) {
+        await dispatch(
+          assignItemStation({
+            itemId: defaultValue.id,
+            stationId:
+              stationChoice === UNROUTED_STATION ? null : stationChoice,
+          })
+        ).unwrap();
+      }
       notifySuccess(res.message, "آیتم به‌روزرسانی شد");
       onClose();
     } catch (err) {
@@ -262,6 +298,45 @@ export function EditItemForm({
             label="موجود"
           />
         </div>
+        {!onSubmitProp && (
+          <div className="flex flex-col space-y-1">
+            <label
+              htmlFor="item-station"
+              className="text-sm font-medium text-stone-700 dark:text-stone-300"
+            >
+              ایستگاه آماده‌سازی
+              <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                {" "}
+                (اختیاری)
+              </span>
+            </label>
+            <div className="relative">
+              <select
+                id="item-station"
+                value={stationChoice}
+                onChange={(event) => setStationChoice(event.target.value)}
+                className="w-full py-2 px-3 appearance-none cursor-pointer pe-8 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
+              >
+                <option value="">بدون تغییر</option>
+                <option value={UNROUTED_STATION}>بدون ایستگاه (حذف اتصال)</option>
+                {sortStations(stations).map((station) => (
+                  <option key={station.id} value={station.id}>
+                    {station.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={16}
+                aria-hidden="true"
+                className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-stone-500 dark:text-stone-400"
+              />
+            </div>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              مسیر فعلی آیتم از سرور خوانده نمی‌شود؛ انتخاب یک ایستگاه آن را
+              جایگزین می‌کند.
+            </p>
+          </div>
+        )}
         <FileUploadField
           control={form.control}
           name="image"

@@ -14,13 +14,13 @@ import {
 } from "./capabilities";
 
 /**
- * The 17 codes are the backend vocabulary
+ * The 19 codes are the backend vocabulary
  * (`backend/src/employee/employee-capabilities.ts`). If the backend renames
  * or adds one, the picker must follow instead of silently dropping it on the
  * floor via `normalizeCapabilities`.
  */
 describe("capability vocabulary", () => {
-  it("mirrors the backend's 17 codes exactly", () => {
+  it("mirrors the backend's 19 codes exactly", () => {
     // Pinned literally on purpose: a rename on either side must fail here
     // instead of silently dropping the code through `normalizeCapabilities`.
     expect(EMPLOYEE_CAPABILITIES).toEqual([
@@ -41,6 +41,8 @@ describe("capability vocabulary", () => {
       "shifts:read",
       "shifts:write",
       "registers:read",
+      "kitchen:read",
+      "kitchen:write",
     ]);
   });
 
@@ -60,7 +62,7 @@ describe("capability vocabulary", () => {
       group.capabilities.map((capability) => capability.code),
     );
     expect(grouped.sort()).toEqual([...EMPLOYEE_CAPABILITIES].sort());
-    expect(CAPABILITY_GROUPS).toHaveLength(11);
+    expect(CAPABILITY_GROUPS).toHaveLength(12);
     expect(CAPABILITY_GROUPS.map((group) => group.resource)).toEqual([
       ...CAPABILITY_RESOURCES,
     ]);

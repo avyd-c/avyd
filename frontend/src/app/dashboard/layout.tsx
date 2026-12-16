@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChefHat,
   Contact,
+  CookingPot,
   CreditCard,
   FileText,
   Home,
@@ -86,6 +87,13 @@ const links: {
     icon: <ShoppingCart />,
     label: "سفارشات",
     description: "پیگیری سفارش‌های فعال",
+    section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/kitchen",
+    icon: <CookingPot />,
+    label: "آشپزخانه",
+    description: "صف سفارش‌ها روی صفحه آشپزخانه",
     section: "منو و سفارش",
   },
   {

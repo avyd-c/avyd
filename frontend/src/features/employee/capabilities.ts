@@ -42,6 +42,11 @@ export const EMPLOYEE_CAPABILITIES = [
   "shifts:write",
   // the registers an employee is assigned to.
   "registers:read",
+  // kitchen display (#203): the queue read and the preparing→ready move.
+  // Deliberately NOT `orders:write`: a kitchen token must not reach the
+  // order status/cancel/tender/payment routes.
+  "kitchen:read",
+  "kitchen:write",
 ] as const;
 
 export type EmployeeCapability = (typeof EMPLOYEE_CAPABILITIES)[number];
@@ -59,6 +64,7 @@ export const CAPABILITY_RESOURCES = [
   "employees",
   "shifts",
   "registers",
+  "kitchen",
 ] as const;
 
 export type CapabilityResource = (typeof CAPABILITY_RESOURCES)[number];
@@ -76,6 +82,7 @@ export const RESOURCE_LABELS: Record<CapabilityResource, string> = {
   employees: "کارمندان",
   shifts: "شیفت‌ها",
   registers: "صندوق‌ها",
+  kitchen: "آشپزخانه",
 };
 
 export interface CapabilityMeta {
@@ -194,6 +201,18 @@ export const CAPABILITY_META: readonly CapabilityMeta[] = [
     label: "مشاهده صندوق‌ها",
     description: "دیدن صندوق‌هایی که به کارمند سپرده شده‌اند.",
   },
+  {
+    code: "kitchen:read",
+    resource: "kitchen",
+    label: "مشاهده صفحه آشپزخانه",
+    description: "دیدن صف سفارش‌ها و ایستگاه‌های آشپزخانه.",
+  },
+  {
+    code: "kitchen:write",
+    resource: "kitchen",
+    label: "اعلام آمادگی سفارش",
+    description: "تغییر وضعیت سفارش از در حال آماده‌سازی به آماده.",
+  },
 ];
 
 export interface CapabilityGroup {
@@ -228,7 +247,7 @@ export function groupCapabilitiesByResource(
   return groups;
 }
 
-/** The picker's groups: all 17 codes under their 11 resources. */
+/** The picker's groups: all 19 codes under their 12 resources. */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] =
   groupCapabilitiesByResource();
 
