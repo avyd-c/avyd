@@ -2,6 +2,7 @@ import { createSlice, PayloadAction, SerializedError } from "@reduxjs/toolkit";
 import {
   getUser,
   updateBusinessInfo,
+  updateLoyaltyInfo,
   updateProfileInfo,
 } from "./action";
 import { employeeLogin, login, logoutAPI, setPassword, verifyOtp } from "../auth/action";
@@ -33,6 +34,15 @@ export type UserType = {
    */
   serviceChargeRate?: number;
   taxRate?: number;
+  /**
+   * Loyalty programme settings (#322/#324), read back from `/user/me`. Basis
+   * points for the earn rate (100 = 1%), Toman per point for the redemption
+   * value, days until expiry (0 = never).
+   */
+  loyaltyEnabled?: boolean;
+  loyaltyEarnRate?: number;
+  loyaltyRedemptionValue?: number;
+  loyaltyExpiryDays?: number;
   role: "user" | "admin" | "employee";
   password?: boolean;
   currentPlan?: string;
@@ -157,7 +167,11 @@ export const userSlice = createSlice({
     // address back until the code lands), so without this case nothing would
     // ever clear `pending` on that path and the button would stay disabled on
     // "لطفا صبر کنید..." until the user navigated away.
-    for (const thunk of [updateProfileInfo, updateBusinessInfo]) {
+    for (const thunk of [
+      updateProfileInfo,
+      updateBusinessInfo,
+      updateLoyaltyInfo,
+    ]) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.fulfilled, (state) => setDone(state));
       builder.addCase(thunk.rejected, (state, action) =>

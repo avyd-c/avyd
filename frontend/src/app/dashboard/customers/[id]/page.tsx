@@ -7,6 +7,7 @@ import {
   ArrowRight,
   CalendarDays,
   CreditCard,
+  Gift,
   MessageSquare,
   Pencil,
   Phone,
@@ -32,6 +33,7 @@ import {
 import { preferenceEntries } from "@/features/customer/preferences";
 import { CustomerForm } from "@/features/customer/forms/CustomerForm";
 import { CustomerNotesForm } from "@/features/customer/forms/CustomerNotesForm";
+import { PointsPanel } from "@/features/loyalty/PointsPanel";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
@@ -56,6 +58,7 @@ type TabIcon = ForwardRefExoticComponent<
 const TAB_ICONS: Record<CustomerTab, TabIcon> = {
   orders: ShoppingCart,
   debts: CreditCard,
+  points: Gift,
   notes: StickyNote,
   complaints: MessageSquare,
 };
@@ -343,6 +346,8 @@ export default function CustomerDetailPage() {
                     </p>
                   )}
                 </Card>
+              ) : tab === "points" ? (
+                <PointsPanel customerId={current._id} />
               ) : (
                 <RelatedTabCard tab={tab} phone={current.phone} />
               )}
@@ -366,7 +371,7 @@ function RelatedTabCard({
   tab,
   phone,
 }: {
-  tab: Exclude<CustomerTab, "notes">;
+  tab: Exclude<CustomerTab, "notes" | "points">;
   phone: string;
 }) {
   const link = customerTabLink(tab);

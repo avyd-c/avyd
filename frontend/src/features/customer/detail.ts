@@ -8,7 +8,7 @@ import type { CustomerNotesBody } from "./types";
  * `POST /customer/update` body the notes form sends.
  */
 
-export const CUSTOMER_TABS = ["orders", "debts", "notes", "complaints"] as const;
+export const CUSTOMER_TABS = ["orders", "debts", "points", "notes", "complaints"] as const;
 export type CustomerTab = (typeof CUSTOMER_TABS)[number];
 
 /**
@@ -24,6 +24,7 @@ export function toCustomerTab(value: string | null | undefined): CustomerTab {
 const CUSTOMER_TAB_LABELS: Record<CustomerTab, string> = {
   orders: "سفارش‌ها",
   debts: "بدهی‌ها",
+  points: "امتیازها",
   notes: "یادداشت",
   complaints: "شکایت‌ها",
 };
@@ -76,9 +77,12 @@ export interface CustomerTabLink {
  * pages keep their filters in local state (they read no query params from the
  * URL), so a `?search=` link would silently not filter anything. The
  * description says exactly that and points at each page's own search box.
+ *
+ * `notes` and `points` render inline (their forms and ledger read the customer
+ * id directly), so they are not part of this map.
  */
 export function customerTabLink(
-  tab: Exclude<CustomerTab, "notes">,
+  tab: Exclude<CustomerTab, "notes" | "points">,
 ): CustomerTabLink {
   switch (tab) {
     case "orders":
