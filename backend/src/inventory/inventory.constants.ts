@@ -52,3 +52,19 @@ export const RECEIVABLE_PURCHASE_ORDER_STATUSES = [
   'approved',
   'partially_received',
 ] as const;
+
+/**
+ * #204: physical stock-count lifecycle, mirroring the Prisma
+ * `InventoryCountStatus` enum. `draft` is editable and countable, `counted`
+ * awaits the owner's approval, and `approved` / `cancelled` are terminal.
+ */
+export const INVENTORY_COUNT_STATUSES = [
+  'draft',
+  'counted',
+  'approved',
+  'cancelled',
+] as const;
+export type InventoryCountStatus = (typeof INVENTORY_COUNT_STATUSES)[number];
+
+/** Statuses a count may still be cancelled from. */
+export const CANCELLABLE_COUNT_STATUSES = ['draft', 'counted'] as const;

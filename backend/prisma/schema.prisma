@@ -186,6 +186,17 @@ enum PurchaseOrderStatus {
   cancelled
 }
 
+// #204: physical stock-count lifecycle. `draft` lines may still be counted,
+// `counted` is the submitted snapshot waiting for the owner, `approved` has
+// posted its adjustments (terminal), `cancelled` is terminal from draft/counted.
+// Mirrors INVENTORY_COUNT_STATUSES in inventory.constants.ts.
+enum InventoryCountStatus {
+  draft
+  counted
+  approved
+  cancelled
+}
+
 enum PlanKey {
   free
   plus
@@ -384,6 +395,9 @@ model User {
   // #204: suppliers and purchase orders of this business.
   suppliers                    Supplier[]
   purchaseOrders               PurchaseOrder[]
+  inventoryCounts              InventoryCount[]        @relation("InventoryCountOwner")
+  inventoryCountsCounted       InventoryCount[]        @relation("InventoryCountCounter")
+  inventoryCountsApproved      InventoryCount[]        @relation("InventoryCountApprover")
   recipes                      Recipe[]
   recipeVersions               RecipeVersion[]         @relation("RecipeVersionOwner")
   recipeVersionsCreated        RecipeVersion[]         @relation("RecipeVersionCreator")
@@ -1315,6 +1329,7 @@ model InventoryItem {
   recipeVersionIngredients RecipeVersionIngredient[]
   orderStockDebits         OrderStockDebit[]
   purchaseOrderItems       PurchaseOrderItem[]
+  countLines               InventoryCountLine[]
 
   @@index([userId, name])
   @@index([userId, isDeleted])
@@ -1552,6 +1567,73 @@ model PurchaseOrderReceipt {
 
   @@unique([purchaseOrderId, idempotencyKey])
   @@map("purchase_order_receipts")
+}
+
+// ─── Stock counts (#204) ──────────────────────────────────────────────────
+
+// A physical count session. Creation snapshots each line's system quantity;
+// counting fills the counted quantity and the variance derived from it
+// (counted − system). Approval is the ONLY stock write: it posts one
+// ADJUSTMENT ledger row per non-zero line in a single transaction and flips
+// the status counted → approved, which is claimed atomically so a second
+// approval can never post again. Cancelling writes no stock at all.
+model InventoryCount {
+  id String @id @default(uuid()) @db.Uuid
+
+  ownerId String @db.Uuid
+  owner   User   @relation("InventoryCountOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  status InventoryCountStatus @default(draft)
+  notes  String              @default("")
+
+  countedBy String? @db.Uuid
+  counter   User?   @relation("InventoryCountCounter", fields: [countedBy], references: [id], onDelete: SetNull)
+
+  approvedBy String? @db.Uuid
+  approver   User?   @relation("InventoryCountApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  countedAt   DateTime? @db.Timestamptz(3)
+  approvedAt  DateTime? @db.Timestamptz(3)
+  cancelledAt DateTime? @db.Timestamptz(3)
+
+  // Shared `groupId` of every ADJUSTMENT row this approval wrote.
+  resultingGroupId String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  lines InventoryCountLine[]
+
+  @@index([ownerId, status, createdAt(sort: Desc)])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@map("inventory_counts")
+}
+
+// One counted item. `systemQty` is frozen at session creation, `countedQty`
+// is filled in base units, `variance` is counted − system (null until
+// counted). Quantities are base units (g / ml / pcs), like every stock field.
+model InventoryCountLine {
+  id String @id @default(uuid()) @db.Uuid
+
+  countId String         @db.Uuid
+  count   InventoryCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+
+  itemId String        @db.Uuid
+  item   InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  itemNameSnapshot String
+  baseUnit         String
+
+  systemQty  Float
+  countedQty Float?
+  variance   Float?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([countId, itemId])
+  @@index([itemId])
+  @@map("inventory_count_lines")
 }
 
 model Recipe {

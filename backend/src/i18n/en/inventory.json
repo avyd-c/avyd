@@ -46,5 +46,20 @@
   "purchase_order_not_cancellable": "This purchase order cannot be cancelled.",
   "purchase_order_not_deletable": "Only a draft purchase order can be deleted.",
   "purchase_order_over_receive": "The delivered quantity exceeds what is still open on the order.",
-  "purchase_order_receive_conflict": "Receiving conflicted with a concurrent request."
+  "purchase_order_receive_conflict": "Receiving conflicted with a concurrent request.",
+  "count_not_found": "Stock count not found.",
+  "count_line_not_found": "Stock count line not found.",
+  "count_created": "Stock count created.",
+  "count_updated": "Stock count updated.",
+  "count_submitted": "Stock count submitted for approval.",
+  "count_approved": "Stock count approved and stock adjusted.",
+  "count_cancelled": "Stock count cancelled.",
+  "count_deleted": "Stock count deleted.",
+  "count_not_editable": "Only a draft stock count can be edited.",
+  "count_not_submittable": "This stock count cannot be submitted.",
+  "count_not_approvable": "This stock count cannot be approved.",
+  "count_not_cancellable": "This stock count cannot be cancelled.",
+  "count_not_deletable": "Only a draft stock count can be deleted.",
+  "count_incomplete": "Every line must be counted before submitting.",
+  "count_duplicate_item": "The same item appears twice in the count."
 }

@@ -17,6 +17,9 @@ import { PurchaseOrderRepository } from './services/purchase-order.repository';
 import { PurchaseOrderService } from './services/purchase-order.service';
 import { SupplierController } from './controller/supplier.controller';
 import { PurchaseOrderController } from './controller/purchase-order.controller';
+import { InventoryCountRepository } from './services/inventory-count.repository';
+import { InventoryCountService } from './services/inventory-count.service';
+import { InventoryCountController } from './controller/inventory-count.controller';
 
 @Module({
   imports: [
@@ -43,12 +46,16 @@ import { PurchaseOrderController } from './controller/purchase-order.controller'
     SupplierService,
     PurchaseOrderRepository,
     PurchaseOrderService,
+    // #204: physical stock counts and their approval.
+    InventoryCountRepository,
+    InventoryCountService,
   ],
   controllers: [
     InventoryController,
     RecipeController,
     SupplierController,
     PurchaseOrderController,
+    InventoryCountController,
   ],
   exports: [InventoryService, RecipeService],
 })
