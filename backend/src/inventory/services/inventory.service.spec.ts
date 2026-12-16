@@ -269,6 +269,39 @@ describe('InventoryService', () => {
       expect(result.batch._id).toBeTruthy();
     });
 
+    it('links a purchase-order receipt to its ordered line and ledger reference', async () => {
+      const { service, prisma, tx } = setup();
+      const item = itemRow({ currentStock: 0 });
+      const purchaseOrderItemId = randomUUID();
+      const purchaseOrderId = randomUUID();
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 0 }]);
+      tx.stockBatch.create.mockResolvedValue(batchRow({ itemId: item.id }));
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+
+      await service.stockIn(
+        userId,
+        { itemId: item.id, qty: 1, unit: 'kg', unitPrice: 10 } as never,
+        userId,
+        tx as never,
+        {
+          purchaseOrderItemId,
+          referenceType: 'PURCHASE_ORDER',
+          referenceId: purchaseOrderId,
+        },
+      );
+
+      expect(tx.stockBatch.create).toHaveBeenCalledWith({
+        data: objectContaining({ purchaseOrderItemId }),
+      });
+      expect(tx.inventoryTransaction.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          referenceType: 'PURCHASE_ORDER',
+          referenceId: purchaseOrderId,
+        }),
+      });
+    });
+
     it('rejects stock-in for missing or foreign items without opening a transaction', async () => {
       const { service, prisma, tx } = setup();
       prisma.inventoryItem.findFirst.mockResolvedValue(null);

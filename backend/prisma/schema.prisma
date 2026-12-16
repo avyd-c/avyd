@@ -174,6 +174,18 @@ enum AdjustmentDirection {
   OUT
 }
 
+// #204: purchase-order lifecycle. `draft` is editable paperwork, `approved`
+// is the commitment, receipts move it to `partially_received` and finally
+// `received`, and `cancelled` is terminal and only reachable while no stock
+// has arrived. Mirrors PURCHASE_ORDER_STATUSES in the backend DTO.
+enum PurchaseOrderStatus {
+  draft
+  approved
+  partially_received
+  received
+  cancelled
+}
+
 enum PlanKey {
   free
   plus
@@ -369,6 +381,9 @@ model User {
   stockProposals               StockProposal[]         @relation("StockProposalOwner")
   stockProposalsProposedByUser StockProposal[]         @relation("StockProposalProposerUser")
   stockProposalsDecided        StockProposal[]         @relation("StockProposalDecider")
+  // #204: suppliers and purchase orders of this business.
+  suppliers                    Supplier[]
+  purchaseOrders               PurchaseOrder[]
   recipes                      Recipe[]
   recipeVersions               RecipeVersion[]         @relation("RecipeVersionOwner")
   recipeVersionsCreated        RecipeVersion[]         @relation("RecipeVersionCreator")
@@ -1299,6 +1314,7 @@ model InventoryItem {
   recipeIngredients        RecipeIngredient[]
   recipeVersionIngredients RecipeVersionIngredient[]
   orderStockDebits         OrderStockDebit[]
+  purchaseOrderItems       PurchaseOrderItem[]
 
   @@index([userId, name])
   @@index([userId, isDeleted])
@@ -1332,9 +1348,15 @@ model StockBatch {
   transactions     InventoryTransaction[]
   orderStockDebits OrderStockDebit[]
 
+  // #204: the purchase-order line that delivered this batch, when it came
+  // from receiving one. SetNull keeps the batch if the paper line is deleted.
+  purchaseOrderItemId String?            @db.Uuid
+  purchaseOrderItem   PurchaseOrderItem? @relation(fields: [purchaseOrderItemId], references: [id], onDelete: SetNull)
+
   @@index([itemId, receivedAt])
   @@index([userId, expiryDate])
   @@index([userId])
+  @@index([purchaseOrderItemId])
   @@map("stock_batches")
 }
 
@@ -1414,6 +1436,122 @@ model StockProposal {
   @@index([proposedByUserId])
   @@index([proposedByEmployeeId])
   @@map("stock_proposals")
+}
+
+// ─── Suppliers and purchasing (#204) ───────────────────────────────────────
+
+// A vendor the business buys from. Tenant-owned by `ownerId` like every other
+// root: another business's supplier id is simply absent (404, never 403).
+// `name` is unique per tenant so a supplier is addressable by a human name.
+model Supplier {
+  id String @id @default(uuid()) @db.Uuid
+
+  ownerId String @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  name     String
+  phone    String  @default("")
+  email    String  @default("")
+  address  String  @default("")
+  notes    String  @default("")
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  purchaseOrders PurchaseOrder[]
+
+  @@unique([ownerId, name])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@map("suppliers")
+}
+
+// A purchase order: what was ordered from a supplier and what actually
+// arrived. The header is the aggregate root; `PurchaseOrderItem` rows are the
+// ordered lines and `PurchaseOrderReceipt` rows are the applied deliveries.
+//
+// `supplierId` is nullable + SetNull so deleting a supplier never deletes its
+// purchase history; `supplierNameSnapshot` keeps the name readable afterwards.
+model PurchaseOrder {
+  id String @id @default(uuid()) @db.Uuid
+
+  ownerId String @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  supplierId String?   @db.Uuid
+  supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  supplierNameSnapshot String @default("")
+
+  status     PurchaseOrderStatus @default(draft)
+  notes      String              @default("")
+  expectedAt DateTime?           @db.Timestamptz(3)
+
+  approvedAt   DateTime? @db.Timestamptz(3)
+  receivedAt   DateTime? @db.Timestamptz(3)
+  cancelledAt  DateTime? @db.Timestamptz(3)
+  cancelReason String    @default("")
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  items    PurchaseOrderItem[]
+  receipts PurchaseOrderReceipt[]
+
+  @@index([ownerId, status, createdAt(sort: Desc)])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([supplierId])
+  @@map("purchase_orders")
+}
+
+// One ordered line, in the unit the supplier sells: `orderedQty` and
+// `unitPrice` are in `unit` (kg, pcs, …), exactly like StockInDto, and
+// `receivedQty` accumulates in the same unit. Stock is stored in base units,
+// so receiving converts through the existing unit-conversion service.
+model PurchaseOrderItem {
+  id String @id @default(uuid()) @db.Uuid
+
+  purchaseOrderId String        @db.Uuid
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  itemId String        @db.Uuid
+  item   InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  itemNameSnapshot String
+  unit             String
+  orderedQty       Float
+  receivedQty      Float @default(0)
+  // Price per ONE `unit`, the same convention as StockInDto.unitPrice.
+  unitPrice        Float
+  sortOrder        Int   @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  batches StockBatch[]
+
+  @@index([purchaseOrderId])
+  @@index([itemId])
+  @@map("purchase_order_items")
+}
+
+// One applied delivery. [purchaseOrderId, idempotencyKey] is unique: a retried
+// request hits this row (or the constraint) before any stock write, so
+// re-receiving the same delivery can never double stock. `lines` is the frozen
+// result of the first call (item, qty, batch and transaction ids) so a replay
+// answers the same thing.
+model PurchaseOrderReceipt {
+  id String @id @default(uuid()) @db.Uuid
+
+  purchaseOrderId String        @db.Uuid
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  idempotencyKey String
+  lines          Json?
+  receivedAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([purchaseOrderId, idempotencyKey])
+  @@map("purchase_order_receipts")
 }
 
 model Recipe {
