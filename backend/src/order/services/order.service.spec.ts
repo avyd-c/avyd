@@ -2608,6 +2608,146 @@ describe('OrderService', () => {
     });
   });
 
+  describe('changeKitchenStatus (#203)', () => {
+    it('moves preparing → ready, attributing the employee and pushing ready once', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      const res = await ctx.service.changeKitchenStatus(
+        ownerId,
+        base.id,
+        '  plated  ',
+        employeeId,
+      );
+
+      expect(ctx.orderRepository.applyStatusChange).toHaveBeenCalledWith(
+        base.id,
+        ownerId,
+        expect.objectContaining({
+          status: 'ready',
+          from: 'preparing',
+        }),
+        expect.anything(),
+      );
+      const update = statusUpdate(ctx);
+      expect(update.history).toMatchObject({
+        from: 'preparing',
+        to: 'ready',
+        by: employeeId,
+        note: 'plated',
+      });
+      expect(ctx.auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'order.status_changed',
+          details: {
+            orderId: base.id,
+            from: 'preparing',
+            to: 'ready',
+            kitchen: true,
+            employeeId,
+            note: 'plated',
+          },
+        }),
+        expect.anything(),
+      );
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledWith(
+        ownerId,
+        { id: base.id, orderNumber: base.orderNumber, status: 'ready' },
+      );
+      expect(res.status).toBe('ready');
+    });
+
+    it('needs no open shift: a kitchen token is not a cashier', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+      await ctx.service.changeKitchenStatus(ownerId, base.id);
+
+      expect(ctx.shiftService.getOpenShift).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'pending',
+      'confirmed',
+      'ready',
+      'served',
+      'completed',
+      'cancelled',
+    ])(
+      'refuses a %s order: the kitchen can only finish preparing',
+      async (status) => {
+        const ctx = setup();
+        const base = orderRow({ status });
+        ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+
+        await expect(
+          ctx.service.changeKitchenStatus(ownerId, base.id),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+        expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers 404 for another tenant’s order and writes nothing', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findOwnedById.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.changeKitchenStatus(ownerId, randomUUID()),
+      ).rejects.toThrow(new NotFoundException('order.order_not_found'));
+
+      expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('does not push when the compare-and-set lost the race', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.applyStatusChange.mockResolvedValue(null);
+
+      await expect(
+        ctx.service.changeKitchenStatus(ownerId, base.id),
+      ).rejects.toThrow('order.invalid_status_transition');
+
+      expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
+    });
+
+    it('pushes once per transition; a retried ready move pushes nothing', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(orderRow({ id: base.id, status: 'ready' }));
+
+      await ctx.service.changeKitchenStatus(ownerId, base.id);
+      await expect(
+        ctx.service.changeKitchenStatus(ownerId, base.id),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('still returns the moved order when the ready push fails', async () => {
+      const ctx = setup();
+      const base = orderRow({ status: 'preparing' });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.pushService.notifyOrderStatusChanged.mockRejectedValue(
+        new Error('push down'),
+      );
+
+      const res = await ctx.service.changeKitchenStatus(ownerId, base.id);
+
+      // Best effort: the status write already committed.
+      expect(res.status).toBe('ready');
+    });
+  });
+
   describe('customer flows', () => {
     it('cancels with a valid token from pending', async () => {
       const ctx = setup();

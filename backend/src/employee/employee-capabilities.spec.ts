@@ -48,6 +48,17 @@ describe('employee capabilities', () => {
     ]);
   });
 
+  it('keeps a kitchen grant out of the order mutation capabilities (#203)', () => {
+    const kitchen = ['kitchen:read', 'kitchen:write'];
+    // Cancel, tender, refund and payment routes all require orders:write.
+    expect(missingCapabilities(kitchen, ['orders:write'])).toEqual([
+      'orders:write',
+    ]);
+    expect(missingCapabilities(kitchen, ['debts:write'])).toEqual([
+      'debts:write',
+    ]);
+  });
+
   it('compares capability sets ignoring order but not duplicates', () => {
     const reordered = sameCapabilities(
       ['orders:read', 'orders:write'],

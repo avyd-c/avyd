@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۳۳ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۵** — **۱۸۹ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۳۵ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۶** — **۱۹۷ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۸۹).
+> (خروجی امروز: ۱۹۷).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -160,6 +160,43 @@
 > `/orders/:id` **وجود ندارد** — درخواست به آن ۴۰۴ می‌دهد. مجموعه `/orders`، و
 > فید اپ همان `GET /orders/feed` است.
 > قرارداد کامل فید (کِرسر ادامه، `hasMore`، قانون watermark): [`contract.md`](./contract.md).
+
+## `station` — `/station`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/station` | GET | JWT (کارمند: `kitchen:read`) | — |
+| `/station/:id` | GET | JWT (کارمند: `kitchen:read`) | — |
+| `/station/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/station/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/station/assign` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/station/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
+
+> ایستگاه آشپزخانه (#203) متعلق به یک کسب‌وکار است (`ownerId`) و نام آن در هر کسب‌وکار یکتاست.
+> هر آیتم منو حداکثر به یک ایستگاه وصل می‌شود: `Item.stationId` یک ستون است، پس تخصیص دوم
+> اولی را جایگزین می‌کند. `POST /station/assign` بدنهٔ `{ itemId, stationId? }` دارد؛ حذف
+> `stationId` یا `null` یعنی جدا کردن آیتم از ایستگاه. حذف ایستگاه آیتم‌ها را حذف نمی‌کند
+> (FK با `SetNull`). شناسهٔ متعلق به کسب‌وکار دیگر ۴۰۴ است، هرگز ۴۰۳.
+
+## `kitchen` — `/kitchen`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/kitchen/orders` | GET | JWT (کارمند: `kitchen:read`) | ۶۰/دقیقه |
+| `/kitchen/status` | POST | JWT — `user`, `admin`, `employee` (کارمند: `kitchen:write`) | ۳۰/دقیقه |
+
+> نمایش آشپزخانه (#203) فقط سفارش‌های `confirmed`، `preparing` و `ready` را برمی‌گرداند و
+> پاسخ مثل سایر فهرست‌ها صفحه‌بندی‌شده است (تیکت‌ها در `data`، صفحه/محدودیت/تعداد کل در `meta`).
+> `GET /kitchen/orders?stationId=` فقط سفارش‌هایی را می‌آورد که حداقل یک ردیف در آن ایستگاه
+> دارند و از هر سفارش هم فقط ردیف‌های همان ایستگاه را نشان می‌دهد؛ بدون فیلتر، همهٔ ردیف‌ها
+> (حتی ردیف بدون ایستگاه) می‌آیند. زمان سپری‌شده سمت سرور و بر پایهٔ `OrderStatusEntry.at`
+> (اولین ورود به وضعیت‌های آشپزخانه) با ساعت سرور حساب می‌شود، نه ساعت کلاینت؛ هر سفارش
+> `kitchenEnteredAt` و `elapsedSeconds` دارد.
+> `POST /kitchen/status` تنها حرکت `preparing → ready` است (`to` فقط `ready` پذیرفته
+> می‌شود) و همان اعلان «سفارش آماده شد» را دقیقاً یک بار می‌فرستد؛ تلاش دوباره رد می‌شود و
+> اعلان دوم نمی‌سازد. توکن آشپزخانه `orders:write` ندارد، پس مسیرهای لغو/پرداخت/صدور
+> (`/order/status`، `/order/tender`، `/order/refund`، `/order/payment/initiate`) برای آن ۴۰۳
+> است. مالک و ادمین مانند قبل از `/order/status` همهٔ قدرت‌ها را دارند.
 
 ## `customer` — `/customer`
 
@@ -492,6 +529,8 @@
 | مشتری | `/customer`، `/customer/:id`، `/customer/:id/points` | `customers:read` |
 | هزینه | `GET /expense`، `GET /expense/:id` | `expenses:read` |
 | هزینه | `POST /expense/create`، `POST /expense/update`، `DELETE /expense/:id` | `expenses:write` |
+| آشپزخانه | `GET /kitchen/orders`، `GET /station`، `GET /station/:id` | `kitchen:read` |
+| آشپزخانه | `POST /kitchen/status` | `kitchen:write` |
 
 ## شمارش
 
@@ -513,6 +552,8 @@
 | `expense` | ۵ |
 | `table` + `floor-section` | ۱۰ |
 | `reservation` + `waitlist` | ۹ |
+| `station` | ۶ |
+| `kitchen` | ۲ |
 | `audit` | ۲ |
 | `complaint` | ۶ |
 | `ratings` | ۳ |
@@ -520,7 +561,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۱۸۹** |
+| **جمع** | **۱۹۷** |
 
 ## به‌روزرسانی
 

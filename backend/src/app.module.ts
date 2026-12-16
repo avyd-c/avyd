@@ -36,6 +36,8 @@ import { ComplaintModule } from './complaint/complaint.module';
 import { RatingsModule } from './ratings/ratings.module';
 import { RecommendationsModule } from './recommendations/recommendations.module';
 import { ReportsModule } from './reports/reports.module';
+// #203: kitchen stations, the kitchen display queue and the ready move.
+import { KitchenModule } from './kitchen/kitchen.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -95,6 +97,8 @@ import { PrismaModule } from './prisma/prisma.module';
     RatingsModule,
     RecommendationsModule,
     ReportsModule,
+    // #203: `/station` CRUD + `/kitchen` display and ready move.
+    KitchenModule,
     PrismaModule,
   ],
   controllers: [AppController],

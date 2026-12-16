@@ -1,0 +1,9 @@
+{
+  "station_created": "Kitchen station created successfully.",
+  "station_updated": "Kitchen station updated.",
+  "station_deleted": "Kitchen station deleted.",
+  "station_not_found": "Kitchen station not found.",
+  "station_name_exists": "A station with this name already exists.",
+  "nothing_to_update": "There is nothing to update.",
+  "item_station_assigned": "Menu item station saved."
+}

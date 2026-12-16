@@ -47,6 +47,11 @@ export const EMPLOYEE_CAPABILITIES = [
   'shifts:write',
   // the registers an employee is assigned to.
   'registers:read',
+  // kitchen display (#203): the queue read and the preparing→ready move.
+  // Deliberately NOT `orders:write`: a kitchen token must not reach the
+  // order status/cancel/tender/payment routes.
+  'kitchen:read',
+  'kitchen:write',
 ] as const;
 
 export type EmployeeCapability = (typeof EMPLOYEE_CAPABILITIES)[number];
