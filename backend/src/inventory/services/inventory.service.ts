@@ -1288,6 +1288,199 @@ export class InventoryService {
     return result;
   }
 
+  // ------------------------------------------------------------- stock counts
+
+  /**
+   * Posts the stock half of ONE stock-count line during approval (#204).
+   *
+   * Deliberately separate from `adjust`: a count reconciles a whole line and
+   * the workflow requires EXACTLY ONE `ADJUSTMENT` ledger row per non-zero
+   * variance, while `adjust`/`consumeBase` write one row per consumed batch.
+   * The batches are still decremented individually so their remaining
+   * quantities keep matching `currentStock` (valuation reads them), and the
+   * single ledger row carries the weighted cost of what FIFO actually took.
+   *
+   * Runs inside the caller's transaction: the count's status claim, the batch
+   * changes, the ledger row and `currentStock` commit or roll back together.
+   * Returns null for a zero variance (nothing to post).
+   */
+  async applyCountAdjustment(
+    tx: Prisma.TransactionClient,
+    input: {
+      ownerId: string;
+      itemId: string;
+      deltaBase: number;
+      countId: string;
+      groupId: string;
+      notes?: string;
+      createdBy: string;
+    },
+  ): Promise<{ transactionId: string; balanceAfter: number } | null> {
+    if (!Number.isFinite(input.deltaBase)) {
+      // Never silently skip: the count would flip to approved unposted.
+      throw new BadRequestException('inventory.invalid_quantity');
+    }
+    if (Math.abs(input.deltaBase) <= EPS) return null;
+    const item = await tx.inventoryItem.findFirst({
+      where: {
+        id: input.itemId,
+        userId: input.ownerId,
+        isDeleted: false,
+      },
+    });
+    if (!item) throw new NotFoundException('inventory.item_not_found');
+
+    const startStock = await this.lockItemStock(tx, item.id);
+    const qtyBase = Math.abs(input.deltaBase);
+    const notes = input.notes ?? '';
+
+    if (input.deltaBase > 0) {
+      // A surplus has no purchase price of its own: value it at the newest
+      // known batch cost so the ledger stays priced, zero when there is none.
+      const newest = await tx.stockBatch.findFirst({
+        where: { itemId: item.id },
+        orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      });
+      const unitCost = newest?.unitCost ?? 0;
+      const totalCost = qtyBase * unitCost;
+      const balanceAfter = startStock + qtyBase;
+      const batch = await tx.stockBatch.create({
+        data: {
+          userId: input.ownerId,
+          itemId: item.id,
+          batchNumber: '',
+          initialQty: qtyBase,
+          remainingQty: qtyBase,
+          originalQty: qtyBase,
+          originalUnit: item.baseUnit,
+          unitCost,
+          totalCost,
+          receivedAt: new Date(),
+          expiryDate: null,
+          notes,
+          isDepleted: false,
+        },
+      });
+      const transaction = await tx.inventoryTransaction.create({
+        data: {
+          userId: input.ownerId,
+          itemId: item.id,
+          batchId: batch.id,
+          type: 'ADJUSTMENT',
+          direction: 'IN',
+          qtyBase,
+          baseUnit: item.baseUnit,
+          originalQty: qtyBase,
+          originalUnit: item.baseUnit,
+          unitCost,
+          totalCost,
+          balanceAfter,
+          groupId: input.groupId,
+          referenceType: 'INVENTORY_COUNT',
+          referenceId: input.countId,
+          itemNameSnapshot: item.name,
+          notes,
+          createdBy: input.createdBy,
+        },
+      });
+      await tx.inventoryItem.update({
+        where: { id: item.id },
+        data: { currentStock: { increment: qtyBase } },
+      });
+      return { transactionId: transaction.id, balanceAfter };
+    }
+
+    const batches = await tx.stockBatch.findMany({
+      where: { itemId: item.id, remainingQty: { gt: 0 } },
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
+    });
+    let allocations: ConsumptionAllocation[];
+    try {
+      const fifo = allocateFifo(
+        batches.map((batch) => ({
+          batchId: batch.id,
+          remainingQty: batch.remainingQty,
+          unitCost: batch.unitCost,
+          receivedAt: batch.receivedAt,
+        })),
+        qtyBase,
+      );
+      allocations = fifo.allocations.map((allocation) => ({
+        batchId: allocation.batchId,
+        qtyBase: allocation.qty,
+        unitCost: allocation.unitCost,
+        totalCost: allocation.totalCost,
+      }));
+    } catch (err) {
+      if (err instanceof InsufficientStockError && item.allowNegative) {
+        allocations = this.buildOversellAllocations(batches, qtyBase);
+      } else if (err instanceof InsufficientStockError) {
+        throw new BadRequestException('inventory.insufficient_stock');
+      } else {
+        throw err;
+      }
+    }
+
+    const balanceAfter = startStock - qtyBase;
+    const totalCost = allocations.reduce(
+      (sum, allocation) => sum + allocation.totalCost,
+      0,
+    );
+    // One row for the line: it can only name a batch when FIFO took exactly
+    // one, and an oversell deficit names none (it never touched a batch).
+    const onlyBatch = allocations.length === 1 ? allocations[0].batchId : null;
+
+    const remaining = new Map(
+      batches.map((batch) => [batch.id, batch.remainingQty]),
+    );
+    for (const allocation of allocations) {
+      if (!allocation.batchId) continue;
+      const available = remaining.get(allocation.batchId) ?? 0;
+      const take = Math.max(0, Math.min(available, allocation.qtyBase));
+      if (take <= EPS) continue;
+      const left = available - take;
+      remaining.set(allocation.batchId, left);
+      await tx.stockBatch.update({
+        where: { id: allocation.batchId },
+        data: {
+          remainingQty: { decrement: take },
+          isDepleted: left <= EPS,
+        },
+      });
+    }
+
+    const transaction = await tx.inventoryTransaction.create({
+      data: {
+        userId: input.ownerId,
+        itemId: item.id,
+        batchId: onlyBatch,
+        type: 'ADJUSTMENT',
+        direction: 'OUT',
+        qtyBase,
+        baseUnit: item.baseUnit,
+        originalQty: qtyBase,
+        originalUnit: item.baseUnit,
+        unitCost: totalCost / qtyBase,
+        totalCost,
+        balanceAfter,
+        groupId: input.groupId,
+        referenceType: 'INVENTORY_COUNT',
+        referenceId: input.countId,
+        itemNameSnapshot: item.name,
+        notes,
+        createdBy: input.createdBy,
+      },
+    });
+    await tx.inventoryItem.update({
+      where: { id: item.id },
+      data: { currentStock: { decrement: qtyBase } },
+    });
+    // Same crossing rule as a consume: held until the approval transaction
+    // commits, so a rollback never announces.
+    this.queueLowStockInbox(tx, input.ownerId, item, startStock, balanceAfter);
+    return { transactionId: transaction.id, balanceAfter };
+  }
+
   // ------------------------------------------------------ stock proposals
 
   private async findOwnedProposal(ownerId: string, proposalId: string) {

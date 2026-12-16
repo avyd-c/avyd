@@ -46,5 +46,20 @@
   "purchase_order_not_cancellable": "این سفارش خرید قابل لغو نیست.",
   "purchase_order_not_deletable": "فقط پیش‌نویس سفارش خرید قابل حذف است.",
   "purchase_order_over_receive": "مقدار دریافت‌شده از باقی‌ماندهٔ سفارش بیشتر است.",
-  "purchase_order_receive_conflict": "دریافت کالا با درخواست هم‌زمان دیگری تعارض داشت."
+  "purchase_order_receive_conflict": "دریافت کالا با درخواست هم‌زمان دیگری تعارض داشت.",
+  "count_not_found": "شمارش انبار پیدا نشد.",
+  "count_line_not_found": "ردیف شمارش انبار پیدا نشد.",
+  "count_created": "شمارش انبار ثبت شد.",
+  "count_updated": "شمارش انبار به‌روزرسانی شد.",
+  "count_submitted": "شمارش انبار برای تأیید ارسال شد.",
+  "count_approved": "شمارش انبار تأیید و موجودی اصلاح شد.",
+  "count_cancelled": "شمارش انبار لغو شد.",
+  "count_deleted": "شمارش انبار حذف شد.",
+  "count_not_editable": "فقط پیش‌نویس شمارش انبار قابل ویرایش است.",
+  "count_not_submittable": "این شمارش انبار قابل ارسال نیست.",
+  "count_not_approvable": "این شمارش انبار قابل تأیید نیست.",
+  "count_not_cancellable": "این شمارش انبار قابل لغو نیست.",
+  "count_not_deletable": "فقط پیش‌نویس شمارش انبار قابل حذف است.",
+  "count_incomplete": "پیش از ارسال باید همهٔ ردیف‌ها شمارش شده باشند.",
+  "count_duplicate_item": "یک آیتم دو بار در شمارش آمده است."
 }

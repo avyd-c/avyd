@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۳۵ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۶** — **۱۹۷ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۳۸ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۷** — **۲۱۸ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۱۹۷).
+> (خروجی امروز: ۲۱۸).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -284,6 +284,28 @@
 > `idempotencyKey` همان تحویل، موجودی را دوباره اضافه نمی‌کند. مثال پذیرش: سفارش ۱۰ واحدی با
 > دریافت ۶ → موجودی ۶ واحد و سفارش برای ۴ واحد باز می‌ماند. دریافت بیشتر از باقی‌مانده → ۴۰۰.
 
+## `inventory-count` — `/inventory-count`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/inventory-count` | GET | JWT | — |
+| `/inventory-count/:id` | GET | JWT | — |
+| `/inventory-count/create` | POST | JWT | ۶۰/دقیقه |
+| `/inventory-count/update` | POST | JWT | ۶۰/دقیقه |
+| `/inventory-count/submit` | POST | JWT | ۶۰/دقیقه |
+| `/inventory-count/approve` | POST | JWT | ۶۰/دقیقه |
+| `/inventory-count/cancel` | POST | JWT | ۶۰/دقیقه |
+| `/inventory-count/:id` | DELETE | JWT | ۶۰/دقیقه |
+
+> چرخهٔ عمر شمارش فیزیکی انبار: `draft` → `counted` → `approved` (و `cancelled` از
+> `draft`/`counted`). هنگام ساخت شمارش، موجودی سیستمی هر ردیف ثبت (snapshot) می‌شود؛ مقدار
+> شمارش‌شده به واحد پایه ذخیره و واریانس = شمارش‌شده − سیستمی محاسبه می‌شود.
+> **تنها `approve` موجودی را تغییر می‌دهد**: به ازای هر ردیف با واریانس غیرصفر، دقیقاً یک تراکنش
+> `ADJUSTMENT` در یک `prisma.$transaction` نوشته می‌شود و هرگز پیش از تأیید یا دو بار نوشته
+> نمی‌شود (تأیید دوم → ۴۰۹ `inventory.count_not_approvable`). لغو هیچ نوشتنی در انبار ندارد.
+> `submit` همهٔ ردیف‌ها را شمارش‌شده می‌خواهد؛ فقط پیش‌نویس قابل ویرایش یا حذف است.
+> شناسهٔ شمارشِ کسب‌وکار دیگر ۴۰۴ است، نه ۴۰۳.
+
 ## `recipe` — `/recipe`
 
 | مسیر | متد | گارد | محدودیت |
@@ -554,8 +576,8 @@
 | گروه | مسیرها | capability |
 | --- | --- | --- |
 | گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
-| انبار | GETهای `/inventory/*`، `/supplier`، `/purchase-order` | `inventory:read` |
-| انبار | `POST /inventory/proposal/create`، نوشتن‌های `/supplier` و `/purchase-order` | `inventory:write` |
+| انبار | GETهای `/inventory/*`، `/supplier`، `/purchase-order`، `/inventory-count` | `inventory:read` |
+| انبار | `POST /inventory/proposal/create`، نوشتن‌های `/supplier`، `/purchase-order` و `/inventory-count` | `inventory:write` |
 | سفارش | `/order/create`، `/order/status`، `/order/tender`، `/order/payment/initiate` | `orders:write` |
 | سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
 | بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
@@ -581,6 +603,7 @@
 | `inventory` + `recipe` | ۲۵ |
 | `supplier` | ۵ |
 | `purchase-order` | ۸ |
+| `inventory-count` | ۸ |
 | `media` | ۷ |
 | `assistant` | ۶ |
 | `employee` + `cash-register` + `shift` | ۱۷ |
@@ -600,7 +623,7 @@
 | `messaging` | ۵ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۲۱۰** |
+| **جمع** | **۲۱۸** |
 
 ## به‌روزرسانی
 
