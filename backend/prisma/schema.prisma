@@ -381,6 +381,8 @@ model User {
   complaints                   Complaint[]
   userSubscriptions            UserSubscription[]
   aiUsages                     AiUsage[]
+  // #203: the kitchen stations of this business.
+  stations                     Station[]
 
   @@map("users")
 }
@@ -473,6 +475,12 @@ model Item {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
+  // #203: the single kitchen station this item is routed to. Nullable and
+  // SetNull: an unrouted item shows on every kitchen view, and deleting a
+  // station unroutes its items instead of deleting them.
+  stationId String?  @db.Uuid
+  station   Station? @relation(fields: [stationId], references: [id], onDelete: SetNull)
+
   translations   ItemTranslation[]
   optionGroups   ItemOptionGroup[]
   orderItems     OrderItem[]
@@ -481,6 +489,7 @@ model Item {
   ratings        Rating[]
 
   @@index([categoryId])
+  @@index([stationId])
   @@map("items")
 }
 
@@ -759,6 +768,36 @@ model WaitlistEntry {
 
   @@index([userId, status, createdAt])
   @@map("waitlist_entries")
+}
+
+// ─── Kitchen stations (#203) ────────────────────────────────────────────────
+
+// One prep area of a business ("grill", "bar", "dessert"). Tenant-scoped by the
+// owner FK, like every other tenant root.
+//
+// An item is routed to AT MOST one station through the optional
+// `Item.stationId` FK (a single column cannot hold two stations), and the
+// relation is SetNull: deleting a station only unroutes its items. `name` is
+// unique per owner so a station is addressable by a human name; `sortOrder`
+// keeps the order the owner arranged them in on the kitchen display.
+model Station {
+  id String @id @default(uuid()) @db.Uuid
+
+  ownerId String @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  name      String
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  items Item[]
+
+  @@unique([ownerId, name])
+  @@index([ownerId, isActive])
+  @@map("stations")
 }
 
 // ─── Orders ─────────────────────────────────────────────────────────────────

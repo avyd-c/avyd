@@ -3063,6 +3063,90 @@ export class OrderService {
   }
 
   /**
+   * The kitchen's only status move (#203): `preparing → ready`.
+   *
+   * Deliberately narrower than `changeStatus`: no target parameter, no
+   * register scope (kitchen staff are not cashiers and need no open shift), no
+   * stock, discount or payment side effects. It reuses the same primitives -
+   * the status compare-and-set, the history row, the audit trail and the
+   * post-commit ready push - so a retried request that finds the order already
+   * ready is rejected before any push can be sent a second time.
+   *
+   * The order is tenant-scoped in the read: a foreign id is a 404, never 403.
+   */
+  async changeKitchenStatus(
+    ownerId: string,
+    orderId: string,
+    note?: string,
+    actorId?: string,
+    requestId?: string,
+  ): Promise<OrderResponse> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await this.orderRepo.findOwnedById(ownerId, orderId, tx);
+      if (!order) {
+        throw new NotFoundException('order.order_not_found');
+      }
+      const from = order.status as OrderStatus;
+      // The machine already says ready is only reachable from preparing;
+      // anything else (a cancel, a payment move, a jump) is refused before
+      // any write.
+      if (!isValidTransition(from, 'ready')) {
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      const trimmed = note?.trim() ?? '';
+      const changed = await this.orderRepo.applyStatusChange(
+        order.id,
+        ownerId,
+        {
+          status: 'ready',
+          from,
+          history: {
+            from,
+            to: 'ready',
+            at: new Date(),
+            by: actorId || ownerId,
+            note: trimmed,
+          },
+        },
+        tx,
+      );
+      if (!changed) {
+        // Lost the compare-and-set: another writer moved the order between
+        // the read and the write. Nothing was persisted.
+        throw new BadRequestException('order.invalid_status_transition');
+      }
+      // Same audit action as an owner move: the trail is the order's, and the
+      // `kitchen` flag plus the employee id say who did it.
+      await this.auditService.record(
+        {
+          actorId: ownerId,
+          ownerId,
+          action: 'order.status_changed',
+          targetType: 'order',
+          targetId: order.id,
+          details: {
+            orderId: order.id,
+            from,
+            to: 'ready',
+            kitchen: true,
+            ...(trimmed ? { note: trimmed } : {}),
+            ...(actorId && actorId !== ownerId ? { employeeId: actorId } : {}),
+          },
+          ...(requestId ? { requestId } : {}),
+        },
+        tx,
+      );
+      return changed;
+    });
+    await this.invalidateOrderCaches(ownerId);
+    // The move is committed: announce it exactly once. A rejected retry never
+    // reaches this line, so the ready notification is never duplicated.
+    this.notifyOrderStatusChanged(ownerId, updated);
+    return this.toOwnerResponse(updated);
+  }
+
+  /**
    * #215: expires one stale pending order on behalf of the sweep.
    *
    * Safe under races and retries: the status write is a compare-and-set on
