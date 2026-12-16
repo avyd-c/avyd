@@ -230,9 +230,10 @@ export class UpdateUserInfoDto {
   taxRate?: number;
 
   /**
-   * Loyalty programme on/off (#322). Off stops future earning; points already
-   * earned stay readable and redeemable. Multipart sends the string
-   * `'true'`/`'false'`, so this is the same transform `isActive` uses.
+   * Loyalty programme on/off (#322). Off stops future earning and redemption
+   * (#323); points already earned stay readable and are redeemable again once
+   * it is switched back on. Multipart sends the string `'true'`/`'false'`, so
+   * this is the same transform `isActive` uses.
    */
   @IsOptional()
   @IsBoolean()

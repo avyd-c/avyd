@@ -1,10 +1,13 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsInt,
   IsUUID,
   IsIn,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import { CreatePublicOrderDto } from './create-public-order.dto';
@@ -48,6 +51,32 @@ export class CreateManualOrderDto extends CreatePublicOrderDto {
   @IsOptional()
   @IsUUID('all')
   customerId?: string;
+
+  /**
+   * Optional loyalty points to spend as this order's discount (#323).
+   *
+   * Staff-only: the public storefront DTO does not carry it, and the public
+   * route ignores it even when a crafted body sends it, because redeeming
+   * needs a customer identity the QR route does not verify (deferred to
+   * #324). The client sends POINTS, never money: one point is worth the
+   * tenant's `loyaltyRedemptionValue`, and the server prices the discount and
+   * debits the customer's ledger atomically with the order. Requires a
+   * customer link (`customerId` or `customerPhone`), a plan with the loyalty
+   * feature and an enabled programme; asking for more points than the
+   * balance, or a value above the order's net (`subtotal - discountCode
+   * amount`), is a 400, never a silent clamp. `null` maps to absent, so a
+   * JSON `null` can never read as "redeem zero" and hashes like an absent
+   * field for idempotency.
+   */
+  @IsOptional()
+  @IsInt({ message: 'order.redeem_points_invalid' })
+  @Min(1, { message: 'order.redeem_points_invalid' })
+  @Max(2147483647, { message: 'order.redeem_points_invalid' })
+  @Type(() => Number)
+  @Transform(({ value }: { value: unknown }) =>
+    value === null ? undefined : value,
+  )
+  pointsToRedeem?: number;
 
   /**
    * Optional client-generated replay key (#290). A retried

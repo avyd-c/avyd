@@ -37,6 +37,14 @@ function stableStringify(value: unknown): string {
  * differently and is answered as a 409.
  */
 export function orderIdempotencyFingerprint(dto: CreateManualOrderDto): string {
-  const payload = { ...dto, idempotencyKey: undefined };
+  const payload = {
+    ...dto,
+    idempotencyKey: undefined,
+    // #323: a JSON null and an absent points count are the same request. The
+    // DTO pipe already maps null to undefined; normalising here keeps a
+    // hand-built DTO (the service's own specs, a future caller) from hashing
+    // the two differently.
+    pointsToRedeem: dto.pointsToRedeem ?? undefined,
+  };
   return createHash('sha256').update(stableStringify(payload)).digest('hex');
 }

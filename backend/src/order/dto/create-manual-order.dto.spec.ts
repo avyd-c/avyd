@@ -185,3 +185,59 @@ describe('tip (#309)', () => {
     }
   });
 });
+
+describe('pointsToRedeem (#323)', () => {
+  it('accepts an absent field: the pre-#323 wire is unchanged', async () => {
+    expect(await validateDto(manualDto())).toHaveLength(0);
+  });
+
+  it('treats null exactly like absent, so JSON null never reads as redeem zero', async () => {
+    const nulled = manualDto({ pointsToRedeem: null });
+
+    expect(await validateDto(nulled)).toHaveLength(0);
+    // The transform maps null to undefined: the fingerprint then hashes it
+    // exactly like an absent field.
+    expect(nulled.pointsToRedeem).toBeUndefined();
+  });
+
+  it('accepts a positive integer on the manual wire only', async () => {
+    expect(await validateDto(manualDto({ pointsToRedeem: 500 }))).toHaveLength(
+      0,
+    );
+
+    // Staff-only (#323 review): the public checkout has no verified customer
+    // identity, so the field is not on its DTO and the whitelist rejects it
+    // like any unknown field.
+    const publicDto = plainToInstance(CreatePublicOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+      customerName: 'علی',
+      customerPhone: '09123456789',
+      pointsToRedeem: 500,
+    });
+    const errors = await validateDto(publicDto);
+    expect(errors.some((e) => e.property === 'pointsToRedeem')).toBe(true);
+  });
+
+  it('coerces a numeric string, since form posts send strings', () => {
+    expect(manualDto({ pointsToRedeem: '500' }).pointsToRedeem).toBe(500);
+  });
+
+  it('rejects zero, negative, fractional, non-numeric and over-cap values with the order key', async () => {
+    for (const pointsToRedeem of [0, -1, 1.5, 'abc', 2147483648]) {
+      const errors = await validateDto(manualDto({ pointsToRedeem }));
+      const pointsError = errors.find((e) => e.property === 'pointsToRedeem');
+      expect(pointsError).toBeDefined();
+      expect(Object.values(pointsError?.constraints ?? {})).toContain(
+        'order.redeem_points_invalid',
+      );
+    }
+  });
+
+  it('rejects a client-sent redeem amount: the client sends points, the server prices them', async () => {
+    for (const field of ['redeemAmount', 'pointsDiscount']) {
+      const errors = await validateDto(manualDto({ [field]: 1000 }));
+      expect(errors.some((e) => e.property === field)).toBe(true);
+    }
+  });
+});

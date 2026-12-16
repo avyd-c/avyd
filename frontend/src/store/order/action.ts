@@ -55,6 +55,10 @@ export interface CreatePublicOrderBody {
    * the tip into the total. Omitted when zero.
    */
   tip?: number;
+  // No pointsToRedeem here (#323): redemption is staff-only until the public
+  // checkout can verify the customer's identity (#324). The backend public DTO
+  // does not carry the field and rejects it as unknown, so the client must
+  // never send it on this route.
 }
 
 export interface CreateManualOrderBody {
@@ -87,6 +91,11 @@ export interface CreateManualOrderBody {
   discountCode?: string;
   /** Optional tip in rials (#309); omitted when zero, like the public route. */
   tip?: number;
+  /**
+   * Optional loyalty points to spend as a discount (#323); omitted when
+   * absent. The server prices them and debits the customer ledger.
+   */
+  pointsToRedeem?: number;
   /**
    * Optional client-generated replay key (#290). A retried submit with the
    * same key answers the order the first call created instead of a duplicate;
@@ -121,6 +130,11 @@ export interface BuildManualOrderInput {
   discountCode?: string;
   /** Optional tip in rials (#309); blank or 0 is omitted, a bad value errors. */
   tip?: number | string;
+  /**
+   * Optional loyalty points to redeem (#323); blank or 0 is omitted, a
+   * malformed value errors. The client never computes the money value.
+   */
+  pointsToRedeem?: number | string;
 }
 
 export interface BuildManualOrderResult {
@@ -133,6 +147,31 @@ function trimOrUndefined(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * #323: the points to redeem are optional and never a money amount. The
+ * builder forwards a positive integer only; blank and zero mean "untouched"
+ * (omitted, like the tip) and a malformed value is rejected here with the
+ * backend DTO's own rule instead of becoming a 400 after the form was filled.
+ * The upper bound mirrors `@Max(2147483647)` so a count the DTO would reject
+ * never reaches the wire.
+ */
+function parsePointsToRedeem(
+  value: number | string | undefined
+): { points?: number; error?: string } {
+  const raw = typeof value === "string" ? value.trim() : value;
+  if (raw === undefined || raw === "") return {};
+  const n = typeof raw === "string" ? Number(raw) : raw;
+  // Zero is "untouched", like the tip: the user cleared the field. It is
+  // omitted rather than sent, because the backend DTO's Min(1) rejects 0.
+  if (n === 0) return {};
+  if (!Number.isInteger(n) || n < 1 || n > 2147483647) {
+    return {
+      error: "امتیاز قابل استفاده باید عددی صحیح بین ۱ تا ۲٬۱۴۷٬۴۸۳٬۶۴۷ باشد.",
+    };
+  }
+  return { points: n };
 }
 
 /**
@@ -205,6 +244,10 @@ export function buildManualOrderBody(
   // message instead of becoming a 400 after the whole form was filled.
   const tip = parseTip(input.tip);
   if (tip.error) return { error: tip.error };
+  // #323: points are priced by the server; the builder only forwards a
+  // well-formed positive integer and rejects the rest.
+  const points = parsePointsToRedeem(input.pointsToRedeem);
+  if (points.error) return { error: points.error };
   // Employee calls never carry a register: the server resolves it from the
   // caller's own open shift. An owner call carries it only when picked.
   const cashRegisterId = input.isEmployee
@@ -235,6 +278,7 @@ export function buildManualOrderBody(
       ? { paymentMethod: paymentMethod as ManualOrderPaymentMethod }
       : {}),
     ...(tip.tip ? { tip: tip.tip } : {}),
+    ...(points.points ? { pointsToRedeem: points.points } : {}),
   };
   return { body };
 }

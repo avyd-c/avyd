@@ -466,3 +466,50 @@ describe("buildManualOrderBody tip (#309)", () => {
     }
   });
 });
+
+/**
+ * #323 - points redemption is forwarded as POINTS only, on the staff order
+ * wire. The public checkout body has no such field (the customer identity is
+ * not verified there; deferred to #324), so this builder is the only place
+ * points can enter a request. The server prices them from the tenant value
+ * and debits the ledger; the client never computes a money amount.
+ */
+describe("buildManualOrderBody pointsToRedeem (#323)", () => {
+  const base = {
+    isEmployee: false,
+    items: LINES,
+    type: "dine_in",
+    customerName: "علی",
+  };
+
+  it("forwards a positive integer, as a number or a numeric string", () => {
+    expect(
+      buildManualOrderBody({ ...base, pointsToRedeem: 500 }).body
+    ).toMatchObject({ pointsToRedeem: 500 });
+    expect(
+      buildManualOrderBody({ ...base, pointsToRedeem: " 250 " }).body
+    ).toMatchObject({ pointsToRedeem: 250 });
+  });
+
+  it("omits a blank or zero count, like the other optionals", () => {
+    for (const blank of ["", "   ", "0", 0, undefined]) {
+      const res = buildManualOrderBody({ ...base, pointsToRedeem: blank });
+      expect(res.error).toBeUndefined();
+      expect(res.body).not.toHaveProperty("pointsToRedeem");
+    }
+  });
+
+  it("rejects a negative, fractional, non-numeric or over-cap count with its own message", () => {
+    for (const bad of [-1, 1.5, "abc", 2147483648]) {
+      const res = buildManualOrderBody({ ...base, pointsToRedeem: bad });
+      expect(res.body).toBeUndefined();
+      expect(res.error).toContain("امتیاز");
+    }
+  });
+
+  it("never sends a client-computed money amount", () => {
+    const res = buildManualOrderBody({ ...base, pointsToRedeem: 500 });
+    expect(res.body).not.toHaveProperty("discount");
+    expect(res.body).not.toHaveProperty("total");
+  });
+});

@@ -920,13 +920,14 @@ export class OrderService {
     }
 
     const source = (dto as { source?: string }).source ?? 'owner';
-    const extra =
-      cashRegisterId || paymentMethod
-        ? {
-            ...(cashRegisterId ? { cashRegisterId } : {}),
-            ...(paymentMethod ? { paymentMethod } : {}),
-          }
-        : undefined;
+    const extra = {
+      ...(cashRegisterId ? { cashRegisterId } : {}),
+      ...(paymentMethod ? { paymentMethod } : {}),
+      // #323: redemption is staff-only. The public storefront has no verified
+      // customer identity, so only an authenticated owner/cashier call may
+      // spend points.
+      allowRedeem: true,
+    };
     const created = await this.createOrderFromMenu(
       userId,
       menu,
@@ -998,6 +999,7 @@ export class OrderService {
       employeeId,
       cashRegisterId,
       paymentMethod,
+      allowRedeem: true,
     });
     await this.invalidateOrderCaches(ownerId);
     return created;
@@ -2365,6 +2367,13 @@ export class OrderService {
       employeeId?: string;
       cashRegisterId?: string;
       paymentMethod?: string;
+      /**
+       * #323: whether this caller may spend loyalty points. Only the
+       * authenticated manual/cashier paths set it; the public QR route never
+       * does, and the decision is this flag, never the DTO's `source`
+       * (a public body may claim `source: 'owner'`).
+       */
+      allowRedeem?: boolean;
     },
   ): Promise<OrderCreateResponse> {
     if (!menu) {
@@ -2580,6 +2589,23 @@ export class OrderService {
           // same transaction, so an order and its customer link commit or
           // roll back together.
           const customer = await this.resolveOrderCustomer(ownerId, dto, tx);
+          // #323: points are priced by the tenant's redemption value and
+          // debited with the order. The quote locks the customer row, so a
+          // concurrent redemption of the same customer serializes here, and
+          // the redeem row is written right after the order it belongs to.
+          // A rejection throws inside the transaction: no order, no debit.
+          // `allowRedeem` is the caller's decision: the public route leaves
+          // it unset, so a crafted body carrying points spends nothing (the
+          // DTO already strips the field there).
+          const redeem =
+            extra?.allowRedeem && dto.pointsToRedeem
+              ? await this.loyaltyService.quoteRedemption(tx, {
+                  userId: ownerId,
+                  customerId: customer?.id ?? null,
+                  points: dto.pointsToRedeem,
+                  maxAmount: net,
+                })
+              : null;
           const order = await this.orderRepo.create(
             {
               userId: ownerId,
@@ -2592,11 +2618,14 @@ export class OrderService {
               lang,
               items: lines,
               subtotal,
-              discount,
+              // The redeemed value lands in the existing discount/total
+              // fields next to the promo: the receipt is one number, and the
+              // earn flow's `subtotal - discount` base excludes it.
+              discount: discount + (redeem?.amount ?? 0),
               serviceCharge,
               tax,
               tip,
-              total,
+              total: total - (redeem?.amount ?? 0),
               status: 'pending',
               notes: dto.notes?.trim() ?? '',
               source: source as OrderSource,
@@ -2624,6 +2653,9 @@ export class OrderService {
             },
             tx,
           );
+          if (redeem) {
+            await this.loyaltyService.recordRedemption(tx, order.id, redeem);
+          }
           // #194: pre-existing ledger rows of this phone belong to the same
           // customer now. Only on the phone-resolution path: an explicit
           // customerId with a separately typed phone must never relink
@@ -2644,7 +2676,9 @@ export class OrderService {
               // explicit id A and a differently typed phone B it records A's
               // phone, so phone and customerId can never disagree.
               customer?.phone ?? dto.customerPhone?.trim() ?? '',
-              total,
+              // The stored total, not the pre-redeem one: a credit order owes
+              // exactly what its receipt says after the points discount.
+              order.total,
               tx,
               customer?.id,
             );
