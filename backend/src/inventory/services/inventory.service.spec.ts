@@ -1259,10 +1259,11 @@ describe('InventoryService', () => {
     it('writes exactly ONE ADJUSTMENT row when a shortage spans several batches', async () => {
       const { service, tx } = setup();
       const itemId = randomUUID();
+      // Batches (3000 + 4000) equal the item's stock column, as in real data.
       tx.inventoryItem.findFirst.mockResolvedValue(
-        itemRow({ id: itemId, currentStock: 5000 }),
+        itemRow({ id: itemId, currentStock: 7000 }),
       );
-      tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 7000 }]);
       tx.stockBatch.findMany.mockResolvedValue([
         batchRow({
           itemId,
@@ -1298,7 +1299,7 @@ describe('InventoryService', () => {
         type: 'ADJUSTMENT',
         direction: 'OUT',
         qtyBase: 4000,
-        balanceAfter: 1000,
+        balanceAfter: 3000,
         groupId: 'count-group-1',
         referenceType: 'INVENTORY_COUNT',
         notes: 'cyc count',
@@ -1313,7 +1314,7 @@ describe('InventoryService', () => {
         where: { id: itemId },
         data: { currentStock: { decrement: 4000 } },
       });
-      expect(result).toMatchObject({ balanceAfter: 1000 });
+      expect(result).toMatchObject({ balanceAfter: 3000 });
     });
 
     it('writes one IN row against a new batch for a surplus, priced from the newest batch', async () => {
@@ -1436,6 +1437,57 @@ describe('InventoryService', () => {
       ).rejects.toThrow('inventory.item_not_found');
 
       expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-finite delta instead of silently skipping it', async () => {
+      const { service, tx } = setup();
+
+      await expect(
+        service.applyCountAdjustment(tx as never, {
+          ownerId: userId,
+          itemId: randomUUID(),
+          deltaBase: Infinity,
+          countId: randomUUID(),
+          groupId: 'count-group-7',
+          createdBy: userId,
+        }),
+      ).rejects.toThrow('inventory.invalid_quantity');
+
+      expect(tx.inventoryItem.findFirst).not.toHaveBeenCalled();
+      expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
+    });
+
+    it('holds a count-shortage crossing until the approval transaction flushes it', async () => {
+      const { service, tx, messageService } = setup();
+      const itemId = randomUUID();
+      // minStock 4000: 5000 → 3000 crosses it, like a consume would.
+      tx.inventoryItem.findFirst.mockResolvedValue(
+        itemRow({
+          id: itemId,
+          currentStock: 5000,
+          minStock: 4000,
+        }),
+      );
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      tx.stockBatch.findMany.mockResolvedValue([
+        batchRow({ itemId, remainingQty: 5000 }),
+      ]);
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+
+      await service.applyCountAdjustment(tx as never, {
+        ownerId: userId,
+        itemId,
+        deltaBase: -2000,
+        countId: randomUUID(),
+        groupId: 'count-group-8',
+        createdBy: userId,
+      });
+
+      // Nothing is announced from inside the transaction: a rollback must
+      // stay silent. The approval owner flushes after the commit.
+      expect(messageService.createMessage).not.toHaveBeenCalled();
+      service.flushLowStockInbox(tx as never);
+      expect(messageService.createMessage).toHaveBeenCalledTimes(1);
     });
 
     it('is a no-op for a zero variance', async () => {

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CANCELLABLE_COUNT_STATUSES,
@@ -14,6 +15,7 @@ import { CreateInventoryCountDto } from '../dto/create-inventory-count.dto';
 import { UpdateInventoryCountDto } from '../dto/update-inventory-count.dto';
 import { ListInventoryCountsDto } from '../dto/list-inventory-counts.dto';
 import { InventoryCountIdDto } from '../dto/inventory-count-action.dto';
+import { PlanLimitsService } from '../../subscription/services/plan-limits.service';
 import { InventoryService } from './inventory.service';
 import {
   InventoryCountRepository,
@@ -22,6 +24,7 @@ import {
 } from './inventory-count.repository';
 import {
   assertSameUnitType,
+  InvalidQuantityError,
   toBaseQuantity,
   withUnitErrors,
 } from './unit-conversion.service';
@@ -72,7 +75,14 @@ export interface InventoryCountResponse {
 function countedToBase(qty: number, unit: string, baseUnit: string): number {
   return withUnitErrors(() => {
     assertSameUnitType(unit, baseUnit);
-    return qty === 0 ? 0 : toBaseQuantity(qty, unit).qtyBase;
+    if (!Number.isFinite(qty) || qty < 0) throw new InvalidQuantityError(qty);
+    // Zero is a real count, but `toBaseQuantity` rejects non-positive input.
+    const qtyBase = qty === 0 ? 0 : toBaseQuantity(qty, unit).qtyBase;
+    // The input was finite; scaling can still overflow (1e308 kg → g = ∞).
+    // An infinite variance must fail here, never flip a count to approved
+    // with no adjustment posted.
+    if (!Number.isFinite(qtyBase)) throw new InvalidQuantityError(qtyBase);
+    return qtyBase;
   });
 }
 
@@ -95,11 +105,18 @@ export class InventoryCountService {
     private readonly countRepo: InventoryCountRepository,
     private readonly inventoryService: InventoryService,
     private readonly prisma: PrismaService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
+
+  /** The `inventory` capability, as on every other warehouse operation. */
+  private async assertInventoryAllowed(ownerId: string): Promise<void> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'inventory');
+  }
 
   // ------------------------------------------------------------------ writes
 
   async create(ownerId: string, dto: CreateInventoryCountDto) {
+    await this.assertInventoryAllowed(ownerId);
     // Duplicate items would violate the [countId, itemId] unique index; the
     // pre-scan keeps it a 400 instead of a database error.
     const seen = new Set<string>();
@@ -169,24 +186,32 @@ export class InventoryCountService {
     });
 
     await this.prisma.$transaction(async (tx) => {
-      // The draft claim is the gate: a count submitted/approved concurrently
-      // matches no row and the whole edit rolls back.
-      const claimed = await this.countRepo.updateDraftHeader(
-        ownerId,
-        count.id,
-        dto.notes ?? count.notes,
-        tx,
-      );
-      if (!claimed) throw new ConflictException('inventory.count_not_editable');
+      // Only a notes change claims the header: a lines-only edit must not
+      // clobber a concurrent notes edit with the stale pre-read value. The
+      // line write below carries the draft guard instead.
+      if (dto.notes !== undefined) {
+        const claimed = await this.countRepo.updateDraftHeader(
+          ownerId,
+          count.id,
+          dto.notes,
+          tx,
+        );
+        if (!claimed) {
+          throw new ConflictException('inventory.count_not_editable');
+        }
+      }
       for (const line of lineUpdates) {
         const updated = await this.countRepo.updateDraftLine(
+          ownerId,
           count.id,
           line.lineId,
           { countedQty: line.countedQty, variance: line.variance },
           tx,
         );
         if (!updated) {
-          throw new NotFoundException('inventory.count_line_not_found');
+          // The pre-read validated the line, so a miss here means the count
+          // left draft concurrently: report the conflict, not a fake 404.
+          throw new ConflictException('inventory.count_not_editable');
         }
       }
     });
@@ -225,12 +250,15 @@ export class InventoryCountService {
    * approval matches no claimable row so it can never post again.
    */
   async approve(ownerId: string, actorId: string, dto: InventoryCountIdDto) {
+    await this.assertInventoryAllowed(ownerId);
     const count = await this.findOwned(ownerId, dto.countId);
     if (count.status !== 'counted') {
       throw new ConflictException('inventory.count_not_approvable');
     }
     const groupId = randomUUID();
+    let txRef: Prisma.TransactionClient | undefined;
     await this.prisma.$transaction(async (tx) => {
+      txRef = tx;
       const claimed = await this.countRepo.claimStatus(
         ownerId,
         count.id,
@@ -251,7 +279,13 @@ export class InventoryCountService {
       const locked = await this.countRepo.findOwnedById(ownerId, count.id, tx);
       if (!locked) throw new NotFoundException('inventory.count_not_found');
       for (const line of locked.lines) {
-        if (line.variance === null || Math.abs(line.variance) <= EPS) continue;
+        if (line.variance === null) continue;
+        // Legacy/overflowed rows must never flip the count to approved with
+        // no adjustment posted; the transaction rolls the claim back.
+        if (!Number.isFinite(line.variance)) {
+          throw new BadRequestException('inventory.invalid_quantity');
+        }
+        if (Math.abs(line.variance) <= EPS) continue;
         await this.inventoryService.applyCountAdjustment(tx, {
           ownerId,
           itemId: line.itemId,
@@ -263,6 +297,9 @@ export class InventoryCountService {
         });
       }
     });
+    // Low-stock notices queued by the adjustments are released only after the
+    // approval transaction commits (a rollback drops them with its client).
+    if (txRef) this.inventoryService.flushLowStockInbox(txRef);
     return this.getById(ownerId, count.id);
   }
 

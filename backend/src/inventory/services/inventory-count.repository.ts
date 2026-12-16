@@ -50,7 +50,6 @@ export interface CountableItem {
   name: string;
   baseUnit: string;
   currentStock: number;
-  allowNegative: boolean;
 }
 
 /** The transaction client, or the base client when none is given. */
@@ -81,7 +80,9 @@ export class InventoryCountRepository {
         notes: input.notes,
         lines: { create: input.lines },
       },
-      include: { lines: true },
+      include: {
+        lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      },
     });
   }
 
@@ -97,7 +98,9 @@ export class InventoryCountRepository {
     if (!uid || !cid) return null;
     return this.client(tx).inventoryCount.findFirst({
       where: { id: cid, ownerId: uid },
-      include: { lines: true },
+      include: {
+        lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      },
     });
   }
 
@@ -116,7 +119,9 @@ export class InventoryCountRepository {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: opts.skip,
         take: opts.limit,
-        include: { lines: true },
+        include: {
+          lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+        },
       }),
       this.prisma.inventoryCount.count({ where }),
     ]);
@@ -162,18 +167,26 @@ export class InventoryCountRepository {
     return count > 0;
   }
 
-  /** Sets one line's counted quantity/variance inside its own count. */
+  /** Sets one line's counted quantity/variance inside its own count. The
+   *  relation filter keeps a line of another tenant (or of a count that left
+   *  draft) unwritable even if its id leaked. */
   async updateDraftLine(
+    ownerId: string,
     countId: string,
     lineId: string,
     input: InventoryCountLineUpdate,
     tx?: Prisma.TransactionClient,
   ): Promise<boolean> {
+    const uid = toUuidOrNull(ownerId);
     const cid = toUuidOrNull(countId);
     const lid = toUuidOrNull(lineId);
-    if (!cid || !lid) return false;
+    if (!uid || !cid || !lid) return false;
     const { count } = await this.client(tx).inventoryCountLine.updateMany({
-      where: { id: lid, countId: cid },
+      where: {
+        id: lid,
+        countId: cid,
+        count: { ownerId: uid, status: 'draft' },
+      },
       data: { countedQty: input.countedQty, variance: input.variance },
     });
     return count > 0;
@@ -206,7 +219,6 @@ export class InventoryCountRepository {
         name: true,
         baseUnit: true,
         currentStock: true,
-        allowNegative: true,
       },
     });
   }

@@ -62,7 +62,9 @@ describe('InventoryCountRepository', () => {
           ],
         },
       },
-      include: { lines: true },
+      include: {
+        lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      },
     });
   });
 
@@ -75,7 +77,9 @@ describe('InventoryCountRepository', () => {
 
     expect(prisma.inventoryCount.findFirst).toHaveBeenCalledWith({
       where: { id, ownerId },
-      include: { lines: true },
+      include: {
+        lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      },
     });
 
     await expect(repo.findOwnedById(ownerId, 'not-a-uuid')).resolves.toBeNull();
@@ -110,7 +114,9 @@ describe('InventoryCountRepository', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 20,
       take: 10,
-      include: { lines: true },
+      include: {
+        lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      },
     });
     expect(prisma.inventoryCount.count).toHaveBeenCalledWith({
       where: { ownerId, status: 'draft' },
@@ -134,18 +140,25 @@ describe('InventoryCountRepository', () => {
     });
   });
 
-  it('updates a line only inside its own count', async () => {
+  it('updates a line only inside its own draft count', async () => {
     const { repo, prisma } = setup();
     const countId = randomUUID();
     const lineId = randomUUID();
     prisma.inventoryCountLine.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(
-      repo.updateDraftLine(countId, lineId, { countedQty: 5, variance: -2 }),
+      repo.updateDraftLine(ownerId, countId, lineId, {
+        countedQty: 5,
+        variance: -2,
+      }),
     ).resolves.toBe(true);
 
     expect(prisma.inventoryCountLine.updateMany).toHaveBeenCalledWith({
-      where: { id: lineId, countId },
+      where: {
+        id: lineId,
+        countId,
+        count: { ownerId, status: 'draft' },
+      },
       data: { countedQty: 5, variance: -2 },
     });
   });
@@ -176,7 +189,6 @@ describe('InventoryCountRepository', () => {
         name: true,
         baseUnit: true,
         currentStock: true,
-        allowNegative: true,
       },
     });
 

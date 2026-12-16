@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { ForbiddenException } from '@nestjs/common';
 import { InventoryCountService } from './inventory-count.service';
 
 const ownerId = randomUUID();
@@ -50,7 +51,11 @@ function setup() {
     deleteDraft: jest.fn(),
     findOwnedItem: jest.fn(),
   };
-  const inventoryService = { applyCountAdjustment: jest.fn() };
+  const inventoryService = {
+    applyCountAdjustment: jest.fn(),
+    flushLowStockInbox: jest.fn(),
+  };
+  const planLimits = { assertFeatureAllowed: jest.fn() };
   const tx = {};
   const prisma = {
     $transaction: jest.fn(async (arg: unknown): Promise<unknown> => {
@@ -64,8 +69,9 @@ function setup() {
     repo as never,
     inventoryService as never,
     prisma as never,
+    planLimits as never,
   );
-  return { service, repo, inventoryService, prisma, tx };
+  return { service, repo, inventoryService, planLimits, prisma, tx };
 }
 
 describe('InventoryCountService', () => {
@@ -78,7 +84,6 @@ describe('InventoryCountService', () => {
         name: 'Flour',
         baseUnit: 'g',
         currentStock: 100,
-        allowNegative: false,
       });
       repo.create.mockResolvedValue(countRow({ lines: [] }));
 
@@ -111,7 +116,6 @@ describe('InventoryCountService', () => {
         name: 'Flour',
         baseUnit: 'g',
         currentStock: 100,
-        allowNegative: false,
       });
       repo.create.mockResolvedValue(countRow({ lines: [] }));
 
@@ -161,7 +165,6 @@ describe('InventoryCountService', () => {
         name: 'Flour',
         baseUnit: 'g',
         currentStock: 100,
-        allowNegative: false,
       });
 
       await expect(
@@ -170,6 +173,46 @@ describe('InventoryCountService', () => {
         } as never),
       ).rejects.toThrow('inventory.unit_mismatch');
 
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a counted quantity that overflows the base unit', async () => {
+      const { service, repo } = setup();
+      const itemId = randomUUID();
+      repo.findOwnedItem.mockResolvedValue({
+        id: itemId,
+        name: 'Flour',
+        baseUnit: 'g',
+        currentStock: 100,
+      });
+
+      // 1e308 kg is a finite input, but 1e308 × 1000 = Infinity in base units.
+      await expect(
+        service.create(ownerId, {
+          lines: [{ itemId, countedQty: 1e308, unit: 'kg' }],
+        } as never),
+      ).rejects.toThrow('inventory.invalid_quantity');
+
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses creation when the plan has no inventory', async () => {
+      const { service, repo, planLimits } = setup();
+      planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      await expect(
+        service.create(ownerId, {
+          lines: [{ itemId: randomUUID() }],
+        } as never),
+      ).rejects.toThrow('subscription.feature_not_available');
+
+      expect(planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'inventory',
+      );
+      expect(repo.findOwnedItem).not.toHaveBeenCalled();
       expect(repo.create).not.toHaveBeenCalled();
     });
   });
@@ -217,11 +260,55 @@ describe('InventoryCountService', () => {
       } as never);
 
       expect(repo.updateDraftLine).toHaveBeenCalledWith(
+        ownerId,
         count.id,
         line.id,
         { countedQty: 2000, variance: 1900 },
         {},
       );
+      // A lines-only edit never rewrites the header (it could clobber a
+      // concurrent notes edit with the stale pre-read value).
+      expect(repo.updateDraftHeader).not.toHaveBeenCalled();
+    });
+
+    it('reports a count that left draft during the edit and writes no line', async () => {
+      const { service, repo } = setup();
+      const line = lineRow();
+      const count = countRow({ lines: [line] });
+      repo.findOwnedById.mockResolvedValue(count);
+      repo.updateDraftHeader.mockResolvedValue(false);
+
+      await expect(
+        service.update(ownerId, {
+          countId: count.id,
+          notes: 'late',
+          lines: [{ lineId: line.id, countedQty: 5 }],
+        } as never),
+      ).rejects.toThrow('inventory.count_not_editable');
+
+      expect(repo.updateDraftLine).not.toHaveBeenCalled();
+    });
+
+    it('rolls the edit back when a line can no longer be written', async () => {
+      const { service, repo } = setup();
+      const first = lineRow();
+      const second = lineRow();
+      const count = countRow({ lines: [first, second] });
+      repo.findOwnedById.mockResolvedValue(count);
+      repo.updateDraftLine.mockResolvedValueOnce(false);
+
+      await expect(
+        service.update(ownerId, {
+          countId: count.id,
+          lines: [
+            { lineId: first.id, countedQty: 5 },
+            { lineId: second.id, countedQty: 6 },
+          ],
+        } as never),
+      ).rejects.toThrow('inventory.count_not_editable');
+
+      // The failure stops the loop: the second line is never written.
+      expect(repo.updateDraftLine).toHaveBeenCalledTimes(1);
     });
 
     it('rejects an update with nothing to change', async () => {
@@ -323,6 +410,19 @@ describe('InventoryCountService', () => {
       await service.approve(ownerId, actorId, { countId: count.id } as never);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      // The status claim is the idempotency gate: it carries the actor, the
+      // target status and the ledger group of the rows about to be posted.
+      expect(repo.claimStatus).toHaveBeenCalledWith(
+        ownerId,
+        count.id,
+        ['counted'],
+        expect.objectContaining({
+          status: 'approved',
+          approvedBy: actorId,
+          resultingGroupId: expect.any(String) as unknown,
+        }),
+        tx,
+      );
       // The exact-match line wrote nothing; the two variances wrote once each.
       expect(inventoryService.applyCountAdjustment).toHaveBeenCalledTimes(2);
       const first = (
@@ -350,6 +450,50 @@ describe('InventoryCountService', () => {
             .calls[0] as unknown as unknown[]
         )[0],
       ).toBe(tx);
+      // Low-stock crossings are released only after the commit.
+      expect(inventoryService.flushLowStockInbox).toHaveBeenCalledWith(tx);
+    });
+
+    it('refuses approval when the plan has no inventory, writing nothing', async () => {
+      const { service, repo, inventoryService, planLimits, prisma } = setup();
+      planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+      repo.findOwnedById.mockResolvedValue(
+        countRow({
+          status: 'counted',
+          lines: [lineRow({ variance: -2, countedQty: 98 })],
+        }),
+      );
+
+      await expect(
+        service.approve(ownerId, actorId, { countId: randomUUID() } as never),
+      ).rejects.toThrow('subscription.feature_not_available');
+
+      expect(planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'inventory',
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(inventoryService.applyCountAdjustment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-finite variance instead of approving it unposted', async () => {
+      const { service, repo, inventoryService } = setup();
+      const count = countRow({
+        status: 'counted',
+        // A legacy/overflowed snapshot: Infinity is not a postable variance.
+        lines: [lineRow({ variance: Infinity, countedQty: 98 })],
+      });
+      repo.findOwnedById.mockResolvedValue(count);
+      repo.claimStatus.mockResolvedValue(1);
+
+      await expect(
+        service.approve(ownerId, actorId, { countId: count.id } as never),
+      ).rejects.toThrow('inventory.invalid_quantity');
+
+      expect(inventoryService.applyCountAdjustment).not.toHaveBeenCalled();
+      expect(inventoryService.flushLowStockInbox).not.toHaveBeenCalled();
     });
 
     it('a second approval is rejected and posts nothing', async () => {

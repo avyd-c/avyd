@@ -1316,11 +1316,17 @@ export class InventoryService {
       createdBy: string;
     },
   ): Promise<{ transactionId: string; balanceAfter: number } | null> {
-    if (!Number.isFinite(input.deltaBase) || Math.abs(input.deltaBase) <= EPS) {
-      return null;
+    if (!Number.isFinite(input.deltaBase)) {
+      // Never silently skip: the count would flip to approved unposted.
+      throw new BadRequestException('inventory.invalid_quantity');
     }
+    if (Math.abs(input.deltaBase) <= EPS) return null;
     const item = await tx.inventoryItem.findFirst({
-      where: { id: input.itemId, userId: input.ownerId },
+      where: {
+        id: input.itemId,
+        userId: input.ownerId,
+        isDeleted: false,
+      },
     });
     if (!item) throw new NotFoundException('inventory.item_not_found');
 
@@ -1469,6 +1475,9 @@ export class InventoryService {
       where: { id: item.id },
       data: { currentStock: { decrement: qtyBase } },
     });
+    // Same crossing rule as a consume: held until the approval transaction
+    // commits, so a rollback never announces.
+    this.queueLowStockInbox(tx, input.ownerId, item, startStock, balanceAfter);
     return { transactionId: transaction.id, balanceAfter };
   }
 
