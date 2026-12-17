@@ -66,6 +66,43 @@ describe('buildProfitLossCsv', () => {
     expect(body(csv)).toContain('profit_loss,cogs,0.3');
   });
 
+  it('keeps negative figures numeric instead of neutralizing them', () => {
+    const csv = buildProfitLossCsv(
+      report({
+        netProfit: -3.5,
+        cashFlow: { inflow: 0, outflow: 10, net: -10 },
+      }),
+    );
+
+    expect(body(csv)).toContain('profit_loss,net_profit,-3.5');
+    expect(body(csv)).toContain('cash_flow,net,-10');
+  });
+
+  it.each([
+    ['=', "'=cmd"],
+    ['+', "'+cmd"],
+    ['-', "'-cmd"],
+    ['@', "'@cmd"],
+    ['\t', "'\tcmd"],
+    // CR is also an RFC 4180 quoting trigger, so the neutralized cell is quoted.
+    ['\r', `"'\rcmd"`],
+  ])('defuses the %j range lead', (prefix, expected) => {
+    const csv = buildProfitLossCsv(
+      report({ range: { from: `${prefix}cmd`, to: '2026-01-12', days: 3 } }),
+    );
+
+    expect(body(csv)[0]).toBe(`range,from,${expected}`);
+  });
+
+  it('quotes a Persian range boundary with a comma, quote and newline', () => {
+    const from = 'کافه "آوید", شعبه ۲\nتهران';
+    const csv = buildProfitLossCsv(
+      report({ range: { from, to: '2026-01-12', days: 3 } }),
+    );
+
+    expect(csv).toContain('range,from,"کافه ""آوید"", شعبه ۲\nتهران"');
+  });
+
   it('keeps zero figures on the wire for a zeroed statement', () => {
     const csv = buildProfitLossCsv(
       report({

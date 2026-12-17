@@ -65,6 +65,23 @@ describe('toCsvField', () => {
     expect(toCsvField(null)).toBe('');
     expect(toCsvField(undefined)).toBe('');
   });
+
+  it('neutralizes every spreadsheet formula prefix', () => {
+    for (const prefix of ['=', '+', '-', '@', '\t']) {
+      expect(toCsvField(`${prefix}cmd`)).toBe(`'${prefix}cmd`);
+    }
+    // CR doubles as a quoting trigger, so it is neutralized inside quotes.
+    expect(toCsvField('\rcmd')).toBe(`"'\rcmd"`);
+  });
+
+  it('neutralizes a formula-shaped name and still quotes a Persian one', () => {
+    expect(toCsvField('=HYPERLINK("http://x","y")')).toBe(
+      `"'=HYPERLINK(""http://x"",""y"")"`,
+    );
+    expect(toCsvField('کافه "آوید", شعبه ۲\nتهران')).toBe(
+      '"کافه ""آوید"", شعبه ۲\nتهران"',
+    );
+  });
 });
 
 describe('buildCustomerCsv', () => {
@@ -156,6 +173,22 @@ describe('buildCustomerCsv', () => {
     });
 
     expect(body(csv)[0]).toContain('"کافه ""آوید"", شعبه ۲"');
+  });
+
+  it('neutralizes formula-shaped customer fields supplied by the public order endpoint', () => {
+    const csv = buildCustomerCsv({
+      customers: [
+        customer({ name: '=HYPERLINK("http://x","y")', notes: '@SUM(1+1)' }),
+      ],
+      orders: [],
+      debts: [],
+    });
+
+    // The leading apostrophe makes Excel/LibreOffice read the cell as text,
+    // never as a formula.
+    expect(body(csv)[0]).toBe(
+      `c1,"'=HYPERLINK(""http://x"",""y"")",09123456789,'@SUM(1+1)${','.repeat(6)}`,
+    );
   });
 
   it('ignores orders whose customer is not live', () => {

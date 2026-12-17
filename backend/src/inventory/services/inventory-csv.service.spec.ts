@@ -47,6 +47,25 @@ describe('toCsvField', () => {
   it('stringifies numbers as-is', () => {
     expect(toCsvField(5000)).toBe('5000');
   });
+
+  it('neutralizes every spreadsheet formula prefix', () => {
+    for (const prefix of ['=', '+', '-', '@', '\t']) {
+      expect(toCsvField(`${prefix}cmd`)).toBe(`'${prefix}cmd`);
+    }
+    // CR doubles as a quoting trigger, so it is neutralized inside quotes.
+    expect(toCsvField('\rcmd')).toBe(`"'\rcmd"`);
+  });
+
+  it('neutralizes a formula-shaped name and still quotes a Persian one', () => {
+    expect(toCsvField('=HYPERLINK("http://x","y")')).toBe(
+      `"'=HYPERLINK(""http://x"",""y"")"`,
+    );
+    expect(toCsvField('آرد, "سفید"\nخط')).toBe('"آرد, ""سفید""\nخط"');
+  });
+
+  it('keeps a negative number numeric: only strings are neutralized', () => {
+    expect(toCsvField(-3.5)).toBe('-3.5');
+  });
 });
 
 describe('toInventoryCsvRow', () => {
@@ -66,6 +85,12 @@ describe('toInventoryCsvRow', () => {
   it('escapes a name containing a comma', () => {
     expect(toInventoryCsvRow(item({ name: 'آرد, سفید' }))).toBe(
       'abc123,"آرد, سفید",g,5000,1000,false',
+    );
+  });
+
+  it('neutralizes a formula-shaped item name', () => {
+    expect(toInventoryCsvRow(item({ name: '=SUM(A1)' }))).toBe(
+      "abc123,'=SUM(A1),g,5000,1000,false",
     );
   });
 
