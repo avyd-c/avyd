@@ -76,12 +76,12 @@ export default function PurchaseOrderDetailPage() {
   }, [dispatch, id, router]);
 
   useEffect(() => {
-    load();
+    if (inventoryAllowed) load();
     return () => {
       dispatch(clearCurrent());
       dispatch(clearReceipt());
     };
-  }, [load, dispatch]);
+  }, [load, dispatch, inventoryAllowed]);
 
   const runConfirm = async () => {
     if (!current || !confirmKind) return;

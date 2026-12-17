@@ -3,7 +3,6 @@ import type { SupplierType } from "@/features/inventory/suppliers";
 import {
   createSupplier,
   deleteSupplier,
-  getSupplier,
   getSuppliers,
   updateSupplier,
 } from "./action";
@@ -11,7 +10,6 @@ import {
 export interface SupplierState {
   items: SupplierType[];
   total: number;
-  current: SupplierType | null;
   pending: boolean;
   error: SerializedError | null;
   /** The raw rejection behind `error`; the envelope status survives here. */
@@ -21,7 +19,6 @@ export interface SupplierState {
 const initialState: SupplierState = {
   items: [],
   total: 0,
-  current: null,
   pending: false,
   error: null,
   lastError: null,
@@ -63,21 +60,15 @@ function upsert(state: SupplierState, supplier: SupplierType | undefined) {
     state.items.unshift(supplier);
     state.total += 1;
   }
-  if (state.current?.id === supplier.id) state.current = supplier;
 }
 
 const supplierSlice = createSlice({
   name: "supplier",
   initialState,
-  reducers: {
-    clearCurrent(state) {
-      state.current = null;
-    },
-  },
+  reducers: {},
   extraReducers(builder) {
     const all = [
       getSuppliers,
-      getSupplier,
       createSupplier,
       updateSupplier,
       deleteSupplier,
@@ -95,11 +86,6 @@ const supplierSlice = createSlice({
       state.total = metaOf(action.payload)?.total ?? 0;
     });
 
-    builder.addCase(getSupplier.fulfilled, (state, action) => {
-      setDone(state);
-      state.current = dataOf<SupplierType>(action.payload) ?? null;
-    });
-
     builder.addCase(createSupplier.fulfilled, (state, action) => {
       setDone(state);
       upsert(state, dataOf<SupplierType>(action.payload));
@@ -110,11 +96,16 @@ const supplierSlice = createSlice({
       upsert(state, dataOf<SupplierType>(action.payload));
     });
 
-    builder.addCase(deleteSupplier.fulfilled, (state) => {
+    builder.addCase(deleteSupplier.fulfilled, (state, action) => {
       setDone(state);
+      const id = action.meta.arg;
+      const before = state.items.length;
+      state.items = state.items.filter((item) => item.id !== id);
+      if (state.items.length !== before) {
+        state.total = Math.max(0, state.total - 1);
+      }
     });
   },
 });
 
-export const { clearCurrent } = supplierSlice.actions;
 export default supplierSlice.reducer;

@@ -49,14 +49,16 @@ export default function PurchasesPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
 
+  // A filter change sets the page in the same event as the filter, so the
+  // list effect runs once with both new values (a reset effect would first
+  // fire a request with the new filter on the old page).
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(searchTerm.trim()), 400);
+    const timer = setTimeout(() => {
+      setDebounced(searchTerm.trim());
+      setCurrentPage(1);
+    }, 400);
     return () => clearTimeout(timer);
   }, [searchTerm]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [debounced, statusFilter]);
 
   const loadOrders = useCallback(() => {
     dispatch(
@@ -132,9 +134,10 @@ export default function PurchasesPage() {
         <div className="flex flex-wrap gap-2 mb-4">
           <select
             value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as PurchaseOrderStatus | "")
-            }
+            onChange={(e) => {
+              setStatusFilter(e.target.value as PurchaseOrderStatus | "");
+              setCurrentPage(1);
+            }}
             aria-label="فیلتر وضعیت سفارش خرید"
             className="w-full sm:w-44 py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
           >
@@ -194,8 +197,7 @@ export default function PurchasesPage() {
                       {order.supplierName}
                     </Link>
                     <span className="block text-xs text-stone-500 dark:text-stone-400">
-                      {formatStockQty(order.itemCount)} ردیف •{" "}
-                      {formatFaDate(order.createdAt)}
+                      {formatStockQty(order.itemCount)} ردیف
                     </span>
                   </td>
                   <td className="px-4 py-3 text-center">

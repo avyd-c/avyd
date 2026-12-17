@@ -21,18 +21,6 @@ export const getSuppliers = createAsyncThunk(
   }
 );
 
-export const getSupplier = createAsyncThunk(
-  "supplier/getSupplier",
-  async (id: string, ThunkAPI) => {
-    try {
-      const response = await api.get(`/supplier/${encodeURIComponent(id)}`);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
 export const createSupplier = createAsyncThunk(
   "supplier/createSupplier",
   async (body: CreateSupplierBody, ThunkAPI) => {

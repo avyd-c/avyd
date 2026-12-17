@@ -25,6 +25,11 @@ const emptyLine = (): CountDraftLine => ({ itemId: "", countedQty: "" });
  * Opens a stock count (#204): pick items and optionally the counted quantity
  * right away. A count may be opened empty and filled on its detail page, so
  * the counted box is optional here.
+ *
+ * Deliberate deviation from the RHF+zod convention (frontend/AGENTS.md §4):
+ * rows are dynamic and the exact request body/validation is the pure,
+ * vitest-covered `buildCreateInventoryCountBody`; a second zod schema would
+ * duplicate those rules without a DOM test to prove the wiring.
  */
 export function InventoryCountCreateForm({
   onClose,

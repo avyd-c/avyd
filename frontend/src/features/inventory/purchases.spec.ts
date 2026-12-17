@@ -10,7 +10,6 @@ import {
   poCanReceive,
   poDraftLineTotal,
   poDraftTotal,
-  poIsOpen,
   poLineRemaining,
   poProgress,
   purchaseOrderListParams,
@@ -130,12 +129,6 @@ describe("lifecycle predicates", () => {
     expect(poCanCancel("draft")).toBe(true);
     expect(poCanCancel("approved")).toBe(true);
     expect(poCanCancel("partially_received")).toBe(false);
-  });
-
-  it("open means not terminal", () => {
-    expect(poIsOpen("partially_received")).toBe(true);
-    expect(poIsOpen("received")).toBe(false);
-    expect(poIsOpen("cancelled")).toBe(false);
   });
 });
 

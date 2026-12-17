@@ -1,4 +1,4 @@
-import { createSlice, SerializedError } from "@reduxjs/toolkit";
+import { createSlice, PayloadAction, SerializedError } from "@reduxjs/toolkit";
 import type {
   PurchaseOrderType,
   ReceivePurchaseOrderResultType,
@@ -19,6 +19,12 @@ export interface PurchaseOrderState {
   current: PurchaseOrderType | null;
   /** The applied delivery of the last receive call (replayed or fresh). */
   lastReceipt: ReceivePurchaseOrderResultType | null;
+  /**
+   * Idempotency key per purchase-order id, kept until a receive succeeds.
+   * A delivery that the server committed but whose response timed out is
+   * retried with the SAME key, so it can never be applied twice.
+   */
+  receiveKeys: Record<string, string>;
   pending: boolean;
   error: SerializedError | null;
   lastError: unknown;
@@ -29,6 +35,7 @@ const initialState: PurchaseOrderState = {
   total: 0,
   current: null,
   lastReceipt: null,
+  receiveKeys: {},
   pending: false,
   error: null,
   lastError: null,
@@ -87,6 +94,22 @@ const purchaseOrderSlice = createSlice({
     clearReceipt(state) {
       state.lastReceipt = null;
     },
+    /**
+     * Claim the delivery key of one purchase order. The first key wins: a
+     * reopened form must reuse it, not replace it.
+     */
+    ensureReceiveKey(
+      state,
+      action: PayloadAction<{ purchaseOrderId: string; key: string }>
+    ) {
+      const { purchaseOrderId, key } = action.payload;
+      if (!state.receiveKeys[purchaseOrderId]) {
+        state.receiveKeys[purchaseOrderId] = key;
+      }
+    },
+    clearReceiveKey(state, action: PayloadAction<string>) {
+      delete state.receiveKeys[action.payload];
+    },
   },
   extraReducers(builder) {
     const all = [
@@ -132,6 +155,11 @@ const purchaseOrderSlice = createSlice({
       const result = dataOf<ReceivePurchaseOrderResultType>(action.payload);
       state.lastReceipt = result ?? null;
       upsert(state, result?.purchaseOrder);
+      // The delivery is committed: the next delivery of this order is a new
+      // physical event and gets a new key.
+      if (result?.purchaseOrder?.id) {
+        delete state.receiveKeys[result.purchaseOrder.id];
+      }
     });
 
     builder.addCase(deletePurchaseOrder.fulfilled, (state, action) => {
@@ -145,5 +173,10 @@ const purchaseOrderSlice = createSlice({
   },
 });
 
-export const { clearCurrent, clearReceipt } = purchaseOrderSlice.actions;
+export const {
+  clearCurrent,
+  clearReceipt,
+  ensureReceiveKey,
+  clearReceiveKey,
+} = purchaseOrderSlice.actions;
 export default purchaseOrderSlice.reducer;

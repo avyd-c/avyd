@@ -1,6 +1,8 @@
 import type { DsTone } from "@/libs/ds";
 import { formatNumber } from "@/libs/price";
 import {
+  baseUnitLabel,
+  formatBaseQuantity,
   fromBaseQuantity,
   naturalUnitForBase,
   parseQtyInput,
@@ -131,12 +133,19 @@ export function countVarianceBreakdown(
   return result;
 }
 
-/** A signed variance in Persian digits, or a dash while the line is uncounted. */
-export function formatVariance(variance: number | null): string {
+/**
+ * A signed variance in the item's natural display unit (`+۱ کیلوگرم`), so the
+ * badge reads in the same unit as the edit box instead of a bare base number.
+ * `—` while the line is uncounted.
+ */
+export function formatVarianceInUnit(
+  variance: number | null,
+  baseUnit: string
+): string {
   if (variance === null || !Number.isFinite(variance)) return "—";
-  if (variance === 0) return formatNumber(0);
-  const abs = formatNumber(Math.abs(roundQty(variance)));
-  return variance > 0 ? `+${abs}` : `−${abs}`;
+  if (variance === 0) return `${formatNumber(0)} ${baseUnitLabel(baseUnit)}`;
+  const magnitude = formatBaseQuantity(Math.abs(variance), baseUnit);
+  return variance > 0 ? `+${magnitude}` : `−${magnitude}`;
 }
 
 /** Variance badge tone: surplus green, shortage red, equal/missing muted. */
@@ -286,7 +295,8 @@ export interface UpdateInventoryCountLineBody {
 
 export interface UpdateInventoryCountBody {
   countId: string;
-  lines: UpdateInventoryCountLineBody[];
+  /** Omitted for a notes-only edit: the backend rejects an empty array. */
+  lines?: UpdateInventoryCountLineBody[];
   notes?: string;
 }
 
@@ -331,18 +341,27 @@ export function buildUpdateInventoryCountBody(input: {
   }
 
   const notesChanged = input.notes !== undefined;
+  // A per-line error means the edit is inconsistent: never save the valid
+  // half and leave the invalid half behind (same rule as create).
+  if (Object.keys(lineErrors).length > 0) {
+    return {
+      body: null,
+      lineErrors,
+      generalError: "مقادیر مشخص‌شده را اصلاح کنید",
+    };
+  }
   if (lines.length === 0 && !notesChanged) {
     return {
       body: null,
       lineErrors,
-      generalError:
-        Object.keys(lineErrors).length > 0
-          ? "مقادیر مشخص‌شده را اصلاح کنید"
-          : "مقداری برای ذخیره وارد نشده است",
+      generalError: "مقداری برای ذخیره وارد نشده است",
     };
   }
 
-  const body: UpdateInventoryCountBody = { countId: input.count.id, lines };
+  const body: UpdateInventoryCountBody = { countId: input.count.id };
+  // `lines` is omitted when empty: the backend DTO rejects `[]`
+  // (`@ArrayMinSize(1)`), so a notes-only edit must send notes alone.
+  if (lines.length > 0) body.lines = lines;
   if (notesChanged) body.notes = input.notes?.trim() ?? "";
   return { body, lineErrors, generalError: null };
 }

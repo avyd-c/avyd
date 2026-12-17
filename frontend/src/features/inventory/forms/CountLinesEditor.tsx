@@ -8,7 +8,7 @@ import {
   buildUpdateInventoryCountBody,
   countCanEdit,
   countLineInputValue,
-  formatVariance,
+  formatVarianceInUnit,
   previewVariance,
   varianceTone,
   type InventoryCountType,
@@ -28,6 +28,11 @@ const inputClass =
  * The counted quantities of one stock count (#204). Editable only while the
  * count is a draft; a counted/approved snapshot renders read-only. Saving
  * sends the exact `POST /inventory-count/update` body from the pure helper.
+ *
+ * Deliberate deviation from the RHF+zod convention (frontend/AGENTS.md §4):
+ * the inputs mirror the count's lines and the validation/body construction is
+ * the pure, vitest-covered `buildUpdateInventoryCountBody`; a parallel zod
+ * schema would duplicate those rules with no DOM test to prove the wiring.
  */
 export function CountLinesEditor({ count }: { count: InventoryCountType }) {
   const dispatch = useAppDispatch();
@@ -137,7 +142,7 @@ export function CountLinesEditor({ count }: { count: InventoryCountType }) {
                   </td>
                   <td className="px-4 py-3 text-center">
                     <Badge tone={varianceTone(liveVariance)}>
-                      {formatVariance(liveVariance)}
+                      {formatVarianceInUnit(liveVariance, line.baseUnit)}
                     </Badge>
                   </td>
                 </tr>
@@ -175,7 +180,7 @@ export function CountLinesEditor({ count }: { count: InventoryCountType }) {
                   {line.itemName}
                 </span>
                 <Badge tone={varianceTone(liveVariance)}>
-                  {formatVariance(liveVariance)}
+                  {formatVarianceInUnit(liveVariance, line.baseUnit)}
                 </Badge>
               </div>
               <p className="text-xs text-stone-500 dark:text-stone-400">

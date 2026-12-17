@@ -4,7 +4,9 @@ import { useMemo } from "react";
 import { Wallet } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { Card } from "@/components/Card";
-import { formatPrice } from "@/libs/price";
+import { ErrorState, StaleNotice } from "@/components/ErrorState";
+import { loadErrorMessage } from "@/features/dashboard/load-state";
+import { formatNumber, formatPrice } from "@/libs/price";
 import { formatBaseQuantity } from "./stock";
 import {
   sortValuationLines,
@@ -17,14 +19,23 @@ import {
  * The valuation report section (#204): `GET /inventory/valuation` grouped per
  * item with each row's share of the tenant total. Read-only; the data is
  * already in the inventory slice.
+ *
+ * The three outcomes are distinct on purpose: a failed fetch is an error with a
+ * retry, a failed refresh over existing rows is a stale notice, and only a
+ * settled, successful, empty report says there is nothing to value.
  */
 export function ValuationSection({
   valuation,
   pending = false,
+  error,
+  onRetry,
 }: {
   valuation: ValuationType | null;
   /** A fetch is in flight; only used before the first report arrives. */
   pending?: boolean;
+  /** The raw failure behind the request (envelope or axios error). */
+  error?: unknown;
+  onRetry?: () => void;
 }) {
   const lines = useMemo(
     () => sortValuationLines(valuation?.lines ?? []),
@@ -48,13 +59,30 @@ export function ValuationSection({
       </div>
 
       {lines.length === 0 ? (
-        <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
-          {pending && !valuation
-            ? "در حال دریافت..."
-            : "کالایی برای ارزش‌گذاری وجود ندارد"}
-        </p>
+        error ? (
+          <ErrorState
+            compact
+            error={error}
+            message={loadErrorMessage(
+              error,
+              "دریافت ارزش موجودی انجام نشد"
+            )}
+            onRetry={() => onRetry?.()}
+          />
+        ) : (
+          <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
+            {pending && !valuation
+              ? "در حال دریافت..."
+              : "کالایی برای ارزش‌گذاری وجود ندارد"}
+          </p>
+        )
       ) : (
         <>
+          {error && (
+            <div className="mb-3">
+              <StaleNotice onRetry={onRetry} />
+            </div>
+          )}
           {/* Desktop table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-right">
@@ -96,7 +124,7 @@ export function ValuationSection({
                           />
                         </div>
                         <span className="shrink-0 text-xs text-stone-500 dark:text-stone-400">
-                          {valuationShare(line.value, total)}٪
+                          {formatNumber(valuationShare(line.value, total))}٪
                         </span>
                       </div>
                     </td>

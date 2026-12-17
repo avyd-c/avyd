@@ -67,11 +67,11 @@ export default function InventoryCountDetailPage() {
   }, [dispatch, id, router]);
 
   useEffect(() => {
-    load();
+    if (inventoryAllowed) load();
     return () => {
       dispatch(clearCurrent());
     };
-  }, [load, dispatch]);
+  }, [load, dispatch, inventoryAllowed]);
 
   const runConfirm = async () => {
     if (!current || !confirmKind) return;

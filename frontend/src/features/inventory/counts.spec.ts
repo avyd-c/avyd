@@ -11,7 +11,7 @@ import {
   countLineInputValue,
   countProgress,
   countVarianceBreakdown,
-  formatVariance,
+  formatVarianceInUnit,
   inventoryCountListParams,
   inventoryCountStatusLabel,
   inventoryCountStatusTone,
@@ -128,11 +128,12 @@ describe("variance", () => {
     });
   });
 
-  it("formats a signed variance", () => {
-    expect(formatVariance(null)).toBe("—");
-    expect(formatVariance(0)).toBe("۰");
-    expect(formatVariance(2.5)).toBe("+۲٫۵");
-    expect(formatVariance(-2.5)).toBe("−۲٫۵");
+  it("formats a signed variance in the item's natural unit", () => {
+    expect(formatVarianceInUnit(null, "g")).toBe("—");
+    expect(formatVarianceInUnit(0, "g")).toBe("۰ گرم");
+    expect(formatVarianceInUnit(1000, "g")).toBe("+۱ کیلوگرم");
+    expect(formatVarianceInUnit(-500, "g")).toBe("−۵۰۰ گرم");
+    expect(formatVarianceInUnit(3, "pcs")).toBe("+۳ عدد");
   });
 
   it("tones surplus green, shortage red and even/unknown muted", () => {
@@ -272,7 +273,18 @@ describe("buildUpdateInventoryCountBody", () => {
       values: {},
       notes: "یادداشت",
     });
-    expect(result.body).toEqual({ countId: "c1", lines: [], notes: "یادداشت" });
+    // `lines` must be absent: the backend DTO rejects an empty array.
+    expect(result.body).toEqual({ countId: "c1", notes: "یادداشت" });
+  });
+
+  it("saves nothing when one line is invalid and another is valid", () => {
+    const result = buildUpdateInventoryCountBody({
+      count: draft,
+      values: { cl1: "2.5", cl2: "-1" },
+    });
+    expect(result.body).toBeNull();
+    expect(result.lineErrors.cl2).toBe("مقدار شمارش‌شده معتبر نیست");
+    expect(result.generalError).toBe("مقادیر مشخص‌شده را اصلاح کنید");
   });
 
   it("refuses an edit with nothing entered", () => {

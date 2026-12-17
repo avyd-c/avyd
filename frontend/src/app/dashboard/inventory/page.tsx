@@ -256,7 +256,12 @@ export default function InventoryListPage() {
           </Card>
         </div>
 
-        <ValuationSection valuation={valuation} pending={pending} />
+        <ValuationSection
+          valuation={valuation}
+          pending={pending}
+          error={lastError ?? error}
+          onRetry={() => dispatch(getValuation())}
+        />
 
         {/* Table */}
         <Card>

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   sortValuationLines,
-  valuationLineLabel,
   valuationShare,
   valuationTotal,
   type ValuationLineType,
@@ -76,16 +75,5 @@ describe("valuationTotal", () => {
 
   it("is zero without a report", () => {
     expect(valuationTotal(null)).toBe(0);
-  });
-});
-
-describe("valuationLineLabel", () => {
-  it("prints money and quantity together", () => {
-    const label = valuationLineLabel(
-      line({ value: 1234, qty: 5000, baseUnit: "g" })
-    );
-    expect(label).toContain("۱٬۲۳۴");
-    expect(label).toContain("۵٬۰۰۰");
-    expect(label).toContain("g");
   });
 });

@@ -53,14 +53,16 @@ export default function SuppliersPage() {
   );
   const [deleteTarget, setDeleteTarget] = useState<SupplierType | null>(null);
 
+  // A filter change sets the page in the same event as the filter, so the
+  // list effect runs once with both new values (a reset effect would first
+  // fire a request with the new filter on the old page).
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(searchTerm.trim()), 400);
+    const timer = setTimeout(() => {
+      setDebounced(searchTerm.trim());
+      setCurrentPage(1);
+    }, 400);
     return () => clearTimeout(timer);
   }, [searchTerm]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [debounced, activeFilter]);
 
   const loadSuppliers = useCallback(() => {
     dispatch(
@@ -164,7 +166,10 @@ export default function SuppliersPage() {
         <div className="flex flex-wrap gap-2 mb-4">
           <select
             value={activeFilter}
-            onChange={(e) => setActiveFilter(e.target.value as ActiveFilter)}
+            onChange={(e) => {
+              setActiveFilter(e.target.value as ActiveFilter);
+              setCurrentPage(1);
+            }}
             aria-label="فیلتر وضعیت تأمین‌کننده"
             className="w-full sm:w-44 py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
           >

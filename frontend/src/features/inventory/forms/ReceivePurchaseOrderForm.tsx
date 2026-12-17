@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { receivePurchaseOrder } from "@/store/purchaseOrder/action";
+import { ensureReceiveKey } from "@/store/purchaseOrder/purchaseOrderSlice";
 import {
   buildReceiveLines,
   buildReceivePurchaseOrderBody,
@@ -20,9 +21,16 @@ const labelClass = "text-sm font-medium text-stone-700 dark:text-stone-300";
 
 /**
  * One delivery against a purchase order (#204): a quantity per open line
- * (partial is the point), optional batch number and expiry. The idempotency
- * key is generated once when the form opens and reused on every retry, so a
- * timeout followed by a resend can never double the stock.
+ * (partial is the point), optional batch number and expiry.
+ *
+ * Deliberate deviation from the RHF+zod convention (frontend/AGENTS.md §4):
+ * the rows mirror the order's open lines and the validation/body construction
+ * is the pure, vitest-covered `buildReceiveLines`/`buildReceivePurchaseOrderBody`.
+ * A parallel zod schema would duplicate those rules with no DOM test to prove it.
+ *
+ * The idempotency key lives in the slice per purchase order, not in this
+ * component: a retry after a timeout must reuse it, or the server could apply
+ * the same delivery twice.
  */
 export function ReceivePurchaseOrderForm({
   order,
@@ -33,10 +41,26 @@ export function ReceivePurchaseOrderForm({
 }) {
   const dispatch = useAppDispatch();
   const pending = useAppSelector((state) => state.purchaseOrder.pending);
-  const [idempotencyKey] = useState(() => newReceiveIdempotencyKey());
+  // The key lives in the slice, keyed by purchase order, until a receive
+  // succeeds: closing and reopening the form after a timeout must retry the
+  // SAME delivery, or the server could apply it twice.
+  const idempotencyKey = useAppSelector(
+    (state) => state.purchaseOrder.receiveKeys[order.id]
+  );
   const [drafts, setDrafts] = useState<Record<string, ReceiveDraftLine>>({});
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!idempotencyKey) {
+      dispatch(
+        ensureReceiveKey({
+          purchaseOrderId: order.id,
+          key: newReceiveIdempotencyKey(),
+        })
+      );
+    }
+  }, [dispatch, order.id, idempotencyKey]);
 
   const openLines = order.items.filter((line) => poLineRemaining(line) > 0);
 
@@ -64,6 +88,8 @@ export function ReceivePurchaseOrderForm({
     setLineErrors(built.lineErrors);
     setGeneralError(built.generalError);
     if (built.generalError) return;
+    // The claim effect runs on mount; this only guards the first paint.
+    if (!idempotencyKey) return;
     try {
       const res = await dispatch(
         receivePurchaseOrder(

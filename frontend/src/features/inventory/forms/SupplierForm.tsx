@@ -22,7 +22,8 @@ import {
 /**
  * Create/edit one supplier (#204). The same form serves both modes: on edit it
  * also exposes the active flag, and the exact request bodies are built by the
- * pure helpers in `../suppliers`.
+ * pure helpers in `../suppliers`. RHF + zod via `supplierSchema` and the shared
+ * `forms/fields` vocabulary, per frontend/AGENTS.md §4.
  */
 export function SupplierForm({
   supplier,

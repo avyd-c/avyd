@@ -17,7 +17,7 @@ import {
   naturalUnitForBase,
   unitOptionsForBase,
 } from "../stock";
-import { formatNumber } from "@/libs/price";
+import { formatPrice } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
 
 const inputClass =
@@ -34,9 +34,13 @@ const emptyLine = (): PurchaseOrderDraftLine => ({
 
 /**
  * Draft purchase order (#204): supplier, at least one item line with the
- * ordered unit and the price per unit, optional notes. Rows are local state
- * because they are dynamic; the exact body and every message come from the
- * pure helpers in `../purchases`.
+ * ordered unit and the price per unit, optional notes.
+ *
+ * Deliberate deviation from the RHF+zod convention (frontend/AGENTS.md §4):
+ * the line rows are dynamic and every rule plus the exact request body lives
+ * in the pure, vitest-covered helpers in `../purchases`; wrapping the same
+ * rules in a second zod schema would duplicate them without a DOM test to
+ * prove the wiring. Fixed header fields stay plain controlled inputs.
  */
 export function PurchaseOrderCreateForm({ onClose }: { onClose: () => void }) {
   const dispatch = useAppDispatch();
@@ -244,7 +248,7 @@ export function PurchaseOrderCreateForm({ onClose }: { onClose: () => void }) {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-stone-500 dark:text-stone-400">
-                    جمع ردیف: {formatNumber(poDraftLineTotal(row))} تومان
+                    جمع ردیف: {formatPrice(poDraftLineTotal(row))}
                   </span>
                   <button
                     type="button"
@@ -275,7 +279,7 @@ export function PurchaseOrderCreateForm({ onClose }: { onClose: () => void }) {
             جمع کل سفارش
           </span>
           <span className="text-lg font-bold text-ember-700 dark:text-ember-200">
-            {formatNumber(total)} تومان
+            {formatPrice(total)}
           </span>
         </div>
 

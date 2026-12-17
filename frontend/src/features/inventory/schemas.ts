@@ -171,7 +171,10 @@ export const supplierSchema = z.object({
     .max(120, "نام حداکثر ۱۲۰ حرف باشد"),
   phone: z.string().max(30, "شماره تماس حداکثر ۳۰ رقم باشد").optional().default(""),
   email: z
-    .union([z.literal(""), z.email("ایمیل معتبر نیست")])
+    .union([
+      z.literal(""),
+      z.email("ایمیل معتبر نیست").max(120, "ایمیل حداکثر ۱۲۰ حرف باشد"),
+    ])
     .optional()
     .default(""),
   address: z.string().max(300, "آدرس حداکثر ۳۰۰ حرف باشد").optional().default(""),

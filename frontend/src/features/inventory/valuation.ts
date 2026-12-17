@@ -1,5 +1,3 @@
-import { formatNumber, formatPrice } from "@/libs/price";
-
 /**
  * Valuation report helpers (#204): the per-item share of the tenant total and
  * the row order. Pure, so vitest covers them in Node.
@@ -45,9 +43,4 @@ export function valuationTotal(valuation: ValuationType | null): number {
   if (!valuation) return 0;
   if (Number.isFinite(valuation.totalValue)) return valuation.totalValue;
   return valuation.lines.reduce((sum, line) => sum + line.value, 0);
-}
-
-/** One row's value as money, with the quantity and unit beside it. */
-export function valuationLineLabel(line: ValuationLineType): string {
-  return `${formatPrice(line.value)} · ${formatNumber(line.qty)} ${line.baseUnit}`;
 }

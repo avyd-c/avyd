@@ -146,10 +146,6 @@ export function poCanDelete(status: string): boolean {
   return status === "draft";
 }
 
-export function poIsOpen(status: string): boolean {
-  return status !== "received" && status !== "cancelled";
-}
-
 export interface PurchaseOrderListParams {
   status?: PurchaseOrderStatus;
   supplierId?: string;
