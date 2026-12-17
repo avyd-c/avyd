@@ -15,6 +15,7 @@ import {
   CreditCard,
   ImagePlus,
   LogOut,
+  Megaphone,
   MessageSquare,
   Package,
   PlusCircle,
@@ -102,6 +103,14 @@ const MORE_LINKS: MoreLink[] = [
     label: "مشتریان",
     description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/campaigns",
+    icon: <Megaphone />,
+    label: "کمپین‌ها",
+    description: "پیام بازاریابی به بخش‌های مشتریان",
+    section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/tables",

@@ -34,6 +34,7 @@ import stationSlice from "./station/stationSlice";
 import supplierSlice from "./supplier/supplierSlice";
 import purchaseOrderSlice from "./purchaseOrder/purchaseOrderSlice";
 import inventoryCountSlice from "./inventoryCount/inventoryCountSlice";
+import campaignSlice from "./campaign/campaignSlice";
 
 /**
  * Global reset, dispatched by anything that ends a session. Reducers cannot
@@ -71,6 +72,7 @@ export const rootReducer = combineReducers({
   supplier: supplierSlice,
   purchaseOrder: purchaseOrderSlice,
   inventoryCount: inventoryCountSlice,
+  campaign: campaignSlice,
 });
 
 export type RootReducerState = ReturnType<typeof rootReducer>;
