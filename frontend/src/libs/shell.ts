@@ -135,3 +135,26 @@ export function countBadgeLabel(
   }
   return count > 99 ? "۹۹+" : formatNumber(count);
 }
+
+/**
+ * Destination hrefs of the object entries in a nav source
+ * (`href: "/dashboard/..."`). Only array data counts as nav; a JSX link
+ * (`href="..."`) is a card or a profile shortcut and is deliberately not part
+ * of the phone's nav ownership. The nav arrays hold JSX icons, so the source is
+ * read as text instead of imported.
+ */
+export function declaredNavHrefs(source: string): string[] {
+  return [...source.matchAll(/href: "([^"]+)"/g)].map((match) => match[1]);
+}
+
+/**
+ * The hrefs a secondary surface («بیشتر») owns: everything the primary
+ * surfaces (bottom tab bar, prominent cards) do not already own. The caller's
+ * order survives, so the section ordering is kept.
+ */
+export function unownedHrefs(
+  hrefs: readonly string[],
+  ownedHrefs: readonly string[]
+): string[] {
+  return hrefs.filter((href) => !ownedHrefs.includes(href));
+}
