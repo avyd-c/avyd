@@ -161,6 +161,30 @@ export const saleConsumeSchema = z.object({
 export type SaleConsumeValues = z.output<typeof saleConsumeSchema>;
 export type SaleConsumeInput = z.input<typeof saleConsumeSchema>;
 
+// ------------------------------------------------------------------ supplier
+
+export const supplierSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "نام تأمین‌کننده حداقل ۲ حرف باشد")
+    .max(120, "نام حداکثر ۱۲۰ حرف باشد"),
+  phone: z.string().max(30, "شماره تماس حداکثر ۳۰ رقم باشد").optional().default(""),
+  email: z
+    .union([
+      z.literal(""),
+      z.email("ایمیل معتبر نیست").max(120, "ایمیل حداکثر ۱۲۰ حرف باشد"),
+    ])
+    .optional()
+    .default(""),
+  address: z.string().max(300, "آدرس حداکثر ۳۰۰ حرف باشد").optional().default(""),
+  notes: z.string().max(500, "توضیحات حداکثر ۵۰۰ حرف باشد").optional().default(""),
+  isActive: z.boolean().default(true),
+});
+
+export type SupplierValues = z.output<typeof supplierSchema>;
+export type SupplierInput = z.input<typeof supplierSchema>;
+
 // ------------------------------------------------------------------ import
 
 export const importInventoryRowSchema = z.object({

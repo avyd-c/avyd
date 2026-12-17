@@ -7,10 +7,13 @@ import {
   daysUntilExpiry,
   expiryTone,
   formatBaseQuantity,
+  formatFaDate,
   formatStockQty,
   fromBaseQuantity,
   naturalUnitForBase,
+  parseQtyInput,
   previewBaseQuantity,
+  roundQty,
   stockStatusLabel,
   stockTone,
   toBaseQuantity,
@@ -217,5 +220,42 @@ describe("unitShortLabel", () => {
     expect(unitShortLabel(naturalUnitForBase("ml"))).toBe("لیتر");
     expect(fromBaseQuantity(5, "pcs")).toBe(5);
     expect(unitShortLabel(naturalUnitForBase("pcs"))).toBe("عدد");
+  });
+});
+
+describe("parseQtyInput", () => {
+  it("reads Persian and Latin digits with a decimal point", () => {
+    expect(parseQtyInput("2.5")).toBe(2.5);
+    expect(parseQtyInput("۲٫۵")).toBe(2.5);
+    expect(parseQtyInput("1,500")).toBe(1500);
+    expect(parseQtyInput(3)).toBe(3);
+  });
+
+  it("returns null for an empty or unreadable box, never 0", () => {
+    expect(parseQtyInput("")).toBeNull();
+    expect(parseQtyInput("   ")).toBeNull();
+    expect(parseQtyInput("abc")).toBeNull();
+    expect(parseQtyInput(null)).toBeNull();
+    expect(parseQtyInput(Number.NaN)).toBeNull();
+  });
+
+  it("keeps an entered zero distinguishable from empty", () => {
+    expect(parseQtyInput("0")).toBe(0);
+  });
+});
+
+describe("roundQty", () => {
+  it("drops float noise beyond six decimals", () => {
+    expect(roundQty(0.1 + 0.2)).toBe(0.3);
+    expect(roundQty(1.23456789)).toBe(1.234568);
+  });
+});
+
+describe("formatFaDate", () => {
+  it("formats an ISO date in Persian and dashes the missing", () => {
+    expect(formatFaDate("2026-12-01T00:00:00.000Z")).not.toBe("—");
+    expect(formatFaDate("2026-12-01T00:00:00.000Z")).toMatch(/[۰-۹]/);
+    expect(formatFaDate(null)).toBe("—");
+    expect(formatFaDate("not-a-date")).toBe("—");
   });
 });

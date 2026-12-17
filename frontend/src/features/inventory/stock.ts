@@ -1,4 +1,4 @@
-import { formatNumber } from "@/libs/price";
+import { formatNumber, normalizeDigits } from "@/libs/price";
 import type { DsTone } from "@/libs/ds";
 import {
   INVENTORY_UNIT_OPTIONS,
@@ -76,6 +76,53 @@ export function formatStockQty(
   value: number | string | null | undefined,
 ): string {
   return formatNumber(value);
+}
+
+/**
+ * A quantity typed into a form: Persian, Latin or Arabic-Indic digits with one
+ * decimal point. Returns `null` for an empty or unreadable box (never `0`, so a
+ * caller can tell "not entered" from "entered zero").
+ */
+export function parseQtyInput(
+  raw: string | number | null | undefined,
+): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const normalized = normalizeDigits(raw);
+  if (normalized === "") return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Quantities are stored with 6 decimals; kill float noise like 0.30000000004. */
+export function roundQty(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+/** An ISO date for a Persian dashboard cell, or a dash when there is none. */
+export function formatFaDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("fa-IR", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/** The same date with the clock, for detail headers and receipts. */
+export function formatFaDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("fa-IR", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /**
