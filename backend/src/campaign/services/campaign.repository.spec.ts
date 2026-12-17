@@ -29,7 +29,11 @@ function setup() {
       count: jest.fn(),
       groupBy: jest.fn(),
     },
-    customer: { findUnique: jest.fn(), updateMany: jest.fn() },
+    customer: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      updateMany: jest.fn(),
+    },
   };
   const repo = new CampaignRepository(prisma as never);
   return { repo, prisma };
@@ -176,6 +180,156 @@ describe('CampaignRepository', () => {
       expect(prisma.campaignDispatch.updateMany).toHaveBeenCalledWith({
         where: { id: DISPATCH, status: 'pending' },
         data: { status: 'failed', errorCode: 'sms_down' },
+      });
+    });
+  });
+
+  describe('lifecycle', () => {
+    it('finishes only a claimed send and stamps sentAt only on success', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
+
+      await repo.finishSending(CAMPAIGN, 'failed', 'campaign.send_failed');
+      expect(prisma.campaign.updateMany).toHaveBeenLastCalledWith({
+        where: { id: CAMPAIGN, status: 'sending' },
+        // A failed run is not a delivery: no sentAt.
+        data: { status: 'failed', failedReason: 'campaign.send_failed' },
+      });
+
+      await repo.finishSending(CAMPAIGN, 'sent');
+      expect(prisma.campaign.updateMany).toHaveBeenLastCalledWith({
+        where: { id: CAMPAIGN, status: 'sending' },
+        data: {
+          status: 'sent',
+          failedReason: '',
+          sentAt: expect.any(Date) as Date,
+        },
+      });
+    });
+
+    it('schedules a not-yet-sent campaign and returns it', async () => {
+      const { repo, prisma } = setup();
+      const when = new Date('2026-12-20T00:00:00.000Z');
+      prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
+      prisma.campaign.findUnique.mockResolvedValue({ id: CAMPAIGN });
+
+      await expect(repo.setSchedule(OWNER, CAMPAIGN, when)).resolves.toEqual({
+        id: CAMPAIGN,
+      });
+
+      expect(prisma.campaign.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: CAMPAIGN,
+          userId: OWNER,
+          status: { in: ['draft', 'scheduled', 'failed'] },
+        },
+        data: { scheduledAt: when, status: 'scheduled', failedReason: '' },
+      });
+    });
+
+    it('cancels a schedule back to draft', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
+      prisma.campaign.findUnique.mockResolvedValue({ id: CAMPAIGN });
+
+      await repo.setSchedule(OWNER, CAMPAIGN, null);
+
+      expect(prisma.campaign.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { scheduledAt: null, status: 'draft', failedReason: '' },
+        }),
+      );
+    });
+
+    it('deletes only a disposable campaign of the tenant', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaign.deleteMany.mockResolvedValue({ count: 1 });
+
+      await expect(repo.deleteOwned(OWNER, CAMPAIGN)).resolves.toBe(true);
+
+      expect(prisma.campaign.deleteMany).toHaveBeenCalledWith({
+        where: {
+          id: CAMPAIGN,
+          userId: OWNER,
+          status: { in: ['draft', 'scheduled', 'failed'] },
+        },
+      });
+    });
+  });
+
+  describe('reads', () => {
+    it('pages the tenant campaigns newest first', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaign.findMany.mockResolvedValue([]);
+      prisma.campaign.count.mockResolvedValue(0);
+
+      await repo.list(OWNER, { status: 'draft' }, 20, 10);
+
+      expect(prisma.campaign.findMany).toHaveBeenCalledWith({
+        where: { userId: OWNER, status: 'draft' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: 20,
+        take: 10,
+      });
+      expect(prisma.campaign.count).toHaveBeenCalledWith({
+        where: { userId: OWNER, status: 'draft' },
+      });
+    });
+
+    it('reads only due scheduled campaigns, oldest first', async () => {
+      const { repo, prisma } = setup();
+      const now = new Date('2026-12-17T10:00:00.000Z');
+      prisma.campaign.findMany.mockResolvedValue([]);
+
+      await repo.findDueScheduled(now, 50);
+
+      expect(prisma.campaign.findMany).toHaveBeenCalledWith({
+        where: { status: 'scheduled', scheduledAt: { lte: now } },
+        select: { id: true, userId: true },
+        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+        take: 50,
+      });
+    });
+
+    it('summarises the dispatch states of one campaign', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaignDispatch.groupBy.mockResolvedValue([
+        { status: 'pending', _count: { _all: 1 } },
+        { status: 'sent', _count: { _all: 2 } },
+      ]);
+
+      await expect(repo.dispatchCounts(CAMPAIGN)).resolves.toEqual({
+        pending: 1,
+        sent: 2,
+        failed: 0,
+      });
+    });
+
+    it('pages one campaign dispatch log', async () => {
+      const { repo, prisma } = setup();
+      prisma.campaignDispatch.findMany.mockResolvedValue([]);
+      prisma.campaignDispatch.count.mockResolvedValue(0);
+
+      await repo.listDispatches(CAMPAIGN, 0, 20);
+
+      expect(prisma.campaignDispatch.findMany).toHaveBeenCalledWith({
+        where: { campaignId: CAMPAIGN },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: 0,
+        take: 20,
+      });
+    });
+
+    it('reads a consent target only when the customer is live', async () => {
+      const { repo, prisma } = setup();
+      prisma.customer.findFirst.mockResolvedValue(null);
+
+      await expect(
+        repo.findCustomerByPhone(OWNER, '09121234567'),
+      ).resolves.toBeNull();
+
+      expect(prisma.customer.findFirst).toHaveBeenCalledWith({
+        where: { userId: OWNER, phone: '09121234567', deletedAt: null },
       });
     });
   });

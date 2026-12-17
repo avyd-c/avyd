@@ -255,6 +255,32 @@ export class CustomerDataRepository {
     return { orders, customerDebts, orderItems };
   }
 
+  /**
+   * Tombstones the recipient of every campaign dispatch of the erased
+   * customer, in the caller's erasure transaction (#209).
+   *
+   * The `SetNull` FK never fires for a soft-deleted customer, so without this
+   * the raw phone or email would survive the erasure inside
+   * `campaign_dispatches.recipient`. `erased:<dispatchId>` is unique per row,
+   * so the `[campaignId, recipient]` unique index stays satisfied even when
+   * one campaign has several erased recipients - unlike `''`.
+   */
+  async anonymizeDispatchesOfCustomer(
+    userId: string,
+    customerId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<number> {
+    const uid = toUuidOrNull(userId);
+    const cid = toUuidOrNull(customerId);
+    if (!uid || !cid) return 0;
+    return tx.$executeRaw`
+      UPDATE campaign_dispatches
+      SET recipient = 'erased:' || id::text,
+          "updatedAt" = now()
+      WHERE "userId" = ${uid}::uuid AND "customerId" = ${cid}::uuid
+    `;
+  }
+
   // ── Retention purge ────────────────────────────────────────────────────
 
   /** The oldest conversation ids past the window, one bounded batch. */

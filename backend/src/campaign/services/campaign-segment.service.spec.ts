@@ -23,7 +23,12 @@ function setup() {
     customerDebt: { groupBy: jest.fn() },
     pushSubscription: { findMany: jest.fn() },
   };
-  const service = new CampaignSegmentService(prisma as never);
+  const service = new CampaignSegmentService(
+    prisma as never,
+    {
+      t: (key: string) => key,
+    } as never,
+  );
   return { service, prisma };
 }
 
@@ -218,7 +223,7 @@ describe('CampaignSegmentService', () => {
         {
           customerId: null,
           address: 'https://push.example/x',
-          name: 'دستگاه',
+          name: 'campaign.push_device',
           subscription: {
             endpoint: 'https://push.example/x',
             p256dh: 'p',

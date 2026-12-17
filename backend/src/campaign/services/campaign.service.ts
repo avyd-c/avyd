@@ -167,6 +167,11 @@ export class CampaignService {
     if (row.status === 'sending') {
       throw new BadRequestException('campaign.not_deletable');
     }
+    // A sent campaign owns the delivery history (and its audit trail); the
+    // owner keeps it. Drafts, schedules and failed runs are disposable.
+    if (row.status === 'sent') {
+      throw new BadRequestException('campaign.sent_not_deletable');
+    }
     const deleted = await this.campaignRepo.deleteOwned(userId, row.id);
     if (!deleted) {
       throw new NotFoundException('campaign.campaign_not_found');
@@ -270,9 +275,19 @@ export class CampaignService {
       dto.phone,
     );
     if (!customer) {
+      // A soft-deleted (or erased) row is not a consent target.
       throw new NotFoundException('customer.customer_not_found');
     }
-    await this.campaignRepo.setCustomerConsent(userId, dto.phone, dto.optedOut);
+    const written = await this.campaignRepo.setCustomerConsent(
+      userId,
+      dto.phone,
+      dto.optedOut,
+    );
+    // The row can vanish between the read and the write; that is still
+    // "not found", never a success for a write that matched nothing.
+    if (!written) {
+      throw new NotFoundException('customer.customer_not_found');
+    }
     return { phone: dto.phone, optedOut: dto.optedOut };
   }
 
@@ -377,11 +392,17 @@ export class CampaignService {
       }
     }
 
-    const status = counts.failed > 0 ? 'failed' : 'sent';
+    // A retry can skip every remaining recipient (the attempt cap, a fresh
+    // in-flight claim) while failed rows still exist. The campaign is `sent`
+    // only when nothing is left unsent, so the wire never says «ارسال شد» for
+    // a run that delivered nothing.
+    const remaining = await this.campaignRepo.dispatchCounts(campaign.id);
+    const status: 'sent' | 'failed' =
+      remaining.failed > 0 || remaining.pending > 0 ? 'failed' : 'sent';
     await this.campaignRepo.finishSending(
       campaign.id,
       status,
-      counts.failed > 0 ? 'campaign.send_failed' : '',
+      status === 'failed' ? 'campaign.send_failed' : '',
     );
     // One audit row per send, with counts only (never a recipient). The send
     // has already happened, so a failed audit write is logged, never thrown:
@@ -390,7 +411,7 @@ export class CampaignService {
       await this.audit.record({
         actorId,
         ownerId: campaign.userId,
-        action: 'campaign.sent',
+        action: status === 'sent' ? 'campaign.sent' : 'campaign.send_failed',
         targetType: 'campaign',
         targetId: campaign.id,
         details: { ...counts },

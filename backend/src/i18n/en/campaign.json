@@ -4,6 +4,7 @@
   "deleted": "Campaign deleted.",
   "previewed": "Campaign audience preview is ready.",
   "test_sent": "Test message sent.",
+  "test_send_failed": "The test message could not be sent.",
   "scheduled": "Campaign scheduled.",
   "unscheduled": "Campaign schedule cancelled.",
   "sent": "Campaign sent.",
@@ -12,6 +13,7 @@
   "campaign_not_found": "Campaign not found.",
   "not_editable": "This campaign cannot be edited once sending has started.",
   "not_deletable": "A campaign that is sending cannot be deleted.",
+  "sent_not_deletable": "A sent campaign cannot be deleted; its delivery history is kept.",
   "already_sent": "This campaign has already been sent.",
   "already_sending": "This campaign is already sending.",
   "no_recipients": "No recipients matched this campaign.",
@@ -20,6 +22,7 @@
   "inactive_days_required": "The inactive segment needs a number of days.",
   "test_address_required": "Enter a test address.",
   "test_address_invalid": "That email address is not valid.",
+  "push_device": "Device",
   "schedule_invalid": "The schedule time is not valid.",
   "schedule_in_past": "The schedule time must be in the future."
 }

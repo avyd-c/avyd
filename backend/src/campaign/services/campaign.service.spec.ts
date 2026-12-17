@@ -45,7 +45,9 @@ function setup() {
     markDispatchSent: jest.fn(),
     markDispatchFailed: jest.fn(),
     listDispatches: jest.fn(),
-    dispatchCounts: jest.fn(),
+    dispatchCounts: jest
+      .fn()
+      .mockResolvedValue({ pending: 0, sent: 0, failed: 0 }),
     findCustomerByPhone: jest.fn(),
     setCustomerConsent: jest.fn(),
   };
@@ -168,6 +170,191 @@ describe('CampaignService', () => {
     });
   });
 
+  describe('list', () => {
+    it('pages the tenant campaigns and keeps the wire id', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.list.mockResolvedValue({
+        items: [campaignRow()],
+        total: 1,
+      });
+
+      const result = await service.list(OWNER, {
+        pageNumber: 2,
+        pageSize: 10,
+      } as never);
+
+      expect(campaignRepo.list).toHaveBeenCalledWith(OWNER, {}, 10, 10);
+      expect(result.total).toBe(1);
+      expect(result.items[0]).toMatchObject({ id: CAMPAIGN, _id: CAMPAIGN });
+      // The tenant key never reaches the wire.
+      expect(result.items[0]).not.toHaveProperty('userId');
+    });
+
+    it('passes the status and channel filters through', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.list.mockResolvedValue({ items: [], total: 0 });
+
+      await service.list(OWNER, {
+        pageNumber: 1,
+        pageSize: 20,
+        status: 'scheduled',
+        channel: 'email',
+      } as never);
+
+      expect(campaignRepo.list).toHaveBeenCalledWith(
+        OWNER,
+        { status: 'scheduled', channel: 'email' },
+        0,
+        20,
+      );
+    });
+  });
+
+  describe('getById', () => {
+    it('joins the dispatch counts into the detail', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 1,
+        sent: 2,
+        failed: 3,
+      });
+
+      const detail = await service.getById(OWNER, CAMPAIGN);
+
+      expect(detail).toMatchObject({
+        id: CAMPAIGN,
+        _id: CAMPAIGN,
+        dispatchCounts: { pending: 1, sent: 2, failed: 3 },
+      });
+    });
+
+    it('reports a foreign campaign as absent without reading its dispatches', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(null);
+
+      await expect(service.getById(OWNER, CAMPAIGN)).rejects.toThrow(
+        'campaign.campaign_not_found',
+      );
+      expect(campaignRepo.dispatchCounts).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listDispatches', () => {
+    function dispatchRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'd1',
+        campaignId: CAMPAIGN,
+        userId: OWNER,
+        customerId: null,
+        recipient: 'https://push.example/secret-endpoint',
+        channel: 'push',
+        status: 'sent',
+        attempts: 1,
+        providerMessageId: 'p1',
+        errorCode: null,
+        sentAt: new Date('2026-12-17T10:00:00.000Z'),
+        createdAt: new Date('2026-12-17T09:59:00.000Z'),
+        updatedAt: new Date('2026-12-17T10:00:00.000Z'),
+        ...overrides,
+      };
+    }
+
+    it('lists the owned campaign log and masks a push endpoint', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.listDispatches.mockResolvedValue({
+        items: [dispatchRow()],
+        total: 1,
+      });
+
+      const result = await service.listDispatches(OWNER, CAMPAIGN, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(campaignRepo.listDispatches).toHaveBeenCalledWith(CAMPAIGN, 0, 20);
+      expect(result.items[0]).toMatchObject({ _id: 'd1', status: 'sent' });
+      // A push endpoint is a capability URL: the log may never echo it.
+      expect(result.items[0].recipient).not.toContain('secret');
+      expect(result.items[0].recipient).toBe('…oint');
+    });
+
+    it('keeps a phone readable (the owner’s own CRM data)', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.listDispatches.mockResolvedValue({
+        items: [dispatchRow({ channel: 'sms', recipient: '09121234567' })],
+        total: 1,
+      });
+
+      const result = await service.listDispatches(OWNER, CAMPAIGN, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(result.items[0].recipient).toBe('09121234567');
+    });
+
+    it('reports a foreign campaign as absent without reading its log', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(null);
+
+      await expect(
+        service.listDispatches(OWNER, CAMPAIGN, {
+          pageNumber: 1,
+          pageSize: 20,
+        } as never),
+      ).rejects.toThrow('campaign.campaign_not_found');
+      expect(campaignRepo.listDispatches).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remove', () => {
+    it('refuses a campaign that is sending', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(
+        campaignRow({ status: 'sending' }),
+      );
+
+      await expect(service.remove(OWNER, CAMPAIGN)).rejects.toThrow(
+        'campaign.not_deletable',
+      );
+      expect(campaignRepo.deleteOwned).not.toHaveBeenCalled();
+    });
+
+    it('keeps a sent campaign and its delivery history', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(
+        campaignRow({ status: 'sent' }),
+      );
+
+      await expect(service.remove(OWNER, CAMPAIGN)).rejects.toThrow(
+        'campaign.sent_not_deletable',
+      );
+      expect(campaignRepo.deleteOwned).not.toHaveBeenCalled();
+    });
+
+    it('deletes a draft', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.deleteOwned.mockResolvedValue(true);
+
+      await expect(service.remove(OWNER, CAMPAIGN)).resolves.toBeUndefined();
+      expect(campaignRepo.deleteOwned).toHaveBeenCalledWith(OWNER, CAMPAIGN);
+    });
+
+    it('reports a race as 404 when the row vanishes between read and delete', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.deleteOwned.mockResolvedValue(false);
+
+      await expect(service.remove(OWNER, CAMPAIGN)).rejects.toThrow(
+        'campaign.campaign_not_found',
+      );
+    });
+  });
+
   describe('send', () => {
     it('claims the campaign, dispatches every recipient once and audits counts only', async () => {
       const { service, campaignRepo, segments, messaging, audit } = setup();
@@ -186,6 +373,11 @@ describe('CampaignService', () => {
         providerMessageId: 'p',
       });
       campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 0,
+        sent: 2,
+        failed: 0,
+      });
 
       const result = await service.send(OWNER, CAMPAIGN, ACTOR);
 
@@ -242,6 +434,11 @@ describe('CampaignService', () => {
       );
       messaging.send.mockResolvedValue({ success: true });
       campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 0,
+        sent: 49,
+        failed: 0,
+      });
 
       const result = await service.send(OWNER, CAMPAIGN);
 
@@ -260,10 +457,16 @@ describe('CampaignService', () => {
         attempts: 1,
       });
       campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 0,
+        sent: 1,
+        failed: 0,
+      });
 
       const result = await service.send(OWNER, CAMPAIGN);
 
       expect(result.skipped).toBe(1);
+      expect(result.status).toBe('sent');
       expect(messaging.send).not.toHaveBeenCalled();
       expect(campaignRepo.createDispatch).not.toHaveBeenCalled();
       // A replay is a settled send, never a second provider call.
@@ -278,6 +481,10 @@ describe('CampaignService', () => {
       campaignRepo.createDispatch.mockResolvedValue({ id: 'd1' });
       campaignRepo.markDispatchFailed.mockResolvedValue(true);
       campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts
+        .mockResolvedValueOnce({ pending: 0, sent: 0, failed: 1 })
+        .mockResolvedValueOnce({ pending: 0, sent: 1, failed: 0 })
+        .mockResolvedValueOnce({ pending: 0, sent: 1, failed: 0 });
       // Attempt 1: the provider fails.
       messaging.send.mockResolvedValueOnce({
         success: false,
@@ -322,7 +529,67 @@ describe('CampaignService', () => {
       });
       const third = await service.send(OWNER, CAMPAIGN);
       expect(third.skipped).toBe(1);
+      expect(third.status).toBe('sent');
       expect(messaging.send).toHaveBeenCalledTimes(2); // one failure + one success
+    });
+
+    it('reports failed when a retry only skips rows that are still unsent', async () => {
+      const { service, campaignRepo, segments, messaging, audit } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(
+        campaignRow({ status: 'failed' }),
+      );
+      campaignRepo.claimForSending.mockResolvedValue(true);
+      segments.resolveRecipients.mockResolvedValue([recipient('09120000001')]);
+      // The attempt cap or a fresh in-flight claim: nothing may be sent now.
+      campaignRepo.findDispatch.mockResolvedValue({
+        id: 'd1',
+        status: 'failed',
+        attempts: 3,
+      });
+      campaignRepo.claimDispatchAttempt.mockResolvedValue(false);
+      campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 0,
+        sent: 0,
+        failed: 1,
+      });
+
+      const result = await service.send(OWNER, CAMPAIGN);
+
+      // Nothing was delivered, so the wire must not say «ارسال شد».
+      expect(result).toMatchObject({ status: 'failed', sent: 0, skipped: 1 });
+      expect(messaging.send).not.toHaveBeenCalled();
+      expect(campaignRepo.finishSending).toHaveBeenCalledWith(
+        CAMPAIGN,
+        'failed',
+        'campaign.send_failed',
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'campaign.send_failed' }),
+      );
+    });
+
+    it('reports failed while any dispatch is still pending', async () => {
+      const { service, campaignRepo, segments } = setup();
+      campaignRepo.findOwnedById.mockResolvedValue(campaignRow());
+      campaignRepo.claimForSending.mockResolvedValue(true);
+      segments.resolveRecipients.mockResolvedValue([recipient('09120000001')]);
+      campaignRepo.findDispatch.mockResolvedValue({
+        id: 'd1',
+        status: 'pending',
+        attempts: 1,
+      });
+      campaignRepo.claimDispatchAttempt.mockResolvedValue(false);
+      campaignRepo.finishSending.mockResolvedValue(true);
+      campaignRepo.dispatchCounts.mockResolvedValue({
+        pending: 1,
+        sent: 0,
+        failed: 0,
+      });
+
+      await expect(service.send(OWNER, CAMPAIGN)).resolves.toMatchObject({
+        status: 'failed',
+      });
     });
 
     it('settles the campaign as failed with a reason when the segment is empty', async () => {
@@ -494,6 +761,20 @@ describe('CampaignService', () => {
         '09121234567',
         true,
       );
+    });
+
+    it('reports a consent write that matched nothing as a missing customer', async () => {
+      const { service, campaignRepo } = setup();
+      campaignRepo.findCustomerByPhone.mockResolvedValue({ id: 'c1' });
+      // A concurrent delete between the read and the write.
+      campaignRepo.setCustomerConsent.mockResolvedValue(false);
+
+      await expect(
+        service.setConsent(OWNER, {
+          phone: '09121234567',
+          optedOut: true,
+        } as never),
+      ).rejects.toThrow('customer.customer_not_found');
     });
   });
 });

@@ -8,7 +8,7 @@ CREATE TYPE "CampaignStatus" AS ENUM ('draft', 'scheduled', 'sending', 'sent', '
 CREATE TYPE "CampaignDispatchStatus" AS ENUM ('pending', 'sent', 'failed');
 
 -- AlterEnum
-ALTER TYPE "AuditTarget" ADD VALUE 'campaign';
+ALTER TYPE "AuditTarget" ADD VALUE IF NOT EXISTS 'campaign';
 
 -- AlterTable
 ALTER TABLE "customers" ADD COLUMN     "email" TEXT,

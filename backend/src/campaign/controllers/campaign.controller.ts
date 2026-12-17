@@ -14,12 +14,12 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { User } from '../../common/decorators/User';
 import { payloadType } from '../../auth/interfaces/jwt-payload.interface';
-import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 import { ResponseFactory } from '../../common/response/response.factory';
 import { CampaignService } from '../services/campaign.service';
 import { CampaignIdParamDto } from '../dto/campaign-id.param.dto';
 import { CampaignConsentDto } from '../dto/campaign-consent.dto';
 import { CreateCampaignDto } from '../dto/create-campaign.dto';
+import { ListCampaignDispatchesDto } from '../dto/list-campaign-dispatches.dto';
 import { ListCampaignsDto } from '../dto/list-campaigns.dto';
 import { PreviewCampaignDto } from '../dto/preview-campaign.dto';
 import { ScheduleCampaignDto } from '../dto/schedule-campaign.dto';
@@ -78,7 +78,7 @@ export class CampaignController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async listCampaignDispatches(
     @Param() params: CampaignIdParamDto,
-    @Query() query: PaginationQueryDto,
+    @Query() query: ListCampaignDispatchesDto,
     @User() user: payloadType,
   ) {
     const tenantId = user.ownerId || user.userId;
@@ -148,7 +148,12 @@ export class CampaignController {
   ) {
     const tenantId = user.ownerId || user.userId;
     const data = await this.campaignService.testSend(tenantId, dto);
-    return this.results.message(data, 'campaign.test_sent');
+    // A provider failure is not a validation error, but the wire must not
+    // claim «ارسال شد» for a test that delivered nothing.
+    return this.results.message(
+      data,
+      data.failed > 0 ? 'campaign.test_send_failed' : 'campaign.test_sent',
+    );
   }
 
   @Post('/schedule')

@@ -10,6 +10,7 @@ function setup() {
     stores: [] as unknown[],
     get: jest.fn(),
     set: jest.fn().mockResolvedValue(undefined),
+    del: jest.fn().mockResolvedValue(undefined),
   };
   const scheduler = new CampaignSchedulerService(
     campaignRepo as never,
@@ -41,7 +42,7 @@ describe('CampaignSchedulerService', () => {
   });
 
   it('sends every due campaign and keeps going when one fails', async () => {
-    const { scheduler, campaignRepo, campaigns } = setup();
+    const { scheduler, campaignRepo, campaigns, cache } = setup();
     const now = new Date('2026-12-17T10:00:00.000Z');
     campaignRepo.findDueScheduled.mockResolvedValue([
       { id: 'c1', userId: OWNER_A },
@@ -59,6 +60,28 @@ describe('CampaignSchedulerService', () => {
     // The owner is the actor of a scheduled send.
     expect(campaigns.send).toHaveBeenNthCalledWith(1, OWNER_A, 'c1', OWNER_A);
     expect(campaigns.send).toHaveBeenNthCalledWith(2, OWNER_B, 'c2', OWNER_B);
+    // A failed send releases its claim so a reschedule can run before the TTL.
+    expect(cache.del).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a failed dispatch as sent and releases its claim', async () => {
+    const { scheduler, campaignRepo, campaigns, cache } = setup();
+    campaignRepo.findDueScheduled.mockResolvedValue([
+      { id: 'c1', userId: OWNER_A },
+    ]);
+    campaigns.send.mockResolvedValue({
+      campaignId: 'c1',
+      status: 'failed',
+      sent: 0,
+      failed: 1,
+      skipped: 0,
+    });
+
+    await expect(scheduler.runDueCampaigns()).resolves.toEqual({
+      sent: 0,
+      skipped: 1,
+    });
+    expect(cache.del).toHaveBeenCalledWith('campaign:send:c1');
   });
 
   it('skips a campaign another process already claimed', async () => {

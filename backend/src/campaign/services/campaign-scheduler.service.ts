@@ -19,6 +19,7 @@ import { CampaignService } from './campaign.service';
 /** The slice of the Redis client an atomic `SET NX` needs (ioredis-compatible). */
 interface RedisClaimClient {
   set(key: string, value: string, ...args: string[]): Promise<unknown>;
+  del?(key: string): Promise<unknown>;
 }
 
 export interface CampaignSchedulerResult {
@@ -95,16 +96,25 @@ export class CampaignSchedulerService implements OnModuleInit, OnModuleDestroy {
         }
         // The owner is the actor of a scheduled send: the audit row needs a
         // real User id, and nobody is present to supply one.
-        await this.campaigns.send(
+        const result = await this.campaigns.send(
           campaign.userId,
           campaign.id,
           campaign.userId,
         );
-        sent += 1;
+        if (result.status === 'sent') {
+          sent += 1;
+        } else {
+          // The dispatch settled it as failed: rescheduling must not wait
+          // out the claim TTL, so release it now.
+          skipped += 1;
+          await this.release(claimKey);
+        }
       } catch (err) {
-        // Already claimed: a failed run leaves the campaign `failed` (the
-        // dispatch settles it), so the next tick does not retry it silently.
+        // A failed run leaves the campaign `failed` (the dispatch settles
+        // it), so the next tick does not retry it silently; releasing the
+        // claim lets a reschedule run before the TTL expires.
         skipped += 1;
+        await this.release(claimKey);
         this.logger.error(
           `campaign ${campaign.id} scheduled send failed: ${String(err)}`,
         );
@@ -142,5 +152,25 @@ export class CampaignSchedulerService implements OnModuleInit, OnModuleDestroy {
     }
     await this.cache.set(claimKey, '1', CAMPAIGN_CLAIM_TTL_MS);
     return true;
+  }
+
+  /**
+   * Releases a claim after a failed send so a reschedule can run before the
+   * TTL expires. Best effort: a Redis error only delays the retry.
+   */
+  private async release(claimKey: string): Promise<void> {
+    try {
+      const store = this.cache.stores?.[0]?.opts?.store as
+        | { client?: RedisClaimClient }
+        | undefined;
+      const client = store?.client;
+      if (client && typeof client.del === 'function') {
+        await client.del(claimKey);
+        return;
+      }
+      await this.cache.del(claimKey);
+    } catch (err) {
+      this.logger.warn(`campaign claim release failed: ${String(err)}`);
+    }
   }
 }

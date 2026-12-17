@@ -8,7 +8,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
   CAMPAIGN_CHANNELS,
   CAMPAIGN_SEGMENTS,
@@ -16,6 +16,10 @@ import {
   type CampaignChannel,
   type CampaignSegment,
 } from '../campaign.constants';
+
+function trim(value: unknown): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
 
 /**
  * A new campaign. It is created as a draft: nothing is sent until the owner
@@ -25,6 +29,7 @@ export class CreateCampaignDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(120)
+  @Transform(({ value }: { value: unknown }) => trim(value))
   name: string;
 
   /** Defaults to `sms` (the market's primary channel) in the service. */
@@ -36,6 +41,7 @@ export class CreateCampaignDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(2000)
+  @Transform(({ value }: { value: unknown }) => trim(value))
   body: string;
 
   @IsIn(CAMPAIGN_SEGMENTS as unknown as string[])

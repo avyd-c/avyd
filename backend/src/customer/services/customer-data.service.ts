@@ -302,6 +302,14 @@ export class CustomerDataService {
         row.phone,
         tx,
       );
+      // #209: the campaign dispatch log carries the customer's phone/email as
+      // its recipient; the soft delete never fires the SetNull FK, so it is
+      // tombstoned here, inside the same transaction as the rest of the erase.
+      await this.customerDataRepo.anonymizeDispatchesOfCustomer(
+        userId,
+        row.id,
+        tx,
+      );
       const anonymized = { customers, orders, debts };
       const audit = await this.auditService.record(
         {

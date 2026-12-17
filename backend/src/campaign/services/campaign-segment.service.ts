@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { I18nService } from 'nestjs-i18n';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -64,7 +65,10 @@ const CUSTOMER_SELECT = {
  */
 @Injectable()
 export class CampaignSegmentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly i18n: I18nService,
+  ) {}
 
   /** The customer filter of one segment, before consent and channel filters. */
   async segmentWhere(
@@ -116,7 +120,9 @@ export class CampaignSegmentService {
         optedOut: 0,
         sample: devices.slice(0, PREVIEW_SAMPLE_SIZE).map((device) => ({
           customerId: null,
-          name: 'دستگاه',
+          // A device has no customer name; the label is translated (the
+          // service must not hardcode Persian into an English response).
+          name: String(this.i18n.t('campaign.push_device')),
           // An endpoint is a capability URL: the preview may never echo it.
           address: maskEndpoint(device.endpoint),
         })),
@@ -169,7 +175,7 @@ export class CampaignSegmentService {
       return devices.map((device) => ({
         customerId: null,
         address: device.endpoint,
-        name: 'دستگاه',
+        name: String(this.i18n.t('campaign.push_device')),
         subscription: {
           endpoint: device.endpoint,
           p256dh: device.p256dh,

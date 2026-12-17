@@ -193,6 +193,28 @@ describe('CustomerDataRepository', () => {
       });
     });
 
+    it('tombstones campaign dispatch recipients with a per-row value', async () => {
+      const ctx = setup();
+      // `erased:<dispatchId>` must stay unique per row, or the second erased
+      // recipient of one campaign would collide on [campaignId, recipient].
+      const executeRaw = jest.fn().mockResolvedValue(2);
+      const tx = { $executeRaw: executeRaw } as never;
+
+      await expect(
+        ctx.repository.anonymizeDispatchesOfCustomer(ownerId, customerId, tx),
+      ).resolves.toBe(2);
+
+      const [strings, ...values] = executeRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        ...string[],
+      ];
+      // Tenant and customer travel as bound parameters, never interpolated.
+      expect(values).toEqual([ownerId, customerId]);
+      const sql = strings.join('?');
+      expect(sql).toContain("recipient = 'erased:' || id::text");
+      expect(sql).toContain('"userId" = ?::uuid AND "customerId" = ?::uuid');
+    });
+
     it('anonymizes linked and same-phone orders without financial fields', async () => {
       const ctx = setup();
       const phone = '09123456789';

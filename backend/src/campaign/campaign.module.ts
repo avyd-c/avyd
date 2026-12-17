@@ -22,8 +22,5 @@ import { CampaignSchedulerService } from './services/campaign-scheduler.service'
     CampaignSchedulerService,
   ],
   controllers: [CampaignController],
-  // The scheduler is the only consumer of the service outside the module, so
-  // nothing else needs it yet; keep it exported for the next slice's reuse.
-  exports: [CampaignService],
 })
 export class CampaignModule {}

@@ -9,7 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
   CAMPAIGN_CHANNELS,
   CAMPAIGN_SEGMENTS,
@@ -17,6 +17,10 @@ import {
   type CampaignChannel,
   type CampaignSegment,
 } from '../campaign.constants';
+
+function trim(value: unknown): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
 
 /** A draft's editable fields. Absent fields stay untouched. */
 export class UpdateCampaignDto {
@@ -27,6 +31,7 @@ export class UpdateCampaignDto {
   @IsOptional()
   @IsString()
   @MaxLength(120)
+  @Transform(({ value }: { value: unknown }) => trim(value))
   name?: string;
 
   @IsOptional()
@@ -36,6 +41,7 @@ export class UpdateCampaignDto {
   @IsOptional()
   @IsString()
   @MaxLength(2000)
+  @Transform(({ value }: { value: unknown }) => trim(value))
   body?: string;
 
   @IsOptional()
@@ -43,8 +49,10 @@ export class UpdateCampaignDto {
   segment?: CampaignSegment;
 
   /**
-   * The `inactive` window. An explicit `null` clears it (back to the
-   * default); `undefined` leaves it untouched.
+   * The `inactive` window. An explicit `null` clears it for every other
+   * segment; the `inactive` segment still requires a window (the service
+   * answers `campaign.inactive_days_required`), exactly like create.
+   * `undefined` leaves it untouched.
    */
   @IsOptional()
   @IsInt()

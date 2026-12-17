@@ -128,13 +128,18 @@ export class CampaignRepository {
     return this.prisma.campaign.findUnique({ where: { id: cid } });
   }
 
-  /** Deletes one campaign (dispatches cascade). A sending one is refused. */
+  /** Deletes one campaign (dispatches cascade). Only a disposable one goes. */
   async deleteOwned(userId: string, id: string): Promise<boolean> {
     const uid = toUuidOrNull(userId);
     const cid = toUuidOrNull(id);
     if (!uid || !cid) return false;
     const { count } = await this.prisma.campaign.deleteMany({
-      where: { id: cid, userId: uid, status: { not: 'sending' } },
+      // A sent campaign's delivery history is kept; a sending one is busy.
+      where: {
+        id: cid,
+        userId: uid,
+        status: { in: ['draft', 'scheduled', 'failed'] },
+      },
     });
     return count > 0;
   }
@@ -181,7 +186,12 @@ export class CampaignRepository {
     if (!cid) return false;
     const { count } = await this.prisma.campaign.updateMany({
       where: { id: cid, status: 'sending' },
-      data: { status, failedReason, sentAt: new Date() },
+      // `sentAt` is the delivery instant of a sent campaign; a failed run
+      // keeps it null so the wire never shows a send that did not happen.
+      data:
+        status === 'sent'
+          ? { status, failedReason, sentAt: new Date() }
+          : { status, failedReason },
     });
     return count > 0;
   }
@@ -355,8 +365,10 @@ export class CampaignRepository {
   async findCustomerByPhone(userId: string, phone: string) {
     const uid = toUuidOrNull(userId);
     if (!uid || !phone) return null;
-    return this.prisma.customer.findUnique({
-      where: { userId_phone: { userId: uid, phone } },
+    // findFirst, not findUnique: a soft-deleted customer is not a consent
+    // target, and the deletedAt filter is part of the read.
+    return this.prisma.customer.findFirst({
+      where: { userId: uid, phone, deletedAt: null },
     });
   }
 
