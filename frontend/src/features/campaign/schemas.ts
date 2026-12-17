@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeDigits } from "@/libs/price";
 import {
   CAMPAIGN_BODY_MAX,
   CAMPAIGN_CHANNELS,
@@ -123,18 +124,35 @@ export function buildUpdateCampaignBody(
 }
 
 /**
+ * The one normalisation a test address gets before it is validated AND sent,
+ * so the two can never disagree: sms keeps digits only (Persian/Arabic digits
+ * folded to Latin, spaces, dashes and a leading `+` dropped — the backend
+ * accepts plain digits), email keeps the trimmed text, push has no address.
+ */
+export function normalizeTestAddress(
+  channel: CampaignChannel,
+  address: string,
+): string {
+  const trimmed = address.trim();
+  if (channel === "push") return "";
+  if (channel === "sms") return normalizeDigits(trimmed);
+  return trimmed;
+}
+
+/**
  * The address rule of a test send, mirrored from the backend: push goes to
  * the business's own devices and ignores the address, sms wants digits,
  * email wants a mail shape. Persian message, or null when it may send.
+ * Validates exactly the string `buildTestSendBody` would send.
  */
 export function testAddressProblem(
   channel: CampaignChannel,
   address: string,
 ): string | null {
   if (channel === "push") return null;
-  const value = address.trim();
+  const value = normalizeTestAddress(channel, address);
   if (!value) return "نشانی آزمایشی را وارد کنید.";
-  if (channel === "sms" && !/^\+?\d{8,15}$/.test(value.replace(/[\s-]/g, ""))) {
+  if (channel === "sms" && !/^\d{8,15}$/.test(value)) {
     return "شماره موبایل معتبر نیست.";
   }
   if (channel === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
@@ -149,7 +167,7 @@ export function buildTestSendBody(
   channel: CampaignChannel,
   address: string,
 ): { campaignId: string; address?: string } {
-  const clean = address.trim();
+  const clean = normalizeTestAddress(channel, address);
   return {
     campaignId,
     ...(channel !== "push" && clean ? { address: clean } : {}),

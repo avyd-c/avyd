@@ -80,6 +80,8 @@ export interface CampaignState {
   /** One campaign from `GET /campaign/:id` (carries dispatchCounts). */
   current: CampaignType | null;
   lastCreated: CampaignType | null;
+  /** Latest list request; a late page for a previous filter is dropped. */
+  listRequestId: string | null;
   pending: boolean;
   error: SerializedError | null;
   /** The raw rejection behind `error`; the envelope's statusCode lives here. */
@@ -102,6 +104,7 @@ const initialState: CampaignState = {
   filters: { status: null, channel: null },
   current: null,
   lastCreated: null,
+  listRequestId: null,
   pending: false,
   error: null,
   lastError: null,
@@ -119,6 +122,20 @@ const dataOf = <T>(payload: unknown): T | null =>
 function upsertCampaign(list: CampaignType[], row: CampaignType): void {
   const index = list.findIndex((campaign) => campaign._id === row._id);
   if (index !== -1) list[index] = row;
+}
+
+/** Apply what one send result tells us about a row; a reload refines the rest. */
+function applySendOutcome(
+  row: CampaignType,
+  result: CampaignSendResult,
+): void {
+  row.status = result.status;
+  if (result.status === "sent") {
+    row.scheduledAt = null;
+    row.failedReason = "";
+  } else {
+    row.failedReason = "campaign.send_failed";
+  }
 }
 
 const campaignSlice = createSlice({
@@ -162,13 +179,22 @@ const campaignSlice = createSlice({
 
     builder.addCase(getCampaigns.pending, (state, action) => {
       setPending(state);
+      state.listRequestId = action.meta.requestId;
       state.filters = {
         status: action.meta.arg.status ?? null,
         channel: action.meta.arg.channel ?? null,
       };
     });
-    builder.addCase(getCampaigns.rejected, setRejected);
+    builder.addCase(getCampaigns.rejected, (state, action) => {
+      // An older page settling after a newer request must not clear the
+      // newer request's pending flag or paint its failure.
+      if (state.listRequestId !== action.meta.requestId) return;
+      state.listRequestId = null;
+      setRejected(state, action);
+    });
     builder.addCase(getCampaigns.fulfilled, (state, action) => {
+      if (state.listRequestId !== action.meta.requestId) return;
+      state.listRequestId = null;
       setDone(state);
       const page = readCampaignPage(action.payload);
       state.items = page.items;
@@ -238,11 +264,17 @@ const campaignSlice = createSlice({
 
     // ---------------------------------------------------------- dispatches
     builder.addCase(getCampaignDispatches.pending, (state, action) => {
+      // A page change inside one campaign keeps the rows and the total on
+      // screen: the log's page arithmetic reads that total, and zeroing it
+      // while pending would clamp the page back to 1 and drop this answer.
+      // Switching campaigns starts clean.
+      const sameCampaign =
+        state.dispatches.campaignId === action.meta.arg.campaignId;
       state.dispatches = {
         campaignId: action.meta.arg.campaignId,
         requestId: action.meta.requestId,
-        items: [],
-        total: 0,
+        items: sameCampaign ? state.dispatches.items : [],
+        total: sameCampaign ? state.dispatches.total : 0,
         page: action.meta.arg.page ?? 1,
         limit: action.meta.arg.limit ?? CAMPAIGN_DISPATCH_PAGE_SIZE,
         pending: true,
@@ -278,9 +310,9 @@ const campaignSlice = createSlice({
       const row = state.items.find(
         (campaign) => campaign._id === result.campaignId,
       );
-      if (row) row.status = result.status;
+      if (row) applySendOutcome(row, result);
       if (state.current?._id === result.campaignId) {
-        state.current.status = result.status;
+        applySendOutcome(state.current, result);
       }
     });
     builder.addCase(sendCampaign.rejected, (state) => {

@@ -32,15 +32,12 @@ import {
   campaignStatusLabel,
   campaignStatusTone,
   channelLabel,
+  failedReasonLabel,
   inactiveDaysLabel,
   segmentLabel,
   segmentNeedsInactiveDays,
 } from "../labels";
-import {
-  buildPreviewBody,
-  previewSegmentSize,
-  previewSplitLabel,
-} from "../preview";
+import { buildPreviewBody, previewSplitLabel } from "../preview";
 import {
   buildScheduleBody,
   buildTestSendBody,
@@ -49,6 +46,7 @@ import {
 import {
   SCHEDULE_PROBLEM_MESSAGES,
   canCancelSchedule,
+  canScheduleCampaign,
   canSendCampaign,
   scheduleProblem,
   toDatetimeLocal,
@@ -93,9 +91,12 @@ function PreviewStat({
 export function CampaignPreviewModal({
   campaign,
   onClose,
+  onSent,
 }: {
   campaign: CampaignType;
   onClose: () => void;
+  /** The page reloads its page after a send so the row is server truth. */
+  onSent?: () => void;
 }) {
   const dispatch = useAppDispatch();
   const preview = useAppSelector((state) => state.campaign.preview);
@@ -115,7 +116,7 @@ export function CampaignPreviewModal({
   });
 
   const loadPreview = () => {
-    dispatch(previewCampaign(buildPreviewBody({ campaignId: campaign._id })));
+    dispatch(previewCampaign(buildPreviewBody(campaign._id)));
   };
 
   useEffect(() => {
@@ -145,7 +146,13 @@ export function CampaignPreviewModal({
           buildTestSendBody(campaign._id, campaign.channel, address),
         ),
       ).unwrap();
-      notifySuccess(res.message, "پیام آزمایشی ارسال شد");
+      // A provider failure resolves 200 with campaign.test_send_failed: the
+      // wire must not paint it green.
+      if (res.data?.failed) {
+        notifyError(res.message, "ارسال آزمایشی ناموفق بود");
+      } else {
+        notifySuccess(res.message, "پیام آزمایشی ارسال شد");
+      }
     } catch (err) {
       notifyError(err);
     }
@@ -190,6 +197,7 @@ export function CampaignPreviewModal({
       } else {
         notifyError(res.message ?? "ارسال کمپین کامل نشد");
       }
+      onSent?.();
     } catch (err) {
       notifyError(err);
     } finally {
@@ -232,9 +240,9 @@ export function CampaignPreviewModal({
             <p className="mt-2 whitespace-pre-wrap break-words text-sm text-stone-600 dark:text-stone-300">
               {campaign.body}
             </p>
-            {campaign.failedReason && (
+            {failedReasonLabel(campaign.failedReason) && (
               <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-                آخرین خطا: {campaign.failedReason}
+                آخرین خطا: {failedReasonLabel(campaign.failedReason)}
               </p>
             )}
           </div>
@@ -266,7 +274,7 @@ export function CampaignPreviewModal({
 
             {!preview.pending && preview.data && (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <PreviewStat
                     label="گیرنده"
                     value={preview.data.eligible}
@@ -277,11 +285,10 @@ export function CampaignPreviewModal({
                     value={preview.data.optedOut}
                     accent="warning"
                   />
-                  <PreviewStat
-                    label="کل بخش"
-                    value={previewSegmentSize(preview.data)}
-                  />
                 </div>
+                {/* No «کل بخش» tile: eligible + optedOut is not the segment
+                    size for email (eligible excludes customers without an
+                    address, optedOut does not). */}
                 <p className="text-xs text-stone-500 dark:text-stone-400">
                   {previewSplitLabel(preview.data)}
                   {campaign.channel === "push" &&
@@ -373,7 +380,9 @@ export function CampaignPreviewModal({
             </form>
           </section>
 
-          {/* Schedule */}
+          {/* Schedule: hidden once the campaign is sending/sent, where the
+              server can only answer already_sending / already_sent. */}
+          {canScheduleCampaign(campaign.status) && (
           <section
             aria-labelledby="campaign-preview-schedule"
             className="rounded-xl border border-stone-200 dark:border-white/10 p-3"
@@ -432,6 +441,7 @@ export function CampaignPreviewModal({
               </div>
             </form>
           </section>
+          )}
 
           {/* The bulk send */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 dark:border-white/10 pt-4">

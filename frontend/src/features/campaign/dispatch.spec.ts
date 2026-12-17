@@ -105,4 +105,15 @@ describe("dispatchPageInfo", () => {
       safePage: 1,
     });
   });
+
+  it("survives unreadable numbers instead of returning NaN", () => {
+    expect(dispatchPageInfo(Number.NaN, Number.NaN, Number.NaN)).toEqual({
+      totalPages: 1,
+      safePage: 1,
+    });
+    expect(dispatchPageInfo(31, Number.NaN, 0)).toEqual({
+      totalPages: 31,
+      safePage: 1,
+    });
+  });
 });

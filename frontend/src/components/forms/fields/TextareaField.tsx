@@ -49,6 +49,14 @@ export function TextareaField({
       control={control}
       render={({ field, fieldState }) => {
         const value = typeof field.value === "string" ? field.value : "";
+        const describedBy =
+          [
+            fieldState.error ? `${fieldId}-error` : null,
+            hint ? `${fieldId}-hint` : null,
+            maxLength !== undefined ? `${fieldId}-counter` : null,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined;
         return (
           <div className="flex flex-col space-y-1">
             {label && (
@@ -81,31 +89,37 @@ export function TextareaField({
               maxLength={maxLength}
               placeholder={placeholder}
               aria-invalid={fieldState.error ? true : undefined}
-              aria-describedby={
-                fieldState.error ? `${fieldId}-error` : undefined
-              }
+              aria-describedby={describedBy}
               aria-required={requirement === "required"}
               className={`w-full py-2 px-3 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 resize-y min-h-24 ${
                 fieldState.error ? "border-red-500" : ""
               }`}
             />
 
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <span className="min-w-0 text-xs text-stone-500 dark:text-stone-400">
-                {hint}
-              </span>
-              {maxLength !== undefined && (
-                <span
-                  className={`shrink-0 text-xs ${
-                    value.length >= maxLength
-                      ? "text-red-500"
-                      : "text-stone-500 dark:text-stone-400"
-                  }`}
-                >
-                  {formatNumber(value.length)} / {formatNumber(maxLength)}
-                </span>
-              )}
-            </div>
+            {(hint || maxLength !== undefined) && (
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                {hint && (
+                  <span
+                    id={`${fieldId}-hint`}
+                    className="min-w-0 text-xs text-stone-500 dark:text-stone-400"
+                  >
+                    {hint}
+                  </span>
+                )}
+                {maxLength !== undefined && (
+                  <span
+                    id={`${fieldId}-counter`}
+                    className={`shrink-0 text-xs ${
+                      value.length >= maxLength
+                        ? "text-red-500"
+                        : "text-stone-500 dark:text-stone-400"
+                    }`}
+                  >
+                    {formatNumber(value.length)} / {formatNumber(maxLength)}
+                  </span>
+                )}
+              </div>
+            )}
 
             {fieldState.error && (
               <p id={`${fieldId}-error`} className="text-red-500 text-sm">

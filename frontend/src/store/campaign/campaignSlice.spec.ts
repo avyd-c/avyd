@@ -51,6 +51,13 @@ const listFulfilled = (items: CampaignType[], total: number) =>
     listArgs,
   );
 
+/** A settled list load, as the page produces it: pending, then fulfilled. */
+const listed = (items: CampaignType[], total = items.length) =>
+  reducer(
+    reducer(undefined, getCampaigns.pending("req-list", listArgs)),
+    listFulfilled(items, total),
+  );
+
 describe("campaignSlice", () => {
   it("stores one server page, its total and the active filters", () => {
     const pending = reducer(
@@ -105,7 +112,7 @@ describe("campaignSlice", () => {
   });
 
   it("folds an update into the list and the detail row", () => {
-    let state = reducer(undefined, listFulfilled([campaign("c-1")], 1));
+    let state = listed([campaign("c-1")], 1);
     state = reducer(
       state,
       getCampaign.fulfilled({ data: campaign("c-1") }, "req-detail", "c-1"),
@@ -123,10 +130,7 @@ describe("campaignSlice", () => {
   });
 
   it("drops a deleted row, decrements the total and clears its detail", () => {
-    let state = reducer(
-      undefined,
-      listFulfilled([campaign("c-1"), campaign("c-2")], 2),
-    );
+    let state = listed([campaign("c-1"), campaign("c-2")], 2);
     state = reducer(
       state,
       getCampaign.fulfilled({ data: campaign("c-1") }, "req-detail", "c-1"),
@@ -155,6 +159,56 @@ describe("campaignSlice", () => {
     expect(rejected.lastError).toMatchObject({ statusCode: 403 });
   });
 
+  it("ignores a late list answer for a replaced request", () => {
+    const first = reducer(undefined, getCampaigns.pending("req-1", listArgs));
+    const second = reducer(
+      first,
+      getCampaigns.pending("req-2", { ...listArgs, page: 2 }),
+    );
+    const late = reducer(
+      second,
+      getCampaigns.fulfilled(
+        {
+          data: [campaign("c-old")],
+          message: "ok",
+          meta: { page: 1, limit: 10, total: 1 },
+        },
+        "req-1",
+        listArgs,
+      ),
+    );
+    expect(late.items).toEqual([]);
+    expect(late.pending).toBe(true);
+
+    const latest = reducer(
+      late,
+      getCampaigns.fulfilled(
+        {
+          data: [campaign("c-new")],
+          message: "ok",
+          meta: { page: 2, limit: 10, total: 11 },
+        },
+        "req-2",
+        { ...listArgs, page: 2 },
+      ),
+    );
+    expect(latest.items.map((c) => c._id)).toEqual(["c-new"]);
+    expect(latest.pending).toBe(false);
+  });
+
+  it("ignores a late list failure for a replaced request", () => {
+    const first = reducer(undefined, getCampaigns.pending("req-1", listArgs));
+    const second = reducer(first, getCampaigns.pending("req-2", listArgs));
+    const late = reducer(
+      second,
+      getCampaigns.rejected(new Error("old"), "req-1", listArgs, {
+        statusCode: 500,
+      }),
+    );
+    expect(late.pending).toBe(true);
+    expect(late.lastError).toBeNull();
+  });
+
   describe("preview", () => {
     it("stores the audience of the requested campaign", () => {
       const args = { campaignId: "c-1" };
@@ -169,6 +223,7 @@ describe("campaignSlice", () => {
               optedOut: 3,
               sample: [],
             },
+            message: "ok",
           },
           "req-p",
           args,
@@ -191,7 +246,7 @@ describe("campaignSlice", () => {
       const late = reducer(
         second,
         previewCampaign.fulfilled(
-          { data: { eligible: 1, optedOut: 0, sample: [] } },
+          { data: { eligible: 1, optedOut: 0, sample: [] }, message: "ok" },
           "req-1",
           { campaignId: "c-1" },
         ),
@@ -205,7 +260,7 @@ describe("campaignSlice", () => {
       const args = { campaignId: "c-1" };
       const state = reducer(
         reducer(undefined, previewCampaign.pending("req-p", args)),
-        previewCampaign.fulfilled({ data: null }, "req-p", args),
+        previewCampaign.fulfilled({ data: null, message: "ok" }, "req-p", args),
       );
       expect(state.preview.data).toBeNull();
       expect(state.preview.error).toBeTruthy();
@@ -216,7 +271,7 @@ describe("campaignSlice", () => {
       const state = reducer(
         reducer(undefined, previewCampaign.pending("req-p", args)),
         previewCampaign.fulfilled(
-          { data: { eligible: 2, optedOut: 0, sample: [] } },
+          { data: { eligible: 2, optedOut: 0, sample: [] }, message: "ok" },
           "req-p",
           args,
         ),
@@ -242,6 +297,7 @@ describe("campaignSlice", () => {
                 attempts: 1,
               },
             ],
+            message: "ok",
             meta: { total: 21, page: 1, limit: 10 },
           },
           "req-d",
@@ -262,7 +318,7 @@ describe("campaignSlice", () => {
       state = reducer(
         state,
         getCampaignDispatches.fulfilled(
-          { data: [{ _id: "d-1", id: "d-1" }], meta: { total: 1 } },
+          { data: [{ _id: "d-1", id: "d-1" }], message: "ok", meta: { total: 1 } },
           "req-1",
           args,
         ),
@@ -278,6 +334,34 @@ describe("campaignSlice", () => {
       expect(state.dispatches.items).toEqual([]);
     });
 
+    it("keeps the rows and total while the next page loads", () => {
+      let state = reducer(
+        undefined,
+        getCampaignDispatches.pending("req-1", args),
+      );
+      state = reducer(
+        state,
+        getCampaignDispatches.fulfilled(
+          {
+            data: [{ _id: "d-1", id: "d-1" }],
+            message: "ok",
+            meta: { total: 21, page: 1, limit: 10 },
+          },
+          "req-1",
+          args,
+        ),
+      );
+      state = reducer(
+        state,
+        getCampaignDispatches.pending("req-2", { ...args, page: 2 }),
+      );
+      // Zeroing the total here would clamp the requested page back to 1.
+      expect(state.dispatches.items.map((d) => d._id)).toEqual(["d-1"]);
+      expect(state.dispatches.total).toBe(21);
+      expect(state.dispatches.page).toBe(2);
+      expect(state.dispatches.pending).toBe(true);
+    });
+
     it("is cleared when the log closes", () => {
       const state = reducer(
         undefined,
@@ -289,7 +373,15 @@ describe("campaignSlice", () => {
 
   describe("send / schedule / test", () => {
     it("keeps the send result and marks the row with the outcome", () => {
-      let state = reducer(undefined, listFulfilled([campaign("c-1")], 1));
+      let state = listed(
+        [
+          campaign("c-1", {
+            status: "scheduled",
+            scheduledAt: "2026-01-02T10:00:00.000Z",
+          }),
+        ],
+        1,
+      );
       state = reducer(state, sendCampaign.pending("req-s", "c-1"));
       expect(state.actingId).toBe("c-1");
       state = reducer(
@@ -311,7 +403,32 @@ describe("campaignSlice", () => {
       expect(state.actingId).toBeNull();
       expect(state.lastSend).toMatchObject({ status: "sent", sent: 4 });
       expect(state.items[0].status).toBe("sent");
+      // A sent campaign is no longer scheduled and has no failure reason.
+      expect(state.items[0].scheduledAt).toBeNull();
+      expect(state.items[0].failedReason).toBe("");
       expect(reducer(state, clearResults()).lastSend).toBeNull();
+    });
+
+    it("marks a failed send with its failure reason", () => {
+      let state = listed([campaign("c-1")], 1);
+      state = reducer(
+        state,
+        sendCampaign.fulfilled(
+          {
+            data: {
+              campaignId: "c-1",
+              status: "failed",
+              sent: 0,
+              failed: 1,
+              skipped: 0,
+            },
+          },
+          "req-s",
+          "c-1",
+        ),
+      );
+      expect(state.items[0].status).toBe("failed");
+      expect(state.items[0].failedReason).toBe("campaign.send_failed");
     });
 
     it("clears the acting id on a rejected send", () => {
@@ -326,7 +443,7 @@ describe("campaignSlice", () => {
     });
 
     it("folds a schedule and its cancellation back into the row", () => {
-      let state = reducer(undefined, listFulfilled([campaign("c-1")], 1));
+      let state = listed([campaign("c-1")], 1);
       state = reducer(
         state,
         scheduleCampaign.fulfilled(

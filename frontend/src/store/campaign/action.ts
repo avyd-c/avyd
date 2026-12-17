@@ -5,9 +5,7 @@ import {
   buildCampaignListQuery,
   type CampaignListArgs,
 } from "@/features/campaign/list";
-import {
-  CAMPAIGN_DISPATCH_PAGE_SIZE,
-} from "@/features/campaign/dispatch";
+import { CAMPAIGN_DISPATCH_PAGE_SIZE } from "@/features/campaign/dispatch";
 import type {
   CampaignDispatchType,
   CampaignPreviewType,

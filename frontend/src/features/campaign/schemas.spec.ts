@@ -124,7 +124,7 @@ describe("request bodies", () => {
     });
   });
 
-  it("validates the test address per channel", () => {
+  it("validates exactly the address it would send", () => {
     expect(testAddressProblem("push", "")).toBeNull();
     expect(testAddressProblem("sms", "")).toBeTruthy();
     expect(testAddressProblem("sms", "09123456789")).toBeNull();
@@ -132,6 +132,19 @@ describe("request bodies", () => {
     expect(testAddressProblem("sms", "abc")).toBeTruthy();
     expect(testAddressProblem("email", "not-an-email")).toBeTruthy();
     expect(testAddressProblem("email", "owner@example.com")).toBeNull();
+
+    // A spaced (or Persian-digit) phone passes the check only because the
+    // body sends the same normalised string, never the raw one.
+    expect(testAddressProblem("sms", "0912 345 6789")).toBeNull();
+    expect(buildTestSendBody("c-1", "sms", "0912 345 6789")).toEqual({
+      campaignId: "c-1",
+      address: "09123456789",
+    });
+    expect(testAddressProblem("sms", "۰۹۱۲۳۴۵۶۷۸۹")).toBeNull();
+    expect(buildTestSendBody("c-1", "sms", "۰۹۱۲۳۴۵۶۷۸۹")).toEqual({
+      campaignId: "c-1",
+      address: "09123456789",
+    });
   });
 
   it("builds the test-send body without address for push or blank", () => {

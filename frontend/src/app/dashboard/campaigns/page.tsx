@@ -113,10 +113,12 @@ export default function CampaignsPage() {
     if (page !== safePage) setPage(safePage);
   }, [page, safePage]);
 
-  // One decision for loading / empty / error / stale (#100/#124).
+  // One decision for loading / empty / error / stale (#100/#124). The raw
+  // rejection is passed, not RTK's SerializedError: only the envelope keeps the
+  // server's Persian message and statusCode.
   const view = campaignListView({
     pending: campaign.pending || !requested,
-    error: campaign.error,
+    error: campaign.lastError,
     count: campaign.items.length,
   });
 
@@ -249,6 +251,7 @@ export default function CampaignsPage() {
         <CampaignPreviewModal
           campaign={previewTarget}
           onClose={() => setPreviewId(null)}
+          onSent={load}
         />
       )}
 
@@ -271,7 +274,9 @@ export default function CampaignsPage() {
                 کمپین‌های بازاریابی
               </h1>
               <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
-                {formatNumber(campaign.total)} کمپین ثبت شده
+                {campaign.filters.status || campaign.filters.channel
+                  ? `${formatNumber(campaign.total)} کمپین با فیلتر فعلی`
+                  : `${formatNumber(campaign.total)} کمپین ثبت شده`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

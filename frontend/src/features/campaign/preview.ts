@@ -2,10 +2,8 @@ import { formatNumber } from "@/libs/price";
 import {
   CAMPAIGN_CHANNELS,
   CAMPAIGN_SEGMENTS,
-  type CampaignChannel,
   type CampaignPreviewSample,
   type CampaignPreviewType,
-  type CampaignSegment,
 } from "./types";
 
 /**
@@ -82,31 +80,11 @@ export function previewSplitLabel(
     : base;
 }
 
-/** Eligible + opted-out: the whole segment before the consent filter. */
-export function previewSegmentSize(
-  preview: Pick<CampaignPreviewType, "eligible" | "optedOut">,
-): number {
-  return preview.eligible + preview.optedOut;
-}
-
 export interface PreviewCampaignBody {
-  campaignId?: string;
-  segment?: CampaignSegment;
-  channel?: CampaignChannel;
-  inactiveDays?: number;
+  campaignId: string;
 }
 
-/** The preview body: a saved campaign wins over every inline field. */
-export function buildPreviewBody(source: {
-  campaignId?: string;
-  segment?: CampaignSegment;
-  channel?: CampaignChannel;
-  inactiveDays?: number;
-}): PreviewCampaignBody {
-  if (source.campaignId) return { campaignId: source.campaignId };
-  return {
-    ...(source.segment ? { segment: source.segment } : {}),
-    ...(source.channel ? { channel: source.channel } : {}),
-    ...(source.inactiveDays ? { inactiveDays: source.inactiveDays } : {}),
-  };
+/** The preview body of a saved campaign. */
+export function buildPreviewBody(campaignId: string): PreviewCampaignBody {
+  return { campaignId };
 }

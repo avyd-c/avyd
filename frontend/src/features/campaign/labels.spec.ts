@@ -9,6 +9,7 @@ import {
   channelLabel,
   dispatchStatusLabel,
   dispatchStatusTone,
+  failedReasonLabel,
   inactiveDaysLabel,
   segmentLabel,
   segmentNeedsInactiveDays,
@@ -77,5 +78,18 @@ describe("campaign labels", () => {
     expect(inactiveDaysLabel(null)).toBe("پیش‌فرض");
     expect(inactiveDaysLabel(0)).toBe("پیش‌فرض");
     expect(inactiveDaysLabel(Number.NaN)).toBe("پیش‌فرض");
+  });
+
+  it("translates stored failure keys and hides unknown ones", () => {
+    expect(failedReasonLabel("campaign.send_failed")).toBe(
+      "ارسال برای همه گیرندگان انجام نشد.",
+    );
+    expect(failedReasonLabel("campaign.no_recipients")).toBe(
+      "مخاطبی برای این کمپین پیدا نشد.",
+    );
+    expect(failedReasonLabel("campaign.something_new")).toBeNull();
+    expect(failedReasonLabel("provider timeout")).toBe("provider timeout");
+    expect(failedReasonLabel("")).toBeNull();
+    expect(failedReasonLabel(null)).toBeNull();
   });
 });

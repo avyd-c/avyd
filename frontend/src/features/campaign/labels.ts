@@ -108,3 +108,26 @@ export function inactiveDaysLabel(days: number | null | undefined): string {
   }
   return `${formatNumber(days)} روز`;
 }
+
+/**
+ * The backend stores an i18n key in `failedReason` (`campaign.send_failed`,
+ * …), never a rendered sentence. This is the one place that turns those keys
+ * into Persian copy; an unknown key-like value is hidden (`null`) instead of
+ * printing «campaign.something» to the owner. A plain non-key message is
+ * echoed as-is. Keep the map in sync with backend/src/i18n/fa/campaign.json.
+ */
+const FAILURE_REASON_LABELS: Record<string, string> = {
+  "campaign.send_failed": "ارسال برای همه گیرندگان انجام نشد.",
+  "campaign.no_recipients": "مخاطبی برای این کمپین پیدا نشد.",
+};
+
+const I18N_KEY_SHAPE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
+
+export function failedReasonLabel(reason: string | null | undefined): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  if (I18N_KEY_SHAPE.test(trimmed)) {
+    return FAILURE_REASON_LABELS[trimmed] ?? null;
+  }
+  return trimmed;
+}

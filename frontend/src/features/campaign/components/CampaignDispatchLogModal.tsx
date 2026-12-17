@@ -80,8 +80,11 @@ export function CampaignDispatchLogModal({
     CAMPAIGN_DISPATCH_PAGE_SIZE,
   );
   useEffect(() => {
-    if (page !== safePage) setPage(safePage);
-  }, [page, safePage]);
+    // Clamp only once settled. While a page request is in flight the kept
+    // total is what stops `safePage` from snapping back to 1 and dropping the
+    // in-flight answer through the requestId guard.
+    if (!log.pending && page !== safePage) setPage(safePage);
+  }, [page, safePage, log.pending]);
 
   const reload = () =>
     dispatch(
@@ -163,6 +166,11 @@ export function CampaignDispatchLogModal({
 
         {hasRows && (
           <>
+            {log.pending && (
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                در حال دریافت...
+              </p>
+            )}
             {/* Desktop table */}
             <div className="hidden sm:block overflow-x-auto rounded-xl border border-stone-200 dark:border-white/10">
               <table className="w-full text-sm text-right">

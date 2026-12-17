@@ -97,12 +97,20 @@ export function dispatchPageInfo(
   page: number,
   limit: number = CAMPAIGN_DISPATCH_PAGE_SIZE,
 ) {
-  const size = Math.max(1, Math.trunc(limit));
+  const size = Math.max(
+    1,
+    Number.isFinite(limit)
+      ? Math.trunc(limit)
+      : CAMPAIGN_DISPATCH_PAGE_SIZE,
+  );
   const safeTotal = Number.isFinite(total) ? Math.max(0, Math.trunc(total)) : 0;
   const totalPages = Math.max(1, Math.ceil(safeTotal / size));
+  const safePageInput = Number.isFinite(page)
+    ? Math.max(1, Math.trunc(page))
+    : 1;
   return {
     totalPages,
-    safePage: Math.min(Math.max(1, Math.trunc(page)), totalPages),
+    safePage: Math.min(safePageInput, totalPages),
   };
 }
 

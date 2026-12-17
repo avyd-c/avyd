@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { formatNumber } from "@/libs/price";
 import {
   buildPreviewBody,
-  previewSegmentSize,
   previewSplitLabel,
   readCampaignPreview,
 } from "./preview";
@@ -68,29 +67,10 @@ describe("previewSplitLabel", () => {
       `${formatNumber(12)} گیرنده · ${formatNumber(3)} انصراف‌داده`,
     );
   });
-
-  it("sums the whole segment before consent", () => {
-    expect(previewSegmentSize({ eligible: 12, optedOut: 3 })).toBe(15);
-    expect(previewSegmentSize({ eligible: 0, optedOut: 0 })).toBe(0);
-  });
 });
 
 describe("buildPreviewBody", () => {
-  it("sends only the campaign id for a saved campaign", () => {
-    expect(
-      buildPreviewBody({
-        campaignId: "c-1",
-        segment: "loyal",
-        channel: "push",
-        inactiveDays: 10,
-      }),
-    ).toEqual({ campaignId: "c-1" });
-  });
-
-  it("sends the inline segment definition before the draft exists", () => {
-    expect(
-      buildPreviewBody({ segment: "inactive", channel: "email", inactiveDays: 30 }),
-    ).toEqual({ segment: "inactive", channel: "email", inactiveDays: 30 });
-    expect(buildPreviewBody({ segment: "all" })).toEqual({ segment: "all" });
+  it("sends only the campaign id", () => {
+    expect(buildPreviewBody("c-1")).toEqual({ campaignId: "c-1" });
   });
 });
