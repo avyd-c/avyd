@@ -1,4 +1,6 @@
 import {
+  IsBoolean,
+  IsEmail,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -41,6 +43,18 @@ export class UpdateCustomerDto {
   @MaxLength(1000)
   @Transform(({ value }: { value: unknown }) => trim(value))
   notes?: string;
+
+  /** #209: `null` clears the stored address; a string replaces it. */
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  @Transform(({ value }: { value: unknown }) => trim(value))
+  email?: string | null;
+
+  /** #209: marketing consent; true suppresses every campaign to this row. */
+  @IsOptional()
+  @IsBoolean()
+  marketingOptOut?: boolean;
 
   /** `null` clears the stored preferences; an object replaces them. */
   @IsOptional()

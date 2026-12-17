@@ -1,4 +1,6 @@
 import {
+  IsBoolean,
+  IsEmail,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -35,6 +37,24 @@ export class CreateCustomerDto {
   @MaxLength(1000)
   @Transform(({ value }: { value: unknown }) => trim(value))
   notes?: string;
+
+  /**
+   * #209: the email channel's address. Optional: a customer without one is
+   * simply not a recipient of an email campaign.
+   */
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  @Transform(({ value }: { value: unknown }) => trim(value))
+  email?: string;
+
+  /**
+   * #209: marketing consent. `true` suppresses every campaign to this
+   * customer; the owner can flip it here or through `POST /campaign/consent`.
+   */
+  @IsOptional()
+  @IsBoolean()
+  marketingOptOut?: boolean;
 
   /**
    * Free-form CRM preferences (tags, allergies, favourite items). Stored as

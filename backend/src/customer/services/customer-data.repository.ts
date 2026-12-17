@@ -183,6 +183,9 @@ export class CustomerDataRepository {
       data: {
         name: ERASED_CUSTOMER_NAME,
         phone: `erased:${customerId}`,
+        // #209: the email address is personal data too; the phone tombstone
+        // is not the only column that must not survive an erasure.
+        email: null,
         notes: '',
         preferences: Prisma.DbNull,
         deletedAt: erasedAt,

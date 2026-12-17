@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۳۸ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۷** — **۲۱۸ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۳۹ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۶-۱۲-۱۷** — **۲۲۹ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۲۱۸).
+> (خروجی امروز: ۲۲۹).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -566,6 +566,28 @@
 
 > پیشوند مسیرها `/messages` است (نه `/messaging`).
 
+## `campaign` — `/campaign`
+
+| مسیر | متد | گارد | محدودیت |
+| --- | --- | --- | --- |
+| `/campaign` | GET | JWT — `user`, `admin` | — |
+| `/campaign/:id` | GET | JWT — `user`, `admin` | — |
+| `/campaign/:id/dispatches` | GET | JWT — `user`, `admin` | — |
+| `/campaign/create` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/campaign/update` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/campaign/preview` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/campaign/test-send` | POST | JWT — `user`, `admin` | ۱۰/دقیقه |
+| `/campaign/schedule` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/campaign/send` | POST | JWT — `user`, `admin` | ۱۰/دقیقه |
+| `/campaign/consent` | POST | JWT — `user`, `admin` | ۳۰/دقیقه |
+| `/campaign/:id` | DELETE | JWT — `user`, `admin` | ۳۰/دقیقه |
+
+> کمپین بازاریابی per-tenant (#209): پیام + تعریف بخش مشتریان (`all`، `loyal`، `inactive`، `debtors`؛
+> بخش یک کوئری است، نه لیست ذخیره‌شده)، پیش‌نمایش تعداد/نمونه، ارسال آزمایشی، زمان‌بندی با همان الگوی
+> تایمر یادآوری، و ارسال از آداپترهای موجود `messaging`. مشتری opt-out‌شده پیامی نمی‌گیرد؛ هر گیرنده
+> یک ردیف یکتا در `campaign_dispatches` دارد و retry پس از موفقیت دوباره ارسال نمی‌کند. ارسال فقط
+> برای مالک است (نه کارمند) و یک ردیف audit با شمارش‌ها ثبت می‌کند.
+
 ---
 
 ## دسترسی کارمند بر پایهٔ Capability (#258)
@@ -621,9 +643,10 @@
 | `ratings` | ۳ |
 | `recommendations` | ۱ |
 | `messaging` | ۵ |
+| `campaign` | ۱۱ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۲۱۸** |
+| **جمع** | **۲۲۹** |
 
 ## به‌روزرسانی
 

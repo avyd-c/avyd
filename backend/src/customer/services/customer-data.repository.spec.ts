@@ -185,6 +185,8 @@ describe('CustomerDataRepository', () => {
       expect(args.data).toEqual({
         name: ERASED_CUSTOMER_NAME,
         phone: `erased:${customerId}`,
+        // #209: the email address is personal data and is erased too.
+        email: null,
         notes: '',
         preferences: Prisma.DbNull,
         deletedAt: erasedAt,
