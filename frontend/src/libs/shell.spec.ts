@@ -4,11 +4,13 @@ import path from "node:path";
 import {
   canSeeLink,
   countBadgeLabel,
+  declaredNavHrefs,
   groupSections,
   isActiveLink,
   mobileTabActive,
   moreTabActive,
   resolveTitle,
+  unownedHrefs,
 } from "./shell";
 
 /**
@@ -22,6 +24,8 @@ import {
  *    rule and its «بیشتر» link owns every route outside the four primaries
  *    (including the `/dashboard/more` page itself),
  *  - `countBadgeLabel`: null at zero, capped at `۹۹+`, safe on a missing summary,
+ *  - nav coverage: every sidebar destination is owned by the bottom bar or the
+ *    «بیشتر» page (never both), so nothing is unreachable below `md` (#337),
  *  - no retired v2 token utilities left in the shell owner files (the more
  *    page is an owner file too, so the grep covers it).
  *
@@ -275,6 +279,94 @@ describe("countBadgeLabel", () => {
   it("caps the bubble above 99", () => {
     expect(countBadgeLabel(100)).toBe("۹۹+");
     expect(countBadgeLabel(1234)).toBe("۹۹+");
+  });
+});
+
+describe("declaredNavHrefs", () => {
+  it("reads object entries in source order", () => {
+    const source = `[
+      { href: "/dashboard", label: "خانه" },
+      { href: "/dashboard/orders", label: "سفارش‌ها" },
+    ]`;
+    expect(declaredNavHrefs(source)).toEqual([
+      "/dashboard",
+      "/dashboard/orders",
+    ]);
+  });
+
+  it("ignores JSX links (cards and profile shortcuts are not nav data)", () => {
+    expect(
+      declaredNavHrefs('<Link href="/dashboard/messages">پیام‌ها</Link>')
+    ).toEqual([]);
+  });
+
+  it("returns nothing for a source without entries", () => {
+    expect(declaredNavHrefs("const links = [];")).toEqual([]);
+  });
+});
+
+describe("unownedHrefs", () => {
+  const hrefs = [
+    "/dashboard",
+    "/dashboard/orders",
+    "/dashboard/kitchen",
+    "/dashboard/expenses",
+  ];
+
+  it("drops the destinations a primary surface already owns", () => {
+    expect(unownedHrefs(hrefs, ["/dashboard", "/dashboard/orders"])).toEqual([
+      "/dashboard/kitchen",
+      "/dashboard/expenses",
+    ]);
+  });
+
+  it("keeps the caller's order and every entry when nothing is owned", () => {
+    expect(unownedHrefs(hrefs, [])).toEqual(hrefs);
+  });
+
+  it("returns nothing when everything is owned", () => {
+    expect(unownedHrefs(hrefs, hrefs)).toEqual([]);
+  });
+});
+
+describe("mobile nav coverage", () => {
+  const read = (file: string) =>
+    fs.readFileSync(path.join(SRC_ROOT, file), "utf8");
+  const sidebarHrefs = declaredNavHrefs(
+    read(path.join("app", "dashboard", "layout.tsx"))
+  );
+  const tabHrefs = declaredNavHrefs(
+    read(path.join("components", "dashboard", "MobileTabBar.tsx"))
+  );
+  const moreHrefs = declaredNavHrefs(
+    read(path.join("app", "dashboard", "more", "page.tsx"))
+  );
+  // The messages card is rendered above the sections, outside MORE_LINKS.
+  const PROMINENT_HREFS = ["/dashboard/messages"];
+  const expectedMore = unownedHrefs(sidebarHrefs, [
+    ...tabHrefs,
+    ...PROMINENT_HREFS,
+  ]);
+
+  it("reads a non-empty sidebar nav", () => {
+    expect(sidebarHrefs.length).toBeGreaterThan(20);
+  });
+
+  it("lists exactly the sidebar destinations the tab bar does not own", () => {
+    expect([...moreHrefs].sort()).toEqual([...expectedMore].sort());
+  });
+
+  it("keeps kitchen and expenses reachable from «بیشتر» (#337)", () => {
+    expect(moreHrefs).toContain("/dashboard/kitchen");
+    expect(moreHrefs).toContain("/dashboard/expenses");
+  });
+
+  it("never owns the same destination twice", () => {
+    for (const href of [...tabHrefs, ...PROMINENT_HREFS]) {
+      expect(moreHrefs, `${href} is also on «بیشتر»`).not.toContain(href);
+    }
+    expect(new Set(moreHrefs).size).toBe(moreHrefs.length);
+    expect(new Set(tabHrefs).size).toBe(tabHrefs.length);
   });
 });
 

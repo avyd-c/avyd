@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Clock,
   Contact,
+  CookingPot,
   CreditCard,
   ImagePlus,
   LogOut,
@@ -19,6 +20,7 @@ import {
   MessageSquare,
   Package,
   PlusCircle,
+  Receipt,
   Settings,
   ShoppingBag,
   ShoppingCart,
@@ -73,6 +75,13 @@ const MORE_LINKS: MoreLink[] = [
     icon: <PlusCircle />,
     label: "ساخت منو",
     description: "منوی دیجیتال جدید در چند قدم",
+    section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/kitchen",
+    icon: <CookingPot />,
+    label: "آشپزخانه",
+    description: "صف سفارش‌ها روی صفحه آشپزخانه",
     section: "منو و سفارش",
   },
   {
@@ -159,6 +168,13 @@ const MORE_LINKS: MoreLink[] = [
     icon: <ClipboardList />,
     label: "شمارش انبار",
     description: "شمارش فیزیکی و اصلاح اختلاف",
+    section: "عملیات",
+  },
+  {
+    href: "/dashboard/expenses",
+    icon: <Receipt />,
+    label: "هزینه‌ها",
+    description: "ثبت و پیگیری هزینه‌های کسب‌وکار",
     section: "عملیات",
   },
   {
