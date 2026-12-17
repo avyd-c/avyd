@@ -273,6 +273,8 @@ enum AuditTarget {
   // #278: reservations and the walk-in waitlist.
   reservation
   waitlist
+  // #209: a marketing campaign's send.
+  campaign
 }
 
 // #229: the data-retention categories an owner can configure. One PostgreSQL
@@ -312,6 +314,30 @@ enum PointsReason {
   redeem
   expire
   adjust
+}
+
+// #209: the channels a marketing campaign can use. Mirrors
+// CAMPAIGN_CHANNELS in src/campaign/campaign.constants.ts.
+enum CampaignChannel {
+  sms
+  email
+  push
+}
+
+// #209: the campaign lifecycle. Mirrors CAMPAIGN_STATUSES.
+enum CampaignStatus {
+  draft
+  scheduled
+  sending
+  sent
+  failed
+}
+
+// #209: the state of one claimed recipient. Mirrors CAMPAIGN_DISPATCH_STATUSES.
+enum CampaignDispatchStatus {
+  pending
+  sent
+  failed
 }
 
 // ─── Business owner ─────────────────────────────────────────────────────────
@@ -412,6 +438,8 @@ model User {
   aiUsages                     AiUsage[]
   // #203: the kitchen stations of this business.
   stations                     Station[]
+  // #209: the marketing campaigns of this business.
+  campaigns                    Campaign[]
 
   @@map("users")
 }
@@ -1219,8 +1247,14 @@ model Customer {
 
   name        String
   phone       String
+  // #209: the email channel's address (the phone is the SMS one). Optional:
+  // an email campaign simply has no recipient for a customer without it.
+  email       String?
   notes       String  @default("")
   preferences Json?
+  // #209: marketing consent, customer-scoped. A campaign never messages a
+  // customer whose flag is set; the owner toggles it from the CRM.
+  marketingOptOut Boolean @default(false)
 
   deletedAt DateTime? @db.Timestamptz(3)
 
@@ -1231,6 +1265,8 @@ model Customer {
   debts        CustomerDebt[]
   // #322: the points this customer earned and spent.
   pointsLedger PointsLedger[]
+  // #209: the campaign dispatches this customer received.
+  dispatches   CampaignDispatch[]
 
   @@unique([userId, phone])
   @@index([userId, deletedAt])
@@ -1299,6 +1335,86 @@ model RetentionPolicy {
   @@unique([userId, category])
   @@index([category, retentionDays])
   @@map("retention_policies")
+}
+
+// ─── Marketing campaigns (#209) ────────────────────────────────────────────
+
+// One tenant-scoped marketing campaign: a message, a segment definition and a
+// lifecycle. The segment is a QUERY, never a stored recipient list: recipients
+// are resolved from customer/order data at preview and send time, so a campaign
+// always targets the current segment. `segment` is a plain String validated in
+// the DTO (the same reasoning as Expense.category); `inactiveDays` only applies
+// to the `inactive` segment.
+//
+// Idempotency lives in CampaignDispatch, not here: the campaign row carries the
+// lifecycle (a compare-and-set from a sendable status to `sending`), and each
+// recipient row is claimed once.
+model Campaign {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name         String
+  channel      CampaignChannel @default(sms)
+  body         String
+  segment      String
+  inactiveDays Int?
+  status       CampaignStatus  @default(draft)
+  scheduledAt  DateTime?       @db.Timestamptz(3)
+  sentAt       DateTime?       @db.Timestamptz(3)
+  // i18n key of the last failure ('campaign.no_recipients', ...); empty when none.
+  failedReason String          @default("")
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  dispatches CampaignDispatch[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  // The scheduler's due scan: scheduled campaigns ordered by time.
+  @@index([status, scheduledAt])
+  @@map("campaigns")
+}
+
+// One claimed recipient of one campaign (#209).
+//
+// [campaignId, recipient] is unique: a retry can never mint a second row for
+// the same address, and a row that already reached `sent` is never sent again.
+// `recipient` is the phone, the email address or the push endpoint, depending
+// on the channel. `userId` is the tenant dimension as a plain column (the same
+// reasoning as OrderRefund.userId): the row already cascades through Campaign.
+// `customerId` is SetNull, so the dispatch history survives a customer row's
+// deletion; it is null for a push device, which belongs to the business, not a
+// customer.
+model CampaignDispatch {
+  id String @id @default(uuid()) @db.Uuid
+
+  campaignId String   @db.Uuid
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  userId String @db.Uuid
+
+  customerId String?   @db.Uuid
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  recipient String
+  channel   CampaignChannel
+  status    CampaignDispatchStatus @default(pending)
+  attempts  Int                    @default(0)
+  providerMessageId String?
+  // The provider's error CODE only: never a message that could echo content.
+  errorCode String?
+  sentAt    DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  // One recipient is claimed exactly once per campaign.
+  @@unique([campaignId, recipient])
+  // The send loop's "which rows still need work" read and the detail summary.
+  @@index([campaignId, status])
+  @@map("campaign_dispatches")
 }
 
 // ─── Inventory ──────────────────────────────────────────────────────────────

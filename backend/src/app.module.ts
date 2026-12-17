@@ -38,6 +38,8 @@ import { RecommendationsModule } from './recommendations/recommendations.module'
 import { ReportsModule } from './reports/reports.module';
 // #203: kitchen stations, the kitchen display queue and the ready move.
 import { KitchenModule } from './kitchen/kitchen.module';
+// #209: marketing campaigns over the existing messaging adapters.
+import { CampaignModule } from './campaign/campaign.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -99,6 +101,8 @@ import { PrismaModule } from './prisma/prisma.module';
     ReportsModule,
     // #203: `/station` CRUD + `/kitchen` display and ready move.
     KitchenModule,
+    // #209: `/campaign` CRUD, preview, test send, schedule and dispatch.
+    CampaignModule,
     PrismaModule,
   ],
   controllers: [AppController],

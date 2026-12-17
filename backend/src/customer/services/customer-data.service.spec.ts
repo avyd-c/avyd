@@ -19,6 +19,7 @@ function setup() {
     anonymizeCustomer: jest.fn().mockResolvedValue(1),
     anonymizeOrdersOfCustomer: jest.fn().mockResolvedValue(0),
     anonymizeDebtsOfCustomer: jest.fn().mockResolvedValue(0),
+    anonymizeDispatchesOfCustomer: jest.fn().mockResolvedValue(0),
     countRetainedFinancial: jest
       .fn()
       .mockResolvedValue({ orders: 0, customerDebts: 0, orderItems: 0 }),
@@ -44,8 +45,10 @@ function customerRow(overrides: Record<string, unknown> = {}) {
     userId: ownerId,
     name: 'علی',
     phone: '09123456789',
+    email: 'ali@example.com',
     notes: 'یادداشت',
     preferences: { vip: true },
+    marketingOptOut: true,
     deletedAt: null,
     createdAt: new Date('2026-01-01T10:00:00.000Z'),
     updatedAt: new Date('2026-01-02T10:00:00.000Z'),
@@ -300,8 +303,10 @@ describe('CustomerDataService', () => {
         id: customerId,
         name: 'علی',
         phone: '09123456789',
+        email: 'ali@example.com',
         notes: 'یادداشت',
         preferences: { vip: true },
+        marketingOptOut: true,
         createdAt: '2026-01-01T10:00:00.000Z',
         updatedAt: '2026-01-02T10:00:00.000Z',
       });
@@ -399,6 +404,10 @@ describe('CustomerDataService', () => {
       expect(
         ctx.customerDataRepository.anonymizeDebtsOfCustomer,
       ).toHaveBeenCalledWith(ownerId, customerId, '09123456789', ctx.tx);
+      // #209: campaign dispatch recipients are tombstoned in the same tx.
+      expect(
+        ctx.customerDataRepository.anonymizeDispatchesOfCustomer,
+      ).toHaveBeenCalledWith(ownerId, customerId, ctx.tx);
       expect(result).toMatchObject({
         customerId,
         alreadyErased: false,

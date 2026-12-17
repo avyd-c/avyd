@@ -8,6 +8,12 @@ interface PromotionPayload {
   title?: string;
   body?: string;
   url?: string;
+  /**
+   * Web Push only: the subscription the adapter encrypts the payload to.
+   * It has to travel in `data` because that is where `WebPushAdapter` reads
+   * it; without it every push send fails as an invalid subscription.
+   */
+  subscription?: { endpoint: string; p256dh: string; auth: string };
 }
 
 export class PromotionStrategy implements MessageStrategy {
@@ -50,6 +56,21 @@ export class PromotionStrategy implements MessageStrategy {
       return { subject: title, text: emailText, html };
     }
 
-    return { text: smsText, data: { title, body, url } };
+    // push / fcm: the adapters render a notification from `subject` + text
+    // (an unset subject becomes the generic app name), and Web Push reads the
+    // subscription it encrypts to out of `data`. Forward both, or a promotion
+    // push is undeliverable.
+    return {
+      subject: title,
+      text: smsText,
+      data: {
+        title,
+        body,
+        url,
+        ...(payload?.subscription
+          ? { subscription: payload.subscription }
+          : {}),
+      },
+    };
   }
 }

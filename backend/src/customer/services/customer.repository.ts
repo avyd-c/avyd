@@ -12,6 +12,10 @@ export interface CustomerCreateInput {
   name: string;
   phone: string;
   notes: string;
+  /** #209: the email channel's address (optional). */
+  email?: string | null;
+  /** #209: marketing consent flag. */
+  marketingOptOut?: boolean;
   /** `null` stores SQL NULL (no preferences), exactly like an update clear. */
   preferences?: Record<string, unknown> | null;
 }
@@ -24,6 +28,8 @@ export interface CustomerUpdateInput {
   name?: string;
   phone?: string;
   notes?: string;
+  email?: string | null;
+  marketingOptOut?: boolean;
   preferences?: Record<string, unknown> | null;
 }
 
@@ -55,6 +61,10 @@ function updateData(
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.phone !== undefined ? { phone: input.phone } : {}),
     ...(input.notes !== undefined ? { notes: input.notes } : {}),
+    ...(input.email !== undefined ? { email: input.email } : {}),
+    ...(input.marketingOptOut !== undefined
+      ? { marketingOptOut: input.marketingOptOut }
+      : {}),
     ...(input.preferences !== undefined
       ? { preferences: preferencesValue(input.preferences) }
       : {}),
@@ -84,6 +94,10 @@ export class CustomerRepository {
         name: input.name,
         phone: input.phone,
         notes: input.notes,
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.marketingOptOut !== undefined
+          ? { marketingOptOut: input.marketingOptOut }
+          : {}),
         ...(input.preferences !== undefined
           ? { preferences: preferencesValue(input.preferences) }
           : {}),

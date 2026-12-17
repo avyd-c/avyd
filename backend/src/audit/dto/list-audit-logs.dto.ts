@@ -91,6 +91,11 @@ export const AUDIT_ACTIONS = [
   // #323: an order spent loyalty points as a discount, recorded in the order
   // creation transaction. Same rule: the code is the i18n message key.
   'customer.loyalty_points_redeemed',
+  // #209: a marketing campaign send, recorded with counts only. Reuses the
+  // route's message key, like every tenant action. A run that ends with
+  // failed rows audits `campaign.send_failed` instead.
+  'campaign.sent',
+  'campaign.send_failed',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
@@ -128,6 +133,8 @@ export const AUDIT_TARGETS = [
   // #278: reservations and the walk-in waitlist.
   'reservation',
   'waitlist',
+  // #209: a marketing campaign.
+  'campaign',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 

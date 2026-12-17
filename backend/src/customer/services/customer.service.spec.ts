@@ -81,6 +81,30 @@ describe('CustomerService', () => {
       );
     });
 
+    it('forwards email and marketing consent to the repository', async () => {
+      const ctx = setup();
+      ctx.customerRepository.findByPhone.mockResolvedValue(null);
+      ctx.customerRepository.create.mockResolvedValue(
+        customerRow({ email: 'a@b.co', marketingOptOut: true }),
+      );
+
+      const result = await ctx.service.create(ownerId, {
+        name: 'علی',
+        phone: '09123456789',
+        email: 'a@b.co',
+        marketingOptOut: true,
+      } as never);
+
+      expect(ctx.customerRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'a@b.co',
+          marketingOptOut: true,
+        }),
+      );
+      // The consent flag is owner data: it is echoed, not hidden.
+      expect(result).toMatchObject({ email: 'a@b.co', marketingOptOut: true });
+    });
+
     it('rejects a duplicate phone of a live customer and writes nothing', async () => {
       const ctx = setup();
       ctx.customerRepository.findByPhone.mockResolvedValue(customerRow());
@@ -225,6 +249,25 @@ describe('CustomerService', () => {
         expect.objectContaining({ name: 'رضا' }),
       );
       expect(result).toMatchObject({ name: 'رضا', _id: customerId });
+    });
+
+    it('writes an email clear and a consent flip through the same update', async () => {
+      const ctx = setup();
+      ctx.customerRepository.update.mockResolvedValue(
+        customerRow({ email: null, marketingOptOut: true }),
+      );
+
+      await ctx.service.update(ownerId, {
+        id: customerId,
+        email: null,
+        marketingOptOut: true,
+      } as never);
+
+      expect(ctx.customerRepository.update).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+        expect.objectContaining({ email: null, marketingOptOut: true }),
+      );
     });
 
     it('reports a foreign or deleted id as not found', async () => {

@@ -21,8 +21,10 @@ export interface CustomerResponse {
   id: string;
   name: string;
   phone: string;
+  email: string | null;
   notes: string;
   preferences: unknown;
+  marketingOptOut: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +52,10 @@ export class CustomerService {
         ? await this.customerRepo.restore(userId, existing.id, {
             name: dto.name,
             ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+            ...(dto.email !== undefined ? { email: dto.email } : {}),
+            ...(dto.marketingOptOut !== undefined
+              ? { marketingOptOut: dto.marketingOptOut }
+              : {}),
             ...(dto.preferences !== undefined
               ? { preferences: dto.preferences }
               : {}),
@@ -59,6 +65,10 @@ export class CustomerService {
             name: dto.name,
             phone: dto.phone,
             notes: dto.notes ?? '',
+            ...(dto.email !== undefined ? { email: dto.email } : {}),
+            ...(dto.marketingOptOut !== undefined
+              ? { marketingOptOut: dto.marketingOptOut }
+              : {}),
             ...(dto.preferences !== undefined
               ? { preferences: dto.preferences }
               : {}),
@@ -103,6 +113,8 @@ export class CustomerService {
         name: dto.name,
         phone: dto.phone,
         notes: dto.notes,
+        email: dto.email,
+        marketingOptOut: dto.marketingOptOut,
         preferences: dto.preferences,
       });
       if (!row) {
@@ -178,8 +190,10 @@ export class CustomerService {
       id: row.id,
       name: row.name,
       phone: row.phone,
+      email: row.email,
       notes: row.notes,
       preferences: row.preferences,
+      marketingOptOut: row.marketingOptOut,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
