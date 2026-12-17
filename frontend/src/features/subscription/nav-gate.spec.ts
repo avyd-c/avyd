@@ -82,6 +82,9 @@ const UNGATED_HREFS = [
   "/dashboard/settings",
   "/dashboard/shifts",
   "/dashboard/media",
+  // Campaigns are owner-role gated, not plan gated: the backend has no
+  // campaign capability in the subscription limits.
+  "/dashboard/campaigns",
 ];
 
 describe("requirementForHref", () => {

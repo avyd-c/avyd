@@ -15,6 +15,7 @@ import {
   FileText,
   Home,
   ImagePlus,
+  Megaphone,
   MenuSquare,
   MessageSquare,
   Package,
@@ -155,6 +156,15 @@ const links: {
     label: "مشتریان",
     description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
+  },
+  {
+    href: "/dashboard/campaigns",
+    icon: <Megaphone />,
+    label: "کمپین‌ها",
+    description: "پیام بازاریابی به بخش‌های مشتریان",
+    section: "منو و سفارش",
+    // Every campaign route is owner-only (@Roles('user','admin')).
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/inventory",
