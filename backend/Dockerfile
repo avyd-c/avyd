@@ -47,6 +47,13 @@ FROM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472
 ENV NODE_ENV=production
 WORKDIR /app
 
+# This stage starts fresh from the node image, not from `base`, so OpenSSL has
+# to be installed again here: Prisma's schema engine (`prisma migrate deploy`
+# in the CMD) needs libssl/libcrypto.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssl \
+  && rm -rf /var/lib/apt/lists/*
+
 # The official node image already ships an unprivileged `node` user.
 RUN mkdir -p /app/uploads && chown node:node /app/uploads
 
