@@ -7,6 +7,8 @@
  * BOM-less UTF-8 file and renders Persian names as mojibake. Plain-text
  * readers ignore the BOM.
  */
+import { toCsvField } from '../../common/utils/csv';
+
 export const INVENTORY_CSV_BOM = '\uFEFF';
 
 export const INVENTORY_CSV_HEADER =
@@ -22,27 +24,11 @@ export interface InventoryCsvItem {
 }
 
 /**
- * One CSV cell. Fields containing a comma, quote or line break are wrapped
- * in quotes with embedded quotes doubled (RFC 4180) — Persian names with a
- * comma must survive a spreadsheet round-trip.
+ * Kept exported from here for existing importers (the profit/loss export
+ * reuses it): the cell encoding (formula neutralization + RFC 4180 quoting)
+ * now lives in the shared `common/utils/csv.ts`.
  */
-export function toCsvField(value: unknown): string {
-  const text = asText(value);
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-function asText(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  if (
-    typeof value === 'number' ||
-    typeof value === 'boolean' ||
-    typeof value === 'bigint'
-  ) {
-    return String(value);
-  }
-  return JSON.stringify(value) ?? '';
-}
+export { toCsvField };
 
 function asId(id: unknown): string {
   if (typeof id === 'string') return id;
