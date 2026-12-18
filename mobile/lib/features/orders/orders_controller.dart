@@ -650,6 +650,7 @@ OrderFeedItem _feedItemFromDetail(OrderDetail detail) => OrderFeedItem(
   orderNumber: detail.orderNumber,
   type: detail.type,
   customerName: detail.customerName,
+  customerPhone: detail.customerPhone,
   status: detail.status,
   total: detail.total,
   createdAt: detail.createdAt,

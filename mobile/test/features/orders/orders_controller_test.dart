@@ -54,18 +54,22 @@ typedef _ListCall = ({
   int limit,
 });
 
-OrderDetail _detail(String id, {String status = 'pending'}) =>
-    OrderDetail.fromJson(<String, dynamic>{
-      'id': id,
-      'orderNumber': 'A-$id',
-      'type': 'dine_in',
-      'table': '3',
-      'customerName': 'علی',
-      'status': status,
-      'total': 100000,
-      'createdAt': '2026-10-26T08:00:00.000Z',
-      'updatedAt': '2026-10-26T08:00:00.000Z',
-    });
+OrderDetail _detail(
+  String id, {
+  String status = 'pending',
+  String? customerPhone,
+}) => OrderDetail.fromJson(<String, dynamic>{
+  'id': id,
+  'orderNumber': 'A-$id',
+  'type': 'dine_in',
+  'table': '3',
+  'customerName': 'علی',
+  'customerPhone': customerPhone,
+  'status': status,
+  'total': 100000,
+  'createdAt': '2026-10-26T08:00:00.000Z',
+  'updatedAt': '2026-10-26T08:00:00.000Z',
+});
 
 List<OrderDetail> _details(Iterable<String> ids) => <OrderDetail>[
   for (final id in ids) _detail(id),
@@ -199,6 +203,33 @@ void main() {
 
     final orders = container.read(ordersControllerProvider).orders;
     expect(orders.map((item) => item.id), <String>['1']);
+  });
+
+  test('جستجوی تلفن، پول بعدی را هم رد می‌کند', () async {
+    final repo = _FakeOrdersRepository(
+      <OrderFeedPage>[
+        // فید مثل قرارداد واقعی تلفن را نمی‌فرستد؛ همان سفارش با وضعیت تازه.
+        _page('t1', updated: <OrderFeedItem>[_row('1', status: 'ready')]),
+      ],
+      listPages: <int, ({List<OrderDetail> items, int total})>{
+        1: (
+          items: <OrderDetail>[_detail('1', customerPhone: '09123456789')],
+          total: 1,
+        ),
+      },
+    );
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    await controller.setFilters(search: '09123456789');
+    expect(container.read(ordersControllerProvider).orders, hasLength(1));
+
+    await controller.refresh();
+
+    final state = container.read(ordersControllerProvider);
+    expect(state.orders.map((row) => row.id), <String>['1']);
+    expect(state.orders.single.customerPhone, '09123456789');
+    expect(state.orders.single.status, 'ready');
   });
 
   test('چندصفحه‌ای: همان since و کِرسر صفحهٔ قبل، نه درخواست تکراری', () async {
