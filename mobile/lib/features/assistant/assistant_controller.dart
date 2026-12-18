@@ -141,11 +141,17 @@ class AssistantController extends AsyncNotifier<AssistantState> {
     state = AsyncData<AssistantState>(_with(busy: true));
     try {
       final conversations = await _fetchSummaries(ref.read(apiClientProvider));
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(
         _with(conversations: conversations, busy: false),
       );
       return true;
     } on ApiFailure catch (failure) {
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return false;
     }
@@ -161,6 +167,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
             Endpoints.assistantConversations,
             decode: (raw) => AssistantConversation.fromJson(asJsonMap(raw)),
           );
+      if (!ref.mounted) {
+        return null;
+      }
       final conversation = response.requireData();
       state = AsyncData<AssistantState>(
         _with(
@@ -180,6 +189,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       );
       return conversation.id;
     } on ApiFailure catch (failure) {
+      if (!ref.mounted) {
+        return null;
+      }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return null;
     }
@@ -206,6 +218,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         ref.read(apiClientProvider),
         id,
       );
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(
         _with(
           conversations: _mergeSummary(_current.conversations, conversation.summary),
@@ -220,6 +235,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       );
       return true;
     } on ApiFailure catch (failure) {
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(
         AssistantState(
           conversations: previous.conversations,
@@ -250,6 +268,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         Endpoints.conversationOf(id),
         decode: (raw) => raw,
       );
+      if (!ref.mounted) {
+        return false;
+      }
       final remaining = _current.conversations
           .where((summary) => summary.id != id)
           .toList(growable: false);
@@ -270,6 +291,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       }
       return true;
     } on ApiFailure catch (failure) {
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return false;
     }
@@ -323,6 +347,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
             decode: (raw) => AssistantMessageReply.fromJson(asJsonMap(raw)),
             receiveTimeout: const Duration(seconds: 60),
           );
+      if (!ref.mounted) {
+        return false;
+      }
       final reply = response.requireData();
 
       // قرارداد بخش ۶ `conversationId` را **الزامی** می‌کند؛ نبودنش یعنی سرور
@@ -381,6 +408,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       return true;
     } on ApiFailure catch (failure) {
       // متن از دست رفته به کادر برمی‌گردد: مالک نباید دوباره تایپ کند.
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(
         _with(
           failure: failure,
@@ -453,6 +483,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
             decode: (raw) => AssistantExecuteReply.fromJson(asJsonMap(raw)),
             receiveTimeout: const Duration(seconds: 60),
           );
+      if (!ref.mounted) {
+        return false;
+      }
       final reply = response.requireData();
       // Replay: سرور نوبت اجراشده را دوباره دید و چیزی ننوشت. نه پیام موفقیت
       // تازه، نه نشان «انجام شد» و نه نوبت تازهای در state.
@@ -476,6 +509,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
     } on ApiFailure catch (failure) {
       // خطای شبکه/گیتوی: پیشنهاد failed میشود، نه ردشده. همان draft (و همان
       // actionId/args) برای retry نزد مالک میماند.
+      if (!ref.mounted) {
+        return false;
+      }
       state = AsyncData<AssistantState>(
         _with(
           failedActions: markActionFailed(_current.failedActions, messageId),
