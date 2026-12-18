@@ -152,6 +152,9 @@ export function FileUploadField({
 
         const error = localError ?? fieldState.error?.message;
         const shownPreview = preview || existingUrl;
+        // One flag drives both the control and the end padding it needs, so
+        // the two can never drift apart.
+        const showRemove = Boolean(field.value) && (!busy || Boolean(onCancel));
 
         return (
           <div className="flex flex-col space-y-2">
@@ -173,62 +176,58 @@ export function FileUploadField({
               </label>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                if (!busy) fileInputRef.current?.click();
-              }}
-              disabled={busy && !onCancel}
-              aria-label={label ?? "آپلود تصویر"}
-              aria-busy={busy}
-              aria-describedby={error ? `${name}-error` : undefined}
-              className={cn(
-                "relative w-full flex items-center gap-3 border border-dashed rounded-xl p-4 cursor-pointer",
-                "transition motion-reduce:transition-none",
-                "border-stone-300 dark:border-white/10",
-                "bg-white dark:bg-night-800",
-                "hover:border-ember-500",
-                "disabled:opacity-60 disabled:cursor-wait",
-                error && "border-red-500"
-              )}
-            >
-              {checking ? (
-                <Loader2 className="text-ember-600 dark:text-ember-500 w-6 h-6 animate-spin motion-reduce:animate-none shrink-0" />
-              ) : (
-                <Icon className="text-ember-600 dark:text-ember-500 w-6 h-6 shrink-0" />
-              )}
-              <span className="text-sm text-stone-600 dark:text-stone-300 truncate flex-1 min-w-0">
-                {checking
-                  ? "در حال بررسی تصویر..."
-                  : field.value instanceof File
-                    ? field.value.name
-                    : field.value
-                      ? "فایل انتخاب شده"
-                      : "برای آپلود کلیک کنید (JPEG، PNG یا WebP)"}
-              </span>
+            {/* The remove control is a sibling of the upload button, never a
+                child: interactive content inside a <button> is invalid HTML,
+                and Enter/Space on it could re-open the picker instead of
+                removing the file. The wrapper keeps it visually in place. */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!busy) fileInputRef.current?.click();
+                }}
+                disabled={busy && !onCancel}
+                aria-label={label ?? "آپلود تصویر"}
+                aria-busy={busy}
+                aria-describedby={error ? `${name}-error` : undefined}
+                className={cn(
+                  "w-full flex items-center gap-3 border border-dashed rounded-xl py-4 ps-4 cursor-pointer",
+                  showRemove ? "pe-12" : "pe-4",
+                  "transition motion-reduce:transition-none",
+                  "border-stone-300 dark:border-white/10",
+                  "bg-white dark:bg-night-800",
+                  "hover:border-ember-500",
+                  "disabled:opacity-60 disabled:cursor-wait",
+                  error && "border-red-500"
+                )}
+              >
+                {checking ? (
+                  <Loader2 className="text-ember-600 dark:text-ember-500 w-6 h-6 animate-spin motion-reduce:animate-none shrink-0" />
+                ) : (
+                  <Icon className="text-ember-600 dark:text-ember-500 w-6 h-6 shrink-0" />
+                )}
+                <span className="text-sm text-stone-600 dark:text-stone-300 truncate flex-1 min-w-0">
+                  {checking
+                    ? "در حال بررسی تصویر..."
+                    : field.value instanceof File
+                      ? field.value.name
+                      : field.value
+                        ? "فایل انتخاب شده"
+                        : "برای آپلود کلیک کنید (JPEG، PNG یا WebP)"}
+                </span>
+              </button>
 
-              {field.value && (!busy || onCancel) && (
-                <span
-                  role="button"
-                  tabIndex={0}
+              {showRemove && (
+                <button
+                  type="button"
+                  onClick={removeFile}
                   aria-label="حذف فایل"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeFile();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      removeFile();
-                    }
-                  }}
-                  className="ms-auto rounded-full w-9 h-9 grid place-items-center hover:bg-red-100 dark:hover:bg-red-900/30 text-stone-500 dark:text-stone-400 hover:text-red-500 transition motion-reduce:transition-none shrink-0"
+                  className="absolute end-4 top-1/2 -translate-y-1/2 rounded-full w-9 h-9 grid place-items-center hover:bg-red-100 dark:hover:bg-red-900/30 text-stone-500 dark:text-stone-400 hover:text-red-500 transition motion-reduce:transition-none shrink-0 cursor-pointer"
                 >
                   <X size={16} />
-                </span>
+                </button>
               )}
-            </button>
+            </div>
 
             {(progress !== null || isProcessing) && (
               <UploadProgressBar
