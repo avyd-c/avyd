@@ -257,3 +257,18 @@ class MenuBrowseController extends Notifier<MenuBrowseState> {
     );
   }
 }
+
+/// آیا درخت مرور برای [menuId] از [cached] جلوتر است؟
+///
+/// هر نوشتن درخت مرور را با [MenuBrowseController.adoptMenu] جایگزین می‌کند؛
+/// کنترلرهایی که درخت را برای فرم کش می‌کنند با همین مقایسه می‌فهمند کششان
+/// کهنه است و باید دوباره از سرور بخوانند. اگر درخت مرور برای این منو
+/// بارگذاری نشده باشد چیزی برای مقایسه نیست و کش کهنه حساب نمی‌شود.
+bool isMenuTreeStale(Ref ref, String menuId, MenuDetail? cached) {
+  final browse = ref.read(menuBrowseControllerProvider);
+  if (browse.menuId != menuId) {
+    return false;
+  }
+  final tree = browse.menu;
+  return tree != null && tree != cached;
+}

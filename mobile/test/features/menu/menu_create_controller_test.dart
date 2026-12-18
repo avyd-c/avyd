@@ -160,6 +160,112 @@ void main() {
       expect(repository.detailCalls, 2);
     });
 
+    test('بعد از تغییر درخت مرور، ورود دوباره از سرور می‌خواند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      expect(repository.detailCalls, 1);
+
+      // نوشتن در جای دیگر (مثل حذف دسته) درخت مرور را تازه می‌کند.
+      container
+          .read(menuBrowseControllerProvider.notifier)
+          .adoptMenu(
+            _menu(
+              categories: const <MenuCategory>[
+                MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+              ],
+            ),
+          );
+
+      await controller.open(_menuId);
+
+      expect(repository.detailCalls, 2);
+    });
+
+    test(
+      'پیش‌نویس تمیز با درخت تازه هماهنگ می‌شود و دستهٔ حذف‌شده نمی‌ماند',
+      () async {
+        final repository = _FakeMenuRepository();
+        final container = _container(repository);
+        final controller = container.read(
+          menuCreateControllerProvider.notifier,
+        );
+        await controller.open(_menuId); // cat-1 انتخاب می‌شود
+
+        final fresh = _menu(
+          categories: const <MenuCategory>[
+            MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+          ],
+        );
+        repository.menu = fresh;
+        container.read(menuBrowseControllerProvider.notifier).adoptMenu(fresh);
+
+        await controller.open(_menuId);
+
+        final state = container.read(menuCreateControllerProvider);
+        expect(state.menu, fresh);
+        expect(state.draft?.categoryId, 'cat-2');
+        expect(state.draft?.hasChanges, isFalse);
+      },
+    );
+
+    test('پیش‌نویس دارای تغییر با تازه‌سازی درخت نمی‌رود', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      controller
+        ..editName('چای')
+        ..editPrice(50000);
+
+      final fresh = _menu(
+        categories: const <MenuCategory>[
+          MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+        ],
+      );
+      repository.menu = fresh;
+      container.read(menuBrowseControllerProvider.notifier).adoptMenu(fresh);
+
+      await controller.open(_menuId);
+
+      final state = container.read(menuCreateControllerProvider);
+      expect(state.menu, fresh);
+      expect(state.draft?.name, 'چای');
+      expect(state.draft?.price, 50000);
+      // دستهٔ حذف‌شده انتخاب نمی‌ماند؛ اولین دستهٔ موجود.
+      expect(state.draft?.categoryId, 'cat-2');
+    });
+
+    test('درخت مرورِ هم‌محتوا کش را کهنه نمی‌کند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+
+      container
+          .read(menuBrowseControllerProvider.notifier)
+          .adoptMenu(repository.menu);
+      await controller.open(_menuId);
+
+      expect(repository.detailCalls, 1);
+    });
+
+    test('بعد از انتشار، ورود دوباره از کش می‌خواند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      controller
+        ..editName('چای')
+        ..editPrice(50000);
+      await controller.publish();
+
+      await controller.open(_menuId);
+
+      expect(repository.detailCalls, 1);
+    });
+
     test('پاسخ دیررس open قبلی کنار گذاشته می‌شود', () async {
       final gate = Completer<void>();
       final repository = _FakeMenuRepository()..detailGate = gate;

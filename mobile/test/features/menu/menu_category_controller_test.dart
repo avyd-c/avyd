@@ -6,6 +6,7 @@ import 'package:avyd_mobile/core/menu/menu_repository.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/features/menu/menu_category_controller.dart';
+import 'package:avyd_mobile/features/menu/menu_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -171,6 +172,89 @@ void main() {
         container.read(menuCategoriesControllerProvider).draft?.name,
         'دسر',
       );
+    });
+
+    test('بعد از تغییر درخت مرور، ورود دوباره از سرور می‌خواند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = await _opened(container);
+      expect(repository.detailCalls, 1);
+
+      // نوشتن در جای دیگر (مثل حذف دسته) درخت مرور را تازه می‌کند.
+      container
+          .read(menuBrowseControllerProvider.notifier)
+          .adoptMenu(
+            _menu(
+              categories: const <MenuCategory>[
+                MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+              ],
+            ),
+          );
+
+      await controller.open(_menuId);
+
+      expect(repository.detailCalls, 2);
+    });
+
+    test(
+      'پیش‌نویس تمیز تغییر نام دستهٔ حذف‌شده با درخت تازه بسته می‌شود',
+      () async {
+        final repository = _FakeMenuRepository();
+        final container = _container(repository);
+        final controller = await _opened(container);
+        controller.startRename(
+          const MenuCategory(id: 'cat-1', name: 'نوشیدنی', items: <MenuItem>[]),
+        );
+
+        final fresh = _menu(
+          categories: const <MenuCategory>[
+            MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+          ],
+        );
+        repository.menu = fresh;
+        container.read(menuBrowseControllerProvider.notifier).adoptMenu(fresh);
+
+        await controller.open(_menuId);
+
+        final state = container.read(menuCategoriesControllerProvider);
+        expect(state.menu, fresh);
+        expect(state.draft?.isRename, isFalse);
+        expect(state.draft?.hasChanges, isFalse);
+      },
+    );
+
+    test('پیش‌نویس دارای تغییر با تازه‌سازی درخت نمی‌رود', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = await _opened(container);
+      controller.editName('دسر');
+
+      final fresh = _menu(
+        categories: const <MenuCategory>[
+          MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+        ],
+      );
+      repository.menu = fresh;
+      container.read(menuBrowseControllerProvider.notifier).adoptMenu(fresh);
+
+      await controller.open(_menuId);
+
+      final state = container.read(menuCategoriesControllerProvider);
+      expect(state.menu, fresh);
+      expect(state.draft?.name, 'دسر');
+    });
+
+    test('درخت مرورِ هم‌محتوا کش را کهنه نمی‌کند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = await _opened(container);
+
+      container
+          .read(menuBrowseControllerProvider.notifier)
+          .adoptMenu(repository.menu);
+      await controller.open(_menuId);
+
+      expect(repository.detailCalls, 1);
     });
 
     test('تازه‌سازی ناموفق هم پیش‌نویس و محتوای قبلی را نگه می‌دارد', () async {
