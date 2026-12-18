@@ -5,6 +5,7 @@ import 'package:avyd_mobile/app/navigation.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/menu/menu_models.dart';
+import 'package:avyd_mobile/core/orders/dropdown_value.dart';
 import 'package:avyd_mobile/core/orders/manual_order_body.dart';
 import 'package:avyd_mobile/core/orders/manual_order_draft.dart';
 import 'package:avyd_mobile/core/orders/manual_order_key.dart';
@@ -403,12 +404,19 @@ class _MenuSection extends StatelessWidget {
         body: l10n.manualOrderMenusEmptyBody,
       );
     }
+    final selectedMenuId = clampDropdownValue(
+      state.menuId,
+      state.menus.map((menu) => menu.id),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (state.menus.length > 1)
           DropdownButtonFormField<String>(
-            initialValue: state.menuId,
+            // مقدار حذف‌شده (منوی بارگذاری‌نشده) نه assert می‌دهد نه در نمایش
+            // می‌ماند: به یک گزینهٔ موجود محدود و با کلید تازه بازساخته می‌شود.
+            key: ValueKey<String>(selectedMenuId),
+            initialValue: selectedMenuId,
             decoration: InputDecoration(
               labelText: l10n.manualOrderMenu,
               isDense: true,
