@@ -38,7 +38,9 @@ interface ConfirmDialogProps {
 /**
  * DS v4 confirm dialog — reuses the Modal shell. Cancel mirrors the Button
  * outline variant; confirm renders destructive (red) or default (Ember) from
- * `tone`, and locks both buttons while `pending`.
+ * `tone`, and locks both buttons while `pending`. A pending dialog also
+ * ignores Escape, the overlay and the close button, so the in-flight request
+ * cannot be abandoned by accident.
  */
 export default function ConfirmDialog({
   isOpen,
@@ -56,7 +58,13 @@ export default function ConfirmDialog({
   const locked = pending || disabled;
   const confirmLocked = locked || confirmDisabled;
   return (
-    <Modal isOpen={isOpen} onClose={onCancel} title={title} maxWidth="max-w-md">
+    <Modal
+      isOpen={isOpen}
+      onClose={onCancel}
+      canClose={!pending}
+      title={title}
+      maxWidth="max-w-md"
+    >
       <div className="text-sm text-stone-600 dark:text-stone-300 mb-6">
         {description}
       </div>
