@@ -101,9 +101,8 @@ for token in 'curl -x http://proxy.example:8080' 'git -c http.proxy=' 'deploy pr
 done
 
 # 4. PROXY_URL still works through mocks (no network).
-# Ambient proxy variables are cleared exactly like run(): the script restores
-# whatever it inherited, so a developer behind a proxy would otherwise trip its
-# "proxy variables are still present after cleanup" check.
+# Ambient proxy variables are cleared exactly like run() so each case starts
+# from a known baseline; case 6 covers the pre-set proxy regression (#343).
 : > "$TMP/env.log"
 if MOCK_CALL_LOG="$TMP/env.log" PATH="$TMP/bin:$PATH" \
     env -u PROXY_URL -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
@@ -135,6 +134,61 @@ else
   else
     bad "malformed PROXY_TIMEOUT still exits 2 (got $rc)"
   fi
+fi
+
+# 6. Regression #343: a proxy already exported before the run is restored and
+#    not reported as a leftover. The runner sources the real script so the
+#    environment it leaves behind can be inspected after it returns (a child
+#    process's final environment is otherwise unobservable); exit is wrapped so
+#    failure paths snapshot too.
+cat > "$TMP/repo/scripts/run-in-env.sh" <<'RUNNER'
+#!/usr/bin/env bash
+set -uo pipefail
+snapshot() { env | grep -i -E 'proxy=' | sort > "${SNAPSHOT:?}" || true; }
+exit() { snapshot; builtin exit "$@"; }
+source "$(dirname -- "$0")/update-with-proxy.sh" "$@"
+snapshot
+RUNNER
+chmod +x "$TMP/repo/scripts/run-in-env.sh"
+
+: > "$TMP/preset.log"
+: > "$TMP/preset-after.env"
+SNAPSHOT="$TMP/preset-after.env" MOCK_CALL_LOG="$TMP/preset.log" PATH="$TMP/bin:$PATH" \
+  env -u PROXY_URL -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+      -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY \
+      http_proxy=http://example:1 GIT_HTTP_PROXY=http://git.example:2 \
+  "$TMP/repo/scripts/run-in-env.sh" prod --proxy http://proxy.example:8080 \
+  > "$TMP/preset.out" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'RESULT: PASS' "$TMP/preset.out"; then
+  ok 'pre-set proxy: mocked run completes with PASS'
+else
+  bad "pre-set proxy: mocked run completes with PASS (got $rc)"
+  sed -n '1,40p' "$TMP/preset.out"
+fi
+if grep -q 'environment matches the pre-run state' "$TMP/preset.out"; then
+  ok 'pre-set proxy: post-check reports a match with the pre-run state'
+else
+  bad 'pre-set proxy: post-check reports a match with the pre-run state'
+  sed -n '1,40p' "$TMP/preset.out"
+fi
+if grep -qx 'http_proxy=http://example:1' "$TMP/preset-after.env"; then
+  ok 'pre-set proxy: http_proxy is unchanged afterwards'
+else
+  bad 'pre-set proxy: http_proxy is unchanged afterwards'
+  cat "$TMP/preset-after.env"
+fi
+if grep -qx 'GIT_HTTP_PROXY=http://git.example:2' "$TMP/preset-after.env"; then
+  ok 'pre-set proxy: GIT_HTTP_PROXY is unchanged afterwards'
+else
+  bad 'pre-set proxy: GIT_HTTP_PROXY is unchanged afterwards'
+  cat "$TMP/preset-after.env"
+fi
+if grep -q 'proxy.example:8080' "$TMP/preset-after.env"; then
+  bad 'pre-set proxy: the temporary proxy is gone afterwards'
+  cat "$TMP/preset-after.env"
+else
+  ok 'pre-set proxy: the temporary proxy is gone afterwards'
 fi
 
 exit "$fail"
