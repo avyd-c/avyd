@@ -4,6 +4,7 @@ import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/features/orders/widgets/status_chip.dart';
+import 'package:avyd_mobile/features/orders/widgets/summary_strip_height.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
 
 /// کارت‌های خلاصهٔ امروز + شمار هر وضعیت — آینهٔ ردیف خلاصهٔ وب.
@@ -53,7 +54,9 @@ class OrderSummaryCards extends StatelessWidget {
       ),
     ];
     return SizedBox(
-      height: 92,
+      // ارتفاع ثابت ۹۲dp در مقیاس متن بزرگ سرریز می‌داد (#389)؛ ارتفاع از
+      // روی مقیاس متن کاربر می‌آید و ListView افقی همچنان محدود می‌ماند.
+      height: stripHeight(MediaQuery.textScalerOf(context)),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
