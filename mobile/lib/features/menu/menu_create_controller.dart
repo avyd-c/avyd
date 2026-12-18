@@ -113,9 +113,11 @@ class MenuCreateController extends Notifier<MenuCreateItemState> {
 
   /// باز کردن فرم برای یک منو.
   ///
-  /// اگر همان منو از قبل با پیش‌نویس **تمیز** در state باشد دوباره نمی‌خواند؛
-  /// [force] (تلاش دوباره، بازگشت از صفحهٔ دسته‌ها) و پیش‌نویسِ دارای تغییر
-  /// همیشه از سرور می‌خوانند تا دسته‌ها تازه و پیش‌نویس دورانداخته‌شده پاک شود.
+  /// اگر همان منو از قبل با پیش‌نویس **تمیز** در state باشد و درخت مرور هم
+  /// عوض نشده باشد دوباره نمی‌خواند؛ [force] (تلاش دوباره، بازگشت از صفحهٔ
+  /// دسته‌ها)، درخت کهنه ([isMenuTreeStale]) و پیش‌نویسِ دارای تغییر همیشه از
+  /// سرور می‌خوانند. پیش‌نویسِ دارای تغییر روی خواندن دوباره می‌ماند تا کار
+  /// نیمه‌کاره دور ریخته نشود؛ فقط انتخاب دسته اگر حذف شده باشد جابه‌جا می‌شود.
   Future<bool> open(String menuId, {bool force = false}) async {
     if (state.draft?.publishing ?? false) {
       return false;
@@ -125,9 +127,11 @@ class MenuCreateController extends Notifier<MenuCreateItemState> {
         state.menu != null &&
         state.draft != null &&
         !state.draft!.hasChanges &&
-        state.loadFailure == null) {
+        state.loadFailure == null &&
+        !isMenuTreeStale(ref, menuId, state.menu)) {
       return true;
     }
+    final previousDraft = state.menuId == menuId ? state.draft : null;
     final request = ++_epoch;
     state = MenuCreateItemState(menuId: menuId, loading: true);
     try {
@@ -135,12 +139,23 @@ class MenuCreateController extends Notifier<MenuCreateItemState> {
       if (!ref.mounted || request != _epoch) {
         return false;
       }
+      final fallbackCategoryId = menu.categories.isEmpty
+          ? ''
+          : menu.categories.first.id;
+      final keptDraft = previousDraft != null && previousDraft.hasChanges;
       state = MenuCreateItemState(
         menuId: menuId,
         menu: menu,
-        draft: MenuItemCreateDraft(
-          categoryId: menu.categories.isEmpty ? '' : menu.categories.first.id,
-        ),
+        draft: keptDraft
+            ? previousDraft.copyWith(
+                categoryId:
+                    menu.categories.any(
+                      (category) => category.id == previousDraft.categoryId,
+                    )
+                    ? previousDraft.categoryId
+                    : fallbackCategoryId,
+              )
+            : MenuItemCreateDraft(categoryId: fallbackCategoryId),
       );
       return true;
     } on ApiFailure catch (failure) {

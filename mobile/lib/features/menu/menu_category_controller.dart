@@ -111,8 +111,9 @@ class MenuCategoriesController extends Notifier<MenuCategoriesState> {
 
   /// باز کردن مدیریت دسته‌های یک منو.
   ///
-  /// اگر همان منو با پیش‌نویس **تمیز** در state باشد دوباره نمی‌خواند؛
-  /// [force] و پیش‌نویسِ دارای تغییر همیشه از سرور می‌خوانند.
+  /// اگر همان منو با پیش‌نویس **تمیز** در state باشد و درخت مرور هم عوض نشده
+  /// باشد دوباره نمی‌خواند؛ [force]، درخت کهنه ([isMenuTreeStale]) و
+  /// پیش‌نویسِ دارای تغییر همیشه از سرور می‌خوانند.
   ///
   /// وسط انتشار یا حذف دوباره خواندن ممنوع است: state جایگزین می‌شود و پاسخ
   /// درخواست قبلی با نسل کهنه دور ریخته می‌شد.
@@ -125,7 +126,8 @@ class MenuCategoriesController extends Notifier<MenuCategoriesState> {
         state.menu != null &&
         state.draft != null &&
         !state.draft!.hasChanges &&
-        state.loadFailure == null) {
+        state.loadFailure == null &&
+        !isMenuTreeStale(ref, menuId, state.menu)) {
       return true;
     }
     final request = ++_epoch;
@@ -140,8 +142,11 @@ class MenuCategoriesController extends Notifier<MenuCategoriesState> {
       state = MenuCategoriesState(
         menuId: menuId,
         menu: menu,
-        // تازه‌سازی همان منو (pull-to-refresh) پیش‌نویس نیمه‌کاره را نمی‌ریزد.
-        draft: previousDraft ?? MenuCategoryDraft.create(),
+        // تازه‌سازی همان منو (pull-to-refresh) پیش‌نویس نیمه‌کاره را نمی‌ریزد؛
+        // پیش‌نویس تمیز با درخت تازه از نو ساخته می‌شود.
+        draft: previousDraft != null && previousDraft.hasChanges
+            ? previousDraft
+            : MenuCategoryDraft.create(),
       );
       return true;
     } on ApiFailure catch (failure) {
