@@ -419,6 +419,10 @@ class _FiltersState extends ConsumerState<_Filters> {
             children: <Widget>[
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  // FormFieldState مقدار initialValue را بعد از اولین ساخت
+                  // نادیده می‌گیرد؛ کلید با مقدار عوض می‌شود تا بازنشانی
+                  // بیرونی (شیت ابزارها) در نمایش هم دیده شود.
+                  key: ValueKey<String>(state.statusFilter),
                   initialValue: state.statusFilter,
                   decoration: InputDecoration(
                     labelText: widget.l10n.ordersFilterStatus,
@@ -444,6 +448,7 @@ class _FiltersState extends ConsumerState<_Filters> {
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  key: ValueKey<String>(state.typeFilter),
                   initialValue: state.typeFilter,
                   decoration: InputDecoration(
                     labelText: widget.l10n.ordersFilterType,
