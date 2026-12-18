@@ -10,9 +10,15 @@ import { otpDigits } from "@/libs/otp";
 
 interface IProps {
   onSend: (otp: string) => void;
+  /**
+   * Mirrors the current code to the parent. These boxes are their own form, so
+   * a parent form that submits alongside them (the forgot-password step) can
+   * only see the code through this callback.
+   */
+  onChange?: (otp: string) => void;
 }
 
-const ValidationOtp: React.FC<IProps> = ({ onSend }) => {
+const ValidationOtp: React.FC<IProps> = ({ onSend, onChange }) => {
   const {
     control: controlOtp,
     setValue: setOtpValue,
@@ -51,6 +57,7 @@ const ValidationOtp: React.FC<IProps> = ({ onSend }) => {
 
   const fillOtp = (code: string) => {
     setOtpValue("otp", code, { shouldValidate: true, shouldDirty: true });
+    onChange?.(code);
     otpRefs.current[Math.min(code.length, 5)]?.focus();
   };
 
@@ -78,6 +85,7 @@ const ValidationOtp: React.FC<IProps> = ({ onSend }) => {
     arr[index] = digits;
     const newOtp = arr.join("").slice(0, 6);
     setOtpValue("otp", newOtp, { shouldValidate: true, shouldDirty: true });
+    onChange?.(newOtp);
 
     if (digits && index < 5) {
       otpRefs.current[index + 1]?.focus();
