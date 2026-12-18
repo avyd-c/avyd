@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -240,6 +241,103 @@ void main() {
 
       expect(response.success, isTrue);
       expect(itemCalls, 2, reason: 'یک نوشتن، یک تکرار بعد از refresh');
+    });
+  });
+
+  group('AuthInterceptor — ۴۰۱ بعد از refresh موفق (issue #387)', () {
+    test('تکرار هم ۴۰۱ ⇒ یک‌بار پاک‌کردن کوکی و بستن نشست', () async {
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
+            return _json('{"ok":true}', 200);
+          }
+          return _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      await expectLater(
+        harness.get('/orders'),
+        throwsA(
+          isA<DioException>().having(
+            (error) => error.response?.statusCode,
+            'statusCode',
+            401,
+          ),
+        ),
+      );
+
+      expect(refreshCalls, 1, reason: 'تکرار ۴۰۱ نباید refresh دوم بزند');
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1);
+    });
+
+    test('دو ۴۰۱ هم‌زمان که تکرارشان هم ۴۰۱ است ⇒ یک‌بار', () async {
+      // دروازهٔ refresh تضمین می‌کند هر دو درخواست قبل از پاسخ refresh به ۴۰۱
+      // برسند و واقعاً یک refresh مشترک داشته باشند.
+      final refreshGate = Completer<void>();
+      var ordersCalls = 0;
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
+            await refreshGate.future;
+            return _json('{"ok":true}', 200);
+          }
+          ordersCalls += 1;
+          if (ordersCalls == 2 && !refreshGate.isCompleted) {
+            refreshGate.complete();
+          }
+          return _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      final first = expectLater(
+        harness.get('/orders'),
+        throwsA(isA<DioException>()),
+      );
+      final second = expectLater(
+        harness.get('/orders'),
+        throwsA(isA<DioException>()),
+      );
+      await Future.wait(<Future<void>>[first, second]);
+
+      expect(refreshCalls, 1, reason: 'همهٔ ۴۰۱ها یک refresh مشترک دارند');
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1, reason: 'یک موج = یک اعلام انقضا');
+    });
+
+    test('دو ۴۰۱ هم‌زمان و refresh هم ۴۰۱ ⇒ یک‌بار', () async {
+      final refreshGate = Completer<void>();
+      var ordersCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            await refreshGate.future;
+            return _json('{"message":"expired"}', 401);
+          }
+          ordersCalls += 1;
+          if (ordersCalls == 2 && !refreshGate.isCompleted) {
+            refreshGate.complete();
+          }
+          return _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      final first = expectLater(
+        harness.get('/orders'),
+        throwsA(isA<DioException>()),
+      );
+      final second = expectLater(
+        harness.get('/orders'),
+        throwsA(isA<DioException>()),
+      );
+      await Future.wait(<Future<void>>[first, second]);
+
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1);
     });
   });
 
