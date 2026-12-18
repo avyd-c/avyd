@@ -57,8 +57,10 @@ void main() {
   test('نگاشت کامل ColorScheme از seed اسپرسو با نقش سنگ گرم می‌آید', () {
     for (final theme in [buildLightTheme(), buildDarkTheme()]) {
       expect(theme.colorScheme.secondary, AppColors.sage);
-      expect(theme.colorScheme.error, AppColors.danger);
     }
+    // متن خطا باید AA را رد کند: قرمز تیره روی روشن، قرمز روشن روی تیره (#383).
+    expect(buildLightTheme().colorScheme.error, AppColors.dangerStrong);
+    expect(buildDarkTheme().colorScheme.error, AppColors.dangerSoft);
     final light = buildLightTheme();
     expect(light.colorScheme.surface, AppColors.surfaceLight);
     expect(light.colorScheme.onSurface, AppColors.textStrong);
