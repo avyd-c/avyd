@@ -47,6 +47,7 @@ case "$cmd" in
     exit 0 ;;
   up)
     printf 'up COMPOSE_PROFILES=%s\n' "${COMPOSE_PROFILES:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
+    printf 'up DEV_STORAGE_DRIVER=%s\n' "${DEV_STORAGE_DRIVER:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
     printf 'up\n' >> "${MOCK_SEQ_LOG:-/dev/null}"
     exit 0 ;;
   ps) printf '%s\n' "${!#}"; exit 0 ;;
@@ -141,6 +142,13 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     printf 'NEXT_PUBLIC_API_URL=/api\n'
     if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
   } > "$TMP/repo/.env"
+  # The dev stack's own driver lives in docker-compose.dev.env, never in the
+  # production root .env (#344).
+  if [ -n "${RUN_DEV_DRIVER:-}" ]; then
+    printf 'DEV_STORAGE_DRIVER=%s\n' "$RUN_DEV_DRIVER" > "$TMP/repo/docker-compose.dev.env"
+  else
+    rm -f "$TMP/repo/docker-compose.dev.env"
+  fi
 
   local out rc extra=()
   if [ -n "${RUN_COMPOSE_PROFILES:-}" ]; then
@@ -156,7 +164,8 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     MOCK_STATE_nginx="${RUN_NGINX_STATE:-running healthy}" \
     MOCK_STATE_backend="${RUN_BACKEND_STATE:-running healthy}" \
     MOCK_READY="${RUN_READY:-ok}" MOCK_SMOKE_D_CODE="${RUN_SMOKE_D:-404}" \
-    "${extra[@]}" "$TMP/repo/scripts/$script" prod 2>&1)" && rc=0 || rc=$?
+    DEV_STORAGE_DRIVER="${RUN_SHELL_DEV_DRIVER:-}" \
+    "${extra[@]}" "$TMP/repo/scripts/$script" "${RUN_TARGET:-prod}" 2>&1)" && rc=0 || rc=$?
   out="${out//$'\r'/}"
 
   local why=''
@@ -180,6 +189,10 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     if [ "$up_storage" != "$RUN_EXPECT_UP_STORAGE" ]; then
       why="$why up-storage=$up_storage(want $RUN_EXPECT_UP_STORAGE);"
     fi
+  fi
+  if [ -n "${RUN_EXPECT_UP_DRIVER:-}" ] && \
+    ! grep -qF "DEV_STORAGE_DRIVER=$RUN_EXPECT_UP_DRIVER" "$TMP/up.log"; then
+    why="$why up-driver!=$RUN_EXPECT_UP_DRIVER;"
   fi
   if [ -n "${RUN_EXPECT_SEQ:-}" ]; then
     local seq
@@ -276,6 +289,35 @@ RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
   RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
   RUN_EXPECT_UP_STORAGE=yes \
   run_case deploy-s3-enables-storage-profile deploy.sh 0 yes 'RESULT          : PASS' PASS
+
+# 17a. Issue #344: the dev target must ignore STORAGE_DRIVER=s3 in the
+#      production root .env — no storage profile, no MinIO services, still PASS.
+RUN_TARGET=dev RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$LOCAL_SVCS" \
+  RUN_FORBID_TEXT='profile: storage' RUN_EXPECT_UP_STORAGE=no \
+  run_case deploy-dev-ignores-prod-storage-env deploy.sh 0 no 'RESULT          : PASS' PASS
+# 17b. ... while DEV_STORAGE_DRIVER from the dev env file still enables it.
+RUN_TARGET=dev RUN_PROFILE=local RUN_DEV_DRIVER=s3 RUN_PROFILE_GATE=1 \
+  RUN_SVCS=$'nginx\nbackend\nfrontend\nminio' \
+  RUN_EXPECT_TEXT='profile: storage (DEV_STORAGE_DRIVER=s3)' \
+  RUN_EXPECT_UP_STORAGE=yes \
+  run_case deploy-dev-honours-dev-storage-driver deploy.sh 0 no 'RESULT          : PASS' PASS
+# 17c. rollback.sh carries the same copied block, so dev ignores the root .env
+#      there too.
+RUN_TARGET=dev RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$LOCAL_SVCS" \
+  RUN_FORBID_TEXT='profile: storage' RUN_EXPECT_UP_STORAGE=no \
+  run_case rollback-dev-ignores-prod-storage-env rollback.sh 0 no 'RESULT          : PASS' PASS
+# 17d. The resolved driver is exported to Compose even when it exists only in
+#      docker-compose.dev.env (no shell value), so script and stack agree.
+RUN_TARGET=dev RUN_PROFILE=local RUN_DEV_DRIVER=s3 RUN_PROFILE_GATE=1 \
+  RUN_SVCS=$'nginx\nbackend\nfrontend\nminio' \
+  RUN_EXPECT_UP_STORAGE=yes RUN_EXPECT_UP_DRIVER=s3 \
+  run_case deploy-dev-exports-resolved-driver deploy.sh 0 no 'RESULT          : PASS' PASS
+# 17e. Precedence: a shell DEV_STORAGE_DRIVER wins over the dev env file.
+RUN_TARGET=dev RUN_PROFILE=local RUN_DEV_DRIVER=local RUN_SHELL_DEV_DRIVER=s3 \
+  RUN_PROFILE_GATE=1 RUN_SVCS=$'nginx\nbackend\nfrontend\nminio' \
+  RUN_EXPECT_TEXT='profile: storage (DEV_STORAGE_DRIVER=s3)' \
+  RUN_EXPECT_UP_STORAGE=yes RUN_EXPECT_UP_DRIVER=s3 \
+  run_case deploy-dev-shell-driver-wins-over-file deploy.sh 0 no 'RESULT          : PASS' PASS
 
 # 18-21. Issue #251: a deploy that only changed bind-mounted Nginx files does
 # not recreate the nginx container, so deploy.sh must validate and then reload

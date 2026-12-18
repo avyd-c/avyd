@@ -17,7 +17,20 @@ set -uo pipefail
 sub="${1:-}"; shift || true
 case "$sub" in
   compose)
-    if [ "${1:-}" = -f ]; then shift 2; fi
+    profile_arg=0
+    while :; do
+      case "${1:-}" in
+        -f) shift 2 ;;
+        --profile)
+          [ "${2:-}" = storage ] && profile_arg=1
+          shift 2 ;;
+        *) break ;;
+      esac
+    done
+    # Record what Compose would interpolate, so a case can assert the script
+    # exported its own decision instead of leaving the stack on another value.
+    printf 'DEV_STORAGE_DRIVER=%s\n' "${DEV_STORAGE_DRIVER:-<unset>}" \
+      >> "${MOCK_ENV_LOG:-/dev/null}"
     cmd="${1:-}"; shift || true
     case "$cmd" in
       ps)
@@ -31,8 +44,10 @@ case "$sub" in
           backend)  printf 'fake-backend\n' ;;
           minio)
             # A profile-gated service is invisible to compose unless the
-            # storage profile is active — exactly what backup.sh used to miss.
-            if [ "${MOCK_MINIO:-0}" = 1 ] && [[ " ${COMPOSE_PROFILES:-} " == *" storage "* ]]; then
+            # storage profile is active (via the env var or --profile) —
+            # exactly what backup.sh used to miss.
+            if [ "${MOCK_MINIO:-0}" = 1 ] && { [ "$profile_arg" = 1 ] || \
+              [[ " ${COMPOSE_PROFILES:-} " == *" storage "* ]]; }; then
               printf 'fake-minio\n'
             fi ;;
         esac
@@ -108,8 +123,18 @@ run_case() { # <label> <want_rc> <want_result> <cause substring>
     printf 'JWT_REFRESH_SECRET=y\n'
     if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
   } > "$TMP/repo/.env"
+  # The dev stack's own driver lives in docker-compose.dev.env, never in the
+  # production root .env (#344).
+  if [ -n "${RUN_DEV_DRIVER:-}" ]; then
+    printf 'DEV_STORAGE_DRIVER=%s\n' "$RUN_DEV_DRIVER" > "$TMP/repo/docker-compose.dev.env"
+  else
+    rm -f "$TMP/repo/docker-compose.dev.env"
+  fi
 
+  : > "$dir/env.log"
   local out rc
+  # DEV_STORAGE_DRIVER is passed explicitly (empty unless the case sets it) so
+  # an exported value from the caller's shell can never flip a case.
   out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" \
     MOCK_SVCS="${RUN_SVCS:-}" \
     MOCK_MINIO="${RUN_MINIO:-0}" \
@@ -117,7 +142,9 @@ run_case() { # <label> <want_rc> <want_result> <cause substring>
     MOCK_MINIO_RUN_RC="${RUN_MINIO_RC:-0}" \
     MOCK_MINIO_EMPTY="${RUN_MINIO_EMPTY:-0}" \
     MOCK_EXEC_RC="${RUN_EXEC_RC:-0}" \
+    MOCK_ENV_LOG="$dir/env.log" \
     COMPOSE_PROFILES="${RUN_COMPOSE_PROFILES:-}" \
+    DEV_STORAGE_DRIVER="${RUN_SHELL_DEV_DRIVER:-}" \
     "$TMP/repo/scripts/backup.sh" "${RUN_TARGET:-prod}" --out "$dir" 2>&1)" && rc=0 || rc=$?
 
   local why=''
@@ -129,6 +156,10 @@ run_case() { # <label> <want_rc> <want_result> <cause substring>
   fi
   if [ -n "${RUN_MANIFEST_NOT:-}" ] && grep -qF "$RUN_MANIFEST_NOT" "$dir/manifest.txt" 2>/dev/null; then
     why="$why manifest-has[$RUN_MANIFEST_NOT];"
+  fi
+  if [ -n "${RUN_EXPECT_ENV_DRIVER:-}" ] && \
+    ! grep -qF "DEV_STORAGE_DRIVER=$RUN_EXPECT_ENV_DRIVER" "$dir/env.log" 2>/dev/null; then
+    why="$why env-driver!=$RUN_EXPECT_ENV_DRIVER;"
   fi
 
   if [ -z "$why" ]; then
@@ -169,9 +200,41 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 RUN_VOLUMES="$PROD_VOLS" \
   run_case local-driver-unchanged 0 PASS 'postgres.dump'
 
 # 6. Dev s3 stack must use the dev MinIO volume, also honestly manifested.
-RUN_PROFILE=s3 RUN_TARGET=dev RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$DEV_VOLS" \
+#    The dev driver comes from docker-compose.dev.env, not the root .env.
+RUN_PROFILE=local RUN_DEV_DRIVER=s3 RUN_TARGET=dev RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$DEV_VOLS" \
   RUN_MANIFEST_HAS='object storage' RUN_MANIFEST_NOT='skipped — local driver' \
   run_case dev-s3-objects-backed-up 0 PASS 'minio.tar.gz'
+
+# 6a. #344: a production root .env with STORAGE_DRIVER=s3 must not switch the
+#     dev backup to S3. No dev driver set -> local, no MinIO requirement.
+RUN_PROFILE=s3 RUN_TARGET=dev RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 RUN_VOLUMES="$DEV_VOLS" \
+  RUN_MANIFEST_HAS='skipped — local driver' RUN_MANIFEST_NOT='object storage' \
+  run_case dev-ignores-prod-storage-driver 0 PASS 'postgres.dump'
+
+# 6b. The same root .env is still honoured for prod (the guard is target-only).
+RUN_PROFILE=s3 RUN_TARGET=prod RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$PROD_VOLS" \
+  RUN_MANIFEST_HAS='object storage' \
+  run_case prod-still-honours-storage-driver 0 PASS 'minio.tar.gz'
+
+# 6c. The shell value wins over the dev env file, exactly like Compose's
+#     interpolation order (shell > env-file > default).
+RUN_PROFILE=local RUN_DEV_DRIVER=local RUN_SHELL_DEV_DRIVER=s3 RUN_TARGET=dev \
+  RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$DEV_VOLS" \
+  RUN_MANIFEST_HAS='object storage' RUN_EXPECT_ENV_DRIVER=s3 \
+  run_case dev-shell-driver-wins-over-file 0 PASS 'minio.tar.gz'
+
+# 6d. The resolved driver is exported to Compose even when it exists only in
+#     docker-compose.dev.env (no shell value), so script and stack agree.
+RUN_PROFILE=local RUN_DEV_DRIVER=s3 RUN_TARGET=dev \
+  RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$DEV_VOLS" \
+  RUN_EXPECT_ENV_DRIVER=s3 \
+  run_case dev-exports-resolved-driver 0 PASS 'minio.tar.gz'
+
+# 6e. A MinIO started manually under --profile storage is backed up even when
+#     the driver says local: the probe must repeat the profile or it is blind.
+RUN_PROFILE=local RUN_TARGET=dev RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=1 \
+  RUN_VOLUMES="$DEV_VOLS" RUN_MANIFEST_HAS='object storage' \
+  run_case dev-manual-minio-still-backed-up 0 PASS 'minio.tar.gz'
 
 # 7. Regression: postgres failure still fails the whole backup.
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_EXEC_RC=1 \

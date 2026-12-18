@@ -15,7 +15,9 @@
 - `minio-data` (پروداکشن) / `minio-dev-data` (دِو) → `minio.tar.gz` → اشیاء. وقتی
   `STORAGE_DRIVER=s3` است یا سرویس `minio` بالاست **الزامی** است: نبود سرویس، نبود
   والیوم، خطای تار یا خالی بودن آرشیو → `RESULT: FAIL` و خروج غیرصفر. روی استک محلی
-  (`local`) بدون مین‌یو عمداً «skipped» نوشته میشود. چون ایمیج `minio/minio` فاقد
+  (`local`) بدون مین‌یو عمداً «skipped» نوشته میشود. روی تارگت دِو درایور فقط از
+  `DEV_STORAGE_DRIVER` (شل یا `docker-compose.dev.env`) خوانده میشود و
+  `STORAGE_DRIVER` روت `.env` هرگز روی استک دِو اثر ندارد. چون ایمیج `minio/minio` فاقد
   `tar` است، آرشیو از روی والیوم با کانتینر موقت `alpine` و مونت `:ro` گرفته میشود؛
   هیچ اعتبارنامهٔ MinIO خوانده یا چاپ نمیشود.
 - `redis` عمداً خارج اسکوپ است: فقط سشن/OTP، قابل بازسازی.
@@ -34,8 +36,9 @@
 
 خروجی هر اجرا: `postgres.dump` + `postgres.list.txt` + `uploads.tar.gz` + `manifest.txt` (کامیت، تاریخ UTC، تارگت)
 و روی استک s3 `minio.tar.gz`. اسکریپت مثل `deploy.sh` به طور خودکار
-`COMPOSE_PROFILES=storage` را از `STORAGE_DRIVER=s3` فعال میکند تا سرویس مین‌یو دیده
-شود. manifest وضعیت واقعی را مینویسد: `object storage via <volume>` در حالت s3 و
+`COMPOSE_PROFILES=storage` را از `STORAGE_DRIVER=s3` (پروداکشن) یا
+`DEV_STORAGE_DRIVER=s3` (دِو، از شل یا `docker-compose.dev.env`) فعال میکند تا سرویس
+مین‌یو دیده شود. manifest وضعیت واقعی را مینویسد: `object storage via <volume>` در حالت s3 و
 `skipped — local driver` فقط در حالت محلی. بکاپ ناقص هرگز `PASS` نمیشود: هر خطا
 `RESULT: FAIL` و خروج غیرصفر میدهد (postgres، آپلودها یا اشیاء)؛ استک محلی تحت تأثیر نیست.
 

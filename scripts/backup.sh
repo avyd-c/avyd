@@ -7,9 +7,10 @@
 #     inventory ledger, recipes, media rows — the state that cannot be rebuilt)
 #   * uploads-data (prod) / /app/uploads inside the backend container (dev,
 #     which has no uploads volume) -> uploads.tar.gz
-#   * minio-data / minio-dev-data -> minio.tar.gz, REQUIRED when
-#     STORAGE_DRIVER=s3 or the minio service is present; a "skipped" entry is
-#     honest only on a local-driver stack. Read/empty errors are RESULT: FAIL.
+#   * minio-data / minio-dev-data -> minio.tar.gz, REQUIRED when the target's
+#     storage driver is s3 (STORAGE_DRIVER for prod, DEV_STORAGE_DRIVER for dev)
+#     or the minio service is present; a "skipped" entry is honest only on a
+#     local-driver stack. Read/empty errors are RESULT: FAIL.
 #   * redis is disposable (auth/OTP sessions only) and is NOT backed up.
 #
 # Read-only by design: pg_dump reads, the uploads/object tars mount `:ro`. Nothing
@@ -54,9 +55,11 @@ Backs up in three read-only steps, all asserted:
                backend container (the dev stack declares no uploads volume)
 
   3. objects  — minio-data (dev: minio-dev-data) through the same throwaway
-                alpine container mounted :ro. REQUIRED when STORAGE_DRIVER=s3 or
-                the minio service is present; missing/unreadable/empty => FAIL.
-                No MinIO credentials are read or printed.
+                alpine container mounted :ro. REQUIRED when the target's driver
+                is s3 (prod: STORAGE_DRIVER, dev: DEV_STORAGE_DRIVER from the
+                shell or docker-compose.dev.env) or the minio service is
+                present; missing/unreadable/empty => FAIL. No MinIO credentials
+                are read or printed.
 
 It then verifies the dump with pg_restore --list (postgres.list.txt), lists the
 archives (sizes + contents sample) and prints the report. Redis is intentionally
@@ -135,11 +138,42 @@ fail() {
 # Object storage is profile-gated in Compose: without the profile, `ps -aq
 # minio` hides a running MinIO and the old script reported PASS while the
 # canonical bytes stayed in the bucket (#43). Enable it exactly as deploy.sh
-# does, from STORAGE_DRIVER in .env (or the shell), before asking compose.
+# does, before asking compose.
+#
+# The driver comes from the target's own configuration (#344). Only the
+# production stack reads the root .env (or the shell). The dev stack
+# interpolates DEV_* names only (docker-compose.dev.yml header), so a root
+# .env with STORAGE_DRIVER=s3 must never switch dev to S3: dev reads
+# DEV_STORAGE_DRIVER from the shell or docker-compose.dev.env, and
+# docker-compose.dev.yml defaults it to local.
 OBJECT_BACKUP=skip
 MINIO_SERVICE=absent
-if [ "${STORAGE_DRIVER:-}" = s3 ] || \
-  grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+STORAGE_S3=0
+if [ "$TARGET" = prod ]; then
+  if [ "${STORAGE_DRIVER:-}" = s3 ] || \
+    grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+    STORAGE_S3=1
+  fi
+else
+  DEV_DRIVER="${DEV_STORAGE_DRIVER:-}"
+  if [ -z "$DEV_DRIVER" ] && [ -f docker-compose.dev.env ]; then
+    DEV_DRIVER="$(sed -n 's/^DEV_STORAGE_DRIVER=//p' docker-compose.dev.env \
+      | tr -d '\r' | tail -n 1)"
+    case "$DEV_DRIVER" in
+      \"*\" | \'*\') DEV_DRIVER="${DEV_DRIVER:1:${#DEV_DRIVER}-2}" ;;
+    esac
+  fi
+  DEV_DRIVER="${DEV_DRIVER:-local}"
+  # Compose must interpolate exactly the driver this script decided on. The
+  # scripts never pass docker-compose.dev.env to Compose, so a value that
+  # exists only in that file would otherwise make the script say s3 while the
+  # stack stays local (and a shell value would still win, as it was read first).
+  export DEV_STORAGE_DRIVER="$DEV_DRIVER"
+  if [ "$DEV_DRIVER" = s3 ]; then
+    STORAGE_S3=1
+  fi
+fi
+if [ "$STORAGE_S3" = 1 ]; then
   case " ${COMPOSE_PROFILES:-} " in
     *" storage "*) ;;
     *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+${COMPOSE_PROFILES} }storage" ;;
@@ -147,8 +181,9 @@ if [ "${STORAGE_DRIVER:-}" = s3 ] || \
   OBJECT_BACKUP=required
 fi
 # A MinIO container brought up manually with --profile storage also owns
-# objects, even if .env still says local.
-if docker compose -f "$CFILE" ps -aq minio 2>/dev/null | grep -q .; then
+# objects, even if the driver still says local. The service is profile-gated,
+# so the probe must repeat --profile storage or a running MinIO stays hidden.
+if docker compose -f "$CFILE" --profile storage ps -aq minio 2>/dev/null | grep -q .; then
   MINIO_SERVICE=present
   OBJECT_BACKUP=required
 fi
