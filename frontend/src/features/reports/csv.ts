@@ -7,12 +7,21 @@
  * Numbers are written as-is, never formatted with Persian digits, because a
  * spreadsheet has to read them back as numbers.
  *
- * `downloadCsv` is the tiny DOM side effect around it; it is not unit-tested
- * (there is no DOM environment in this package, by design).
+ * `downloadCsv` is the tiny DOM side effect around it; csv.spec.ts covers it
+ * with stubbed DOM globals and fake timers (there is no DOM environment in
+ * this package, by design).
  */
 
 const BOM = "\uFEFF";
 const CRLF = "\r\n";
+
+/**
+ * How long the blob URL outlives the click that starts the download. Firefox
+ * resolves blob downloads asynchronously, so revoking in the same tick can
+ * kill the URL before the browser reads it; one second is far past that
+ * hand-off while still bounding how long the blob stays in memory.
+ */
+const REVOKE_DELAY_MS = 1000;
 
 /**
  * Quote one cell only when RFC 4180 requires it, and defuse a string that a
@@ -61,5 +70,5 @@ export function downloadCsv(
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
 }
