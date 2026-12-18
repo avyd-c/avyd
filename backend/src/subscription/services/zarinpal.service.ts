@@ -16,6 +16,11 @@ export interface ZarinpalVerifyResult {
   fee?: number;
 }
 
+// Zarinpal is a plain HTTP API, so a hung gateway would pin the Fastify request
+// open until the OS TCP timeout. Both calls are bounded to ten seconds; an
+// abort rejects the fetch exactly like a network failure.
+const REQUEST_TIMEOUT_MS = 10_000;
+
 /**
  * Thin wrapper around the Zarinpal v4 REST API. Uses the global `fetch`
  * available in Node 22. Reads configuration from env:
@@ -78,6 +83,7 @@ export class ZarinpalService {
         callback_url: params.callbackUrl,
         description: params.description,
       }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error('zarinpal_http_error');
     const json = (await res.json()) as {
@@ -111,6 +117,7 @@ export class ZarinpalService {
         amount: Math.round(params.amount * 10),
         authority: params.authority,
       }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error('zarinpal_http_error');
     const json = (await res.json()) as {
