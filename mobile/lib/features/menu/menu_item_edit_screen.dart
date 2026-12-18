@@ -298,6 +298,8 @@ class _MenuItemEditScreenState extends ConsumerState<MenuItemEditScreen> {
                       // اشتباه می‌سازد؛ ورودی بیش از سقف رد شود و
                       // parseMenuPrice حالت خطا را نشان دهد.
                       truncate: false,
+                      // قیمت عدد صحیح است؛ ۱۲.۵ نباید بی‌صدا ۱۲۵ شود.
+                      rejectDecimalSeparator: true,
                     ),
                   ],
                   decoration: InputDecoration(
