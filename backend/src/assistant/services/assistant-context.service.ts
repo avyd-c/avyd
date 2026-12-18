@@ -17,7 +17,8 @@ export function assistantContextKey(userId: string): string {
 /**
  * How long a snapshot lives: ten minutes, in the milliseconds `cache-manager`
  * `set` takes. Mirrors the existing usage (`otp.service` stores a 3-minute
- * code as `180000`, `token.service` a 15-minute blacklist as `900000`).
+ * code as `180000`; `token.service` stores the access-token blacklist for the
+ * configured access-token lifetime).
  */
 export const ASSISTANT_CONTEXT_TTL_MS = 600_000;
 

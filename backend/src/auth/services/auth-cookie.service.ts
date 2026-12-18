@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FastifyReply } from 'fastify';
+import { accessTokenTtlMs } from '../access-token-ttl';
 
-/** Seconds. Matches the default JWT lifetimes (15m access / 7d refresh). */
-export const ACCESS_COOKIE_MAX_AGE = 15 * 60;
+/** Seconds. Matches the default 7d refresh-token lifetime. */
 export const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 
 export interface AuthTokens {
@@ -52,7 +52,13 @@ export class AuthCookieService {
   }
 
   getAccessCookieOptions() {
-    return { ...this.scope(), httpOnly: true, maxAge: ACCESS_COOKIE_MAX_AGE };
+    return {
+      ...this.scope(),
+      httpOnly: true,
+      // `maxAge` is in seconds: round up so the cookie never dies before the
+      // access token it carries.
+      maxAge: Math.ceil(accessTokenTtlMs(this.config) / 1000),
+    };
   }
 
   getRefreshCookieOptions() {

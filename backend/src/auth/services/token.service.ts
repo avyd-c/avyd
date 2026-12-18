@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { guardRedis } from 'src/common/utils/redis-guard.util';
+import { accessTokenTtlMs } from '../access-token-ttl';
 import { payloadType } from '../interfaces/jwt-payload.interface';
 import { isAccountAccessRevoked } from '../strategies/jwt.strategy';
 import { SessionService } from './session.service';
@@ -345,15 +346,16 @@ export class TokenService {
     sessionId?: string,
   ) {
     // Fail-closed: without the blacklist entry a revoked access token keeps
-    // working, so the write is refused rather than skipped.
+    // working, so the write is refused rather than skipped. The entry lives as
+    // long as the token it revokes: a shorter TTL would make the revoked token
+    // valid again while it is still unexpired.
+    const ttlMs = accessTokenTtlMs(this.config);
     await guardRedis(
       async () => {
         if (accessToken) {
-          //15 minute
-          await this.cache.set(`bl_access:${accessToken}`, true, 900000);
+          await this.cache.set(`bl_access:${accessToken}`, true, ttlMs);
         } else {
-          //15 minute
-          await this.cache.set(`bl_user:${userId}`, Date.now(), 900000);
+          await this.cache.set(`bl_user:${userId}`, Date.now(), ttlMs);
         }
       },
       'auth.redis_unavailable',
@@ -385,10 +387,10 @@ export class TokenService {
    * this never writes the account-wide `bl_user` key: revoking one device must
    * leave every other device signed in.
    *
-   * The presented access token is blacklisted (15 minutes, like logout) only
-   * when the revoked session is the caller's own: revoking a sibling device
-   * must not sign this browser out. Without an access token nothing is
-   * blacklisted at all — never the whole account.
+   * The presented access token is blacklisted for the configured access-token
+   * lifetime (like logout) only when the revoked session is the caller's own:
+   * revoking a sibling device must not sign this browser out. Without an
+   * access token nothing is blacklisted at all — never the whole account.
    */
   async invalidateSession(
     userId: string,
@@ -400,7 +402,12 @@ export class TokenService {
       // Fail-closed: without the blacklist entry the caller's access token
       // keeps working after its session was revoked.
       await guardRedis(
-        () => this.cache.set(`bl_access:${accessToken}`, true, 900000),
+        () =>
+          this.cache.set(
+            `bl_access:${accessToken}`,
+            true,
+            accessTokenTtlMs(this.config),
+          ),
         'auth.redis_unavailable',
         'token.service: cache.set access blacklist (session revoke)',
       );
@@ -427,14 +434,15 @@ export class TokenService {
     accessToken?: string,
     sessionIds: string[] = [],
   ) {
+    // Same lifetime as a single logout: the account-wide cutoff must outlive
+    // every access token it revokes.
+    const ttlMs = accessTokenTtlMs(this.config);
     await guardRedis(
       async () => {
         if (accessToken) {
-          //15 minute
-          await this.cache.set(`bl_access:${accessToken}`, true, 900000);
+          await this.cache.set(`bl_access:${accessToken}`, true, ttlMs);
         } else {
-          //15 minute
-          await this.cache.set(`bl_user:${userId}`, Date.now(), 900000);
+          await this.cache.set(`bl_user:${userId}`, Date.now(), ttlMs);
         }
       },
       'auth.redis_unavailable',
