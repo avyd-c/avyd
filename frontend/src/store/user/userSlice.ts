@@ -4,8 +4,17 @@ import {
   updateBusinessInfo,
   updateLoyaltyInfo,
   updateProfileInfo,
+  verifyEmail,
+  verifyPhonenumber,
 } from "./action";
-import { employeeLogin, login, logoutAPI, setPassword, verifyOtp } from "../auth/action";
+import {
+  employeeLogin,
+  forgotPassword,
+  login,
+  logoutAPI,
+  setPassword,
+  verifyOtp,
+} from "../auth/action";
 
 export type UserType = {
   _id: string;
@@ -172,6 +181,19 @@ export const userSlice = createSlice({
       updateBusinessInfo,
       updateLoyaltyInfo,
     ]) {
+      builder.addCase(thunk.pending, setPending);
+      builder.addCase(thunk.fulfilled, (state) => setDone(state));
+      builder.addCase(thunk.rejected, (state, action) =>
+        setRejected(state, action.error)
+      );
+    }
+
+    // #370: the OTP verify button gates on this same flag. Without a case for
+    // the verify thunks it never flipped, so the button stayed enabled and
+    // every tap fired the rate-limited verification endpoint again.
+    // `forgotPassword` is the OTP action of the change-password caller and
+    // lands here beside the other account/auth thunks registered above.
+    for (const thunk of [verifyEmail, verifyPhonenumber, forgotPassword]) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.fulfilled, (state) => setDone(state));
       builder.addCase(thunk.rejected, (state, action) =>
