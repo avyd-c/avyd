@@ -5,6 +5,7 @@ import {
   ADMIN_ONLY_MESSAGE,
   isAdminRole,
   resolveGuardView,
+  shouldRedirectFromLogin,
   type GuardState,
 } from "./auth-guard";
 
@@ -17,6 +18,19 @@ describe("isAdminRole", () => {
     "rejects role %s",
     (role) => {
       expect(isAdminRole(role)).toBe(false);
+    },
+  );
+});
+
+describe("shouldRedirectFromLogin", () => {
+  it("redirects an existing admin session away from the login form", () => {
+    expect(shouldRedirectFromLogin({ role: "admin" })).toBe(true);
+  });
+
+  it.each([null, { role: "user" }, { role: "employee" }, { role: undefined }])(
+    "keeps the login form for %s",
+    (user) => {
+      expect(shouldRedirectFromLogin(user)).toBe(false);
     },
   );
 });

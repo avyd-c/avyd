@@ -1,23 +1,17 @@
 import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Eye, EyeOff, Lock, Smartphone } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 import { getErrorMessage } from "@/libs/api";
-
-// Same wire rules as the backend loginDto: phonenumber /^09\d{9}$/,
-// password NotEmpty. Messages are Persian, matching the dashboard language.
-const loginSchema = z.object({
-  phonenumber: z
-    .string()
-    .regex(/^09\d{9}$/, "شماره موبایل معتبر نیست (مثل 09123456789)"),
-  password: z.string().min(1, "رمز عبور الزامی است"),
-});
-
-type LoginValues = z.infer<typeof loginSchema>;
+import { shouldRedirectFromLogin } from "@/libs/auth-guard";
+import {
+  loginSchema,
+  type LoginInput,
+  type LoginValues,
+} from "@/schemas/login";
 
 /**
  * Admin login. Wire: POST /auth/login-with-password —
@@ -44,17 +38,20 @@ export default function LoginPage() {
     control,
     handleSubmit,
     formState: { isSubmitting },
-  } = useForm<LoginValues, unknown, LoginValues>({
+  } = useForm<LoginInput, unknown, LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { phonenumber: "", password: "" },
   });
 
   // An admin who already has cookies and lands on /login goes straight in.
+  // A non-admin session (customer/owner on the shared cookie domain) keeps
+  // the form so the operator can still log in as admin.
   useEffect(() => {
     if (!user) void fetchMe();
   }, [user, fetchMe]);
 
-  if (user) return <Navigate to={redirectTo} replace />;
+  if (shouldRedirectFromLogin(user))
+    return <Navigate to={redirectTo} replace />;
 
   const onSubmit = async (values: LoginValues) => {
     try {
@@ -104,7 +101,7 @@ export default function LoginPage() {
                     dir="ltr"
                     inputMode="tel"
                     id="phonenumber"
-                    value={field.value ?? ""}
+                    value={typeof field.value === "string" ? field.value : ""}
                     placeholder="09123456789"
                     aria-required="true"
                     className="input-style ps-10"

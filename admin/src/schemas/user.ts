@@ -86,11 +86,20 @@ export const WORKING_HOURS_RANGE =
 export const WORKING_HOURS_INVALID_MESSAGE =
   "ساعت کاری باید به شکل HH:MM-HH:MM باشد (مثلاً 09:00-18:00)";
 
-function normalizePhoneDigits(value: string): string {
+/**
+ * Persian (۰-۹) and Arabic-Indic (٠-٩) digits typed on a phone keyboard ->
+ * Latin. Trims too, so a pasted number with spaces still validates.
+ */
+export function normalizePhoneDigits(value: string): string {
   return value
     .trim()
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+/** `z.preprocess` adapter: normalize strings, pass the rest through. */
+export function normalizePhoneDigitsPreprocess(value: unknown): unknown {
+  return typeof value === "string" ? normalizePhoneDigits(value) : value;
 }
 
 function blankToUndefined(value: unknown): unknown {
@@ -101,7 +110,7 @@ export const editUserSchema = z.object({
   name: z.string().min(3, "نام کامل باید حداقل ۳ کاراکتر باشد"),
   email: z.preprocess(blankToUndefined, z.string().email("ایمیل معتبر نیست").optional()),
   phonenumber: z.preprocess(
-    (v) => (typeof v === "string" ? normalizePhoneDigits(v) : v),
+    normalizePhoneDigitsPreprocess,
     z.string().regex(/^09\d{9}$/, "شماره تلفن معتبر نیست (باید با 09 شروع شود)"),
   ),
   province: z.preprocess(blankToUndefined, z.string().optional()),
