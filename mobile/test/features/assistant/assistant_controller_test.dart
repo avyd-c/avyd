@@ -599,4 +599,295 @@ void main() {
       },
     );
   });
+
+  group('disposed mid-request (#382)', () {
+    const phrase = 'تأیید می‌کنم';
+
+    Map<String, dynamic> summaryJson(String id) => <String, dynamic>{
+      'id': id,
+      'title': id,
+      'messageCount': 1,
+      'createdAt': '2026-01-01T00:00:00Z',
+      'updatedAt': '2026-01-02T00:00:00Z',
+    };
+
+    Map<String, dynamic> conversationJson(String id) => <String, dynamic>{
+      ...summaryJson(id),
+      'messages': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'role': 'user',
+          'text': 'پیام $id',
+          'createdAt': '2026-01-01T00:00:00Z',
+        },
+      ],
+    };
+
+    Map<String, dynamic> actionJson() => <String, dynamic>{
+      'tool': 'stock_adjust',
+      'title': 'کاهش موجودی',
+      'risk': 3,
+      'actionId': 'act-1',
+      'expiresAt': DateTime.now()
+          .toUtc()
+          .add(const Duration(minutes: 5))
+          .toIso8601String(),
+      'confirmationText': phrase,
+      'args': <String, dynamic>{'delta': -2},
+    };
+
+    /// پاسخ ۵۰۰ سرور: همان چیزی که در مسیر عادی به `ApiFailure` تبدیل می‌شود.
+    ResponseBody serverError() => _json(
+      <String, dynamic>{'success': false, 'message': 'boom', 'data': null},
+      500,
+    );
+
+    /// ظرف آماده با [handler] و build اولیهٔ کامل.
+    Future<ProviderContainer> seed(
+      Future<ResponseBody> Function(RequestOptions options) handler,
+    ) async {
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter(handler);
+      final client = ApiClient.forTest(dio);
+      final container = ProviderContainer.test(
+        overrides: [apiClientProvider.overrideWithValue(client)],
+      );
+      addTearDown(container.dispose);
+      await container.read(assistantControllerProvider.future);
+      return container;
+    }
+
+    test(
+      'send returns false instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(
+            _envelope(<String, dynamic>{
+              'conversationId': 'conv-1',
+              'text': 'پاسخ',
+            }),
+            200,
+          ),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantMessage &&
+                options.method == 'POST') {
+              return pending.future;
+            }
+            return Future<ResponseBody>.value(_json(_envelope(<Object?>[]), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          final future = controller.send('سؤال؟');
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isFalse);
+        }
+      },
+    );
+
+    test(
+      'loadConversations returns false instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(_envelope(<Object?>[]), 200),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          var listCalls = 0;
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantConversations &&
+                options.method == 'GET') {
+              listCalls++;
+              if (listCalls > 1) {
+                return pending.future;
+              }
+            }
+            return Future<ResponseBody>.value(_json(_envelope(<Object?>[]), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          final future = controller.loadConversations();
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isFalse);
+        }
+      },
+    );
+
+    test(
+      'startConversation returns null instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(_envelope(summaryJson('conv-9')), 200),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantConversations &&
+                options.method == 'POST') {
+              return pending.future;
+            }
+            return Future<ResponseBody>.value(_json(_envelope(<Object?>[]), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          final future = controller.startConversation();
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isNull);
+        }
+      },
+    );
+
+    test(
+      'selectConversation returns false instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(_envelope(conversationJson('conv-2')), 200),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantConversations &&
+                options.method == 'GET') {
+              return Future<ResponseBody>.value(
+                _json(_envelope(<Object?>[summaryJson('conv-1')]), 200),
+              );
+            }
+            if (options.path == Endpoints.conversationOf('conv-1') &&
+                options.method == 'GET') {
+              return Future<ResponseBody>.value(
+                _json(_envelope(conversationJson('conv-1')), 200),
+              );
+            }
+            if (options.path == Endpoints.conversationOf('conv-2') &&
+                options.method == 'GET') {
+              return pending.future;
+            }
+            return Future<ResponseBody>.value(_json(_envelope(null), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          final future = controller.selectConversation('conv-2');
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isFalse);
+        }
+      },
+    );
+
+    test(
+      'deleteConversation returns false instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(_envelope(null), 200),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantConversations &&
+                options.method == 'GET') {
+              return Future<ResponseBody>.value(
+                _json(_envelope(<Object?>[summaryJson('conv-1')]), 200),
+              );
+            }
+            if (options.path == Endpoints.conversationOf('conv-1') &&
+                options.method == 'GET') {
+              return Future<ResponseBody>.value(
+                _json(_envelope(conversationJson('conv-1')), 200),
+              );
+            }
+            if (options.path == Endpoints.conversationOf('conv-1') &&
+                options.method == 'DELETE') {
+              return pending.future;
+            }
+            return Future<ResponseBody>.value(_json(_envelope(null), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          final future = controller.deleteConversation('conv-1');
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isFalse);
+        }
+      },
+    );
+
+    test(
+      'confirmAction returns false instead of throwing when disposed mid-request',
+      () async {
+        for (final reply in <ResponseBody Function()>[
+          () => _json(
+            _envelope(<String, dynamic>{
+              'conversationId': 'conv-1',
+              'ok': true,
+              'message': 'انجام شد.',
+            }),
+            200,
+          ),
+          serverError,
+        ]) {
+          final pending = Completer<ResponseBody>();
+          final container = await seed((options) {
+            if (options.path == Endpoints.assistantMessage &&
+                options.method == 'POST') {
+              return Future<ResponseBody>.value(
+                _json(
+                  _envelope(<String, dynamic>{
+                    'conversationId': 'conv-1',
+                    'text': 'پیشنهاد',
+                    'action': actionJson(),
+                  }),
+                  200,
+                ),
+              );
+            }
+            if (options.path == Endpoints.assistantExecute &&
+                options.method == 'POST') {
+              return pending.future;
+            }
+            return Future<ResponseBody>.value(_json(_envelope(<Object?>[]), 200));
+          });
+          final controller = container.read(
+            assistantControllerProvider.notifier,
+          );
+
+          expect(await controller.send('کاهش موجودی'), isTrue);
+          final card = container
+              .read(assistantControllerProvider)
+              .value!
+              .messages
+              .last;
+          final future = controller.confirmAction(
+            card.action!,
+            create: false,
+            createMissingNames: const <String>{},
+            messageId: card.id,
+            confirmationText: phrase,
+          );
+          container.dispose();
+          pending.complete(reply());
+
+          expect(await future, isFalse);
+        }
+      },
+    );
+  });
 }
