@@ -25,6 +25,16 @@ export const changePasswordSchema = z
     message: "رمز عبور جدید با تکرار آن یکسان نیست",
   });
 
+/**
+ * The forgot-password step of `ChangePasswordForm` (#367). It renders only the
+ * new password - the OTP boxes have their own form in `ValidationOtp` - so it
+ * must not be validated by `changePasswordSchema`, which would demand the
+ * invisible `confirmPassword` and block the step.
+ */
+export const forgotPasswordSchema = z.object({
+  newPassword: z.string().min(8, "رمز عبور جدید باید حداقل ۸ کاراکتر باشد"),
+});
+
 export const profileSchema = z.object({
   name: z.string().min(3, "نام کامل باید حداقل ۳ کاراکتر باشد"),
   email: z.string().email("ایمیل معتبر نیست").optional(),
@@ -236,6 +246,7 @@ export const editUserSchema = z.object({
 
 export type ProfileValues = z.infer<typeof profileSchema>;
 export type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
+export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 export type ValidationOtpValues = z.infer<typeof validationOtpSchema>;
 export type BusinessValues = z.infer<typeof businessSchema>;
 export type editUserValues = z.infer<typeof editUserSchema>;

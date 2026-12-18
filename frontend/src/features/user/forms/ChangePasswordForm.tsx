@@ -2,19 +2,30 @@
 
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { changePasswordSchema, ChangePasswordValues } from "../schemas";
-import { useState } from "react";
+import {
+  changePasswordSchema,
+  ChangePasswordValues,
+  forgotPasswordSchema,
+  ForgotPasswordValues,
+} from "../schemas";
+import { useRef, useState } from "react";
 import { InputField } from "@/components/forms/fields/InputField";
 import { Button } from "@/components/Button";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { forgotPassword, sendOtp, setPassword } from "@/store/auth/action";
 import { getApiMessage, applyFieldErrors } from "@/libs/api-errors";
 import ValidationOtp from "./ValidationOtp";
+import {
+  forgotPasswordFieldName,
+  forgotPasswordSubmit,
+  PasswordStep,
+} from "../password-reset";
 
 export function ChangePasswordForm() {
-  const [state, setState] = useState<"setPassword" | "forgotPassword">(
-    "setPassword"
-  );
+  const [state, setState] = useState<PasswordStep>("setPassword");
+  // One form per visible step (#367). The OTP step renders only the new
+  // password, so reusing the change-password form validated an invisible
+  // `confirmPassword` and its submit dispatched the wrong request.
   const setPasswordForm = useForm<ChangePasswordValues>({
     resolver: zodResolver(changePasswordSchema),
     defaultValues: {
@@ -22,6 +33,10 @@ export function ChangePasswordForm() {
       newPassword: "",
       confirmPassword: "",
     },
+  });
+  const forgotPasswordForm = useForm<ForgotPasswordValues>({
+    resolver: zodResolver(forgotPasswordSchema),
+    defaultValues: { newPassword: "" },
   });
   const dispatch = useAppDispatch();
   const isPassword = useAppSelector((state) => state.user.user?.password);
@@ -31,6 +46,8 @@ export function ChangePasswordForm() {
 
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The OTP boxes own their form; this is the only copy this form can read.
+  const latestOtp = useRef("");
 
   const handleSetPassword = (data: ChangePasswordValues) => {
     dispatch(
@@ -65,14 +82,14 @@ export function ChangePasswordForm() {
       });
   };
 
-  const handleForgotPassword = (otp: string) => {
-    dispatch(
-      forgotPassword({
-        phonenumber,
-        otp,
-        password: setPasswordForm.getValues("newPassword"),
-      })
-    )
+  const handleForgotPassword = (otp: string, newPassword: string) => {
+    const decision = forgotPasswordSubmit(phonenumber, otp, newPassword);
+    if (!decision.ready) {
+      setSuccess(null);
+      setError(decision.message);
+      return;
+    }
+    dispatch(forgotPassword(decision.body))
       .unwrap()
       .then((res) => {
         setError(null);
@@ -81,9 +98,26 @@ export function ChangePasswordForm() {
       .catch((err) => {
         setSuccess(null);
         setError(getApiMessage(err, "خطایی رخ داد"));
-        applyFieldErrors(err, setPasswordForm);
+        // The DTO calls the new password `password`; this step renders
+        // `newPassword`, so map before setting the field error (#367).
+        applyFieldErrors(err, {
+          setError: (
+            name: string,
+            options: Parameters<typeof forgotPasswordForm.setError>[1]
+          ) =>
+            forgotPasswordForm.setError(
+              forgotPasswordFieldName(name) as Parameters<
+                typeof forgotPasswordForm.setError
+              >[0],
+              options
+            ),
+        });
       });
   };
+
+  const submitForgotPassword = forgotPasswordForm.handleSubmit((data) =>
+    handleForgotPassword(latestOtp.current, data.newPassword)
+  );
 
   return state === "setPassword" ? (
     <form
@@ -123,18 +157,23 @@ export function ChangePasswordForm() {
       {error && <p className="text-red-600 text-sm">{error}</p>}
     </form>
   ) : (
-    <form
-      onSubmit={setPasswordForm.handleSubmit(handleSetPassword)}
-      className="space-y-3 w-full"
-    >
+    <form onSubmit={submitForgotPassword} className="space-y-3 w-full">
       <InputField
-        control={setPasswordForm.control}
+        control={forgotPasswordForm.control}
         name="newPassword"
         type="password"
         placeholder="رمز عبور جدید"
       />
       <p>کد ارسال شده به {phonenumber} را وارد کنید</p>
-      <ValidationOtp onSend={handleForgotPassword} />
+      <ValidationOtp
+        onChange={(otp) => {
+          latestOtp.current = otp;
+        }}
+        onSend={(otp) => {
+          latestOtp.current = otp;
+          submitForgotPassword();
+        }}
+      />
       {success && <p className="text-green-600 text-sm">{success}</p>}
       {error && <p className="text-red-600 text-sm">{error}</p>}
     </form>

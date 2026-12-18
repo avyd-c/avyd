@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   businessSchema,
+  changePasswordSchema,
   editUserSchema,
+  forgotPasswordSchema,
   normalizePhoneDigits,
   profileSchema,
 } from "./schemas";
@@ -117,6 +119,28 @@ describe("business config schemas (#205)", () => {
     ).toBe(false);
     expect(
       businessSchema.safeParse({ payment_methods: ["bitcoin"] }).success
+    ).toBe(false);
+  });
+});
+
+describe("forgot-password step validates only its visible field (#367)", () => {
+  it("accepts a valid new password without the invisible confirmPassword", () => {
+    expect(
+      forgotPasswordSchema.safeParse({ newPassword: "12345678" }).success
+    ).toBe(true);
+  });
+
+  it("keeps the Persian minimum-length message for a short password", () => {
+    const result = forgotPasswordSchema.safeParse({ newPassword: "123" });
+    expect(result.success).toBe(false);
+    expect(messages(result)).toContain(
+      "رمز عبور جدید باید حداقل ۸ کاراکتر باشد"
+    );
+  });
+
+  it("still requires confirmPassword on the change-password step", () => {
+    expect(
+      changePasswordSchema.safeParse({ newPassword: "12345678" }).success
     ).toBe(false);
   });
 });
