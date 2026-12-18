@@ -152,8 +152,11 @@ export const updateLoyaltyInfo = createAsyncThunk(
   }
 );
 
+// Distinct action types for the same reason as the update thunks above: the
+// user slice registers both, and one shared "User/verify" type would throw
+// while the slice is built (#370).
 export const verifyEmail = createAsyncThunk(
-  "User/verify",
+  "User/verifyEmail",
   async (
     body: {
       otp: string;
@@ -171,7 +174,7 @@ export const verifyEmail = createAsyncThunk(
 );
 
 export const verifyPhonenumber = createAsyncThunk(
-  "User/verify",
+  "User/verifyPhonenumber",
   async (
     body: {
       otp: string;

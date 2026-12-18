@@ -7,9 +7,16 @@ import {
   type ValidationOtpValues,
 } from "../schemas";
 import { otpDigits } from "@/libs/otp";
+import { otpSubmitState } from "../otp-submit";
+import { useAppSelector } from "@/store/hooks";
 
 interface IProps {
-  onSend: (otp: string) => void;
+  /**
+   * Fires with the six-digit code. A caller that returns its request promise
+   * keeps the button pending for that request too; a caller that returns
+   * nothing is covered by the user slice's `pending` while its thunk runs.
+   */
+  onSend: (otp: string) => void | Promise<unknown>;
   /**
    * Mirrors the current code to the parent. These boxes are their own form, so
    * a parent form that submits alongside them (the forgot-password step) can
@@ -23,12 +30,19 @@ const ValidationOtp: React.FC<IProps> = ({ onSend, onChange }) => {
     control: controlOtp,
     setValue: setOtpValue,
     getValues: getOtpValue,
+    watch: watchOtp,
+    handleSubmit: handleOtpSubmit,
     formState: { errors: otpErrors, isSubmitting: otpSubmitting },
   } = useForm<ValidationOtpValues>({
     resolver: zodResolver(validationOtpSchema),
     mode: "onChange",
     defaultValues: { otp: "" },
   });
+
+  // #370: the verify thunks register their pending in the user slice, so this
+  // flag is true for the whole request - not just the microtask in which the
+  // OTP form's own `isSubmitting` lives.
+  const requestPending = useAppSelector((state) => state.user.pending);
 
   const otpRefs = useRef<HTMLInputElement[]>([]);
   const handleOtpKeyDown = (
@@ -92,6 +106,23 @@ const ValidationOtp: React.FC<IProps> = ({ onSend, onChange }) => {
     }
   };
 
+  // `handleSubmit` is what makes `otpSubmitting` real at all: it used to be
+  // read while nothing ever invoked it. The awaited `onSend` keeps it true
+  // while a caller's request promise is in flight (#370).
+  const submitOtp = handleOtpSubmit(async ({ otp }) => {
+    try {
+      await onSend(otp);
+    } catch {
+      // Callers already surface their own errors (toast / field errors);
+      // rethrowing here would only become an unhandled rejection in onClick.
+    }
+  });
+
+  const button = otpSubmitState(
+    watchOtp("otp"),
+    requestPending || otpSubmitting
+  );
+
   return (
     <div className="max-w-min mx-auto">
       <div>
@@ -132,17 +163,12 @@ const ValidationOtp: React.FC<IProps> = ({ onSend, onChange }) => {
         />
 
         <button
-          disabled={
-            otpSubmitting ||
-            (getOtpValue().otp ? getOtpValue().otp.length !== 6 : true)
-          }
+          disabled={button.disabled}
           className="btn-primary mt-6"
-          onClick={() => {
-            onSend(getOtpValue().otp);
-          }}
+          onClick={submitOtp}
           type="button"
         >
-          {otpSubmitting ? "در حال بررسی..." : "تأیید"}
+          {button.label}
         </button>
       </div>
 
