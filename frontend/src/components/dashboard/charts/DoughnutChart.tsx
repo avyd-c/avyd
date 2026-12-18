@@ -14,7 +14,7 @@ import {
 } from "@/features/reports/chart-theme";
 import type { ChartState } from "@/features/reports/chart-series";
 import ChartSummaryTable from "./ChartSummaryTable";
-import { chartAriaLabel, sliceSummary } from "./chart-summary";
+import { chartView, sliceSummary } from "./chart-summary";
 import "./register";
 
 export interface DoughnutChartProps {
@@ -124,6 +124,7 @@ export default function DoughnutChart({
     () => buildOptions(formatValue, isDark, reducedMotion),
     [formatValue, isDark, reducedMotion]
   );
+  const view = chartView(state, title, STATE_MESSAGES);
 
   const palette = colors && colors.length > 0 ? colors : CHART_CATEGORICAL;
 
@@ -133,17 +134,14 @@ export default function DoughnutChart({
         {title}
       </h3>
 
-      <div
-        role="img"
-        aria-label={chartAriaLabel(title)}
-        className="relative h-[220px] md:h-[260px]"
-      >
-        {state === "ready" ? (
+      <div className="relative h-[220px] md:h-[260px]">
+        {view.role === "img" ? (
           <>
             <Doughnut
               data={data}
               options={options}
-              role="presentation"
+              role={view.role}
+              aria-label={view.label}
             />
             {centerValue && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -159,9 +157,12 @@ export default function DoughnutChart({
             )}
           </>
         ) : (
-          <div className="grid h-full place-items-center px-4">
+          <div
+            role={view.role}
+            className="grid h-full place-items-center px-4"
+          >
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
-              {STATE_MESSAGES[state]}
+              {view.message}
             </p>
           </div>
         )}

@@ -14,7 +14,7 @@ import {
 } from "@/features/reports/chart-series";
 import type { ReportsHourPoint } from "@/features/reports/types";
 import ChartSummaryTable from "./ChartSummaryTable";
-import { chartAriaLabel, hourlySummary } from "./chart-summary";
+import { chartView, hourlySummary } from "./chart-summary";
 import "./register";
 
 export interface HourlyBarChartProps {
@@ -140,27 +140,28 @@ export default function HourlyBarChart({
     () => buildOptions(data, formatValue, isDark, reducedMotion),
     [data, formatValue, isDark, reducedMotion]
   );
+  const view = chartView(state, title, STATE_MESSAGES);
 
   return (
     <Card>
       <h3 className="mb-4 text-lg font-semibold text-stone-900 dark:text-stone-100">
         {title}
       </h3>
-      <div
-        role="img"
-        aria-label={chartAriaLabel(title)}
-        className="h-[220px] md:h-[260px]"
-      >
-        {state === "ready" ? (
+      <div className="h-[220px] md:h-[260px]">
+        {view.role === "img" ? (
           <Bar
             data={chartData}
             options={options}
-            role="presentation"
+            role={view.role}
+            aria-label={view.label}
           />
         ) : (
-          <div className="grid h-full place-items-center px-4">
+          <div
+            role={view.role}
+            className="grid h-full place-items-center px-4"
+          >
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
-              {STATE_MESSAGES[state]}
+              {view.message}
             </p>
           </div>
         )}
