@@ -87,4 +87,76 @@ describe('ZarinpalService', () => {
       }
     });
   });
+
+  describe('gateway timeouts', () => {
+    // Every mock a test installs, so `afterEach` can undo them even when an
+    // assertion throws mid-test.
+    let restore: () => void = () => undefined;
+
+    afterEach(() => restore());
+
+    function stubFetch(error: unknown) {
+      const fetchMock = jest.fn().mockRejectedValue(error);
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      // A real signal, so the call always gets one, and no timer is armed for
+      // a gateway that never answers.
+      const timeout = jest
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValue(new AbortController().signal);
+      restore = () => {
+        globalThis.fetch = previousFetch;
+        timeout.mockRestore();
+      };
+      return { fetchMock, timeout };
+    }
+
+    it('a payment timeout rejects like a network failure', async () => {
+      const timedOut = new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError',
+      );
+      const { fetchMock, timeout } = stubFetch(timedOut);
+
+      // The same shape as any fetch rejection: the service does not wrap it,
+      // so the caller's existing catch maps it to the gateway-failure key.
+      await expect(
+        service({}).requestPayment({
+          amount: 1000,
+          callbackUrl: 'https://example.com/callback',
+          description: 'avyd subscription pro 1m',
+        }),
+      ).rejects.toBe(timedOut);
+
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/payment/request.json'),
+        expect.objectContaining({
+          signal: expect.any(AbortSignal) as unknown as AbortSignal,
+        }),
+      );
+    });
+
+    it('a verify abort rejects like a network failure', async () => {
+      const aborted = new DOMException(
+        'The operation was aborted',
+        'AbortError',
+      );
+      const { fetchMock, timeout } = stubFetch(aborted);
+
+      // Verify is retried by the caller, so a timeout must stay a plain
+      // rejection: the pending row is kept and the same key is reported.
+      await expect(
+        service({}).verifyPayment({ amount: 1000, authority: 'A0000001' }),
+      ).rejects.toBe(aborted);
+
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/payment/verify.json'),
+        expect.objectContaining({
+          signal: expect.any(AbortSignal) as unknown as AbortSignal,
+        }),
+      );
+    });
+  });
 });
