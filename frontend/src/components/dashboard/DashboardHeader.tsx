@@ -115,7 +115,7 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
             navEntryVisible(planLimits, "/dashboard/assistant") && (
             <Link
               href="/dashboard/assistant"
-              className="hidden lg:flex shrink-0 inline-flex items-center justify-center rounded-xl font-medium transition-all active:scale-[0.97] motion-reduce:active:scale-100 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-800 dark:text-stone-100 hover:border-ember-500 px-4 py-1.5 text-sm"
+              className="hidden lg:flex shrink-0 items-center justify-center rounded-xl font-medium transition-all active:scale-[0.97] motion-reduce:active:scale-100 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-800 dark:text-stone-100 hover:border-ember-500 px-4 py-1.5 text-sm"
             >
               <Sparkles className="w-4 h-4 me-1 text-ember-500" />
               <span className="hidden xl:inline">دستیار هوشمند</span>
