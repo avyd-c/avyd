@@ -24,8 +24,9 @@ type PaymentMethodKey = 'cash' | 'card' | 'credit' | 'unknown';
  * Cash registers and the per-register sales/shift report.
  *
  * Prisma rows are plain values; every read is owner-scoped and a foreign id is
- * a 404. The report groups orders in memory (the old contract's exact shape)
- * but filters cancelled orders in SQL.
+ * a 404. The report is aggregated in SQL (one grouped row per payment method,
+ * one row for the shifts) so an old register with an unbounded history costs
+ * constant memory, while the response keeps the old contract's exact shape.
  */
 @Injectable()
 export class CashRegisterService {
@@ -128,15 +129,38 @@ export class CashRegisterService {
     const createdAt = localDateWindow(query.from, query.to);
     const clockInAt = localDateWindow(query.from, query.to);
 
-    const orders = await this.prisma.order.findMany({
-      where: {
-        userId: ownerId,
-        cashRegisterId: cr.id,
-        status: { not: 'cancelled' },
-        ...(createdAt ? { createdAt } : {}),
-      },
-      select: { total: true, paymentMethod: true },
-    });
+    // Both halves are aggregated in PostgreSQL: a register's order and shift
+    // history is unbounded, and the report only needs the sums. `total` and the
+    // four shift money columns are Int, so `_sum` stays a JS number (null only
+    // when nothing matched) and the old arithmetic is reproduced exactly.
+    const [ordersByMethod, shiftAggregate] = await Promise.all([
+      this.prisma.order.groupBy({
+        by: ['paymentMethod'],
+        where: {
+          userId: ownerId,
+          cashRegisterId: cr.id,
+          status: { not: 'cancelled' },
+          ...(createdAt ? { createdAt } : {}),
+        },
+        _sum: { total: true },
+        _count: { _all: true },
+      }),
+      this.prisma.shift.aggregate({
+        where: {
+          ownerId,
+          cashRegisterId: cr.id,
+          status: 'closed',
+          ...(clockInAt ? { clockInAt } : {}),
+        },
+        _sum: {
+          openingCash: true,
+          closingCash: true,
+          expectedCash: true,
+          discrepancy: true,
+        },
+        _count: true,
+      }),
+    ]);
 
     const byMethod: Record<
       PaymentMethodKey,
@@ -147,60 +171,34 @@ export class CashRegisterService {
       credit: { orders: 0, total: 0 },
       unknown: { orders: 0, total: 0 },
     };
+    let orderCount = 0;
     let salesTotal = 0;
-    for (const o of orders) {
-      const total = o.total || 0;
-      const method = o.paymentMethod;
+    for (const row of ordersByMethod) {
+      const method = row.paymentMethod;
       const key: PaymentMethodKey =
         method === 'cash' || method === 'card' || method === 'credit'
           ? method
           : 'unknown';
-      byMethod[key].orders += 1;
+      const total = row._sum.total ?? 0;
+      const count = row._count._all;
+      byMethod[key].orders += count;
       byMethod[key].total += total;
+      orderCount += count;
       salesTotal += total;
     }
 
-    const shifts = await this.prisma.shift.findMany({
-      where: {
-        ownerId,
-        cashRegisterId: cr.id,
-        status: 'closed',
-        ...(clockInAt ? { clockInAt } : {}),
-      },
-      select: {
-        openingCash: true,
-        closingCash: true,
-        expectedCash: true,
-        discrepancy: true,
-      },
-    });
-    const shiftTotals = shifts.reduce<{
-      sessions: number;
-      openingCash: number;
-      closingCash: number;
-      expectedCash: number;
-      discrepancy: number;
-    }>(
-      (acc, s) => {
-        acc.sessions += 1;
-        acc.openingCash += s.openingCash || 0;
-        acc.closingCash += s.closingCash || 0;
-        acc.expectedCash += s.expectedCash || 0;
-        acc.discrepancy += s.discrepancy || 0;
-        return acc;
-      },
-      {
-        sessions: 0,
-        openingCash: 0,
-        closingCash: 0,
-        expectedCash: 0,
-        discrepancy: 0,
-      },
-    );
+    const shiftSums = shiftAggregate._sum;
+    const shiftTotals = {
+      sessions: shiftAggregate._count,
+      openingCash: shiftSums.openingCash ?? 0,
+      closingCash: shiftSums.closingCash ?? 0,
+      expectedCash: shiftSums.expectedCash ?? 0,
+      discrepancy: shiftSums.discrepancy ?? 0,
+    };
 
     return {
       cashRegister: CashRegisterSerializer.serialize(cr),
-      orders: { count: orders.length, total: salesTotal, byMethod },
+      orders: { count: orderCount, total: salesTotal, byMethod },
       shifts: shiftTotals,
     };
   }
