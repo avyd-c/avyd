@@ -15,7 +15,7 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-deploy-stdin.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-deploy-stdin.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/repo/scripts"
 

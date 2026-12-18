@@ -156,7 +156,7 @@ base (node:22-bookworm-slim + npm@11)
 
 | workflow | اجرا | کار |
 | --- | --- | --- |
-| `CI` (`.github/workflows/ci.yml`) | هر push/PR + دستی | `backend` · `frontend` · `admin` · سه image تولیدی · gate `CI success` |
+| `CI` (`.github/workflows/ci.yml`) | هر push/PR + دستی | `backend` · `frontend` · `admin` · harnessهای `scripts/tests` · سه image تولیدی · gate `CI success` |
 | `Deploy` (`.github/workflows/deploy.yml`) | بعد از `CI success` روی `main` + دستی | SSH، `scripts/deploy.sh`، smoke `/admin/`، rollback خودکار |
 
 `mobile` در CI نیست و گام‌هایش دستی می‌مانند. جدول زیر همان گام‌هایی است که

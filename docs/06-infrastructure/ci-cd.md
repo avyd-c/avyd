@@ -6,7 +6,7 @@
 
 | workflow | فایل | اجرا | کار |
 | --- | --- | --- | --- |
-| **CI** | `ci.yml` | هر push به `main`/`develop`، هر pull request، اجرای دستی | lint → test → build سه پکیج Node + build سه image تولیدی |
+| **CI** | `ci.yml` | هر push به `main`/`develop`، هر pull request، اجرای دستی | lint → test → build سه پکیج Node + همهٔ harnessهای `scripts/tests` + build سه image تولیدی |
 | **Deploy** | `deploy.yml` | فقط بعد از **CI سبز** روی push به `main`، یا اجرای دستی | SSH به سرور، checkout همان commit، اجرای `scripts/deploy.sh`، smoke `/admin/`، rollback خودکار در شکست |
 
 `mobile/` عمداً در CI نیست (Flutter روی runner نصب نیست)؛ دروازهٔ آن دستی است:
@@ -17,8 +17,9 @@
 
 ## ۱. CI
 
-هر job روی `ubuntu-24.04`، با Node `22` (همان base ایمیج‌ها) و `npm@11` اجرا
-می‌شود. ارتقای npm اجباری است: lockfileها با npm 11 ساخته شده‌اند و npm 10 که
+همهٔ jobها روی `ubuntu-24.04` اجرا می‌شوند؛ jobهای Node (`Backend`، `Frontend`،
+`Admin`) با Node `22` (همان base ایمیج‌ها) و `npm@11` اجرا
+می‌شوند. ارتقای npm اجباری است: lockfileها با npm 11 ساخته شده‌اند و npm 10 که
 همراه Node 22 می‌آید `npm ci` را رد می‌کند (کامنت `backend/Dockerfile`).
 
 | job | فرمان‌ها |
@@ -26,8 +27,9 @@
 | `Backend` | `npx prisma generate` · `npx eslint "{src,apps,libs,test}/**/*.ts"` (بدون `--fix`) · `npm test -- --ci` · `npm run build` |
 | `Frontend` | `npm run lint` · `npm run test` · `npm run build` با `NEXT_PUBLIC_API_URL=/api` |
 | `Admin` | `npm run lint` · `npm run test` · `npm run build` با `VITE_API_URL=/api` |
-| `Docker images` | `docker compose -f docker-compose.yml config --quiet` و `build backend frontend admin` — همان build ای که deploy اجرا می‌کند |
-| `CI success` | gate نهایی؛ فقط اگر هر چهار job `success` باشند سبز می‌شود |
+| `Scripts` | همهٔ `scripts/tests/*.sh` با `bash`؛ harnessها ماک هستند (بدون استک زنده، deploy واقعی یا شبکه) و چند تا فقط `docker compose config` را render می‌کنند |
+| `Docker images` | `docker compose -f docker-compose.yml config --quiet`، `docker compose -f docker-compose.dev.yml --env-file docker-compose.dev.env config --quiet` و `build backend frontend admin` — همان build ای که deploy اجرا می‌کند |
+| `CI success` | gate نهایی؛ فقط اگر هر پنج job `success` باشند سبز می‌شود |
 
 نکته‌ها:
 

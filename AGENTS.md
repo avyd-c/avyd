@@ -265,9 +265,10 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --
   `nginx:1.27-alpine`) and Dockerfiles pin `npm@11` because the lockfiles are npm-11-generated.
   The backend image installs OpenSSL (Prisma's schema engine needs it) and runs
   `prisma migrate deploy` before `node dist/main`.
-- CI/CD is `.github/workflows/ci.yml` (lint/test/build + the three image builds) and
-  `deploy.yml` (after green CI on `main`: SSH, checkout the same commit, run `scripts/deploy.sh`,
-  smoke `/admin/`, roll back on failure). Secrets and the server-side contract are in
+- CI/CD is `.github/workflows/ci.yml` (lint/test/build + the `scripts/tests` harnesses +
+  the three image builds) and `deploy.yml` (after green CI on `main`: SSH, checkout the same
+  commit, run `scripts/deploy.sh`, smoke `/admin/`, roll back on failure). Secrets and the
+  server-side contract are in
   [`docs/06-infrastructure/ci-cd.md`](docs/06-infrastructure/ci-cd.md). A laptop must not deploy
   over SSH; a merge into `main` is the deploy trigger.
 
@@ -364,10 +365,11 @@ issue number.
   and merge back into `main` (open a PR instead if branch protection requires one); naming:
   `feat/<n>-<slug>`, `fix/<n>-<slug>`. CI already triggers on `develop` too, in case it is created.
 - **CI is `.github/workflows/ci.yml`.** Every push and pull request runs backend, frontend,
-  admin and the three image builds; `CI success` is the single required check. The `Deploy`
-  workflow (`.github/workflows/deploy.yml`) deploys `main` after that check passes (SSH, same
-  commit, `scripts/deploy.sh`, `/admin/` smoke, rollback). The manual gate in §11 is still the
-  pre-push gate and the only gate for `mobile/`. Do not claim a run passed without the Actions log.
+  admin, every `scripts/tests` harness and the three image builds; `CI success` is the single
+  required check. The `Deploy` workflow (`.github/workflows/deploy.yml`) deploys `main` after
+  that check passes (SSH, same commit, `scripts/deploy.sh`, `/admin/` smoke, rollback). The
+  manual gate in §11 is still the pre-push gate and the only gate for `mobile/`. Do not claim a
+  run passed without the Actions log.
 - Selection and closing rules: [`.opencode/skills/issue-workflow/SKILL.md`](.opencode/skills/issue-workflow/SKILL.md).
 
 ---
@@ -377,8 +379,9 @@ issue number.
 Run the package's own command; do not chain across packages. For a backend gate use the
 read-only eslint form — `npm run lint` has `--fix` and would mutate the tree.
 
-CI runs the same Node gates (plus the three image builds) on every push and pull request; the
-commands below remain the pre-push gate and the only gate for `mobile/`.
+CI runs the same Node gates (plus the `scripts/tests` harnesses and the three image builds) on
+every push and pull request; the commands below remain the pre-push gate and the only gate for
+`mobile/`.
 
 ```bash
 # backend

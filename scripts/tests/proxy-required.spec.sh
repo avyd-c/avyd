@@ -5,7 +5,7 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-proxy-required.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-proxy-required.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/repo/scripts"
 
@@ -101,9 +101,14 @@ for token in 'curl -x http://proxy.example:8080' 'git -c http.proxy=' 'deploy pr
 done
 
 # 4. PROXY_URL still works through mocks (no network).
+# Ambient proxy variables are cleared exactly like run(): the script restores
+# whatever it inherited, so a developer behind a proxy would otherwise trip its
+# "proxy variables are still present after cleanup" check.
 : > "$TMP/env.log"
 if MOCK_CALL_LOG="$TMP/env.log" PATH="$TMP/bin:$PATH" \
-    env PROXY_URL=http://env-proxy.example:9090 \
+    env -u PROXY_URL -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+        -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY \
+        PROXY_URL=http://env-proxy.example:9090 \
     "$TMP/repo/scripts/update-with-proxy.sh" prod > "$TMP/env.out" 2>&1; then
   if grep -Fq 'curl -x http://env-proxy.example:9090' "$TMP/env.log"; then
     ok 'PROXY_URL is honoured when explicit'

@@ -29,8 +29,8 @@
 | `README.md` (ریشه) | «هیچ CI یا pre-commit hookی وجود ندارد» | **اصلاح شد** — badge و بخش «تست و کنترل کیفیت» به CI اشاره می‌کنند |
 
 > pre-commit hook واقعاً وجود ندارد. CI اما از ۲۰۲۶-۱۲-۱۰ در `.github/workflows/ci.yml`
-> هست: lint/test/build سه پکیج Node + build سه image؛ `Deploy` هم بعد از سبز شدن CI روی
-> `main` اجرا می‌شود.
+> هست: lint/test/build سه پکیج Node + همهٔ harnessهای `scripts/tests` + build سه image؛
+> `Deploy` هم بعد از سبز شدن CI روی `main` اجرا می‌شود.
 
 **مرجع:** [`../06-infrastructure/quality.md`](../06-infrastructure/quality.md) و
 [`../06-infrastructure/ci-cd.md`](../06-infrastructure/ci-cd.md).

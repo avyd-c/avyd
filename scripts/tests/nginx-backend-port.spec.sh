@@ -118,7 +118,7 @@ dev_bp="$(awk '/^[[:space:]]+BACKEND_PORT:/ {print $2}' <<<"$dev_nginx")"
 
 # 5. Render the same way the pinned image does: only BACKEND_PORT is expanded
 #    in the template, and the raw-mounted snippet keeps Nginx's variables.
-TMP="$(mktemp -d /tmp/opencode/avyd-nginx-port.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-nginx-port.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 if ! command -v envsubst >/dev/null; then
   bad 'envsubst unavailable — cannot verify rendered config'

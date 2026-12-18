@@ -3,12 +3,12 @@
 # missing/partial/placeholder SMS configuration instead of letting the console
 # adapter answer "sent" while no OTP is delivered.
 #
-# Config-only: every env file is synthetic in /tmp/opencode, and the real root
+# Config-only: every env file is synthetic in a temp dir, and the real root
 # .env is never read, printed or modified. No vendor is contacted.
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-sms-gate.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-sms-gate.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0

@@ -12,7 +12,8 @@
 | `Backend` | `prisma generate` · eslint بدون `--fix` · `npm test` · `npm run build` |
 | `Frontend` | `npm run lint` · `npm run test` · `npm run build` با `NEXT_PUBLIC_API_URL=/api` |
 | `Admin` | `npm run lint` · `npm run test` · `npm run build` با `VITE_API_URL=/api` |
-| `Docker images` | `docker compose config --quiet` + build سه image تولیدی |
+| `Scripts` | همهٔ `scripts/tests/*.sh` با `bash`؛ harnessها ماک هستند (بدون استک زنده، deploy واقعی یا شبکه) و چند تا فقط `docker compose config` را render می‌کنند |
+| `Docker images` | `docker compose -f docker-compose.yml config --quiet` · `docker compose -f docker-compose.dev.yml --env-file docker-compose.dev.env config --quiet` · build سه image تولیدی |
 | `CI success` | gate نهایی و تنها check لازم برای branch protection |
 
 CI به PostgreSQL/Redis نیاز ندارد (اسپک‌های بک‌اند unit هستند). trigger،
