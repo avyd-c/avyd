@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useId } from "react";
 import type { ControllerFieldState, ControllerRenderProps } from "react-hook-form";
 import { Control, Controller } from "react-hook-form";
 import { ImagePlus, X } from "lucide-react";
+import { shouldOpenFilePicker } from "./file-upload";
 // Note: forward imports below are fine; restructure imports.
 // Existing image URL is assumed to be already absolute/relative-final (the
 // parent passes `buildImageUrl(user.logo)`). Do NOT re-prefix here.
@@ -114,43 +115,50 @@ function FileUploadInput({
               </label>
             )}
 
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label={label ?? "انتخاب تصویر"}
-              className={`rounded-xl border border-dashed border-stone-300 dark:border-white/15 hover:border-ember-500 bg-white dark:bg-night-800 p-4 flex items-center gap-3 cursor-pointer transition motion-reduce:transition-none ${
-                fieldState.error ? "border-red-500" : ""
-              }`}
-              onClick={() => inputRef.current?.click()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+            {/* The remove control is a sibling of the dropzone, never a child:
+                a button nested in role="button" is invalid ARIA, and its
+                Enter/Space would otherwise open the picker instead of removing
+                the file. The wrapper keeps the control visually in place. */}
+            <div className="relative">
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label={label ?? "انتخاب تصویر"}
+                className={`rounded-xl border border-dashed border-stone-300 dark:border-white/15 hover:border-ember-500 bg-white dark:bg-night-800 py-4 ps-4 ${
+                  field.value instanceof File ? "pe-12" : "pe-4"
+                } flex items-center gap-3 cursor-pointer transition motion-reduce:transition-none ${
+                  fieldState.error ? "border-red-500" : ""
+                }`}
+                onClick={() => inputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (
+                    !shouldOpenFilePicker(e.key, e.target === e.currentTarget)
+                  )
+                    return;
                   e.preventDefault();
                   inputRef.current?.click();
-                }
-              }}
-            >
-              {preview ? (
-                <img
-                  src={preview}
-                  alt="preview"
-                  className="w-16 h-16 object-cover rounded-lg"
-                />
-              ) : (
-                <ImagePlus className="w-8 h-8 shrink-0 text-ember-600 dark:text-ember-500" />
-              )}
-              <span className="text-sm text-stone-600 dark:text-stone-300">
-                {field.value instanceof File
-                  ? (field.value as File).name
-                  : "انتخاب تصویر (اختیاری)"}
-              </span>
+                }}
+              >
+                {preview ? (
+                  <img
+                    src={preview}
+                    alt="preview"
+                    className="w-16 h-16 object-cover rounded-lg"
+                  />
+                ) : (
+                  <ImagePlus className="w-8 h-8 shrink-0 text-ember-600 dark:text-ember-500" />
+                )}
+                <span className="text-sm text-stone-600 dark:text-stone-300">
+                  {field.value instanceof File
+                    ? (field.value as File).name
+                    : "انتخاب تصویر (اختیاری)"}
+                </span>
+              </div>
               {field.value instanceof File && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    field.onChange("");
-                  }}
-                  className="ms-auto p-1 rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 text-stone-500 dark:text-stone-400"
+                  onClick={() => field.onChange("")}
+                  className="absolute end-4 top-1/2 -translate-y-1/2 p-1 rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 text-stone-500 dark:text-stone-400"
                   aria-label="حذف تصویر"
                 >
                   <X size={16} />
