@@ -70,20 +70,33 @@ else
   ENV_FILE="$ROOT/.env"
 fi
 
+unquote() {
+  # Strip surrounding whitespace and one pair of surrounding single or double
+  # quotes from a raw .env value. Shared by has_value and env_value so presence
+  # and value agree: VAR="x" and VAR='x' are present, VAR="" and VAR='' are not.
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+      -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" \
+      -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
 has_value() {
-  # Present, with at least one character after `=` that is neither a quote nor
-  # whitespace — so VAR=, VAR=" and VAR="   " all count as missing — and not a
-  # leftover placeholder from .env.sample.
-  grep -qE "^$1=[^\"[:space:]]" "$ENV_FILE" || return 1
-  ! grep -qE "^$1=$PLACEHOLDER" "$ENV_FILE"
+  # Present when an assignment of $1 has a non-empty value once unquoted, and
+  # is not a leftover placeholder from .env.sample.
+  local raw value
+  while IFS= read -r raw; do
+    value="$(printf '%s\n' "${raw#*=}" | unquote)"
+    case "$value" in
+      ''|"$PLACEHOLDER"*) continue ;;
+    esac
+    return 0
+  done < <(grep -E "^$1=" "$ENV_FILE" || true)
+  return 1
 }
 
 env_value() {
-  # Last value of $1 in ENV_FILE, trimmed of surrounding quotes and whitespace.
-  # Empty when unset. `|| true` keeps `set -euo pipefail` happy on a miss.
-  { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- |
-    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-        -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//"
+  # Last value of $1 in ENV_FILE, unquoted. Empty when unset. `|| true` keeps
+  # `set -euo pipefail` happy on a miss.
+  { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | unquote
 }
 
 echo "preflight: $ENV_FILE"
