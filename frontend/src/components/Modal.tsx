@@ -151,13 +151,13 @@ export default function Modal({
           type="button"
           onClick={onClose}
           aria-label="بستن"
-          className="absolute end-3 top-3 p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:text-stone-400 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
+          className="absolute end-3 top-3 w-9 h-9 grid place-items-center rounded-lg text-stone-400 hover:text-stone-600 dark:text-stone-400 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
         >
           <X size={18} />
         </button>
         <h3
           id={titleId}
-          className="text-lg font-semibold text-stone-900 dark:text-stone-100 pe-8 mb-4"
+          className="text-lg font-semibold text-stone-900 dark:text-stone-100 pe-12 mb-4"
         >
           {title}
         </h3>

@@ -137,6 +137,16 @@ export function countBadgeLabel(
 }
 
 /**
+ * Accessible name of the sidebar collapse toggle. It describes the next
+ * action, not the current state: a collapsed rail offers «باز کردن منو» and an
+ * expanded one «جمع کردن منو», so a screen reader never hears "collapse" on a
+ * button that expands.
+ */
+export function sidebarToggleLabel(isFull: boolean): string {
+  return isFull ? "جمع کردن منو" : "باز کردن منو";
+}
+
+/**
  * Destination hrefs of the object entries in a nav source
  * (`href: "/dashboard/..."`). Only array data counts as nav; a JSX link
  * (`href="..."`) is a card or a profile shortcut and is deliberately not part

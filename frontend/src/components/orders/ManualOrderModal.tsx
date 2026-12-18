@@ -412,6 +412,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <select
+            aria-label="نوع سفارش"
             value={type}
             onChange={(e) => setType(e.target.value)}
             className={inputClasses}
@@ -421,12 +422,14 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
             <option value="delivery">ارسال</option>
           </select>
           <input
+            aria-label="میز"
             placeholder="میز (اختیاری)"
             value={table}
             onChange={(e) => setTable(e.target.value)}
             className={inputClasses}
           />
           <input
+            aria-label="نام مشتری"
             placeholder="نام مشتری"
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
@@ -466,12 +469,14 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input
+            aria-label="تلفن مشتری"
             placeholder="تلفن مشتری (برای اعتباری الزامی)"
             value={customerPhone}
             onChange={(e) => setCustomerPhone(e.target.value)}
             className={inputClasses}
           />
           <input
+            aria-label="یادداشت"
             placeholder="یادداشت (اختیاری)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

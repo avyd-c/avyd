@@ -10,7 +10,13 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { toggleSidebarSmall } from "@/store/ui/uiSlice";
 import React, { JSX } from "react";
 import { UserType } from "@/store/user/userSlice";
-import { canSeeLink, countBadgeLabel, groupSections, isActiveLink } from "@/libs/shell";
+import {
+  canSeeLink,
+  countBadgeLabel,
+  groupSections,
+  isActiveLink,
+  sidebarToggleLabel,
+} from "@/libs/shell";
 import { visibleNavLinks } from "@/features/subscription/nav-gate";
 
 interface SidebarLink {
@@ -68,7 +74,7 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
 
         <button
           onClick={() => dispatch(toggleSidebarSmall())}
-          aria-label="جمع کردن منو"
+          aria-label={sidebarToggleLabel(isSidebarFull)}
           className="hidden md:flex absolute -left-4 top-16 z-50 min-w-9 h-9 justify-center items-center rounded-full border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 shadow-sm hover:border-ember-500 transition-colors motion-reduce:transition-none cursor-pointer"
         >
           <ArrowRightFromLine
