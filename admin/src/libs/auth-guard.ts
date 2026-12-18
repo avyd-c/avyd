@@ -8,6 +8,17 @@ export function isAdminRole(role: unknown): boolean {
   return role === ADMIN_ROLE;
 }
 
+/**
+ * The login page only redirects an already-authenticated visitor when that
+ * session is an admin. A customer/owner cookie on the shared domain must not
+ * bounce the visitor away from the form.
+ */
+export function shouldRedirectFromLogin(
+  user: { role?: unknown } | null,
+): boolean {
+  return !!user && isAdminRole(user.role);
+}
+
 export interface GuardState {
   user: { role?: unknown } | null;
   pending: boolean;
