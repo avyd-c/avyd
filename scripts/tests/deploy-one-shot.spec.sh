@@ -28,7 +28,9 @@ if [ "$sub" = inspect ]; then
   exit 0
 fi
 if [ "$sub" != compose ]; then exit 0; fi
-if [ "${1:-}" = -f ]; then shift 2; fi
+files=''
+while [ "${1:-}" = -f ]; do files="$files ${2:-}"; shift 2; done
+if [ -n "$files" ]; then printf '%s\n' "${files# }" >> "${MOCK_FILES_LOG:-/dev/null}"; fi
 cmd="${1:-}"; shift || true
 case "$cmd" in
   config)
@@ -136,10 +138,14 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   : > "$TMP/wait.log"
   : > "$TMP/up.log"
   : > "$TMP/seq.log"
+  : > "$TMP/files.log"
   {
     printf 'JWT_ACCESS_SECRET=x\n'
     printf 'JWT_REFRESH_SECRET=y\n'
     printf 'NEXT_PUBLIC_API_URL=/api\n'
+    if [ -n "${RUN_NGINX_CONF_FILE:-}" ]; then
+      printf 'NGINX_CONF_FILE=%s\n' "$RUN_NGINX_CONF_FILE"
+    fi
     if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
   } > "$TMP/repo/.env"
   # The dev stack's own driver lives in docker-compose.dev.env, never in the
@@ -159,6 +165,7 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     MOCK_UP_LOG="$TMP/up.log" MOCK_PROFILE_GATE="${RUN_PROFILE_GATE:-0}" \
     MOCK_SEQ_LOG="$TMP/seq.log" MOCK_NGINX_T_RC="${RUN_NGINX_T_RC:-0}" \
     MOCK_NGINX_RELOAD_RC="${RUN_NGINX_RELOAD_RC:-0}" \
+    MOCK_FILES_LOG="$TMP/files.log" \
     MOCK_SVCS="${RUN_SVCS:-}" MOCK_STATE_minio_init="${RUN_MINIO_STATE:-exited no-healthcheck}" \
     MOCK_STATE_minio="${RUN_MINIO_SVC_STATE:-running healthy}" \
     MOCK_STATE_nginx="${RUN_NGINX_STATE:-running healthy}" \
@@ -204,6 +211,12 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   fi
   if [ -n "${RUN_FORBID_SEQ:-}" ] && grep -qF -- "$RUN_FORBID_SEQ" "$TMP/seq.log"; then
     why="$why seq-has[$RUN_FORBID_SEQ];"
+  fi
+  if [ -n "${RUN_EXPECT_COMPOSE_FILE:-}" ] && ! grep -qF -- "$RUN_EXPECT_COMPOSE_FILE" "$TMP/files.log"; then
+    why="$why files!~[$RUN_EXPECT_COMPOSE_FILE];"
+  fi
+  if [ -n "${RUN_FORBID_COMPOSE_FILE:-}" ] && grep -qF -- "$RUN_FORBID_COMPOSE_FILE" "$TMP/files.log"; then
+    why="$why files-has[$RUN_FORBID_COMPOSE_FILE];"
   fi
 
   if [ -z "$why" ]; then
@@ -337,6 +350,42 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_RELOAD_RC=1 \
 RUN_PROFILE=local RUN_SVCS=$'backend\nfrontend' RUN_NGINX_STATE='exited no-healthcheck' \
   RUN_FORBID_SEQ='exec ' RUN_EXPECT_TEXT='nginx: not running yet, reload skipped' \
   run_case deploy-nginx-reload-skips-cold deploy.sh 0 no 'RESULT          : PASS' PASS
+
+# 22-25. Issue #340: rollback.sh must select the same compose file list as
+# deploy.sh, so a rollback on a TLS stack keeps the 443 host mapping (#214).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_EXPECT_COMPOSE_FILE=docker-compose.tls.yml \
+  run_case rollback-nginx-tls-overlay rollback.sh 0 no 'RESULT          : PASS' PASS
+# 23. deploy.sh is the reference: the same .env selects the overlay there too.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_EXPECT_COMPOSE_FILE=docker-compose.tls.yml \
+  run_case deploy-nginx-tls-overlay deploy.sh 0 no 'RESULT          : PASS' PASS
+# 24. HTTP-only (the default): the overlay must not appear.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
+  run_case rollback-http-no-tls-overlay rollback.sh 0 no 'RESULT          : PASS' PASS
+# 25. The dev stack stays HTTP-only even when the root .env selects TLS.
+RUN_TARGET=dev RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
+  run_case rollback-dev-never-tls-overlay rollback.sh 0 no 'RESULT          : PASS' PASS
+
+# 26-29. Issue #340: rollback.sh runs the same #251 nginx -t then reload step
+# as deploy.sh, in the same order and with the same failure semantics.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_EXPECT_SEQ='up>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
+  run_case rollback-nginx-reload-after-up rollback.sh 0 no 'RESULT          : PASS' PASS
+# 27. A config that fails nginx -t fails the rollback and is never reloaded.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_T_RC=1 \
+  RUN_FORBID_SEQ='nginx -s reload' \
+  run_case rollback-nginx-not-reloaded-when-test-fails rollback.sh 1 no 'nginx -t rejected' FAIL
+# 28. A reload that fails after a passing nginx -t still fails the rollback.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_RELOAD_RC=1 \
+  run_case rollback-nginx-reload-failure rollback.sh 1 no 'nginx -s reload failed' FAIL
+# 29. Cold rollback: nginx not running yet -> skip the reload quietly.
+RUN_PROFILE=local RUN_SVCS=$'backend\nfrontend' RUN_NGINX_STATE='exited no-healthcheck' \
+  RUN_FORBID_SEQ='exec ' RUN_EXPECT_TEXT='nginx: not running yet, reload skipped' \
+  run_case rollback-nginx-reload-skips-cold rollback.sh 0 no 'RESULT          : PASS' PASS
 
 printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

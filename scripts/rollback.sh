@@ -6,7 +6,8 @@
 # hand-typed `git checkout -B` plus the same `up -d --build`, health wait and smoke
 # test as the deploy. This script is that sequence, transcribed and assertive.
 #
-# The preflight, up, health-wait, smoke-test and report code is deliberately a
+# The preflight, compose file list (including the opt-in TLS overlay), up,
+# health-wait, nginx reload, smoke-test and report code is deliberately a
 # verbatim copy of scripts/deploy.sh rather than a shared library: these two
 # scripts are the only things allowed to mutate a server, and a rollback must
 # keep working when the deploy path is being changed. The copy is cheap; a
@@ -62,9 +63,11 @@ usage() {
   cat <<'EOF'
 usage: rollback.sh [prod|dev] [<good-sha>]
 
-  prod  (default)  the production stack: docker-compose.yml, project avyd
+  prod  (default)  the production stack: docker-compose.yml, project avyd;
+                   with NGINX_CONF_FILE=nginx-tls.conf in .env also
+                   docker-compose.tls.yml (the opt-in 443 host port)
   dev              the development stack: docker-compose.dev.yml, project
-                   avyd-dev
+                   avyd-dev (HTTP only)
 
   <good-sha>       the commit to go back to. Omitted means HEAD~1 — the commit
                    before the one currently checked out.
@@ -72,7 +75,7 @@ usage: rollback.sh [prod|dev] [<good-sha>]
 Options:
   -h, --help       print this text and exit
 
-Rolls back in five steps, all asserted:
+Rolls back in six steps, all asserted:
   1. preflight   — required secrets (prod only), a valid compose config, the
                    baked NEXT_PUBLIC_API_URL, exactly one running stack, and a
                    clean tree (required for both targets here, see below)
@@ -80,7 +83,10 @@ Rolls back in five steps, all asserted:
                    will be checked out on, then `git checkout -B rollback/<sha>`
   3. up -d --build on the checked-out good commit
   4. a health wait bounded by DEPLOY_TIMEOUT, failing at the deadline
-  5. six smoke checks through the published Nginx port, with the port resolved
+  5. nginx -t inside the running Nginx, then nginx -s reload, so a rollback
+                   that only changed bind-mounted Nginx files actually takes
+                   effect (#251); skipped when Nginx is not running yet
+  6. six smoke checks through the published Nginx port, with the port resolved
                    from Docker and never from a shell variable
 
 Then it prints the report block: profile, stack, commit, per-service health,
@@ -188,6 +194,22 @@ case "$TARGET" in
   dev)  CFILE=docker-compose.dev.yml ;;
 esac
 
+# One list for every compose invocation in this script, built exactly as
+# deploy.sh builds it (#340). The TLS overlay only adds the 443 host mapping
+# (#214), so it is opt-in: a production rollback uses it only when the root
+# .env selects the TLS template. The dev stack stays HTTP-only and never gets
+# the overlay.
+#
+# This is a copy, not a shared function, for the reason in the header: a
+# rollback must keep working while the deploy path is being changed. Keep the
+# two selections identical when either is edited.
+COMPOSE_FILES=(-f "$CFILE")
+if [ "$TARGET" = prod ] &&
+  grep -qE '^NGINX_CONF_FILE=nginx-tls\.conf[[:space:]]*$' .env 2>/dev/null; then
+  COMPOSE_FILES+=(-f docker-compose.tls.yml)
+fi
+COMPOSE_DISPLAY="${COMPOSE_FILES[*]}"
+
 # The two project names, taken from each compose file's `name:` key. Only nginx
 # publishes a host port in either stack and both publish 8080 by default
 # (NGINX_PORT in prod, DEV_NGINX_PORT in dev), so
@@ -228,7 +250,7 @@ add_line() { # <table variable> <line> — append one line, no temp file, no eva
 print_report() {
   printf '\n'
   printf 'DEPLOY PROFILE : DEPLOY_PROFILE=%s PWD=%s\n' "${DEPLOY_PROFILE:-<unset>}" "$PWD"
-  printf 'STACK          : %s -> %s\n' "$TARGET" "$CFILE"
+  printf 'STACK          : %s -> %s\n' "$TARGET" "$COMPOSE_DISPLAY"
   printf 'COMMIT         : %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
   printf 'PREFLIGHT      : secrets %s; compose config %s; only-one-stack %s; tree %s\n' \
     "$PREFLIGHT_SECRETS" "$PREFLIGHT_CONFIG" "$PREFLIGHT_STACK" "$PREFLIGHT_TREE"
@@ -255,8 +277,8 @@ fail() { # <cause category> [detail]
   fi
   print_report FAIL
   printf '\ntriage: %s\n' "$CAUSE" >&2
-  printf '  next: docker compose -f %s logs --tail=50 %s\n' \
-    "$CFILE" "${LOGS_SERVICE:-backend}" >&2
+  printf '  next: docker compose %s logs --tail=50 %s\n' \
+    "$COMPOSE_DISPLAY" "${LOGS_SERVICE:-backend}" >&2
   printf '  no automatic recovery was attempted, and this script does not undo a\n' >&2
   printf '  rollback by itself: read that log, then pick a known-good commit and run\n' >&2
   printf '  scripts/rollback.sh again with an explicit <good-sha>.\n' >&2
@@ -283,7 +305,7 @@ count_lines() {
 
 printf '== avyd rollback ==\n'
 printf 'root   : %s\n' "$ROOT"
-printf 'target : %s (%s)\n' "$TARGET" "$CFILE"
+printf 'target : %s (%s)\n' "$TARGET" "$COMPOSE_DISPLAY"
 printf 'timeout: %ss\n' "$DEPLOY_TIMEOUT"
 
 # ── preflight (skill §3) ─────────────────────────────────────────────────────
@@ -317,12 +339,12 @@ fi
 # §3a, second half — Compose is the authority on the `:?` set and validates
 # without printing a value. An invalid config would otherwise surface as an
 # opaque build error after minutes of waiting.
-if docker compose -f "$CFILE" config --quiet; then
+if docker compose "${COMPOSE_FILES[@]}" config --quiet; then
   PREFLIGHT_CONFIG='valid'
-  printf 'compose config: valid (%s)\n' "$CFILE"
+  printf 'compose config: valid (%s)\n' "$COMPOSE_DISPLAY"
 else
   PREFLIGHT_CONFIG='invalid'
-  fail "docker compose -f $CFILE config --quiet exited non-zero" \
+  fail "docker compose $COMPOSE_DISPLAY config --quiet exited non-zero" \
     'A `:?` secret is missing from the root .env, the compose file has a syntax error, or this checkout has no .env. Nothing was started.'
 fi
 
@@ -476,7 +498,7 @@ if [ "$STORAGE_S3" = 1 ]; then
 fi
 
 printf '\n== up ==\n'
-if docker compose -f "$CFILE" up -d --build --remove-orphans; then
+if docker compose "${COMPOSE_FILES[@]}" up -d --build --remove-orphans; then
   printf 'up: containers created\n'
 else
   LOGS_SERVICE=backend
@@ -496,7 +518,7 @@ printf '\n== health (deadline %ss) ==\n' "$DEPLOY_TIMEOUT"
 # nothing here hardcodes the `avyd-` container-name prefix — the dev
 # project's containers are named `avyd-dev-<svc>-1`. The unquoted `$svcs`
 # in the loops below is deliberate word splitting of a cached newline-joined list.
-svcs="$(docker compose -f "$CFILE" config --services 2>/dev/null)" || svcs=''
+svcs="$(docker compose "${COMPOSE_FILES[@]}" config --services 2>/dev/null)" || svcs=''
 if [ -z "$svcs" ]; then
   LOGS_SERVICE=backend
   fail 'the service list could not be read' \
@@ -507,7 +529,7 @@ svcs_flat="${svcs//$'\n'/ }"
 
 svc_state() { # "<container state> <health>", or "missing" when there is no container
   local cid
-  cid="$(docker compose -f "$CFILE" ps -aq "$1" 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose "${COMPOSE_FILES[@]}" ps -aq "$1" 2>/dev/null | head -n1 || true)"
   if [ -z "$cid" ]; then
     printf 'missing\n'
   else
@@ -548,7 +570,7 @@ if [ -n "$ONE_SHOT_SVCS" ]; then
   for svc in $ONE_SHOT_SVCS; do
     case " $svcs_flat " in *" $svc "*) ;; *) continue ;; esac
     one_rc=0
-    timeout "$DEPLOY_TIMEOUT" docker compose -f "$CFILE" wait "$svc" || one_rc=$?
+    timeout "$DEPLOY_TIMEOUT" docker compose "${COMPOSE_FILES[@]}" wait "$svc" || one_rc=$?
     case "$one_rc" in
       0)
         add_line HEALTH_TABLE \
@@ -558,7 +580,7 @@ if [ -n "$ONE_SHOT_SVCS" ]; then
       124)
         LOGS_SERVICE="$svc"
         fail "one-shot service $svc did not exit within ${DEPLOY_TIMEOUT}s" \
-          "docker compose -f $CFILE wait $svc timed out; read that service log before retrying."
+          "docker compose $COMPOSE_DISPLAY wait $svc timed out; read that service log before retrying."
         ;;
       *)
         LOGS_SERVICE="$svc"
@@ -616,6 +638,43 @@ if [ "$pending" -ne 0 ]; then
     'The budget is a failure, not a longer wait, and there is deliberately no retry loop: on a crash-looping backend it only burns the budget again. nginx pending is usually a symptom — it depends_on backend and frontend with condition: service_healthy, so read those two logs first.'
 fi
 
+# ── nginx config reload (#251, mirrored by #340) ────────────────────────────
+# `up -d --build` only recreates a service whose image or definition changed.
+# A rollback that edits only bind-mounted Nginx files (nginx.conf,
+# nginx-tls.conf, snippets/) leaves the running Nginx with its old in-memory
+# config (#210: /api/health/metrics stayed public until a manual reload).
+# Validate what is mounted NOW and reload only after that passes: a broken
+# config fails the rollback while the old, working config keeps serving.
+# A cold rollback may reach this point with Nginx still starting; Compose has
+# just started it from the new files, so there is nothing to reload and the
+# step is skipped quietly.
+#
+# Same block as deploy.sh, kept in sync by hand (see the header for why).
+
+printf '\n== nginx config ==\n'
+case "$(svc_state nginx)" in
+  running*)
+    nginx_test_out=''
+    if ! nginx_test_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -t 2>&1)"; then
+      printf '%s\n' "$nginx_test_out" >&2
+      LOGS_SERVICE=nginx
+      fail 'nginx -t rejected the mounted Nginx configuration' \
+        'The running Nginx was NOT reloaded and keeps serving its last good config. Read the nginx -t output above, fix the Nginx files (nginx/*.conf, nginx/snippets/, nginx/tls/), then roll back again.'
+    fi
+    nginx_reload_out=''
+    if ! nginx_reload_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -s reload 2>&1)"; then
+      printf '%s\n' "$nginx_reload_out" >&2
+      LOGS_SERVICE=nginx
+      fail 'nginx -s reload failed after a successful nginx -t' \
+        'The mounted config is valid but the running Nginx did not accept the reload; read the nginx log before retrying.'
+    fi
+    printf 'nginx: config valid, reloaded\n'
+    ;;
+  *)
+    printf 'nginx: not running yet, reload skipped (Compose started it with the new config)\n'
+    ;;
+esac
+
 # ── smoke test (skill §5) ────────────────────────────────────────────────────
 
 printf '\n== smoke ==\n'
@@ -637,25 +696,25 @@ fi
 # daemon that publishes both 0.0.0.0 and [::], `P` would become "8080\n8080" and
 # trip the numeric guard below — failing a stack whose every container is healthy,
 # which is the same expensive failure this resolution exists to prevent.
-port_raw="$(docker compose -f "$CFILE" port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
+port_raw="$(docker compose "${COMPOSE_FILES[@]}" port nginx 80 2>/dev/null | sed 's/.*://' | head -n1 || true)"
 P="$port_raw"
 if [ -z "$P" ]; then
   LOGS_SERVICE=nginx
-  fail "the published port could not be resolved from $CFILE" \
+  fail "the published port could not be resolved from $COMPOSE_DISPLAY" \
     'docker compose port nginx 80 returned nothing, so nginx is not publishing. The port is never guessed from a shell variable or hardcoded.'
 fi
 case "$P" in
   *[!0-9]*)
     LOGS_SERVICE=nginx
-    fail "docker compose -f $CFILE port nginx 80 returned a non-numeric port: $P" \
+    fail "docker compose $COMPOSE_DISPLAY port nginx 80 returned a non-numeric port: $P" \
       'Refusing to probe it.'
     ;;
 esac
 
 BASE="http://127.0.0.1:${P}"
 # Printed so a reader can tell our stack apart from an unrelated listener.
-printf 'smoke test target: %s  (resolved from docker compose -f %s port nginx 80)\n' \
-  "$BASE" "$CFILE"
+printf 'smoke test target: %s  (resolved from docker compose %s port nginx 80)\n' \
+  "$BASE" "$COMPOSE_DISPLAY"
 
 smoke_abort() { # <cause> <detail> <service to read next> <row label> <row observed>
   # The failing check still gets its row, so a report whose SMOKE section reads
