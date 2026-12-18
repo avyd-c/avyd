@@ -21,9 +21,13 @@ import 'package:equatable/equatable.dart';
 
 /// یک ردیف فشردهٔ سفارش — همان ۹ فیلدی که سرور می‌فرستد.
 ///
-/// عمداً آیتم‌های سفارش، شمارهٔ مشتری و تاریخچه اینجا **نیست**:
-// `OrderFeedItemResponse` در بک‌اند هم آن‌ها را نمی‌فرستد تا فید سبک بماند
-/// (`backend/src/order/order.service.ts:93-98`).
+/// عمداً آیتم‌های سفارش و تاریخچه اینجا **نیست**: `OrderFeedItemResponse` در
+/// بک‌اند هم آن‌ها را نمی‌فرستد تا فید سبک بماند
+/// (`backend/src/order/services/order.service.ts`).
+///
+/// تلفن مشتری هم در فید نمی‌آید (اعتبار پیگیری سفارش است)، ولی اگر ردیف از
+/// پاسخ کامل فهرست/جزئیات ساخته شود نگه داشته می‌شود تا جستجوی تلفن بعد از
+/// پول بعدی از دست نرود (#384).
 class OrderFeedItem extends Equatable {
   const OrderFeedItem({
     required this.id,
@@ -35,6 +39,7 @@ class OrderFeedItem extends Equatable {
     required this.createdAt,
     required this.updatedAt,
     this.table,
+    this.customerPhone,
   });
 
   factory OrderFeedItem.fromJson(Map<String, dynamic> json) => OrderFeedItem(
@@ -45,6 +50,8 @@ class OrderFeedItem extends Equatable {
     // برای سفارش سرو در محل.
     table: json['table'] as String?,
     customerName: json['customerName'] as String? ?? '',
+    // فید آن را ندارد؛ فهرست/جزئیات دارد. خالی یعنی «نمی‌دانیم».
+    customerPhone: _wireText(json['customerPhone'] as String?),
     status: json['status'] as String? ?? 'pending',
     total: (json['total'] as num?)?.toInt() ?? 0,
     createdAt: json['createdAt'] as String? ?? '',
@@ -59,6 +66,10 @@ class OrderFeedItem extends Equatable {
 
   final String? table;
   final String customerName;
+
+  /// تلفن مشتری اگر از پاسخ کامل (فهرست/جزئیات) شناخته شده باشد؛ `null` یعنی
+  /// فید چیزی نگفته و نمی‌دانیم.
+  final String? customerPhone;
 
   /// `pending confirmed preparing ready served completed cancelled`
   final String status;
@@ -80,6 +91,7 @@ class OrderFeedItem extends Equatable {
     type,
     table,
     customerName,
+    customerPhone,
     status,
     total,
     createdAt,

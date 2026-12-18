@@ -50,6 +50,18 @@ void main() {
       expect(page.hasChanges, isFalse);
     });
 
+    test('تلفن اگر در پاسخ باشد خوانده می‌شود و غایب null می‌ماند', () {
+      final page = parseOrderFeed(<String, dynamic>{
+        'serverTime': '2026-10-16T08:05:00.000Z',
+        'updated': <Object?>[
+          <String, dynamic>{...itemJson('1'), 'customerPhone': '09123456789'},
+          itemJson('2'),
+        ],
+      });
+      expect(page.updated.first.customerPhone, '09123456789');
+      expect(page.updated.last.customerPhone, isNull);
+    });
+
     test('جفت کِرسر ادامه را می‌خواند و غایب را null می‌گذارد', () {
       final page = parseOrderFeed(<String, dynamic>{
         'serverTime': '2026-10-16T08:05:00.000Z',
