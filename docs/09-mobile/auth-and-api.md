@@ -77,6 +77,7 @@
 | ۴۰۱ مسیرهای auth هرگز refresh/retry نمی‌شود | `Endpoints.authEndpoints.contains(request.path)` در `shouldRetryAfter401` | ۴۰۱ آن‌ها خودِ پاسخ است (رمز/کد اشتباه)، نه نشست کهنه؛ هم از حلقه جلوگیری می‌کند و هم سهمیهٔ refresh را نمی‌سوزاند |
 | هر درخواست فقط یک تکرار | `RequestOptions.extra['avyd.retried']` | جلوگیری از حلقه |
 | refresh ۴۰۱/۴۰۳ خورد ⇒ نشست بسته می‌شود | `ApiClient.clearCookies()` + `onSessionExpired` | کوکی معیوب پاک می‌شود، `SessionController` به `signedOut` می‌رود و router به `/login` |
+| تکرارِ بعد از refresh موفق هم ۴۰۱ خورد ⇒ نشست بسته می‌شود | `AuthInterceptor._endSessionOnce` | توکن تازه هم پذیرفته نشد؛ تمدید دوباره فقط حلقه می‌سازد (#387) |
 | refresh ۴۲۹/تایم‌اوت/۵xx ⇒ گذرا، بدون logout | `AuthInterceptor._recoverAfterRefresh` | خطای refresh همان‌طور به UI می‌رسد و نشست دست‌نخورده می‌ماند |
 | درخواست ۴۰۱ هرگز معلق نمی‌ماند | `_recoverAfterRefresh` همیشه `handler.resolve`/`next` را صدا می‌زند | صفحه اسپینر نمی‌ماند و `FeedPoller` زنجیرهٔ ۳۰ ثانیه‌ای را حفظ می‌کند |
 | ترتیب اینترسپتورها | `CookieManager` **قبل** از `AuthInterceptor` | وگرنه خودِ درخواست refresh کوکی نمی‌برد |
@@ -122,7 +123,9 @@
 
 **نکتهٔ refresh:** اگر `POST /auth/refresh` با ۴۲۹/تایم‌اوت/۵xx شکست بخورد،
 نشست بسته نمی‌شود و همان خطا به UI می‌رسد؛ فقط ۴۰۱/۴۰۳ واقعیِ refresh یعنی
-«نشست منقضی» و کوکی‌ها را پاک می‌کند. در هر حالت، درخواستِ ۴۰۱ منتظر
+«نشست منقضی» و کوکی‌ها را پاک می‌کند. اگر refresh موفق شود ولی درخواستِ
+تکرارشده هم ۴۰۱ بگیرد، همان بستن نشست یک‌بار اجرا می‌شود (۴۰۱های هم‌زمان یک
+موج‌اند و فقط یک اعلام می‌دهند). در هر حالت، درخواستِ ۴۰۱ منتظر
 سرانجام می‌گیرد و معلق نمی‌ماند.
 
 **اولویت متن:** اول `failure.serverMessage` (خودش از `backend/src/i18n/fa`

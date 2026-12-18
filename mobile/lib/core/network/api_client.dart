@@ -220,7 +220,8 @@ class ApiClient {
 ///    پس همهٔ آن‌ها **یک** refresh مشترک (`_refreshing`) را await می‌کنند و بعد
 ///    درخواست خودشان را یک‌بار تکرار می‌کنند.
 /// 2. **فقط یک تکرار.** `retried` روی `RequestOptions.extra` علامت می‌زند؛
-///    اگر درخواست تکراری هم ۴۰۱ گرفت، زنجیره متوقف می‌شود.
+///    اگر درخواست تکراری هم ۴۰۱ گرفت، زنجیره متوقف می‌شود و **نشست بسته
+///    می‌شود** (issue #387) — توکن تازه هم پذیرفته نشد، پس تمدید بی‌فایده است.
 /// 3. **مسیرهای auth (و خود refresh) هرگز retry نمی‌شوند** — ۴۰۱ آن‌ها پاسخ
 ///    است، نه نشست کهنه (`Endpoints.authEndpoints`).
 /// 4. **این الگو کپیِ عیناً `libs/axios.ts` است** (`refreshPromise` + `_retry`).
@@ -244,6 +245,16 @@ class AuthInterceptor extends InterceptorsWrapper {
   static const String retriedKey = 'avyd.retried';
 
   final _refreshing = SingleFlight<void>();
+
+  /// شمارهٔ موج refresh.
+  ///
+  /// همهٔ ۴۰۱های هم‌زمان به **یک** refresh مشترک می‌پیوندند، پس یک موج مشترک
+  /// دارند؛ اعلام انقضای نشست هم حداکثر یک‌بار در هر موج انجام می‌شود. موج بعدی
+  /// (نشست تازه یا ۴۰۱ دیرتر) شمارهٔ تازه می‌گیرد و می‌تواند دوباره اعلام کند.
+  int _refreshWave = 0;
+
+  /// آخرین موجی که انقضای نشست برایش اعلام شده است.
+  int _expiredWave = 0;
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
@@ -270,10 +281,14 @@ class AuthInterceptor extends InterceptorsWrapper {
     DioException original,
     ErrorInterceptorHandler handler,
   ) async {
+    final wave = _joinRefreshWave();
     try {
       await _refreshing.run(_refresh);
     } on DioException catch (error) {
       final expired = isSessionExpiredStatus(error.response?.statusCode);
+      if (expired) {
+        await _endSessionOnce(wave);
+      }
       // انقضای واقعی ⇒ خطای اصلی؛ خطای گذرا (۴۲۹/تایم‌اوت/۵xx) ⇒ همان خطای
       // refresh، تا UI «کمی بعد تلاش کن» نشان دهد و کاربر بیرون نیفتد.
       handler.next(expired ? original : error);
@@ -287,11 +302,52 @@ class AuthInterceptor extends InterceptorsWrapper {
       _rebuildMultipartBody(request);
       handler.resolve(await _dio.fetch<Object?>(request));
     } on DioException catch (error) {
+      // refresh موفق بود ولی تکرار هم ۴۰۱ گرفت: توکن تازه هم پذیرفته نشد، پس
+      // نشست واقعاً مرده است (issue #387). فقط ۴۰۱ این معنا را دارد؛ ۴۰۳ یعنی
+      // «دسترسی ندارد»، نه «وارد نیست».
+      if (error.response?.statusCode == 401) {
+        await _endSessionOnce(wave);
+      }
       handler.next(error);
     } on Object {
       handler.next(original);
     }
   }
+
+  /// شمارهٔ موج refresh فعلی؛ اگر پروازی در جریان نباشد، موج تازه‌ای می‌شمارد.
+  ///
+  /// بین این بررسی و `run` در [_recoverAfterRefresh] هیچ `await` نیست، پس دو
+  /// ۴۰۱ هم‌زمان نمی‌توانند دو موج بسازند.
+  int _joinRefreshWave() {
+    if (!_refreshing.isRunning) {
+      _refreshWave += 1;
+    }
+    return _refreshWave;
+  }
+
+  /// بستن نشست، حداکثر یک‌بار در هر موج refresh.
+  ///
+  /// ۴۰۱های هم‌زمان (چه refresh شکست خورده باشد چه تکرارِ بعد از refresh موفق
+  /// هم ۴۰۱ بگیرد) همگی یک موج‌اند و فقط اولی کوکی‌ها را پاک می‌کند و
+  /// `onSessionExpired` را صدا می‌زند؛ `SessionController` هم همین را انتظار دارد.
+  Future<void> _endSessionOnce(int wave) async {
+    if (_expiredWave == wave) {
+      return;
+    }
+    _expiredWave = wave;
+    try {
+      await clearCookies();
+    } on Object {
+      // پاک‌شدن کوکی شکست خورد؛ نشست با این حال منقضی اعلام می‌شود.
+    }
+    onSessionExpired();
+  }
+
+  /// `POST /auth/refresh` خالی.
+  ///
+  /// مسیر refresh یکی از [Endpoints.authEndpoints] است، پس خودش هرگز
+  /// refresh/تکرار نمی‌شود؛ خطایش در [_recoverAfterRefresh] تصمیم‌گیری می‌شود.
+  Future<void> _refresh() => _dio.post<Object?>(Endpoints.refresh);
 
   /// بدنهٔ multipart را قبل از تکرار دوباره می‌سازد.
   ///
@@ -308,22 +364,6 @@ class AuthInterceptor extends InterceptorsWrapper {
       return;
     }
     request.data = FormData.fromMap(fields);
-  }
-
-  Future<void> _refresh() async {
-    try {
-      await _dio.post<Object?>(Endpoints.refresh);
-    } on DioException catch (error) {
-      if (isSessionExpiredStatus(error.response?.statusCode)) {
-        try {
-          await clearCookies();
-        } on Object {
-          // پاک‌شدن کوکی شکست خورد؛ نشست با این حال منقضی اعلام می‌شود.
-        }
-        onSessionExpired();
-      }
-      rethrow;
-    }
   }
 
   /// آیا این کد وضعیت یعنی **انقضای واقعی نشست**؟
