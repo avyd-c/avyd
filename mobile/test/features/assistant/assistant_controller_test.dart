@@ -122,6 +122,202 @@ void main() {
     expect(state.failure!.kind, FailureKind.timeout);
   });
 
+  group('busy flag (#381)', () {
+    const phrase = 'تأیید می‌کنم';
+
+    Map<String, dynamic> actionDraftJson() => <String, dynamic>{
+      'tool': 'stock_adjust',
+      'title': 'کاهش موجودی',
+      'risk': 3,
+      'actionId': 'act-1',
+      'expiresAt': DateTime.now()
+          .toUtc()
+          .add(const Duration(minutes: 5))
+          .toIso8601String(),
+      'confirmationText': phrase,
+      'args': <String, dynamic>{'delta': -2},
+    };
+
+    /// سرور جعلی: فهرست گفتگوها خالی است و هر `POST /assistant/message` به
+    /// [onMessage] می‌رسد تا تست بتواند یک درخواست را عمداً معلق نگه دارد.
+    Future<ProviderContainer> seed({
+      required Future<ResponseBody> Function(RequestOptions options, int call)
+      onMessage,
+      Future<ResponseBody> Function(RequestOptions options)? onExecute,
+    }) async {
+      var messages = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path == Endpoints.assistantConversations &&
+              options.method == 'GET') {
+            return _json(_envelope(<Object?>[]), 200);
+          }
+          if (options.path == Endpoints.assistantMessage &&
+              options.method == 'POST') {
+            messages++;
+            return onMessage(options, messages);
+          }
+          if (options.path == Endpoints.assistantExecute &&
+              options.method == 'POST') {
+            return onExecute?.call(options) ??
+                _json(
+                  _envelope(<String, dynamic>{
+                    'conversationId': 'conv-1',
+                    'ok': true,
+                    'message': 'انجام شد.',
+                  }),
+                  200,
+                );
+          }
+          return _json(_envelope(null), 200);
+        });
+      final client = ApiClient.forTest(dio);
+      final container = ProviderContainer.test(
+        overrides: [apiClientProvider.overrideWithValue(client)],
+      );
+      addTearDown(container.dispose);
+      await container.read(assistantControllerProvider.future);
+      return container;
+    }
+
+    test('typing while a request is in flight keeps busy true', () async {
+      final pending = Completer<ResponseBody>();
+      final container = await seed(
+        onMessage: (options, call) => pending.future,
+      );
+      final controller = container.read(assistantControllerProvider.notifier);
+
+      final sending = controller.send('سؤال؟');
+      expect(container.read(assistantControllerProvider).value!.busy, isTrue);
+
+      controller.setDraft('متن در حال تایپ');
+      final typing = container.read(assistantControllerProvider).value!;
+      expect(typing.busy, isTrue);
+      expect(typing.draft, 'متن در حال تایپ');
+
+      pending.complete(
+        _json(
+          _envelope(<String, dynamic>{
+            'conversationId': 'conv-1',
+            'text': 'پاسخ',
+          }),
+          200,
+        ),
+      );
+      expect(await sending, isTrue);
+      expect(container.read(assistantControllerProvider).value!.busy, isFalse);
+    });
+
+    test('a second send while busy is a no-op', () async {
+      final pending = Completer<ResponseBody>();
+      var posts = 0;
+      final container = await seed(
+        onMessage: (options, call) {
+          posts++;
+          return pending.future;
+        },
+      );
+      final controller = container.read(assistantControllerProvider.notifier);
+
+      final first = controller.send('اول');
+      final second = await controller.send('دوم');
+
+      expect(second, isFalse);
+      final during = container.read(assistantControllerProvider).value!;
+      expect(during.messages, hasLength(1));
+      expect(during.messages.single.text, 'اول');
+
+      pending.complete(
+        _json(
+          _envelope(<String, dynamic>{
+            'conversationId': 'conv-1',
+            'text': 'پاسخ',
+          }),
+          200,
+        ),
+      );
+      expect(await first, isTrue);
+      expect(posts, 1);
+      expect(container.read(assistantControllerProvider).value!.busy, isFalse);
+    });
+
+    test('confirmAction while busy is a no-op', () async {
+      final pending = Completer<ResponseBody>();
+      var executes = 0;
+      final container = await seed(
+        onMessage: (options, call) async {
+          if (call == 1) {
+            return _json(
+              _envelope(<String, dynamic>{
+                'conversationId': 'conv-1',
+                'text': 'پیشنهاد',
+                'action': actionDraftJson(),
+              }),
+              200,
+            );
+          }
+          return pending.future;
+        },
+        onExecute: (options) async {
+          executes++;
+          return _json(
+            _envelope(<String, dynamic>{
+              'conversationId': 'conv-1',
+              'ok': true,
+              'message': 'انجام شد.',
+            }),
+            200,
+          );
+        },
+      );
+      final controller = container.read(assistantControllerProvider.notifier);
+
+      expect(await controller.send('کاهش موجودی'), isTrue);
+      final card = container
+          .read(assistantControllerProvider)
+          .value!
+          .messages
+          .last;
+      expect(card.action, isNotNull);
+
+      final pendingSend = controller.send('سؤال دوم');
+      expect(container.read(assistantControllerProvider).value!.busy, isTrue);
+
+      final blocked = await controller.confirmAction(
+        card.action!,
+        create: false,
+        createMissingNames: const <String>{},
+        messageId: card.id,
+        confirmationText: phrase,
+      );
+      expect(blocked, isFalse);
+      expect(executes, 0);
+
+      pending.complete(
+        _json(
+          _envelope(<String, dynamic>{
+            'conversationId': 'conv-1',
+            'text': 'پاسخ دوم',
+          }),
+          200,
+        ),
+      );
+      expect(await pendingSend, isTrue);
+      expect(container.read(assistantControllerProvider).value!.busy, isFalse);
+
+      final confirmed = await controller.confirmAction(
+        card.action!,
+        create: false,
+        createMissingNames: const <String>{},
+        messageId: card.id,
+        confirmationText: phrase,
+      );
+      expect(confirmed, isTrue);
+      expect(executes, 1);
+      expect(container.read(assistantControllerProvider).value!.busy, isFalse);
+    });
+  });
+
 
   group('assistant execute — parity موج ۰', () {
     const phrase = 'تأیید می\u200cکنم';

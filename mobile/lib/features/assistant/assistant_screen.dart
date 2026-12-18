@@ -1424,6 +1424,7 @@ class _Composer extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              enabled: !busy,
               minLines: 1,
               maxLines: 4,
               onChanged: onChanged,

@@ -141,10 +141,12 @@ class AssistantController extends AsyncNotifier<AssistantState> {
     state = AsyncData<AssistantState>(_with(busy: true));
     try {
       final conversations = await _fetchSummaries(ref.read(apiClientProvider));
-      state = AsyncData<AssistantState>(_with(conversations: conversations));
+      state = AsyncData<AssistantState>(
+        _with(conversations: conversations, busy: false),
+      );
       return true;
     } on ApiFailure catch (failure) {
-      state = AsyncData<AssistantState>(_with(failure: failure));
+      state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return false;
     }
   }
@@ -173,11 +175,12 @@ class AssistantController extends AsyncNotifier<AssistantState> {
           dismissedActions: const <String>{},
           failedActions: const <String>{},
           replayedActions: const <String>{},
+          busy: false,
         ),
       );
       return conversation.id;
     } on ApiFailure catch (failure) {
-      state = AsyncData<AssistantState>(_with(failure: failure));
+      state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return null;
     }
   }
@@ -212,6 +215,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
           dismissedActions: const <String>{},
           failedActions: const <String>{},
           replayedActions: const <String>{},
+          busy: false,
         ),
       );
       return true;
@@ -258,6 +262,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
           dismissedActions: wasActive ? const <String>{} : null,
           failedActions: wasActive ? const <String>{} : null,
           replayedActions: wasActive ? const <String>{} : null,
+          busy: false,
         ),
       );
       if (wasActive && remaining.isNotEmpty) {
@@ -265,7 +270,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       }
       return true;
     } on ApiFailure catch (failure) {
-      state = AsyncData<AssistantState>(_with(failure: failure));
+      state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
       return false;
     }
   }
@@ -284,6 +289,10 @@ class AssistantController extends AsyncNotifier<AssistantState> {
   /// `history` عمداً فرستاده نمی‌شود: از این به بعد تاریخچه روی سرور است و
   /// `forbidNonWhitelisted` هر فیلد اضافه را ۴۰۰ می‌کند.
   Future<bool> send(String prompt) async {
+    if (_current.busy) {
+      // درخواست قبلی هنوز تمام نشده: ارسال دوم هیچ کاری نمی‌کند.
+      return false;
+    }
     final text = prompt.trim();
     if (text.isEmpty) {
       // خالی یعنی «کاری نکن»، نه خطا: دکمهٔ ارسال از قبل غیرفعال است.
@@ -460,6 +469,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
           notice: replayed
               ? null
               : (reply.message.isNotEmpty ? reply.message : response.message),
+          busy: false,
         ),
       );
       return true;
@@ -470,6 +480,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         _with(
           failedActions: markActionFailed(_current.failedActions, messageId),
           failure: failure,
+          busy: false,
         ),
       );
       return false;
@@ -558,7 +569,8 @@ class AssistantController extends AsyncNotifier<AssistantState> {
   ///
   /// [failure] و [notice] پیش‌فرضشان `null` است، پس هر انتقال state خطای کهنه را
   /// پاک می‌کند مگر آنکه عمداً دوباره بدهد — همان چیزی که نبودن `copyWith`
-  /// تضمین می‌کند. `null` برای فهرست‌ها یعنی «نگه دار»، نه «خالی کن».
+  /// تضمین می‌کند. `null` برای فهرست‌ها یعنی «نگه دار»، نه «خالی کن»؛ [busy] هم
+  /// همین‌طور است تا تایپ در کادر، پرچم درخواستِ در جریان را پاک نکند.
   AssistantState _with({
     List<AssistantConversationSummary>? conversations,
     String? activeId,
@@ -570,7 +582,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
     Set<String>? failedActions,
     Set<String>? replayedActions,
     String? notice,
-    bool busy = false,
+    bool? busy,
     ApiFailure? failure,
   }) {
     final current = _current;
@@ -584,7 +596,7 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       failedActions: failedActions ?? current.failedActions,
       replayedActions: replayedActions ?? current.replayedActions,
       notice: notice,
-      busy: busy,
+      busy: busy ?? current.busy,
       failure: failure,
     );
   }
