@@ -1,6 +1,7 @@
 import { useEffect, useRef, useId, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { FOCUSABLE_SELECTOR, trapTabIndex } from "@/libs/focus-trap";
 import { cn } from "@/libs/utils";
 
 interface ModalProps {
@@ -10,14 +11,20 @@ interface ModalProps {
   children: ReactNode;
   maxWidth?: "max-w-md" | "max-w-lg" | "max-w-xl" | "max-w-2xl";
   closeOnOverlayClick?: boolean;
+  /**
+   * When false the dialog cannot be dismissed by Escape, the overlay or the
+   * close button, e.g. while a destructive request is still in flight.
+   */
+  canClose?: boolean;
   labelledBy?: string;
 }
 
 /**
- * DS v3-foundation Modal — accessible dialog in a portal. ESC closes,
+ * DS v3-foundation Modal — accessible dialog in a portal. ESC closes the
+ * innermost layer (an inner widget that already handled the key wins),
  * overlay click closes (opt-out via prop), body scroll locked while open.
- * Focus is trapped inside the dialog and restored to the previously focused
- * element on close.
+ * Focus is trapped inside the visible dialog and restored to the previously
+ * focused element on close; `canClose={false}` locks every dismissal path.
  */
 export default function Modal({
   isOpen,
@@ -26,6 +33,7 @@ export default function Modal({
   children,
   maxWidth = "max-w-md",
   closeOnOverlayClick = true,
+  canClose = true,
   labelledBy,
 }: ModalProps) {
   const autoId = useId();
@@ -35,42 +43,47 @@ export default function Modal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const canCloseRef = useRef(canClose);
+  canCloseRef.current = canClose;
 
   useEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onCloseRef.current();
+        // An inner widget (e.g. the MultiSelect dropdown) may have already
+        // handled Escape; only the innermost layer closes.
+        if (!e.defaultPrevented && canCloseRef.current) onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
       const container = containerRef.current;
       if (!container) return;
       const focusable = Array.from(
-        container.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.getClientRects().length > 0);
+      const next = trapTabIndex({
+        count: focusable.length,
+        activeIndex: focusable.indexOf(document.activeElement as HTMLElement),
+        shiftKey: e.shiftKey,
+      });
+      if (next === null) {
+        // Every control is locked: keep Tab on the dialog itself.
+        if (focusable.length === 0) {
           e.preventDefault();
-          last.focus();
+          container.focus();
         }
-      } else {
-        if (document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+        return;
       }
+      e.preventDefault();
+      focusable[next]?.focus();
     };
     document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    closeRef.current?.focus();
+    if (closeRef.current && !closeRef.current.disabled)
+      closeRef.current.focus();
+    else containerRef.current?.focus();
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
@@ -82,7 +95,8 @@ export default function Modal({
   if (typeof document === "undefined") return null;
 
   const onOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (closeOnOverlayClick && e.target === e.currentTarget) onClose();
+    if (canClose && closeOnOverlayClick && e.target === e.currentTarget)
+      onClose();
   };
 
   return createPortal(
@@ -95,8 +109,9 @@ export default function Modal({
     >
       <div
         ref={containerRef}
+        tabIndex={-1}
         className={cn(
-          "relative w-full rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-xl p-6",
+          "relative w-full rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-xl p-6 focus:outline-none",
           "max-h-[90vh] overflow-y-auto",
           maxWidth,
         )}
@@ -105,8 +120,9 @@ export default function Modal({
           ref={closeRef}
           type="button"
           onClick={onClose}
+          disabled={!canClose}
           aria-label="بستن"
-          className="absolute end-3 top-3 p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer shrink-0"
+          className="absolute end-3 top-3 p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         >
           <X size={18} />
         </button>
