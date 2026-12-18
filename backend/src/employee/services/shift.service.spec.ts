@@ -142,6 +142,21 @@ function calledBefore(first: jest.Mock, second: jest.Mock) {
   return first.mock.invocationCallOrder[0] < second.mock.invocationCallOrder[0];
 }
 
+/** Every Prisma delegate call a read makes, so N+1 growth is visible. */
+function prismaCalls(ctx: ReturnType<typeof setup>): number {
+  const { employee, shift, order, $transaction } = ctx.prisma;
+  return [
+    employee.findFirst,
+    employee.findMany,
+    shift.findFirst,
+    shift.findMany,
+    shift.aggregate,
+    order.findMany,
+    order.aggregate,
+    $transaction,
+  ].reduce((count, mock) => count + mock.mock.calls.length, 0);
+}
+
 describe('ShiftService', () => {
   describe('clockIn register binding (#142)', () => {
     it('rejects clock-in on a valid register that is not assigned to the employee, and creates nothing', async () => {
@@ -987,12 +1002,14 @@ describe('ShiftService', () => {
       ]);
       ctx.prisma.shift.findMany.mockResolvedValue([
         {
+          employeeId,
           clockInAt: new Date('2026-10-01T08:00:00.000Z'),
           clockOutAt: new Date('2026-10-01T10:00:00.000Z'),
         },
       ]);
       ctx.prisma.order.findMany.mockResolvedValue([
         {
+          employeeId,
           total: 100,
           stockDebit: [{ qtyBase: 2, unitCost: 5 }],
         },
@@ -1003,17 +1020,33 @@ describe('ShiftService', () => {
         to: '2026-10-02',
       });
 
+      // One read for the whole roster, still scoped to the owner and window.
+      expect(ctx.prisma.shift.findMany).toHaveBeenCalledWith({
+        where: {
+          ownerId,
+          employeeId: { in: [employeeId] },
+          clockInAt: {
+            gte: new Date(2026, 9, 1, 0, 0, 0, 0),
+            lte: new Date(2026, 9, 2, 23, 59, 59, 999),
+          },
+        },
+        select: { employeeId: true, clockInAt: true, clockOutAt: true },
+      });
       expect(ctx.prisma.order.findMany).toHaveBeenCalledWith({
         where: {
           userId: ownerId,
-          employeeId,
+          employeeId: { in: [employeeId] },
           status: { not: 'cancelled' },
           createdAt: {
             gte: new Date(2026, 9, 1, 0, 0, 0, 0),
             lte: new Date(2026, 9, 2, 23, 59, 59, 999),
           },
         },
-        include: { stockDebit: { select: { qtyBase: true, unitCost: true } } },
+        select: {
+          employeeId: true,
+          total: true,
+          stockDebit: { select: { qtyBase: true, unitCost: true } },
+        },
       });
       expect(res.items[0]).toEqual({
         employeeId,
@@ -1027,21 +1060,59 @@ describe('ShiftService', () => {
       });
     });
 
+    it('runs a constant number of Prisma queries for 1 employee and for 20', async () => {
+      const single = setup();
+      single.prisma.employee.findMany.mockResolvedValue([
+        { id: employeeId, name: 'علی', username: 'ali' },
+      ]);
+      single.prisma.shift.findMany.mockResolvedValue([]);
+      single.prisma.order.findMany.mockResolvedValue([]);
+      await single.service.performance(ownerId, {
+        from: '2026-10-01',
+        to: '2026-10-02',
+      });
+
+      const roster = setup();
+      roster.prisma.employee.findMany.mockResolvedValue(
+        Array.from({ length: 20 }, (_, index) => ({
+          id: randomUUID(),
+          name: `کارمند ${index}`,
+          username: `employee${index}`,
+        })),
+      );
+      roster.prisma.shift.findMany.mockResolvedValue([]);
+      roster.prisma.order.findMany.mockResolvedValue([]);
+      await roster.service.performance(ownerId, {
+        from: '2026-10-01',
+        to: '2026-10-02',
+      });
+
+      // Roster read + one grouped shift read + one grouped order read. The id
+      // list widens with the roster; the number of round trips does not.
+      expect(prismaCalls(single)).toBe(3);
+      expect(prismaCalls(roster)).toBe(3);
+      expect(roster.prisma.shift.findMany).toHaveBeenCalledTimes(1);
+      expect(roster.prisma.order.findMany).toHaveBeenCalledTimes(1);
+    });
+
     it('does not attribute an owner or QR order with no employeeId to staff', async () => {
       const ctx = setup();
       ctx.prisma.employee.findMany.mockResolvedValue([
         { id: employeeId, name: 'علی', username: 'ali' },
       ]);
       ctx.prisma.shift.findMany.mockResolvedValue([]);
-      // The employeeId filter is what excludes owner/QR orders, so the mock
-      // returns no rows for the staff query.
+      // The employeeId filter is what excludes owner/QR orders: a row with a
+      // null employeeId can never match the id set.
       ctx.prisma.order.findMany.mockResolvedValue([]);
 
       const res = await ctx.service.performance(ownerId, {});
 
       expect(ctx.prisma.order.findMany).toHaveBeenCalledWith(
         objectContaining({
-          where: objectContaining({ employeeId, status: { not: 'cancelled' } }),
+          where: objectContaining({
+            employeeId: { in: [employeeId] },
+            status: { not: 'cancelled' },
+          }),
         }),
       );
       expect(res.items[0]).toMatchObject({
@@ -1051,25 +1122,21 @@ describe('ShiftService', () => {
       });
     });
 
-    it('does not double count one order across two employees', async () => {
+    it('counts one order exactly once across a two-employee roster', async () => {
       const ctx = setup();
       ctx.prisma.employee.findMany.mockResolvedValue([
         { id: employeeId, name: 'علی', username: 'ali' },
         { id: otherEmployeeId, name: 'رضا', username: 'reza' },
       ]);
       ctx.prisma.shift.findMany.mockResolvedValue([]);
-      ctx.prisma.order.findMany.mockImplementation((args: unknown) => {
-        const where = (args as { where: { employeeId: string } }).where;
-        return Promise.resolve(
-          where.employeeId === employeeId
-            ? [{ total: 100, stockDebit: [] }]
-            : [],
-        );
-      });
+      // Grouped by employeeId: the single row lands on its own employee only.
+      ctx.prisma.order.findMany.mockResolvedValue([
+        { employeeId, total: 100, stockDebit: [] },
+      ]);
 
       const res = await ctx.service.performance(ownerId, {});
 
-      expect(ctx.prisma.order.findMany).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.order.findMany).toHaveBeenCalledTimes(1);
       expect(res.items[0]).toMatchObject({
         employeeId,
         ordersHandled: 1,
@@ -1080,6 +1147,115 @@ describe('ShiftService', () => {
         ordersHandled: 0,
         salesTotal: 0,
       });
+    });
+
+    it('sums orders and stock debits per employee from the grouped rows', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findMany.mockResolvedValue([
+        { id: employeeId, name: 'علی', username: 'ali' },
+        { id: otherEmployeeId, name: 'رضا', username: 'reza' },
+      ]);
+      ctx.prisma.shift.findMany.mockResolvedValue([]);
+      ctx.prisma.order.findMany.mockResolvedValue([
+        {
+          employeeId,
+          total: 100,
+          stockDebit: [
+            { qtyBase: 1.5, unitCost: 2 },
+            { qtyBase: 0.25, unitCost: 8 },
+          ],
+        },
+        { employeeId, total: 50, stockDebit: [] },
+        {
+          employeeId: otherEmployeeId,
+          total: 30,
+          stockDebit: [{ qtyBase: 2, unitCost: 5 }],
+        },
+      ]);
+
+      const res = await ctx.service.performance(ownerId, {});
+
+      expect(res.items[0]).toMatchObject({
+        ordersHandled: 2,
+        salesTotal: 150,
+        stockConsumedValue: 5,
+      });
+      expect(res.items[1]).toMatchObject({
+        ordersHandled: 1,
+        salesTotal: 30,
+        stockConsumedValue: 10,
+      });
+    });
+
+    it('groups shifts per employee and counts an open shift up to now', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date('2026-10-01T12:00:00.000Z'));
+        const ctx = setup();
+        ctx.prisma.employee.findMany.mockResolvedValue([
+          { id: employeeId, name: 'علی', username: 'ali' },
+          { id: otherEmployeeId, name: 'رضا', username: 'reza' },
+        ]);
+        ctx.prisma.shift.findMany.mockResolvedValue([
+          {
+            employeeId,
+            clockInAt: new Date('2026-10-01T08:00:00.000Z'),
+            clockOutAt: new Date('2026-10-01T10:00:00.000Z'),
+          },
+          {
+            employeeId,
+            clockInAt: new Date('2026-10-01T11:30:00.000Z'),
+            clockOutAt: null,
+          },
+          {
+            employeeId: otherEmployeeId,
+            clockInAt: new Date('2026-10-01T09:00:00.000Z'),
+            clockOutAt: new Date('2026-10-01T09:45:00.000Z'),
+          },
+        ]);
+        ctx.prisma.order.findMany.mockResolvedValue([]);
+
+        const res = await ctx.service.performance(ownerId, {
+          from: '2026-10-01',
+          to: '2026-10-02',
+        });
+
+        // 120 closed + 30 still open for the first, 45 for the second.
+        expect(res.items[0]).toMatchObject({ shifts: 2, totalMinutes: 150 });
+        expect(res.items[1]).toMatchObject({ shifts: 1, totalMinutes: 45 });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('ignores a grouped order for an employee outside the roster', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findMany.mockResolvedValue([
+        { id: employeeId, name: 'علی', username: 'ali' },
+      ]);
+      ctx.prisma.shift.findMany.mockResolvedValue([]);
+      ctx.prisma.order.findMany.mockResolvedValue([
+        { employeeId: randomUUID(), total: 999, stockDebit: [] },
+      ]);
+
+      const res = await ctx.service.performance(ownerId, {});
+
+      expect(res.items[0]).toMatchObject({
+        employeeId,
+        ordersHandled: 0,
+        salesTotal: 0,
+      });
+    });
+
+    it('reads no shifts or orders when the roster is empty', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findMany.mockResolvedValue([]);
+
+      const res = await ctx.service.performance(ownerId, {});
+
+      expect(res).toEqual({ items: [] });
+      expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.order.findMany).not.toHaveBeenCalled();
     });
 
     it('reads one owner shift and reports a foreign id as not found', async () => {

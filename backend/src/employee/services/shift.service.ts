@@ -26,6 +26,23 @@ const EMPTY_REPORT_TOTALS = {
 };
 
 /**
+ * Bucket rows by their non-null `employeeId`. The grouped queries filter the
+ * id set, so a null id cannot come back; the guard keeps the map typed.
+ */
+function groupByEmployeeId<T extends { employeeId: string | null }>(
+  rows: T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.employeeId) continue;
+    const bucket = grouped.get(row.employeeId) ?? [];
+    bucket.push(row);
+    grouped.set(row.employeeId, bucket);
+  }
+  return grouped;
+}
+
+/**
  * Register sessions: clock-in/out plus the list, report and performance reads.
  *
  * Clock-in and close are both transactional row-lock operations: the register
@@ -404,6 +421,12 @@ export class ShiftService {
     };
   }
 
+  /**
+   * Per-employee activity over the window. Two grouped reads (shifts, orders
+   * with their stock debits) serve the whole roster, so the round trips are
+   * constant instead of two per employee; the grouping in memory preserves the
+   * per-employee attribution.
+   */
   async performance(
     ownerId: string,
     query: { from?: string; to?: string },
@@ -427,67 +450,77 @@ export class ShiftService {
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
     }
+    // An empty roster has nothing to attribute: no shift or order read.
+    if (employees.length === 0) return { items: [] };
+    const employeeIds = employees.map((emp) => emp.id);
+
     const from = query.from
       ? resolveDateBound(query.from, 'from')
       : new Date(Date.now() - 30 * 86400000);
     const to = query.to ? resolveDateBound(query.to, 'to') : new Date();
 
-    const result = await Promise.all(
-      employees.map(async (emp) => {
-        const shifts = await this.prisma.shift.findMany({
-          where: {
-            ownerId,
-            employeeId: emp.id,
-            clockInAt: { gte: from, lte: to },
-          },
-          select: { clockInAt: true, clockOutAt: true },
-        });
-        const totalMinutes = shifts.reduce((acc, s) => {
-          const end = s.clockOutAt ? new Date(s.clockOutAt) : new Date();
-          return (
-            acc +
-            Math.round(
-              (end.getTime() - new Date(s.clockInAt).getTime()) / 60000,
-            )
-          );
-        }, 0);
-
-        // The order's own employee is the attribution: an order cannot be
-        // booked by two employees touching its status, and owner/QR orders
-        // (no employeeId) are not staff sales.
-        const orders = await this.prisma.order.findMany({
-          where: {
-            userId: ownerId,
-            employeeId: emp.id,
-            status: { not: 'cancelled' },
-            createdAt: { gte: from, lte: to },
-          },
-          include: {
-            stockDebit: { select: { qtyBase: true, unitCost: true } },
-          },
-        });
-        const ordersHandled = orders.length;
-        let salesTotal = 0;
-        let stockConsumedValue = 0;
-        for (const o of orders) {
-          salesTotal += o.total || 0;
-          for (const d of o.stockDebit) {
-            stockConsumedValue += (d.qtyBase || 0) * (d.unitCost || 0);
-          }
-        }
-
-        return {
-          employeeId: emp.id,
-          name: emp.name,
-          username: emp.username,
-          shifts: shifts.length,
-          totalMinutes,
-          ordersHandled,
-          salesTotal,
-          stockConsumedValue,
-        };
+    // One read per source for the whole roster instead of two per employee.
+    const [shifts, orders] = await Promise.all([
+      this.prisma.shift.findMany({
+        where: {
+          ownerId,
+          employeeId: { in: employeeIds },
+          clockInAt: { gte: from, lte: to },
+        },
+        select: { employeeId: true, clockInAt: true, clockOutAt: true },
       }),
-    );
+      this.prisma.order.findMany({
+        where: {
+          userId: ownerId,
+          employeeId: { in: employeeIds },
+          status: { not: 'cancelled' },
+          createdAt: { gte: from, lte: to },
+        },
+        select: {
+          employeeId: true,
+          total: true,
+          stockDebit: { select: { qtyBase: true, unitCost: true } },
+        },
+      }),
+    ]);
+    const shiftsByEmployee = groupByEmployeeId(shifts);
+    const ordersByEmployee = groupByEmployeeId(orders);
+
+    const result = employees.map((emp) => {
+      const empShifts = shiftsByEmployee.get(emp.id) ?? [];
+      const totalMinutes = empShifts.reduce((acc, s) => {
+        const end = s.clockOutAt ? new Date(s.clockOutAt) : new Date();
+        return (
+          acc +
+          Math.round((end.getTime() - new Date(s.clockInAt).getTime()) / 60000)
+        );
+      }, 0);
+
+      // The order's own employee is the attribution: an order cannot be
+      // booked by two employees touching its status, and owner/QR orders
+      // (no employeeId) are not staff sales.
+      const empOrders = ordersByEmployee.get(emp.id) ?? [];
+      const ordersHandled = empOrders.length;
+      let salesTotal = 0;
+      let stockConsumedValue = 0;
+      for (const o of empOrders) {
+        salesTotal += o.total || 0;
+        for (const d of o.stockDebit) {
+          stockConsumedValue += (d.qtyBase || 0) * (d.unitCost || 0);
+        }
+      }
+
+      return {
+        employeeId: emp.id,
+        name: emp.name,
+        username: emp.username,
+        shifts: empShifts.length,
+        totalMinutes,
+        ordersHandled,
+        salesTotal,
+        stockConsumedValue,
+      };
+    });
     return { items: result };
   }
 
