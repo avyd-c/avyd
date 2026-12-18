@@ -156,7 +156,7 @@ export default function AssistantPage() {
               disabled={isEmpty}
               aria-label="پاک کردن گفتگو"
               title="پاک کردن گفتگو"
-              className="ms-auto shrink-0 w-8 h-8 grid place-items-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 dark:hover:bg-red-500/15 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="ms-auto shrink-0 w-9 h-9 grid place-items-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 dark:hover:bg-red-500/15 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Trash2 className="w-4 h-4" />
             </button>

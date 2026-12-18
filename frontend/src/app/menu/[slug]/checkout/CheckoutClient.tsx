@@ -617,13 +617,17 @@ export default function CheckoutClient({
             placeholder={s.checkout_tip_placeholder}
           />
           <div className="flex flex-col space-y-1">
-            <label className={`text-sm font-medium ${tokens.text}`}>
+            <label
+              htmlFor="checkout-notes"
+              className={`text-sm font-medium ${tokens.text}`}
+            >
               {s.checkout_notes}
               <span className={`text-xs font-normal ${tokens.faint} ms-1`}>
                 {s.common_optional}
               </span>
             </label>
             <textarea
+              id="checkout-notes"
               {...control.register("notes")}
               rows={3}
               placeholder={s.checkout_notes_placeholder}

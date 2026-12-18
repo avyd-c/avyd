@@ -392,12 +392,14 @@ export default function CashRegistersPage() {
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
+                aria-label="نام صندوق"
                 className={INPUT_CLASS}
                 placeholder="نام صندوق"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
               <input
+                aria-label="محل"
                 className={INPUT_CLASS}
                 placeholder="محل (اختیاری)"
                 value={location}

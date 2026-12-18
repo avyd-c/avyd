@@ -200,7 +200,7 @@ export default function AssistantConversationList() {
                       disabled={busy}
                       aria-label={`حذف گفتگو ${conversation.title}`}
                       title="حذف گفتگو"
-                      className="shrink-0 w-8 h-8 grid place-items-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 dark:hover:bg-red-500/15 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="shrink-0 w-9 h-9 grid place-items-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 dark:hover:bg-red-500/15 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Trash2 size={18} />
                     </button>

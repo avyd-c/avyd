@@ -10,6 +10,7 @@ import {
   mobileTabActive,
   moreTabActive,
   resolveTitle,
+  sidebarToggleLabel,
   unownedHrefs,
 } from "./shell";
 
@@ -279,6 +280,17 @@ describe("countBadgeLabel", () => {
   it("caps the bubble above 99", () => {
     expect(countBadgeLabel(100)).toBe("۹۹+");
     expect(countBadgeLabel(1234)).toBe("۹۹+");
+  });
+});
+
+describe("sidebarToggleLabel", () => {
+  it("names the next action, not the current state", () => {
+    expect(sidebarToggleLabel(true)).toBe("جمع کردن منو");
+    expect(sidebarToggleLabel(false)).toBe("باز کردن منو");
+  });
+
+  it("never offers to collapse a rail that is already collapsed", () => {
+    expect(sidebarToggleLabel(false)).not.toContain("جمع");
   });
 });
 
