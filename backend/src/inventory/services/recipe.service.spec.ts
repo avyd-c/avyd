@@ -131,6 +131,25 @@ function firstArg(mockFn: jest.Mock): unknown {
 
 describe('RecipeService', () => {
   describe('upsertRecipe', () => {
+    function pricedSetup() {
+      const ctx = setup();
+      ctx.itemRepository.findOwnedItemById.mockResolvedValue(ownedMenuItem());
+      ctx.prisma.inventoryItem.findFirst.mockResolvedValue(
+        inventoryItemRow(invItemA),
+      );
+      ctx.inventoryService.estimateCost.mockResolvedValue({
+        totalCost: 4500,
+        feasible: true,
+        availableQty: 5000,
+      });
+      return ctx;
+    }
+
+    const dto = {
+      menuItemId,
+      ingredients: [{ inventoryItemId: invItemA, qty: 150, unit: 'g' }],
+    };
+
     it('creates version 1 with base-converted quantities and FIFO cost snapshot', async () => {
       const ctx = setup();
       ctx.itemRepository.findOwnedItemById.mockResolvedValue(ownedMenuItem());
@@ -316,6 +335,90 @@ describe('RecipeService', () => {
         data: { ingredients: { create: { qtyBase: number }[] } };
       };
       expect(recipeArg.data.ingredients.create[0].qtyBase).toBeCloseTo(150, 8);
+    });
+
+    it('re-reads and updates when a concurrent first save wins the recipe insert', async () => {
+      const ctx = pricedSetup();
+      const winner = { id: randomUUID(), currentVersion: 1 };
+      // First read: no recipe yet. The loser's insert then hits the winner's
+      // committed row, so the retry's read must see it.
+      ctx.prisma.recipe.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(winner);
+      ctx.tx.recipe.create.mockRejectedValueOnce({ code: 'P2002' });
+      ctx.tx.recipeVersion.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.recipe.update.mockResolvedValue(winner);
+      ctx.tx.recipeVersion.create.mockResolvedValue(versionRow({ version: 2 }));
+
+      const result = await ctx.service.upsertRecipe(userId, dto as never);
+
+      // The loser converges on the winner's row instead of surfacing P2002.
+      expect(result.recipeId).toBe(winner.id);
+      expect(result.version).toBe(2);
+      expect(ctx.prisma.recipe.findFirst).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(ctx.tx.recipe.create).toHaveBeenCalledTimes(1);
+      const recipeUpdate = firstArg(ctx.tx.recipe.update) as {
+        data: { currentVersion: number };
+      };
+      expect(recipeUpdate.data.currentVersion).toBe(2);
+    });
+
+    it('retries once with the fresh currentVersion when a concurrent save wrote our version', async () => {
+      const ctx = pricedSetup();
+      const existing = { id: randomUUID(), currentVersion: 1 };
+      // The winner bumped the recipe to v2 before our snapshot insert failed.
+      ctx.prisma.recipe.findFirst
+        .mockResolvedValueOnce(existing)
+        .mockResolvedValueOnce({ ...existing, currentVersion: 2 });
+      ctx.tx.recipeVersion.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.recipe.update.mockResolvedValue(existing);
+      ctx.tx.recipeVersion.create
+        .mockRejectedValueOnce({ code: 'P2002' })
+        .mockResolvedValueOnce(versionRow({ version: 3 }));
+
+      const result = await ctx.service.upsertRecipe(userId, dto as never);
+
+      expect(result.version).toBe(3);
+      expect(ctx.prisma.recipe.findFirst).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
+      const retryCall = ctx.tx.recipeVersion.create.mock.calls[1] as unknown[];
+      const retryArg = retryCall[0] as { data: { version: number } };
+      // The first attempt collided on v2; the retry allocates v3.
+      expect(retryArg.data.version).toBe(3);
+    });
+
+    it('propagates a non-unique failure without retrying', async () => {
+      const ctx = pricedSetup();
+      ctx.prisma.recipe.findFirst.mockResolvedValue(null);
+      const failure = new Error('connection reset');
+      ctx.tx.recipe.create.mockRejectedValueOnce(failure);
+
+      await expect(ctx.service.upsertRecipe(userId, dto as never)).rejects.toBe(
+        failure,
+      );
+      expect(ctx.prisma.recipe.findFirst).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.recipe.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces a second collision instead of retrying forever', async () => {
+      const ctx = pricedSetup();
+      const existing = { id: randomUUID(), currentVersion: 1 };
+      // The re-read stays stale (a third writer keeps winning): the retry
+      // must be bounded and the error must not be swallowed.
+      ctx.prisma.recipe.findFirst.mockResolvedValue(existing);
+      ctx.tx.recipeVersion.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.recipe.update.mockResolvedValue(existing);
+      const collision = Object.assign(new Error('unique'), { code: 'P2002' });
+      ctx.tx.recipeVersion.create.mockRejectedValue(collision);
+
+      await expect(ctx.service.upsertRecipe(userId, dto as never)).rejects.toBe(
+        collision,
+      );
+      expect(ctx.tx.recipeVersion.create).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.recipe.findFirst).toHaveBeenCalledTimes(2);
     });
   });
 

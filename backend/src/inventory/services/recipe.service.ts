@@ -6,6 +6,7 @@ import {
 import { randomUUID } from 'crypto';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isUniqueViolation } from '../../common/prisma/prisma-errors';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { withWireId } from '../../common/utils/wire';
 import { ItemRepository } from '../../menu/services/item.repository';
@@ -16,6 +17,13 @@ import {
   withUnitErrors,
 } from './unit-conversion.service';
 import { ConsumeSaleDto, UpsertRecipeDto } from '../dto/recipe.dto';
+
+/**
+ * How many times a lost recipe-save race is retried. One retry covers a
+ * two-writer race on either unique constraint; a second collision is surfaced
+ * instead of looping.
+ */
+const RECIPE_UPSERT_RACE_RETRIES = 1;
 
 export interface RecipeCostLine {
   inventoryItemId: string;
@@ -162,83 +170,101 @@ export class RecipeService {
     const itemNamesSnapshot = resolved.map((ingredient) => ingredient.name);
     const notes = dto.notes ?? '';
 
-    const existing = await this.prisma.recipe.findFirst({
-      where: { userId, menuItemId },
-    });
+    // The read-then-write below can lose two races: a concurrent first save
+    // inserts the same menuItemId, or a concurrent save writes the same
+    // (recipeId, version) snapshot. The unique indexes make one writer lose
+    // with P2002, and PostgreSQL aborts that whole transaction, so the retry
+    // re-reads and runs a fresh transaction rather than continuing inside the
+    // aborted one. One retry resolves a two-writer race; anything else
+    // propagates unchanged.
+    for (let attempt = 0; ; attempt++) {
+      const existing = await this.prisma.recipe.findFirst({
+        where: { userId, menuItemId },
+      });
 
-    if (existing) {
-      return this.prisma.$transaction(async (tx) => {
-        const version = existing.currentVersion + 1;
-        // Old versions are superseded, never rewritten.
-        await tx.recipeVersion.updateMany({
-          where: { recipeId: existing.id },
-          data: { superseded: true },
-        });
-        await tx.recipe.update({
-          where: { id: existing.id },
-          data: {
-            currentVersion: version,
-            isActive: true,
-            notes,
-            ingredients: {
-              deleteMany: {},
-              create: ingredients,
+      try {
+        if (existing) {
+          return await this.prisma.$transaction(async (tx) => {
+            const version = existing.currentVersion + 1;
+            // Old versions are superseded, never rewritten.
+            await tx.recipeVersion.updateMany({
+              where: { recipeId: existing.id },
+              data: { superseded: true },
+            });
+            await tx.recipe.update({
+              where: { id: existing.id },
+              data: {
+                currentVersion: version,
+                isActive: true,
+                notes,
+                ingredients: {
+                  deleteMany: {},
+                  create: ingredients,
+                },
+              },
+            });
+            const snapshot = await tx.recipeVersion.create({
+              data: {
+                recipeId: existing.id,
+                userId,
+                menuItemId,
+                version,
+                itemNamesSnapshot,
+                totalCostAtSave,
+                superseded: false,
+                createdBy: userId,
+                ingredients: { create: ingredients },
+              },
+              include: { ingredients: { orderBy: { sortOrder: 'asc' } } },
+            });
+            return {
+              recipeId: existing.id,
+              version,
+              snapshot: withWireId(snapshot),
+            };
+          });
+        }
+
+        return await this.prisma.$transaction(async (tx) => {
+          const recipe = await tx.recipe.create({
+            data: {
+              userId,
+              menuItemId,
+              currentVersion: 1,
+              isActive: true,
+              notes,
+              ingredients: { create: ingredients },
             },
-          },
+          });
+          const snapshot = await tx.recipeVersion.create({
+            data: {
+              recipeId: recipe.id,
+              userId,
+              menuItemId,
+              version: 1,
+              itemNamesSnapshot,
+              totalCostAtSave,
+              superseded: false,
+              createdBy: userId,
+              ingredients: { create: ingredients },
+            },
+            include: { ingredients: { orderBy: { sortOrder: 'asc' } } },
+          });
+          return {
+            recipeId: recipe.id,
+            version: 1,
+            snapshot: withWireId(snapshot),
+          };
         });
-        const snapshot = await tx.recipeVersion.create({
-          data: {
-            recipeId: existing.id,
-            userId,
-            menuItemId,
-            version,
-            itemNamesSnapshot,
-            totalCostAtSave,
-            superseded: false,
-            createdBy: userId,
-            ingredients: { create: ingredients },
-          },
-          include: { ingredients: { orderBy: { sortOrder: 'asc' } } },
-        });
-        return {
-          recipeId: existing.id,
-          version,
-          snapshot: withWireId(snapshot),
-        };
-      });
+      } catch (err) {
+        // A unique violation means the other writer committed, so the next
+        // pass re-reads its row (create race) or its bumped version (version
+        // race). Any other failure, or a second collision, still propagates.
+        if (!isUniqueViolation(err) || attempt >= RECIPE_UPSERT_RACE_RETRIES) {
+          throw err;
+        }
+      }
     }
-
-    return this.prisma.$transaction(async (tx) => {
-      const recipe = await tx.recipe.create({
-        data: {
-          userId,
-          menuItemId,
-          currentVersion: 1,
-          isActive: true,
-          notes,
-          ingredients: { create: ingredients },
-        },
-      });
-      const snapshot = await tx.recipeVersion.create({
-        data: {
-          recipeId: recipe.id,
-          userId,
-          menuItemId,
-          version: 1,
-          itemNamesSnapshot,
-          totalCostAtSave,
-          superseded: false,
-          createdBy: userId,
-          ingredients: { create: ingredients },
-        },
-        include: { ingredients: { orderBy: { sortOrder: 'asc' } } },
-      });
-      return {
-        recipeId: recipe.id,
-        version: 1,
-        snapshot: withWireId(snapshot),
-      };
-    });
   }
 
   async deleteRecipe(userId: string, menuItemId: string) {
