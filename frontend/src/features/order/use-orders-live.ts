@@ -160,7 +160,15 @@ export function useOrdersLive({
 
         if (warmed && firstPage && feed?.updated?.length) {
           const fresh = freshItems(knownIds, feed.updated);
-          if (fresh.length) onNewOrdersRef.current?.(fresh);
+          if (fresh.length) {
+            try {
+              onNewOrdersRef.current?.(fresh);
+            } catch {
+              // Announcing an order is best-effort UI (toast/notification):
+              // a browser that refuses it must never turn a good poll into a
+              // failed one and skip the refetch below.
+            }
+          }
         }
         warmed = true;
 
