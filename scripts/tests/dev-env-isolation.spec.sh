@@ -5,7 +5,7 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-dev-env.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-dev-env.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/backend" "$TMP/frontend" "$TMP/admin" "$TMP/nginx"
 : > "$TMP/nginx/nginx.conf"

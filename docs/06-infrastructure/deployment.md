@@ -15,8 +15,8 @@
 استقرار خودکار از GitHub Actions انجام می‌شود؛ جزئیات کامل (triggerها،
 secretها، rollback و عیب‌یابی) در [`ci-cd.md`](./ci-cd.md):
 
-- **CI** (`.github/workflows/ci.yml`): lint/test/build سه پکیج Node + build
-  سه image تولیدی روی هر push و PR.
+- **CI** (`.github/workflows/ci.yml`): lint/test/build سه پکیج Node + همهٔ
+  harnessهای `scripts/tests` + build سه image تولیدی روی هر push و PR.
 - **Deploy** (`.github/workflows/deploy.yml`): بعد از سبز شدن CI روی push به
   `main`، با SSH روی `DEPLOY_PATH` اجرا می‌شود و همان `scripts/deploy.sh` را
   صدا می‌زند؛ سپس `GET /admin/` را smoke می‌کند و در شکست به

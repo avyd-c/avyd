@@ -7,11 +7,13 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-minio-hc.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-minio-hc.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 cp "$ROOT/docker-compose.yml" "$ROOT/docker-compose.dev.yml" "$TMP/"
 
 # Synthetic production-shaped env — the real root .env is never read.
+# ZARINPAL_SANDBOX is required by docker-compose.yml (#4), like the CI images
+# job supplies it, so the render is not blocked by a missing interpolation.
 cat > "$TMP/prod.env" <<'ENV'
 JWT_ACCESS_SECRET=synth-jwt
 JWT_REFRESH_SECRET=synth-refresh
@@ -19,6 +21,7 @@ COOKIE_SECRET=synth-cookie
 POSTGRES_USER=synth
 POSTGRES_PASSWORD=synth
 POSTGRES_DB=synth
+ZARINPAL_SANDBOX=false
 ENV
 : > "$TMP/dev.env"
 

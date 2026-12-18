@@ -3,12 +3,12 @@
 # Zarinpal configuration that can accept a sandbox payment as paid and activate
 # a paid plan for free, while a non-production profile only warns.
 #
-# Config-only: every env file is synthetic in /tmp/opencode, and the real root
+# Config-only: every env file is synthetic in a temp dir, and the real root
 # .env is never read, printed or modified. No gateway is contacted.
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-preflight-zarinpal.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-preflight-zarinpal.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 MERCHANT='merchant-sentinel-4'

@@ -7,7 +7,7 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d /tmp/opencode/avyd-smoke-assets.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-smoke-assets.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/repo/scripts"
 
