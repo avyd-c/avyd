@@ -17,6 +17,11 @@ import {
   orderStatusLabel,
   orderTypeLabel,
 } from "@/features/order/constants";
+import {
+  deliverNotification,
+  orderNotification,
+  type NotifyCapabilities,
+} from "@/features/order/notify";
 import { useOrdersLive } from "@/features/order/use-orders-live";
 import { getOrders, getOrdersSummary } from "@/store/order/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
@@ -64,6 +69,32 @@ const SUMMARY_KEYS = [
   "completed",
   "cancelled",
 ] as const;
+
+/**
+ * What this browser can do about notifications: the service worker when one
+ * exists (the only path Android Chrome allows), and the constructor when the
+ * API is exposed. The helper picks between them and swallows whatever either
+ * throws, so nothing here can fail the feed poll that triggered it.
+ */
+function browserNotifyCapabilities(): NotifyCapabilities {
+  const capabilities: NotifyCapabilities = {};
+
+  if (typeof window !== "undefined" && "Notification" in window) {
+    capabilities.Notification = (title, options) =>
+      new window.Notification(title, options);
+  }
+
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    capabilities.serviceWorker = navigator.serviceWorker.ready.then(
+      (registration) => ({
+        showNotification: (title, options) =>
+          registration.showNotification(title, options),
+      })
+    );
+  }
+
+  return capabilities;
+}
 
 export default function OrdersPage() {
   const dispatch = useAppDispatch();
@@ -191,10 +222,10 @@ export default function OrdersPage() {
         // persisted "disabled" choice — an unasked notification is a
         // permission prompt nobody consented to.
         if (permission === "granted" && pushIntent !== "disabled") {
-          new Notification("آوید — سفارش جدید", {
-            body: `${number} · ${order.customerName}`,
-            tag: `order-${order.id}`,
-          });
+          void deliverNotification(
+            orderNotification(order),
+            browserNotifyCapabilities()
+          );
         }
       }
     },
