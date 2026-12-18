@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatNumber } from "@/libs/price";
 import {
   chartAriaLabel,
+  chartView,
   hourlySummary,
   sliceSummary,
   topItemsSummary,
@@ -11,6 +12,42 @@ import {
 describe("chartAriaLabel", () => {
   it("names the chart in Persian", () => {
     expect(chartAriaLabel("روش پرداخت")).toBe("نمودار روش پرداخت");
+  });
+});
+
+describe("chartView", () => {
+  const messages = {
+    loading: "در حال دریافت...",
+    empty: "داده‌ای برای نمایش نیست.",
+    error: "دریافت این بخش ناموفق بود.",
+  };
+
+  it("keeps the ready chart as an image with its own name", () => {
+    expect(chartView("ready", "روش پرداخت", messages)).toEqual({
+      role: "img",
+      label: "نمودار روش پرداخت",
+    });
+  });
+
+  it("renders every non-ready state as a status message", () => {
+    expect(chartView("loading", "روش پرداخت", messages)).toEqual({
+      role: "status",
+      message: messages.loading,
+    });
+    expect(chartView("empty", "روش پرداخت", messages)).toEqual({
+      role: "status",
+      message: messages.empty,
+    });
+    expect(chartView("error", "روش پرداخت", messages)).toEqual({
+      role: "status",
+      message: messages.error,
+    });
+  });
+
+  it("never exposes state text on the image branch", () => {
+    expect(
+      "message" in chartView("ready", "روش پرداخت", messages)
+    ).toBe(false);
   });
 });
 

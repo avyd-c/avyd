@@ -15,7 +15,7 @@ import { CHART_LOCALE, formatNumber } from "@/libs/price";
 import { CHART_PALETTE, chartTheme } from "@/features/reports/chart-theme";
 import type { ChartState } from "@/features/reports/chart-series";
 import ChartSummaryTable from "./ChartSummaryTable";
-import { chartAriaLabel, trendSummary } from "./chart-summary";
+import { chartView, trendSummary } from "./chart-summary";
 import "./register";
 
 export interface TrendChartProps {
@@ -199,6 +199,7 @@ export default function TrendChart({
     () => buildOptions(formatValue, isDark, reducedMotion),
     [formatValue, isDark, reducedMotion]
   );
+  const view = chartView(state, title, STATE_MESSAGES);
 
   return (
     <Card>
@@ -222,22 +223,22 @@ export default function TrendChart({
         </span>
       </div>
 
-      <div
-        role="img"
-        aria-label={chartAriaLabel(title)}
-        className="h-[220px] md:h-[300px]"
-      >
-        {state === "ready" ? (
+      <div className="h-[220px] md:h-[300px]">
+        {view.role === "img" ? (
           <Chart<"bar" | "line", number[], string>
             type="bar"
             data={data}
             options={options}
-            role="presentation"
+            role={view.role}
+            aria-label={view.label}
           />
         ) : (
-          <div className="grid h-full place-items-center px-4">
+          <div
+            role={view.role}
+            className="grid h-full place-items-center px-4"
+          >
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
-              {STATE_MESSAGES[state]}
+              {view.message}
             </p>
           </div>
         )}

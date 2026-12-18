@@ -14,7 +14,7 @@ import {
 } from "@/features/reports/chart-series";
 import type { ReportsItemAggregate } from "@/features/reports/types";
 import ChartSummaryTable from "./ChartSummaryTable";
-import { chartAriaLabel, topItemsSummary } from "./chart-summary";
+import { chartView, topItemsSummary } from "./chart-summary";
 import "./register";
 
 export interface TopItemsBarProps {
@@ -139,27 +139,28 @@ export default function TopItemsBar({
     () => buildOptions(top, formatValue, isDark, reducedMotion),
     [top, formatValue, isDark, reducedMotion]
   );
+  const view = chartView(state, title, STATE_MESSAGES);
 
   return (
     <Card>
       <h3 className="mb-4 text-lg font-semibold text-stone-900 dark:text-stone-100">
         {title}
       </h3>
-      <div
-        role="img"
-        aria-label={chartAriaLabel(title)}
-        style={{ height: Math.max(220, top.length * 40) }}
-      >
-        {state === "ready" ? (
+      <div style={{ height: Math.max(220, top.length * 40) }}>
+        {view.role === "img" ? (
           <Bar
             data={data}
             options={options}
-            role="presentation"
+            role={view.role}
+            aria-label={view.label}
           />
         ) : (
-          <div className="grid h-full place-items-center px-4">
+          <div
+            role={view.role}
+            className="grid h-full place-items-center px-4"
+          >
             <p className="text-center text-sm text-stone-500 dark:text-stone-400">
-              {STATE_MESSAGES[state]}
+              {view.message}
             </p>
           </div>
         )}

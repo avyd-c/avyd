@@ -1,15 +1,16 @@
 /**
  * Accessible summaries for the reports charts.
  *
- * Chart.js paints into a `<canvas>` that carries `role="img"` with no name of
- * its own, so every chart hides the canvas from assistive tech and renders one
- * labeled wrapper plus an sr-only table of its key values. The rows, shares
- * and totals are decided here — pure, no React and no Chart.js, so a
- * Node-environment spec can pin them (`chart-summary.spec.ts`); the components
- * only lay the table out.
+ * Chart.js paints into a `<canvas>`, so the ready chart carries `role="img"`
+ * with one Persian name and an sr-only table of its key values stands beside
+ * it. A loading/empty/error state renders outside the image role as a polite
+ * status message, because `role="img"` makes every descendant presentational.
+ * The state decision, rows, shares and totals are decided here — pure, no
+ * React and no Chart.js, so a Node-environment spec can pin them
+ * (`chart-summary.spec.ts`); the components only lay them out.
  */
 import { formatNumber } from "@/libs/price";
-import { hourLabel } from "@/features/reports/chart-series";
+import { hourLabel, type ChartState } from "@/features/reports/chart-series";
 import type {
   ReportsHourPoint,
   ReportsItemAggregate,
@@ -21,6 +22,30 @@ export type ValueFormatter = (value: number) => string;
 /** The accessible name every chart wrapper carries. */
 export function chartAriaLabel(title: string): string {
   return `نمودار ${title}`;
+}
+
+/** What a chart body renders for one load state. */
+export type ChartView =
+  | { role: "img"; label: string }
+  | { role: "status"; message: string };
+
+/**
+ * Decides whether a chart shows its canvas or a state message.
+ *
+ * The ready chart stays an image with its own accessible name; every other
+ * state swaps the image for a polite status region, because `role="img"`
+ * hides its descendants from assistive tech and the text would never be
+ * announced inside it.
+ */
+export function chartView(
+  state: ChartState,
+  title: string,
+  messages: Record<Exclude<ChartState, "ready">, string>
+): ChartView {
+  if (state === "ready") {
+    return { role: "img", label: chartAriaLabel(title) };
+  }
+  return { role: "status", message: messages[state] };
 }
 
 /** Table caption shared by every chart summary. */
