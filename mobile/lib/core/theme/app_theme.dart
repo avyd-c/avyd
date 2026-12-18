@@ -257,14 +257,17 @@ ThemeData _baseTheme(Brightness brightness) {
     // اسپرسوی تیره برای سطح تیره، کارامل برای ثانویه.
     primary: AppColors.brand,
     onPrimary: AppColors.onBrand,
+    // container کرم است در هر دو تم، پس جوهرش باید اسپرسوی تیره باشد
+    // (سفید روی کرم 1.28:1 بود — #383).
     primaryContainer: AppColors.brandSoft,
-    onPrimaryContainer: AppColors.onBrand,
+    onPrimaryContainer: AppColors.brandDeep,
     secondary: AppColors.sage,
     onSecondary: AppColors.onBrand,
     secondaryContainer: isDark ? AppColors.dashboard : AppColors.brandSoft,
-    onSecondaryContainer: isDark ? AppColors.brandSoft : AppColors.onBrand,
+    onSecondaryContainer: isDark ? AppColors.brandSoft : AppColors.brandDeep,
     tertiary: AppColors.brandStrong,
-    error: AppColors.danger,
+    // متن خطای فرم 12sp است: قرمز تیره روی روشن، قرمز روشن روی تیره (#383).
+    error: isDark ? AppColors.dangerSoft : AppColors.dangerStrong,
     surface: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
     onSurface: isDark ? AppColors.cream : AppColors.textStrong,
     surfaceContainerHighest: isDark ? AppColors.dashboardStrong : AppColors.cream,

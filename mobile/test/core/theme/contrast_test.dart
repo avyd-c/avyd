@@ -132,4 +132,85 @@ void main() {
     ];
     expect(below, isEmpty, reason: below.join('\n'));
   });
+
+  test('آیکن انتخاب‌شدهٔ نوار ناوبری روی نشانگر >= 3:1 (هر دو تم)', () {
+    for (final (name, theme) in <(String, ThemeData)>[
+      ('light', buildLightTheme()),
+      ('dark', buildDarkTheme()),
+    ]) {
+      final nav = theme.navigationBarTheme;
+      // نشانگر تیره نیمه‌شفاف است و روی پس‌زمینهٔ نوار می‌نشیند.
+      final indicator = _over(
+        nav.indicatorColor!,
+        nav.backgroundColor ?? theme.colorScheme.surface,
+      );
+      // Flutter رنگ آیکن انتخاب‌شده را از onSecondaryContainer می‌گیرد
+      // (navigationBarTheme هیچ iconThemeای ست نمی‌کند).
+      final icon = theme.colorScheme.onSecondaryContainer;
+      final ratio = _contrastRatio(icon, indicator);
+      expect(
+        ratio,
+        greaterThanOrEqualTo(3.0),
+        reason: '$name nav icon on indicator: ${ratio.toStringAsFixed(2)}:1',
+      );
+    }
+  });
+
+  test('متن خطای فرم روی سطوح >= 4.5:1 (روشن و تیره)', () {
+    final light = buildLightTheme();
+    for (final (name, surface) in <(String, Color)>[
+      ('white', AppColors.surfaceLight),
+      ('cream', AppColors.cream),
+      ('scaffold', AppColors.scaffoldLight),
+    ]) {
+      final ratio = _contrastRatio(light.colorScheme.error, surface);
+      expect(
+        ratio,
+        greaterThanOrEqualTo(4.5),
+        reason: 'light error on $name: ${ratio.toStringAsFixed(2)}:1',
+      );
+    }
+    final dark = buildDarkTheme();
+    for (final (name, surface) in <(String, Color)>[
+      ('surfaceDark', AppColors.surfaceDark),
+      ('scaffoldDark', AppColors.scaffoldDark),
+      ('dashboard', AppColors.dashboard),
+      ('dashboardStrong', AppColors.dashboardStrong),
+    ]) {
+      final ratio = _contrastRatio(dark.colorScheme.error, surface);
+      expect(
+        ratio,
+        greaterThanOrEqualTo(4.5),
+        reason: 'dark error on $name: ${ratio.toStringAsFixed(2)}:1',
+      );
+    }
+  });
+
+  test('جوهر روی containerهای برند >= 4.5:1 در هر دو تم', () {
+    for (final (name, theme) in <(String, ThemeData)>[
+      ('light', buildLightTheme()),
+      ('dark', buildDarkTheme()),
+    ]) {
+      final scheme = theme.colorScheme;
+      for (final (pair, fg, bg) in <(String, Color, Color)>[
+        (
+          'primaryContainer',
+          scheme.onPrimaryContainer,
+          scheme.primaryContainer,
+        ),
+        (
+          'secondaryContainer',
+          scheme.onSecondaryContainer,
+          scheme.secondaryContainer,
+        ),
+      ]) {
+        final ratio = _contrastRatio(fg, bg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(4.5),
+          reason: '$name $pair: ${ratio.toStringAsFixed(2)}:1',
+        );
+      }
+    }
+  });
 }
