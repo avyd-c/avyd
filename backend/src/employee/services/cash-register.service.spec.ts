@@ -36,8 +36,8 @@ function setup() {
       update: jest.fn(),
       deleteMany: jest.fn(),
     },
-    shift: { findMany: jest.fn(), findFirst: jest.fn() },
-    order: { findMany: jest.fn() },
+    shift: { findMany: jest.fn(), findFirst: jest.fn(), aggregate: jest.fn() },
+    order: { findMany: jest.fn(), groupBy: jest.fn() },
   };
   const planLimits = { assertCanCreate: jest.fn() };
   const service = new CashRegisterService(prisma as never, planLimits as never);
@@ -51,33 +51,56 @@ function callArg(mock: jest.Mock, index = 0): Record<string, unknown> {
 
 describe('CashRegisterService', () => {
   describe('report (#149)', () => {
-    it('groups non-cancelled orders by payment method and sums shift cash', async () => {
+    it('groups non-cancelled orders by payment method and sums closed shifts in the database', async () => {
       const ctx = setup();
       ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
-      ctx.prisma.order.findMany.mockResolvedValue([
-        { total: 100, paymentMethod: 'cash' },
-        { total: 50, paymentMethod: 'card' },
-        { total: 30, paymentMethod: 'credit' },
-        { total: 20, paymentMethod: null }, // legacy order without method -> unknown
+      ctx.prisma.order.groupBy.mockResolvedValue([
+        { paymentMethod: 'cash', _sum: { total: 100 }, _count: { _all: 1 } },
+        { paymentMethod: 'card', _sum: { total: 50 }, _count: { _all: 1 } },
+        { paymentMethod: 'credit', _sum: { total: 30 }, _count: { _all: 1 } },
+        // legacy order without method -> unknown
+        { paymentMethod: null, _sum: { total: 20 }, _count: { _all: 1 } },
       ]);
-      ctx.prisma.shift.findMany.mockResolvedValue([
-        {
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
           openingCash: 10,
           closingCash: 120,
           expectedCash: 110,
           discrepancy: 10,
         },
-      ]);
+        _count: 1,
+      });
 
       const res = await ctx.service.report(ownerId, registerId, {});
 
-      expect(ctx.prisma.order.findMany).toHaveBeenCalledWith(
+      expect(ctx.prisma.order.groupBy).toHaveBeenCalledWith(
         objectContaining({
+          by: ['paymentMethod'],
           where: objectContaining({
             userId: ownerId,
             cashRegisterId: registerId,
             status: { not: 'cancelled' },
           }),
+          _sum: { total: true },
+          _count: { _all: true },
+        }),
+      );
+      expect(ctx.prisma.order.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).toHaveBeenCalledWith(
+        objectContaining({
+          where: objectContaining({
+            ownerId,
+            cashRegisterId: registerId,
+            status: 'closed',
+          }),
+          _sum: {
+            openingCash: true,
+            closingCash: true,
+            expectedCash: true,
+            discrepancy: true,
+          },
+          _count: true,
         }),
       );
       expect(res.orders.total).toBe(200);
@@ -89,18 +112,158 @@ describe('CashRegisterService', () => {
       expect(res.cashRegister.name).toBe('صندوق ۲');
     });
 
+    it('aggregates an old register history without loading order or shift rows', async () => {
+      const ctx = setup();
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
+      // An old register: thousands of orders and shifts, but PostgreSQL only
+      // returns one row per payment method and one aggregate row.
+      ctx.prisma.order.groupBy.mockResolvedValue([
+        {
+          paymentMethod: 'cash',
+          _sum: { total: 900000 },
+          _count: { _all: 3000 },
+        },
+        {
+          paymentMethod: 'card',
+          _sum: { total: 450000 },
+          _count: { _all: 1500 },
+        },
+      ]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
+          openingCash: 50000,
+          closingCash: 1350000,
+          expectedCash: 1300000,
+          discrepancy: 5000,
+        },
+        _count: 40,
+      });
+
+      const res = await ctx.service.report(ownerId, registerId, {});
+
+      expect(ctx.prisma.order.groupBy).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.shift.aggregate).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.order.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(res.orders.count).toBe(4500);
+      expect(res.orders.total).toBe(1350000);
+      expect(res.orders.byMethod.cash).toEqual({
+        orders: 3000,
+        total: 900000,
+      });
+      expect(res.orders.byMethod.card).toEqual({ orders: 1500, total: 450000 });
+      expect(res.shifts.sessions).toBe(40);
+      expect(res.shifts.closingCash).toBe(1350000);
+    });
+
+    it('folds a null or unexpected payment method into the unknown bucket', async () => {
+      const ctx = setup();
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
+      ctx.prisma.order.groupBy.mockResolvedValue([
+        { paymentMethod: null, _sum: { total: 20 }, _count: { _all: 1 } },
+        // A legacy value outside the current enum keeps the old fallback.
+        { paymentMethod: 'online', _sum: { total: 5 }, _count: { _all: 2 } },
+        { paymentMethod: 'cash', _sum: { total: 100 }, _count: { _all: 1 } },
+      ]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
+          openingCash: 0,
+          closingCash: 0,
+          expectedCash: 0,
+          discrepancy: 0,
+        },
+        _count: 0,
+      });
+
+      const res = await ctx.service.report(ownerId, registerId, {});
+
+      expect(res.orders.byMethod.unknown).toEqual({ orders: 3, total: 25 });
+      expect(res.orders.byMethod.cash).toEqual({ orders: 1, total: 100 });
+      expect(res.orders.count).toBe(4);
+      expect(res.orders.total).toBe(125);
+    });
+
+    it('reports zeros for a register with no orders and no closed shifts', async () => {
+      const ctx = setup();
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
+      ctx.prisma.order.groupBy.mockResolvedValue([]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
+          openingCash: null,
+          closingCash: null,
+          expectedCash: null,
+          discrepancy: null,
+        },
+        _count: 0,
+      });
+
+      const res = await ctx.service.report(ownerId, registerId, {});
+
+      expect(res.orders).toEqual({
+        count: 0,
+        total: 0,
+        byMethod: {
+          cash: { orders: 0, total: 0 },
+          card: { orders: 0, total: 0 },
+          credit: { orders: 0, total: 0 },
+          unknown: { orders: 0, total: 0 },
+        },
+      });
+      expect(res.shifts).toEqual({
+        sessions: 0,
+        openingCash: 0,
+        closingCash: 0,
+        expectedCash: 0,
+        discrepancy: 0,
+      });
+    });
+
+    it('treats a null shift sum (no closing cash recorded) as zero', async () => {
+      const ctx = setup();
+      ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
+      ctx.prisma.order.groupBy.mockResolvedValue([]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        // closingCash is nullable: every shift may still be missing it.
+        _sum: {
+          openingCash: 100,
+          closingCash: null,
+          expectedCash: 150,
+          discrepancy: 5,
+        },
+        _count: 2,
+      });
+
+      const res = await ctx.service.report(ownerId, registerId, {});
+
+      expect(res.shifts).toEqual({
+        sessions: 2,
+        openingCash: 100,
+        closingCash: 0,
+        expectedCash: 150,
+        discrepancy: 5,
+      });
+    });
+
     it('applies the from/to window to both orders and shifts', async () => {
       const ctx = setup();
       ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
-      ctx.prisma.order.findMany.mockResolvedValue([]);
-      ctx.prisma.shift.findMany.mockResolvedValue([]);
+      ctx.prisma.order.groupBy.mockResolvedValue([]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
+          openingCash: null,
+          closingCash: null,
+          expectedCash: null,
+          discrepancy: null,
+        },
+        _count: 0,
+      });
 
       await ctx.service.report(ownerId, registerId, {
         from: '2026-09-01',
         to: '2026-09-30',
       });
 
-      const orderArgs = callArg(ctx.prisma.order.findMany);
+      const orderArgs = callArg(ctx.prisma.order.groupBy);
       const orderWindow = orderArgs.where as {
         createdAt: { gte: Date; lte: Date };
       };
@@ -110,7 +273,7 @@ describe('CashRegisterService', () => {
       expect(orderWindow.createdAt.lte).toEqual(
         new Date(2026, 8, 30, 23, 59, 59, 999),
       );
-      const shiftArgs = callArg(ctx.prisma.shift.findMany);
+      const shiftArgs = callArg(ctx.prisma.shift.aggregate);
       const shiftWindow = shiftArgs.where as {
         clockInAt: { gte: Date; lte: Date };
       };
@@ -125,18 +288,26 @@ describe('CashRegisterService', () => {
     it('includes the whole final local day when only to is a bare date', async () => {
       const ctx = setup();
       ctx.prisma.cashRegister.findFirst.mockResolvedValue(registerRow());
-      ctx.prisma.order.findMany.mockResolvedValue([]);
-      ctx.prisma.shift.findMany.mockResolvedValue([]);
+      ctx.prisma.order.groupBy.mockResolvedValue([]);
+      ctx.prisma.shift.aggregate.mockResolvedValue({
+        _sum: {
+          openingCash: null,
+          closingCash: null,
+          expectedCash: null,
+          discrepancy: null,
+        },
+        _count: 0,
+      });
 
       await ctx.service.report(ownerId, registerId, { to: '2026-09-30' });
 
-      const orderWindow = callArg(ctx.prisma.order.findMany).where as {
+      const orderWindow = callArg(ctx.prisma.order.groupBy).where as {
         createdAt: { lte: Date };
       };
       expect(orderWindow.createdAt.lte).toEqual(
         new Date(2026, 8, 30, 23, 59, 59, 999),
       );
-      const shiftWindow = callArg(ctx.prisma.shift.findMany).where as {
+      const shiftWindow = callArg(ctx.prisma.shift.aggregate).where as {
         clockInAt: { lte: Date };
       };
       expect(shiftWindow.clockInAt.lte).toEqual(
@@ -158,6 +329,8 @@ describe('CashRegisterService', () => {
       );
       expect(ctx.prisma.order.findMany).not.toHaveBeenCalled();
       expect(ctx.prisma.shift.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.order.groupBy).not.toHaveBeenCalled();
+      expect(ctx.prisma.shift.aggregate).not.toHaveBeenCalled();
     });
 
     it('treats a malformed register id as not found without querying PostgreSQL', async () => {
@@ -170,6 +343,7 @@ describe('CashRegisterService', () => {
       expect(err).toBeInstanceOf(NotFoundException);
       expect(ctx.prisma.cashRegister.findFirst).not.toHaveBeenCalled();
       expect(ctx.prisma.order.findMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.order.groupBy).not.toHaveBeenCalled();
     });
   });
 
