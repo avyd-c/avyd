@@ -404,6 +404,8 @@ class _MenuCreateItemScreenState extends ConsumerState<MenuCreateItemScreen> {
                       // پول را نبرید: ۱۲ رقم بریده‌شده یک قیمت معتبرِ اشتباه
                       // می‌سازد؛ ورودی بیش از سقف رد شود و خطا نشان داده شود.
                       truncate: false,
+                      // قیمت عدد صحیح است؛ ۱۲.۵ نباید بی‌صدا ۱۲۵ شود.
+                      rejectDecimalSeparator: true,
                     ),
                   ],
                   decoration: InputDecoration(
