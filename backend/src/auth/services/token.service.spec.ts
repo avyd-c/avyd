@@ -17,11 +17,13 @@ import {
 const ACCESS_SECRET = 'test-access-secret';
 const REFRESH_SECRET = 'test-refresh-secret';
 const USER_ID = '3f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b';
+/** The fixture's `JWT_ACCESS_EXPIRES_IN`: 15 minutes in milliseconds. */
+const DEFAULT_ACCESS_TTL_MS = 15 * 60 * 1000;
 
-function configServiceMock() {
-  const values: Record<string, string> = {
+function configServiceMock(accessExpiresIn: string | undefined = '15m') {
+  const values: Record<string, string | undefined> = {
     JWT_ACCESS_SECRET: ACCESS_SECRET,
-    JWT_ACCESS_EXPIRES_IN: '15m',
+    JWT_ACCESS_EXPIRES_IN: accessExpiresIn,
     JWT_REFRESH_SECRET: REFRESH_SECRET,
     JWT_REFRESH_EXPIRES_IN: '7d',
   };
@@ -442,7 +444,7 @@ describe('TokenService', () => {
     expect(cache.set).toHaveBeenCalledWith(
       'bl_access:an-access-token',
       true,
-      900000,
+      DEFAULT_ACCESS_TTL_MS,
     );
     expect(sessionService.revokeSession).toHaveBeenCalledWith(
       USER_ID,
@@ -511,7 +513,7 @@ describe('TokenService', () => {
     expect(cache.set).toHaveBeenCalledWith(
       'bl_access:an-access-token',
       true,
-      900000,
+      DEFAULT_ACCESS_TTL_MS,
     );
   });
 
@@ -543,7 +545,7 @@ describe('TokenService', () => {
       expect(cache.set).toHaveBeenCalledWith(
         `bl_user:${USER_ID}`,
         expect.any(Number),
-        900000,
+        DEFAULT_ACCESS_TTL_MS,
       );
       // The stamp is the revocation instant, not a boolean: a token issued
       // after it (a fresh login) must not be rejected.
@@ -748,7 +750,7 @@ describe('TokenService', () => {
       expect(cache.set).toHaveBeenCalledWith(
         'bl_access:an-access-token',
         true,
-        900000,
+        DEFAULT_ACCESS_TTL_MS,
       );
     });
 
@@ -786,6 +788,75 @@ describe('TokenService', () => {
       // The caller must learn the revoke failed rather than assume the session
       // is dead while its token still verifies.
       expect(cache.del).toHaveBeenCalled();
+    });
+  });
+
+  describe('access-token blacklist TTL', () => {
+    /** The service under a specific configured access-token lifetime. */
+    function serviceWith(accessExpiresIn: string | undefined) {
+      return new TokenService(
+        cache as never,
+        jwtService,
+        configServiceMock(accessExpiresIn),
+        sessionService as never,
+      );
+    }
+
+    it('keeps a revoked access token blacklisted for the configured lifetime (1h)', async () => {
+      await serviceWith('1h').invalidateTokens(USER_ID, 'an-access-token');
+
+      // The entry must outlive the token it revokes: a fixed 15 minutes would
+      // let a 1h token become valid again while it is still unexpired.
+      expect(cache.set).toHaveBeenCalledWith(
+        'bl_access:an-access-token',
+        true,
+        60 * 60 * 1000,
+      );
+    });
+
+    it('keeps an account-wide cutoff for the configured lifetime (1h)', async () => {
+      await serviceWith('1h').invalidateAllTokens(USER_ID);
+
+      expect(cache.set).toHaveBeenCalledWith(
+        `bl_user:${USER_ID}`,
+        expect.any(Number),
+        60 * 60 * 1000,
+      );
+    });
+
+    it('derives a second configured lifetime (45m), not the 15m default', async () => {
+      await serviceWith('45m').invalidateSession(
+        USER_ID,
+        'session-a',
+        'an-access-token',
+        true,
+      );
+
+      expect(cache.set).toHaveBeenCalledWith(
+        'bl_access:an-access-token',
+        true,
+        45 * 60 * 1000,
+      );
+    });
+
+    it('falls back to 15 minutes for an invalid configured lifetime', async () => {
+      await serviceWith('soon').invalidateTokens(USER_ID, 'an-access-token');
+
+      expect(cache.set).toHaveBeenCalledWith(
+        'bl_access:an-access-token',
+        true,
+        DEFAULT_ACCESS_TTL_MS,
+      );
+    });
+
+    it('falls back to 15 minutes when JWT_ACCESS_EXPIRES_IN is empty', async () => {
+      await serviceWith('').invalidateTokens(USER_ID, 'an-access-token');
+
+      expect(cache.set).toHaveBeenCalledWith(
+        'bl_access:an-access-token',
+        true,
+        DEFAULT_ACCESS_TTL_MS,
+      );
     });
   });
 
@@ -938,7 +1009,7 @@ describe('TokenService', () => {
       expect(cache.set).toHaveBeenCalledWith(
         'bl_access:an-access-token',
         true,
-        900000,
+        DEFAULT_ACCESS_TTL_MS,
       );
       expect(cache.del).not.toHaveBeenCalled();
     });
@@ -961,7 +1032,7 @@ describe('TokenService', () => {
       expect(cache.set).toHaveBeenCalledWith(
         `bl_user:${USER_ID}`,
         expect.any(Number),
-        900000,
+        DEFAULT_ACCESS_TTL_MS,
       );
       // No session id, no access token: a plain logout must not touch any
       // refresh session, or it would sign out every device by accident.

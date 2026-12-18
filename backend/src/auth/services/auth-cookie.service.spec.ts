@@ -20,6 +20,33 @@ describe('AuthCookieService', () => {
     expect(service.getRefreshCookieOptions().maxAge).toBe(7 * 24 * 3600);
   });
 
+  it('derives the access cookie lifetime from JWT_ACCESS_EXPIRES_IN (1h)', () => {
+    const service = new AuthCookieService(
+      configWith({ JWT_ACCESS_EXPIRES_IN: '1h' }),
+    );
+    // Seconds, not milliseconds: 1h is 3600s on the cookie.
+    expect(service.getAccessCookieOptions().maxAge).toBe(3600);
+  });
+
+  it('derives a second configured lifetime (45m) for the access cookie', () => {
+    const service = new AuthCookieService(
+      configWith({ JWT_ACCESS_EXPIRES_IN: '45m' }),
+    );
+    expect(service.getAccessCookieOptions().maxAge).toBe(45 * 60);
+  });
+
+  it('falls back to the 15 minute access cookie for an invalid or empty lifetime', () => {
+    const invalid = new AuthCookieService(
+      configWith({ JWT_ACCESS_EXPIRES_IN: 'soon' }),
+    );
+    expect(invalid.getAccessCookieOptions().maxAge).toBe(15 * 60);
+
+    const empty = new AuthCookieService(
+      configWith({ JWT_ACCESS_EXPIRES_IN: '' }),
+    );
+    expect(empty.getAccessCookieOptions().maxAge).toBe(15 * 60);
+  });
+
   it('defaults to Lax + non-secure for same-origin http deployments', () => {
     const service = new AuthCookieService(configWith({}));
     expect(service.getAccessCookieOptions().sameSite).toBe('lax');

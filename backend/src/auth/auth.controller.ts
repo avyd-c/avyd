@@ -230,9 +230,9 @@ export class AuthController {
    * forbidden, so ids cannot be probed.
    *
    * Only when the revoked session is the one making this request are the auth
-   * cookies cleared and the presented access token blacklisted (15 minutes,
-   * like logout). The account-wide key is never written, so every other
-   * device stays signed in.
+   * cookies cleared and the presented access token blacklisted (for the
+   * configured access-token lifetime, like logout). The account-wide key is
+   * never written, so every other device stays signed in.
    */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Delete('sessions/:id')
