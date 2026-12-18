@@ -346,9 +346,43 @@ printf 'deploying commit: %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
 # profile, so a local-driver stack never pulls their images (a bad minio tag
 # must not break a deploy that does not use S3). Enable the profile only when
 # this deployment actually stores bytes in S3.
-if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+#
+# Only the production stack reads the root .env for that decision (#344). The
+# dev stack interpolates DEV_* names only (docker-compose.dev.yml header), so
+# a root .env with STORAGE_DRIVER=s3 must never start MinIO on dev: dev reads
+# DEV_STORAGE_DRIVER from the shell or docker-compose.dev.env, and
+# docker-compose.dev.yml defaults it to local.
+STORAGE_S3=0
+if [ "$TARGET" = prod ]; then
+  if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+    STORAGE_S3=1
+  fi
+else
+  DEV_DRIVER="${DEV_STORAGE_DRIVER:-}"
+  if [ -z "$DEV_DRIVER" ] && [ -f docker-compose.dev.env ]; then
+    DEV_DRIVER="$(sed -n 's/^DEV_STORAGE_DRIVER=//p' docker-compose.dev.env \
+      | tr -d '\r' | tail -n 1)"
+    case "$DEV_DRIVER" in
+      \"*\" | \'*\') DEV_DRIVER="${DEV_DRIVER:1:${#DEV_DRIVER}-2}" ;;
+    esac
+  fi
+  DEV_DRIVER="${DEV_DRIVER:-local}"
+  # Compose must interpolate exactly the driver this script decided on. The
+  # scripts never pass docker-compose.dev.env to Compose, so a value that
+  # exists only in that file would otherwise make the script say s3 while the
+  # stack stays local (and a shell value would still win, as it was read first).
+  export DEV_STORAGE_DRIVER="$DEV_DRIVER"
+  if [ "$DEV_DRIVER" = s3 ]; then
+    STORAGE_S3=1
+  fi
+fi
+if [ "$STORAGE_S3" = 1 ]; then
   export COMPOSE_PROFILES=storage
-  printf 'profile: storage (STORAGE_DRIVER=s3 in .env)\n'
+  if [ "$TARGET" = prod ]; then
+    printf 'profile: storage (STORAGE_DRIVER=s3 in .env)\n'
+  else
+    printf 'profile: storage (DEV_STORAGE_DRIVER=s3)\n'
+  fi
 fi
 
 printf '\n== up ==\n'
