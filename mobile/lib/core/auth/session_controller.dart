@@ -83,6 +83,10 @@ class SessionController extends Notifier<SessionState> {
       // شبکه خراب است: قضاوت نمی‌کنیم که کاربر وارد است یا نه. در `unknown`
       // می‌مانیم و splash پیام خطا + دکمهٔ تلاش دوباره نشان می‌دهد.
       state = SessionState(failure: failure);
+    } on Object catch (error) {
+      // خطای غیر HTTP (بدنهٔ نامنتظر یا requireData): همان قرارداد ApiFailure،
+      // تا busy برای همیشه روشن نماند.
+      state = SessionState(failure: ApiFailure.fromUnexpected(error));
     }
   }
 
@@ -96,6 +100,9 @@ class SessionController extends Notifier<SessionState> {
     } on ApiFailure catch (failure) {
       state = _with(failure: failure);
       return null;
+    } on Object catch (error) {
+      state = _with(failure: ApiFailure.fromUnexpected(error));
+      return null;
     }
   }
 
@@ -108,6 +115,9 @@ class SessionController extends Notifier<SessionState> {
       return true;
     } on ApiFailure catch (failure) {
       state = _with(failure: failure);
+      return false;
+    } on Object catch (error) {
+      state = _with(failure: ApiFailure.fromUnexpected(error));
       return false;
     }
   }
@@ -123,6 +133,9 @@ class SessionController extends Notifier<SessionState> {
     } on ApiFailure catch (failure) {
       state = _with(failure: failure);
       return false;
+    } on Object catch (error) {
+      state = _with(failure: ApiFailure.fromUnexpected(error));
+      return false;
     }
   }
 
@@ -137,6 +150,9 @@ class SessionController extends Notifier<SessionState> {
     } on ApiFailure catch (failure) {
       state = _with(failure: failure);
       return false;
+    } on Object catch (error) {
+      state = _with(failure: ApiFailure.fromUnexpected(error));
+      return false;
     }
   }
 
@@ -144,7 +160,7 @@ class SessionController extends Notifier<SessionState> {
     state = _with(busy: true);
     try {
       await ref.read(authRepositoryProvider).logout();
-    } on ApiFailure {
+    } on Object {
       // خروج محلی مهم‌تر از موفقیت سمت سرور است؛ کوکی‌ها پاک می‌شوند.
     }
     state = const SessionState(status: SessionStatus.signedOut);

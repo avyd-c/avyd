@@ -73,7 +73,7 @@
 | --- | --- |
 | `core/network/api_client.dart` | ساخت `Dio`، ظرف کوکی، دو اینترسپتور، متدهای `get`/`post` |
 | `core/network/api_response.dart` | پوشش `{statusCode, success, message, data, meta, errors}` |
-| `core/network/api_failure.dart` | تبدیل `DioException` → `ApiFailure(kind, …)` |
+| `core/network/api_failure.dart` | تبدیل `DioException` و هر خطای تجزیه/decode → `ApiFailure(kind, …)` |
 
 ### جریان یک درخواست
 
@@ -82,12 +82,19 @@ feature → repository.get(...)
    └─ ApiClient.post/get
         ├─ CookieManager      → کوکی‌های ذخیره‌شده را می‌چسباند
         ├─ AuthInterceptor     → اگر ۴۰۱ و تکرار نشده: یک refresh مشترک، بعد تکرار
-        └─ DioException?  ──→  ApiFailure.fromDioException → throw ApiFailure
+        ├─ DioException?  ──→  ApiFailure.fromDioException → throw ApiFailure
+        └─ بدنهٔ نامنتظر یا decode شکست‌خورده؟
+                           ──→  ApiFailure.fromUnexpected → throw ApiFailure
    └─ ApiResponse<T>  (پوشش باز شده، data رمزگشایی شده)
 ```
 
 **قاعدهٔ لایهٔ feature:** فقط `ApiFailure` را catch می‌کند، هرگز
 `DioException`. یعنی تست UI و تست repository به شبکه وابسته نیستند.
+
+**۲xx بدون `data`:** `requireData()` هنوز `StateError` می‌دهد (پاسخ موفق
+می‌تواند داده نداشته باشد، مثل `POST /auth/send-otp`). کنترلرها جدا از
+`ApiFailure` یک `on Object` هم دارند تا `busy`/`loading` در هر حال رها شود
+و همان خطا به‌صورت `ApiFailure(kind: unknown)` در state بنشیند.
 
 ### تصمیم‌هایی که از رفتار واقعی سرور آمده‌اند
 

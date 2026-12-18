@@ -146,6 +146,13 @@ class DebtsController extends Notifier<DebtsState> {
       }
       state = _with(loading: false, failure: failure);
       return false;
+    } on Object catch (error) {
+      // خطای غیر HTTP (بدنهٔ نامنتظر یا requireData) هم loading را خاموش کند.
+      if (!ref.mounted || request != _epoch) {
+        return false;
+      }
+      state = _with(loading: false, failure: ApiFailure.fromUnexpected(error));
+      return false;
     }
   }
 
@@ -219,6 +226,15 @@ class DebtsController extends Notifier<DebtsState> {
       }
       state = _with(loadingMore: false, loadMoreFailure: failure);
       return false;
+    } on Object catch (error) {
+      if (!ref.mounted || request != _epoch) {
+        return false;
+      }
+      state = _with(
+        loadingMore: false,
+        loadMoreFailure: ApiFailure.fromUnexpected(error),
+      );
+      return false;
     }
   }
 
@@ -241,6 +257,15 @@ class DebtsController extends Notifier<DebtsState> {
         return false;
       }
       state = _with(detailLoading: false, detailFailure: failure);
+      return false;
+    } on Object catch (error) {
+      if (!ref.mounted || request != _detailEpoch) {
+        return false;
+      }
+      state = _with(
+        detailLoading: false,
+        detailFailure: ApiFailure.fromUnexpected(error),
+      );
       return false;
     }
   }
@@ -283,6 +308,12 @@ class DebtsController extends Notifier<DebtsState> {
       }
       state = _with(settleFailure: failure);
       return false;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return false;
+      }
+      state = _with(settleFailure: ApiFailure.fromUnexpected(error));
+      return false;
     } finally {
       if (ref.mounted && state.settling) {
         state = _with(settling: false, settleFailure: state.settleFailure);
@@ -317,7 +348,7 @@ class DebtsController extends Notifier<DebtsState> {
         if (detailEpoch == _detailEpoch) {
           state = _with(detail: detail);
         }
-      } on ApiFailure {
+      } on Object {
         // کهنه ماندن جزئیات، تسویهٔ ثبت‌شده را باطل نمی‌کند.
       }
     }
@@ -343,7 +374,7 @@ class DebtsController extends Notifier<DebtsState> {
         ),
         clearLoadMoreFailure: true,
       );
-    } on ApiFailure {
+    } on Object {
       // همان دلیل؛ فهرست بعدی با pull-to-refresh درست می‌شود.
     }
   }

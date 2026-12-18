@@ -91,6 +91,17 @@ class ApiFailure implements Exception {
     );
   }
 
+  /// هر خطای غیرشبکه‌ایِ سطح پاسخ (بدنهٔ نامنتظر، decode شکست‌خورده،
+  /// `requireData` خالی) را به ApiFailure قابل نمایش تبدیل می‌کند.
+  ///
+  /// اگر [error] خودش ApiFailure باشد دست‌نخورده برمی‌گردد تا ApiFailureای که
+  /// decode انداخته دوباره بسته‌بندی نشود. [statusCode] کد HTTP واقعی است، وقتی
+  /// پاسخی رسیده باشد.
+  factory ApiFailure.fromUnexpected(Object error, {int? statusCode}) =>
+      error is ApiFailure
+      ? error
+      : ApiFailure(kind: FailureKind.unknown, statusCode: statusCode);
+
   final FailureKind kind;
 
   /// پیام آماده از بک‌اند (i18n فارسی). اگر نبود، UI از روی [kind] ترجمه می‌کند.

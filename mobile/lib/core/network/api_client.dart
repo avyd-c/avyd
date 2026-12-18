@@ -183,8 +183,16 @@ class ApiClient {
     Future<Response<Object?>> Function() call,
     T Function(Object? raw)? decode,
   ) async {
+    final Response<Object?> response;
     try {
-      final response = await call();
+      response = await call();
+    } on DioException catch (error) {
+      throw ApiFailure.fromDioException(error);
+    }
+    // فقط سطح تجزیهٔ پاسخ اینجا مهار می‌شود: بدنهٔ نامنتظر یا decode شکست‌خورده
+    // باید ApiFailure بدهد، نه FormatException/TypeError خامی که کنترلرها را
+    // از catch رد کند و پرچم busy/loading را برای همیشه روشن بگذارد.
+    try {
       final body = response.data;
       if (body is! Map) {
         throw FormatException('expected a JSON object, got ${body.runtimeType}');
@@ -193,8 +201,10 @@ class ApiClient {
         asJsonMap(body),
         decode ?? _passthrough<T>,
       );
-    } on DioException catch (error) {
-      throw ApiFailure.fromDioException(error);
+    } on ApiFailure {
+      rethrow;
+    } on Object catch (error) {
+      throw ApiFailure.fromUnexpected(error, statusCode: response.statusCode);
     }
   }
 

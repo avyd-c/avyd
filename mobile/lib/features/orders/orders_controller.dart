@@ -263,6 +263,17 @@ class OrdersController extends Notifier<OrdersState> {
         online: offline ? false : state.online,
       );
       return false;
+    } on Object catch (error) {
+      // خطای غیر HTTP (بدنهٔ نامنتظر یا requireData) پرچم‌ها را روشن نگذارد.
+      if (epoch != _sessionEpoch || request != _listEpoch) {
+        return false;
+      }
+      state = _with(
+        loading: false,
+        refreshing: false,
+        failure: ApiFailure.fromUnexpected(error),
+      );
+      return false;
     }
   }
 
@@ -287,11 +298,17 @@ class OrdersController extends Notifier<OrdersState> {
     // بنر خطا هنگام تلاش دوباره ناپدید نشود؛ `_poll` در صورت شکست دوباره
     // همان failure را می‌نویسد.
     state = _with(refreshing: true, failure: state.failure);
-    final outcome = await _poller.pollOnce();
-    // `_poll` خودش failure را نوشته است؛ `_with` بدون پارامتر آن را پاک
-    // می‌کند، پس صریحاً همان مقدار را نگه می‌داریم.
-    state = _with(refreshing: false, failure: state.failure);
-    return outcome == PollOutcome.ok;
+    try {
+      final outcome = await _poller.pollOnce();
+      return outcome == PollOutcome.ok;
+    } on Object catch (error) {
+      state = _with(failure: ApiFailure.fromUnexpected(error));
+      return false;
+    } finally {
+      // `_poll` خودش failure را نوشته است؛ `_with` بدون پارامتر آن را پاک
+      // می‌کند، پس صریحاً همان مقدار را نگه می‌داریم.
+      state = _with(refreshing: false, failure: state.failure);
+    }
   }
 
   /// تغییر فیلتر — فهرست دوباره از سرور می‌آید، فرم جستجو در ویجت می‌ماند.
@@ -382,6 +399,16 @@ class OrdersController extends Notifier<OrdersState> {
         failure: state.failure,
       );
       return false;
+    } on Object catch (error) {
+      if (epoch != _sessionEpoch || request != _listEpoch) {
+        return false;
+      }
+      state = _with(
+        loadingMore: false,
+        loadMoreFailure: ApiFailure.fromUnexpected(error),
+        failure: state.failure,
+      );
+      return false;
     }
   }
 
@@ -396,6 +423,12 @@ class OrdersController extends Notifier<OrdersState> {
       // ۴۰۱ سراسری توسط اینترسپتور به لاگین می‌رود؛ اینجا فقط ثبت می‌شود و
       // فرم (دلیل لغو) در ویجت دست‌نخورده می‌ماند.
       state = _with(detailLoading: false, detailFailure: failure);
+      return false;
+    } on Object catch (error) {
+      state = _with(
+        detailLoading: false,
+        detailFailure: ApiFailure.fromUnexpected(error),
+      );
       return false;
     }
   }
@@ -448,6 +481,12 @@ class OrdersController extends Notifier<OrdersState> {
       return true;
     } on ApiFailure catch (failure) {
       state = _with(statusChanging: '', statusFailure: failure);
+      return false;
+    } on Object catch (error) {
+      state = _with(
+        statusChanging: '',
+        statusFailure: ApiFailure.fromUnexpected(error),
+      );
       return false;
     }
   }
@@ -581,6 +620,17 @@ class OrdersController extends Notifier<OrdersState> {
       state = _with(loading: false, refreshing: false, failure: failure);
       // ۴۰۱ را اینترسپتور refresh می‌کند؛ اگر به اینجا رسید نشست مرده و
       // `SessionController` به لاگین می‌برد — فرم‌ها در ویجت می‌مانند.
+      return PollOutcome.failed;
+    } on Object catch (error) {
+      // پولر استثنای پیش‌بینی‌نشده را می‌بلعد؛ اینجا هم پرچم‌ها باید رها شوند.
+      if (epoch != _sessionEpoch) {
+        return PollOutcome.ok;
+      }
+      state = _with(
+        loading: false,
+        refreshing: false,
+        failure: ApiFailure.fromUnexpected(error),
+      );
       return PollOutcome.failed;
     }
   }

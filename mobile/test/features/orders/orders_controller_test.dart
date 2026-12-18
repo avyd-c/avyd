@@ -116,6 +116,12 @@ class _FakeOrdersRepository extends OrdersRepository {
   /// اگر مقدار داشته باشد، `list` همان خطا را می‌اندازد.
   ApiFailure? listFailure;
 
+  /// خطای غیر ApiFailure (مثل StateError از requireData) برای هر مسیر.
+  Object? listError;
+  Object? feedError;
+  Object? detailError;
+  Object? statusError;
+
   /// اگر مقدار داشته باشد، `feed` تا آزاد شدنش معلق می‌ماند — برای تست
   /// هم‌زمانی.
   Completer<void>? gate;
@@ -144,7 +150,33 @@ class _FakeOrdersRepository extends OrdersRepository {
     if (failure != null) {
       throw failure;
     }
+    final unexpected = listError;
+    if (unexpected != null) {
+      throw unexpected;
+    }
     return listPages[page] ?? (items: const <OrderDetail>[], total: 0);
+  }
+
+  @override
+  Future<OrderDetail> detail(String id) async {
+    final unexpected = detailError;
+    if (unexpected != null) {
+      throw unexpected;
+    }
+    return _detail(id);
+  }
+
+  @override
+  Future<OrderDetail> changeStatus({
+    required String orderId,
+    required String to,
+    String? note,
+  }) async {
+    final unexpected = statusError;
+    if (unexpected != null) {
+      throw unexpected;
+    }
+    return _detail(orderId, status: to);
   }
 
   @override
@@ -167,6 +199,10 @@ class _FakeOrdersRepository extends OrdersRepository {
     final failure = this.failure;
     if (failure != null) {
       throw failure;
+    }
+    final unexpected = feedError;
+    if (unexpected != null) {
+      throw unexpected;
     }
     final page = pages[_index < pages.length ? _index : pages.length - 1];
     _index += 1;
@@ -730,5 +766,61 @@ void main() {
     expect(state.orders, hasLength(20));
     expect(state.orders.map((row) => row.id), isNot(contains('21')));
     expect(state.page, 1);
+  });
+
+  group('خطای غیر ApiFailure پرچم‌ها را رها می‌کند (#386)', () {
+    test('فهرست: loading خاموش و failure می‌نشیند', () async {
+      final repo = _FakeOrdersRepository(<OrderFeedPage>[])
+        ..listError = StateError('ApiResponse.data was null');
+      final container = _container(repo);
+      final controller = container.read(ordersControllerProvider.notifier);
+
+      expect(await controller.loadInitial(includeSummary: false), isFalse);
+
+      final state = container.read(ordersControllerProvider);
+      expect(state.loading, isFalse);
+      expect(state.refreshing, isFalse);
+      expect(state.failure?.kind, FailureKind.unknown);
+    });
+
+    test('جزئیات: detailLoading خاموش و detailFailure می‌نشیند', () async {
+      final repo = _FakeOrdersRepository(<OrderFeedPage>[])
+        ..detailError = const FormatException('bad body');
+      final container = _container(repo);
+      final controller = container.read(ordersControllerProvider.notifier);
+
+      expect(await controller.selectOrder('1'), isFalse);
+
+      final state = container.read(ordersControllerProvider);
+      expect(state.detailLoading, isFalse);
+      expect(state.detailFailure?.kind, FailureKind.unknown);
+    });
+
+    test('تغییر وضعیت: statusChanging پاک و statusFailure می‌نشیند', () async {
+      final repo = _FakeOrdersRepository(<OrderFeedPage>[])
+        ..statusError = StateError('ApiResponse.data was null');
+      final container = _container(repo);
+      final controller = container.read(ordersControllerProvider.notifier);
+
+      expect(await controller.changeStatus(orderId: '1', to: 'ready'), isFalse);
+
+      final state = container.read(ordersControllerProvider);
+      expect(state.statusChanging, '');
+      expect(state.statusFailure?.kind, FailureKind.unknown);
+    });
+
+    test('فید: refreshing و loading خاموش می‌شوند', () async {
+      final repo = _FakeOrdersRepository(<OrderFeedPage>[])
+        ..feedError = StateError('ApiResponse.data was null');
+      final container = _container(repo);
+      final controller = container.read(ordersControllerProvider.notifier);
+
+      expect(await controller.refresh(), isFalse);
+
+      final state = container.read(ordersControllerProvider);
+      expect(state.refreshing, isFalse);
+      expect(state.loading, isFalse);
+      expect(state.failure?.kind, FailureKind.unknown);
+    });
   });
 }
