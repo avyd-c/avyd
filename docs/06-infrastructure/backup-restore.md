@@ -62,6 +62,11 @@
 
 ### پروداکشن — بازگردانی امن
 
+> **یک `<ts>` واحد برای همهٔ مراحل:** پوشهٔ بکاپی که بازمی‌گردانید را یک بار
+> انتخاب کنید و در تمام دستورهای این بخش (`$B`، dump و mount) دقیقاً همان `<ts>`
+> را بکار ببرید؛ مخلوط‌کردن دو بکاپ می‌تواند دیتابیس و آرشیوها را ناسازگار
+> بازگرداند (اسنپ‌شات pre-restore در مرحلهٔ صفر جداست).
+
 صفر. اسنپشات ایمنی از وضعیت فعلی (فقط خواندن؛ مسیر برگشت شماست):
 
 ```bash
@@ -132,18 +137,61 @@ docker compose -f docker-compose.yml exec -T postgres sh -c \
 شکست خورد، دومی اجرا نشود؛ اگر rename دوم شکست خورد، بلافاصله با
 `ALTER DATABASE <live-db>_pre_restore RENAME TO <live-db>;` وضعیت را برگردانید.
 
-شش. آپلودها و اشیاء (استک هنوز متوقف است؛ حذف فقط روی والیوم مقصد). اگر بکاپ
-`minio.tar.gz` ندارد (driver محلی)، سه خط مین‌یو را رد کنید:
+شش. آپلودها و اشیاء (استک هنوز متوقف است؛ حذف فقط روی والیوم مقصد). **پیش از
+هر حذف، همهٔ آرشیوها را اعتبارسنجی کنید**: نبودن، خالی بودن یا خرابی هر آرشیو
+یعنی توقف و هیچ والیومی پاک نمی‌شود (هم‌راستا با `pg_restore --list` در مرحلهٔ یک).
+وجود آرشیو مین‌یو از روی `manifest.txt` (منبع معتبر) تعیین می‌شود: اگر manifest
+«skipped» ثبت کرده باشد (driver محلی) بخش مین‌یو رد می‌شود؛ اگر بگوید object storage
+ولی آرشیو نباشد، متوقف شوید (بکاپ ناقص است). اگر manifest نباشد، مثل قبل وجود فایل
+ملاک است:
 
 ```bash
-docker run --rm -v avyd_uploads-data:/data -v "$PWD/backups/<ts>-prod:/backup" \
+B="backups/<ts>-prod"   # <ts> را با برچسب واقعی پوشهٔ بکاپ جایگزین کنید
+ARCHIVES="uploads.tar.gz"
+MINIO=0
+if [ -f "$B/manifest.txt" ]; then
+  if grep -q 'minio.tar.gz (skipped' "$B/manifest.txt"; then
+    :   # driver محلی؛ manifest خودش «skipped» را ثبت کرده است
+  elif [ -e "$B/minio.tar.gz" ]; then
+    ARCHIVES="$ARCHIVES minio.tar.gz"; MINIO=1
+  else
+    printf 'ABORT: manifest indicates object storage but minio.tar.gz is missing: %s\n' "$B/minio.tar.gz" >&2
+    exit 1
+  fi
+elif [ -e "$B/minio.tar.gz" ]; then
+  ARCHIVES="$ARCHIVES minio.tar.gz"; MINIO=1
+fi
+for a in $ARCHIVES; do
+  test -s "$B/$a" || { printf 'ABORT: archive missing or empty: %s\n' "$B/$a" >&2; exit 1; }
+  tar tzf "$B/$a" >/dev/null || { printf 'ABORT: archive corrupt: %s\n' "$B/$a" >&2; exit 1; }
+done
+printf 'archives OK: %s\n' "$ARCHIVES"
+B_VALIDATED=1
+```
+
+سپس بازگردانی (فقط اگر گارد بالا موفق شد؛ همان `$B` تأییدشده، یک بار canonical
+می‌شود و مونت می‌شود):
+
+```bash
+[ -d "${B:-}" ] || { printf 'ABORT: $B is not a directory; run the validation block first\n' >&2; exit 1; }
+[ "${B_VALIDATED:-}" = 1 ] || { printf 'ABORT: run the validation block in this shell first\n' >&2; exit 1; }
+B="$(cd -- "$B" && pwd)"
+docker run --rm -v avyd_uploads-data:/data -v "$B:/backup" \
   alpine sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/uploads.tar.gz -C /data'
 
-docker compose -f docker-compose.yml --profile storage stop minio
-docker run --rm -v avyd_minio-data:/data -v "$PWD/backups/<ts>-prod:/backup" \
-  alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
-docker compose -f docker-compose.yml --profile storage start minio
+if [ "${MINIO:-0}" = 1 ]; then
+  docker compose -f docker-compose.yml --profile storage stop minio
+  docker run --rm -v avyd_minio-data:/data -v "$B:/backup" \
+    alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
+  docker compose -f docker-compose.yml --profile storage start minio
+fi
 ```
+
+> توجه: این اعتبارسنجی بعد از ارتقای دیتابیس (مرحلهٔ پنج) اجرا می‌شود؛ اگر آرشیو
+> خراب/غایب باشد، دیتابیس قبلاً rename شده است. برای برگشت:
+> `ALTER DATABASE <live-db> RENAME TO <live-db>_failed_restore;` سپس
+> `ALTER DATABASE <live-db>_pre_restore RENAME TO <live-db>;` و از بکاپ سالم از
+> مرحلهٔ یک دوباره شروع کنید.
 
 هفت. بالا آوردن + سلامت + smoke (همان مسیر deploy):
 
@@ -157,6 +205,10 @@ docker compose -f docker-compose.yml up -d --build
 <!-- RESTORE-DEV:START -->
 
 ### دِو — تمرین کامل بازگردانی (restore drill)
+
+> **یک `<ts>` واحد برای همهٔ مراحل:** در تمام دستورهای این بخش (`$B`، dump و mount)
+> دقیقاً همان `<ts>` بکاپی را بکار ببرید که بازمی‌گردانید؛ مخلوط‌کردن دو بکاپ
+> می‌تواند دیتابیس و آرشیوها را ناسازگار بازگرداند.
 
 روی دِو میشود کل مسیر را تمرین کرد چون دادهٔ آن قابل بازسازی است. همان قواعد بالا
 را رعایت کنید، فقط compose و پروژهٔ دِو (`avyd-dev`، دیتابیس `avyd_dev`) جایگزین
@@ -206,15 +258,48 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml exec 
 ```
 
 پنج. اشیاء، سپس بالا آوردن استک دِو و اعتبارسنجی نهایی. آپلودها داخل کانتینر
-backendاند و فقط وقتی کانتینر بالاست قابل بازنویسیاند، بنابراین پس از `up` میآیند:
+backendاند و فقط وقتی کانتینر بالاست قابل بازنویسیاند، بنابراین پس از `up` میآیند.
+اول هر آرشیوی که بازگردانی می‌شود اعتبارسنجی کنید؛ خطا = توقف و هیچ والیومی پاک نمی‌شود:
 
 ```bash
-docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage stop minio
-docker run --rm -v avyd-dev_minio-dev-data:/data -v "$PWD/backups/<ts>-dev:/backup" \
-  alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
-docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage start minio
+B="backups/<ts>-dev"   # <ts> را با برچسب واقعی پوشهٔ بکاپ جایگزین کنید
+ARCHIVES="uploads.tar.gz"
+MINIO=0
+if [ -f "$B/manifest.txt" ]; then
+  if grep -q 'minio.tar.gz (skipped' "$B/manifest.txt"; then
+    :   # driver محلی؛ manifest خودش «skipped» را ثبت کرده است
+  elif [ -e "$B/minio.tar.gz" ]; then
+    ARCHIVES="$ARCHIVES minio.tar.gz"; MINIO=1
+  else
+    printf 'ABORT: manifest indicates object storage but minio.tar.gz is missing: %s\n' "$B/minio.tar.gz" >&2
+    exit 1
+  fi
+elif [ -e "$B/minio.tar.gz" ]; then
+  ARCHIVES="$ARCHIVES minio.tar.gz"; MINIO=1
+fi
+for a in $ARCHIVES; do
+  test -s "$B/$a" || { printf 'ABORT: archive missing or empty: %s\n' "$B/$a" >&2; exit 1; }
+  tar tzf "$B/$a" >/dev/null || { printf 'ABORT: archive corrupt: %s\n' "$B/$a" >&2; exit 1; }
+done
+printf 'archives OK: %s\n' "$ARCHIVES"
+B_VALIDATED=1
+```
+
+سپس (اگر manifest مین‌یو را «skipped» ثبت کرده یا بدون manifest آرشیو مین‌یو
+نباشد، بخش مین‌یو رد می‌شود؛ اعلام object storage بدون آرشیو = توقف):
+
+```bash
+[ -d "${B:-}" ] || { printf 'ABORT: $B is not a directory; run the validation block first\n' >&2; exit 1; }
+[ "${B_VALIDATED:-}" = 1 ] || { printf 'ABORT: run the validation block in this shell first\n' >&2; exit 1; }
+B="$(cd -- "$B" && pwd)"
+if [ "${MINIO:-0}" = 1 ]; then
+  docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage stop minio
+  docker run --rm -v avyd-dev_minio-dev-data:/data -v "$B:/backup" \
+    alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
+  docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage start minio
+fi
 docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up -d --build
-cat backups/<ts>-dev/uploads.tar.gz | docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml exec -T backend sh -c 'tar xzf - -C /app/uploads'
+cat "$B/uploads.tar.gz" | docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml exec -T backend sh -c 'tar xzf - -C /app/uploads'
 ./scripts/deploy.sh dev
 ```
 
@@ -252,4 +337,21 @@ cat backups/<ts>-dev/uploads.tar.gz | docker compose --env-file docker-compose.d
   مین‌یو در محیط نیست)؛ دستورات مسیر دِو همانهاییاند که باید روی استک dev با profile
   `storage` اثبات شوند.
 - drift قبلی رفع شد: `deployment.md` دیگر به `scripts/smoke-test.sh` (که وجود ندارد) اشاره نمی‌کند.
+
+## اثبات گارد آرشیو (2026-12-18، ایشو #342)
+
+- `bash scripts/tests/restore-runbook-safety.spec.sh` — ۵۴/۵۴: هر `rm -rf /data`
+  در نواحی restore، پیش از خود اعتبارسنجی همان آرشیوی را دارد که بازمی‌گرداند
+  (نام آرشیو از `tar xzf /backup/<name>` روی همان خط مشتق می‌شود، نه از هر ذکر
+  قبلی)؛ mount از همان `$B` که یک بار canonical شده استفاده می‌کند؛ و بازگردانی
+  فقط وقتی اجرا می‌شود که گارد در همین شل اجرا شده باشد (`B_VALIDATED=1`).
+  وجود مین‌یو از `manifest.txt` پیروی می‌کند (skipped = رد، اعلام object storage
+  بدون آرشیو = توقف). روی متن پیش از اصلاح ۲۴ بررسی FAIL می‌دهند (بدون گارد و با
+  تکرار `<ts>`)؛ حذف شرط دور wipe مین‌یو هم FAIL می‌دهد.
+- dry-run در پوشهٔ موقت (بدون داکر، بدون والیوم) برای گارد هر دو مسیر prod و dev:
+  آرشیو سالم در target موقت بازگردانی شد؛ آرشیو خراب، آرشیو غایب و minio خراب با
+  `ABORT: archive corrupt/missing` متوقف شدند و فایل canary در target دست‌نخورده
+  ماند.
+- اجرای واقعی روی والیوم انجام نشد (هیچ استک زنده‌ای در محیط نیست و دستور مخرب
+  عمداً اجرا نمی‌شود).
 </div>
