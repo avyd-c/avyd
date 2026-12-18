@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:avyd_mobile/core/auth/auth_repository.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
+import 'package:avyd_mobile/core/auth/user_profile.dart';
 import 'package:avyd_mobile/core/device/device_identity.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
@@ -51,6 +52,35 @@ DeviceIdentity _identity() => DeviceIdentity(
       platformName: 'android',
       random: Random(42),
     );
+
+/// مخزن جعلی که به‌جای خطای HTTP، یک خطای دلخواه (مثل StateError از
+/// requireData) می‌اندازد.
+class _ThrowingAuthRepository extends AuthRepository {
+  _ThrowingAuthRepository(ApiClient client) : super(client, _identity());
+
+  Object? error;
+
+  @override
+  Future<UserProfile> loginWithPassword(
+    String phonenumber,
+    String password,
+  ) async {
+    final thrown = error;
+    if (thrown != null) {
+      throw thrown;
+    }
+    return super.loginWithPassword(phonenumber, password);
+  }
+
+  @override
+  Future<UserProfile> me() async {
+    final thrown = error;
+    if (thrown != null) {
+      throw thrown;
+    }
+    return super.me();
+  }
+}
 
 void main() {
   group('SessionController.logout', () {
@@ -210,6 +240,50 @@ void main() {
       final state = h.container.read(sessionControllerProvider);
       expect(state.status, SessionStatus.signedOut);
       expect(state.failure, isNull);
+    });
+  });
+
+  group('خطای غیر ApiFailure پرچم busy را رها می‌کند (#386)', () {
+    Future<({ProviderContainer container, _ThrowingAuthRepository repository})>
+    start() async {
+      final client = ApiClient.forTest(
+        Dio(BaseOptions(baseUrl: 'http://test.local')),
+      );
+      final repository = _ThrowingAuthRepository(client);
+      final container = ProviderContainer.test(
+        overrides: [
+          apiClientProvider.overrideWithValue(client),
+          authRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      return (container: container, repository: repository);
+    }
+
+    test('ورود با رمز: busy خاموش و خطا می‌نشیند', () async {
+      final h = await start();
+      h.repository.error = StateError('ApiResponse.data was null');
+
+      final ok = await h.container
+          .read(sessionControllerProvider.notifier)
+          .loginWithPassword('09120000000', 'secret');
+
+      expect(ok, isFalse);
+      final state = h.container.read(sessionControllerProvider);
+      expect(state.busy, isFalse);
+      expect(state.failure?.kind, FailureKind.unknown);
+    });
+
+    test('bootstrap: وضعیت نامعلوم می‌ماند ولی busy گیر نمی‌کند', () async {
+      final h = await start();
+      h.repository.error = const FormatException('bad body');
+
+      await h.container.read(sessionControllerProvider.notifier).bootstrap();
+
+      final state = h.container.read(sessionControllerProvider);
+      expect(state.status, SessionStatus.unknown);
+      expect(state.busy, isFalse);
+      expect(state.failure?.kind, FailureKind.unknown);
     });
   });
 }

@@ -131,6 +131,9 @@ class AssistantController extends AsyncNotifier<AssistantState> {
       );
     } on ApiFailure catch (failure) {
       return AssistantState(failure: failure);
+    } on Object catch (error) {
+      // provider هرگز AsyncError ندهد؛ خطای غیر HTTP هم در state می‌نشیند.
+      return AssistantState(failure: ApiFailure.fromUnexpected(error));
     }
   }
 
@@ -153,6 +156,14 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         return false;
       }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
+      return false;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return false;
+      }
+      state = AsyncData<AssistantState>(
+        _with(failure: ApiFailure.fromUnexpected(error), busy: false),
+      );
       return false;
     }
   }
@@ -193,6 +204,14 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         return null;
       }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
+      return null;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return null;
+      }
+      state = AsyncData<AssistantState>(
+        _with(failure: ApiFailure.fromUnexpected(error), busy: false),
+      );
       return null;
     }
   }
@@ -253,6 +272,24 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         ),
       );
       return false;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return false;
+      }
+      state = AsyncData<AssistantState>(
+        AssistantState(
+          conversations: previous.conversations,
+          activeId: previous.activeId,
+          messages: previous.messages,
+          draft: _current.draft,
+          appliedActions: previous.appliedActions,
+          dismissedActions: previous.dismissedActions,
+          failedActions: previous.failedActions,
+          replayedActions: previous.replayedActions,
+          failure: ApiFailure.fromUnexpected(error),
+        ),
+      );
+      return false;
     }
   }
 
@@ -295,6 +332,14 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         return false;
       }
       state = AsyncData<AssistantState>(_with(failure: failure, busy: false));
+      return false;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return false;
+      }
+      state = AsyncData<AssistantState>(
+        _with(failure: ApiFailure.fromUnexpected(error), busy: false),
+      );
       return false;
     }
   }
@@ -422,6 +467,22 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         ),
       );
       return false;
+    } on Object catch (error) {
+      // همان rollback مسیر ApiFailure: متن و پرچم busy از دست نروند.
+      if (!ref.mounted) {
+        return false;
+      }
+      state = AsyncData<AssistantState>(
+        _with(
+          failure: ApiFailure.fromUnexpected(error),
+          messages: _current.messages
+              .where((message) => message.id != optimisticId)
+              .toList(growable: false),
+          draft: text,
+          busy: false,
+        ),
+      );
+      return false;
     }
   }
 
@@ -516,6 +577,18 @@ class AssistantController extends AsyncNotifier<AssistantState> {
         _with(
           failedActions: markActionFailed(_current.failedActions, messageId),
           failure: failure,
+          busy: false,
+        ),
+      );
+      return false;
+    } on Object catch (error) {
+      if (!ref.mounted) {
+        return false;
+      }
+      state = AsyncData<AssistantState>(
+        _with(
+          failedActions: markActionFailed(_current.failedActions, messageId),
+          failure: ApiFailure.fromUnexpected(error),
           busy: false,
         ),
       );

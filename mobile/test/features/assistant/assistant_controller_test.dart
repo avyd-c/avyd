@@ -890,4 +890,98 @@ void main() {
       },
     );
   });
+
+  group('خطای غیر ApiFailure پرچم busy را رها می‌کند (#386)', () {
+    ApiClient clientWith(
+      Future<ResponseBody> Function(RequestOptions) handler,
+    ) {
+      final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))
+        ..httpClientAdapter = _FakeAdapter(handler);
+      return ApiClient.forTest(dio);
+    }
+
+    ProviderContainer containerFor(ApiClient client) {
+      final container = ProviderContainer.test(
+        overrides: [apiClientProvider.overrideWithValue(client)],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test(
+      'send: پاسخ ۲xx بدون data، busy را خاموش می‌کند و نوبت را برمی‌گرداند',
+      () async {
+        final client = clientWith((options) async {
+          if (options.path == Endpoints.assistantConversations &&
+              options.method == 'GET') {
+            return _json(_envelope(<Object?>[]), 200);
+          }
+          if (options.path == Endpoints.assistantMessage &&
+              options.method == 'POST') {
+            return _json(_envelope(null), 200);
+          }
+          return _json(_envelope(null), 200);
+        });
+        final container = containerFor(client);
+        await container.read(assistantControllerProvider.future);
+        final controller = container.read(assistantControllerProvider.notifier);
+
+        expect(await controller.send('سؤال؟'), isFalse);
+
+        final state = container.read(assistantControllerProvider).value!;
+        expect(state.busy, isFalse);
+        expect(state.failure?.kind, FailureKind.unknown);
+        expect(state.messages, isEmpty);
+        expect(state.draft, 'سؤال؟');
+      },
+    );
+
+    test(
+      'selectConversation: پاسخ ۲xx بدون data، busy را خاموش و گفتگوی قبلی را برمی‌گرداند',
+      () async {
+        final client = clientWith((options) async {
+          if (options.path == Endpoints.assistantConversations &&
+              options.method == 'GET') {
+            return _json(_envelope(<Object?>[]), 200);
+          }
+          return _json(_envelope(null), 200);
+        });
+        final container = containerFor(client);
+        await container.read(assistantControllerProvider.future);
+        final controller = container.read(assistantControllerProvider.notifier);
+
+        expect(await controller.selectConversation('conv-1'), isFalse);
+
+        final state = container.read(assistantControllerProvider).value!;
+        expect(state.busy, isFalse);
+        expect(state.failure?.kind, FailureKind.unknown);
+        expect(state.activeId, isNull);
+      },
+    );
+
+    test(
+      'build: خطای requireData در بارگذاری اولیه AsyncError نمی‌سازد',
+      () async {
+        final client = clientWith((options) async {
+          if (options.path == Endpoints.assistantConversations &&
+              options.method == 'GET') {
+            return _json(
+              _envelope(<Object?>[
+                <String, dynamic>{'id': 'c1', 'title': 't'},
+              ]),
+              200,
+            );
+          }
+          // GET /assistant/conversations/c1 بدون data
+          return _json(_envelope(null), 200);
+        });
+        final container = containerFor(client);
+
+        final state = await container.read(assistantControllerProvider.future);
+
+        expect(state.failure?.kind, FailureKind.unknown);
+        expect(container.read(assistantControllerProvider).hasError, isFalse);
+      },
+    );
+  });
 }

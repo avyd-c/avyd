@@ -80,6 +80,11 @@ class _FakeDebtsRepository extends DebtsRepository {
   ApiFailure? listFailure;
   ApiFailure? detailFailure;
   ApiFailure? settleFailure;
+
+  /// خطای غیر ApiFailure (مثل StateError از requireData) برای هر سه مسیر.
+  Object? listError;
+  Object? detailError;
+  Object? settleError;
   DebtDetail Function(String orderId)? detailResponse;
   Completer<void>? settleGate;
   Completer<void>? detailGate;
@@ -100,6 +105,10 @@ class _FakeDebtsRepository extends DebtsRepository {
     if (failure != null) {
       throw failure;
     }
+    final unexpected = listError;
+    if (unexpected != null) {
+      throw unexpected;
+    }
     return listPages[page] ??
         const DebtPage(items: <DebtRow>[], total: 0, totals: DebtTotals.empty);
   }
@@ -114,6 +123,10 @@ class _FakeDebtsRepository extends DebtsRepository {
     final failure = detailFailure;
     if (failure != null) {
       throw failure;
+    }
+    final unexpected = detailError;
+    if (unexpected != null) {
+      throw unexpected;
     }
     return detailResponse?.call(orderId) ?? _detail(orderId);
   }
@@ -131,6 +144,10 @@ class _FakeDebtsRepository extends DebtsRepository {
     final failure = settleFailure;
     if (failure != null) {
       throw failure;
+    }
+    final unexpected = settleError;
+    if (unexpected != null) {
+      throw unexpected;
     }
     return _ledger(orderId);
   }
@@ -454,5 +471,59 @@ void main() {
     expect(state.settleFailureKind, DebtFailureKind.forbidden);
     expect(state.rows.single.balance, 100000);
     expect(state.detail?.debt.balance, 100000);
+  });
+
+  group('خطای غیر ApiFailure پرچم‌ها را رها می‌کند (#386)', () {
+    test('فهرست: loading خاموش و failure می‌نشیند', () async {
+      final repo = _FakeDebtsRepository()
+        ..listError = StateError('ApiResponse.data was null');
+      final container = _container(repo);
+      final controller = container.read(debtsControllerProvider.notifier);
+
+      expect(await controller.loadInitial(), isFalse);
+
+      final state = container.read(debtsControllerProvider);
+      expect(state.loading, isFalse);
+      expect(state.failure?.kind, FailureKind.unknown);
+    });
+
+    test('صفحهٔ بعد: loadingMore خاموش و loadMoreFailure می‌نشیند', () async {
+      final repo = _FakeDebtsRepository()
+        ..listError = const FormatException('bad body');
+      final container = _container(repo);
+      final controller = container.read(debtsControllerProvider.notifier);
+
+      expect(await controller.loadMore(), isFalse);
+
+      final state = container.read(debtsControllerProvider);
+      expect(state.loadingMore, isFalse);
+      expect(state.loadMoreFailure?.kind, FailureKind.unknown);
+    });
+
+    test('جزئیات: detailLoading خاموش و detailFailure می‌نشیند', () async {
+      final repo = _FakeDebtsRepository()
+        ..detailError = const FormatException('bad body');
+      final container = _container(repo);
+      final controller = container.read(debtsControllerProvider.notifier);
+
+      expect(await controller.openDetail('o1'), isFalse);
+
+      final state = container.read(debtsControllerProvider);
+      expect(state.detailLoading, isFalse);
+      expect(state.detailFailure?.kind, FailureKind.unknown);
+    });
+
+    test('تسویه: settling خاموش و settleFailure می‌نشیند', () async {
+      final repo = _FakeDebtsRepository()
+        ..settleError = StateError('ApiResponse.data was null');
+      final container = _container(repo);
+      final controller = container.read(debtsControllerProvider.notifier);
+
+      expect(await controller.settle(orderId: 'o1', amount: 1000), isFalse);
+
+      final state = container.read(debtsControllerProvider);
+      expect(state.settling, isFalse);
+      expect(state.settleFailure?.kind, FailureKind.unknown);
+    });
   });
 }
