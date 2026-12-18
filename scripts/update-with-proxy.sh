@@ -315,11 +315,35 @@ printf '\n== handing over to deploy.sh ==\n'
 # ── 5. explicit removal + proof (the trap repeats this on every exit) ─
 cleanup_proxy
 trap - EXIT INT TERM
-if env | grep -i -E '^(http_proxy|https_proxy|all_proxy|git_.*proxy)=' >/dev/null 2>&1; then
-  fail 'proxy variables are still present after cleanup' \
-    'This is a script bug: report the `env | grep -i proxy` output above.'
-fi
-printf '\nproxy  : removed (environment matches the pre-run state)\n'
 
-printf '\nRESULT: PASS (proxy removed, %s -> %s, smoke green)\n' \
+# Compare against the pre-run snapshot rather than asserting that every
+# proxy variable is absent: a host that already exported a proxy must get
+# it back (restore_one above), not be reported as a leak. Each OLD_* is
+# either __UNSET__ (the variable must be absent) or the exact value that
+# must be back in place.
+MISMATCHED=''
+check_one() { # <NAME> <OLD_VALUE-or-__UNSET__>
+  local name="$1" want="$2" now
+  now="${!name:-__UNSET__}"
+  if [ "$now" != "$want" ]; then
+    MISMATCHED="${MISMATCHED:+$MISMATCHED, }$name"
+  fi
+}
+check_one http_proxy "$OLD_http_proxy"
+check_one https_proxy "$OLD_https_proxy"
+check_one HTTP_PROXY "$OLD_HTTP_PROXY"
+check_one HTTPS_PROXY "$OLD_HTTPS_PROXY"
+check_one all_proxy "$OLD_all_proxy"
+check_one ALL_PROXY "$OLD_ALL_PROXY"
+check_one no_proxy "$OLD_no_proxy"
+check_one NO_PROXY "$OLD_NO_PROXY"
+check_one GIT_HTTP_PROXY "$OLD_GIT_HTTP_PROXY"
+check_one GIT_HTTPS_PROXY "$OLD_GIT_HTTPS_PROXY"
+if [ -n "$MISMATCHED" ]; then
+  fail 'proxy environment does not match the pre-run state' \
+    "Differing variables: $MISMATCHED. This is a script bug: report the \`env | grep -i proxy\` output above."
+fi
+printf '\nproxy  : environment matches the pre-run state\n'
+
+printf '\nRESULT: PASS (proxy cleaned up, %s -> %s, smoke green)\n' \
   "$BEFORE_SHA" "$AFTER_SHA"
