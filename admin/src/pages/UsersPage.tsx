@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Edit, Trash2, Search, ChevronDown, AlertTriangle, RefreshCw, Power } from "lucide-react";
 import { api, unwrap, type ApiEnvelope } from "@/libs/api";
@@ -10,6 +10,7 @@ import {
 } from "@/libs/deactivation-reason";
 import { useUsersStore, type AdminUser } from "@/stores/users-store";
 import { activeTone, roleTone } from "@/libs/page-state";
+import { clampUserPage, createLatestRequest } from "@/libs/users-list";
 import { Badge } from "@/components/Badge";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Pagination from "@/components/Pagination";
@@ -50,37 +51,51 @@ export default function UsersPage() {
     setPage(1);
   }, [debouncedSearch, roleFilter]);
 
-  const loadUsers = (targetPage: number) => {
-    let cancelled = false;
+  const requests = useRef(createLatestRequest());
+
+  /**
+   * The one list load, shared by the listing effect and the delete /
+   * reactivate / deactivate refreshes. Each call takes a token and only the
+   * newest token may paint rows, set the error or clear `pending`, so a slow
+   * response for an older page or search can never overwrite the table.
+   * A response that lands past the last page (a delete emptied it) moves
+   * `page` down instead of painting an empty table whose pager is hidden.
+   */
+  const loadUsers = async (targetPage: number) => {
+    const token = requests.current.start();
     setPending(true);
     setError(null);
-    api
-      .get<ApiEnvelope<AdminUser[]>>("/admin/users", {
+    let clamped = false;
+    try {
+      const res = await api.get<ApiEnvelope<AdminUser[]>>("/admin/users", {
         params: { page: targetPage, limit: PAGE_SIZE, search: debouncedSearch, role: roleFilter },
-      })
-      .then((res) => {
-        if (cancelled) return;
-        const items = unwrap(res.data);
-        const meta = res.data.meta;
-        const total = meta?.total ?? (Array.isArray(items) ? items.length : 0);
-        const pages = meta?.totalPages ?? Math.max(1, Math.ceil(total / PAGE_SIZE));
-        setUsers(Array.isArray(items) ? items : [], pages);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(statusMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setPending(false);
       });
-    return () => {
-      cancelled = true;
-    };
+      if (!requests.current.isLatest(token)) return;
+      const items = unwrap(res.data);
+      const meta = res.data.meta;
+      const total = meta?.total ?? (Array.isArray(items) ? items.length : 0);
+      const pages = meta?.totalPages ?? Math.max(1, Math.ceil(total / PAGE_SIZE));
+      const clampedPage = clampUserPage(targetPage, total, PAGE_SIZE);
+      if (clampedPage !== targetPage) {
+        // A delete emptied the last page: move `page` and let the effect load
+        // it, instead of painting a false empty state with no pager.
+        clamped = true;
+        setPage(clampedPage);
+        return;
+      }
+      setUsers(Array.isArray(items) ? items : [], pages);
+    } catch (err) {
+      if (requests.current.isLatest(token)) setError(statusMessage(err));
+    } finally {
+      // A stale response must not clear the pending flag of the newer request,
+      // and a clamped one leaves it set for the follow-up load of the new page.
+      if (!clamped && requests.current.isLatest(token)) setPending(false);
+    }
   };
 
   useEffect(() => {
-    const cancel = loadUsers(page);
-    return cancel;
+    void loadUsers(page);
+    return () => requests.current.invalidate();
   }, [page, debouncedSearch, roleFilter]);
 
   const handleDeleteConfirm = () => {
@@ -91,17 +106,7 @@ export default function UsersPage() {
       .delete(`/admin/user/${selectedUserId}`)
       .then(() => {
         setSelectedUserId(null);
-        return api.get<ApiEnvelope<AdminUser[]>>("/admin/users", {
-          params: { page, limit: PAGE_SIZE, search: debouncedSearch, role: roleFilter },
-        });
-      })
-      .then((res) => {
-        if (!res) return;
-        const items = unwrap(res.data);
-        const meta = res.data.meta;
-        const total = meta?.total ?? (Array.isArray(items) ? items.length : 0);
-        const pages = meta?.totalPages ?? Math.max(1, Math.ceil(total / PAGE_SIZE));
-        setUsers(Array.isArray(items) ? items : [], pages);
+        return loadUsers(page);
       })
       .catch((err) => {
         setError(statusMessage(err));
@@ -117,8 +122,8 @@ export default function UsersPage() {
     api
       .post(`/admin/user/${userId}`, { isActive: true })
       .then(() => {
-        // Fire-and-forget reload: the effect cleanup contract belongs to
-        // the listing effect only, not to this one-shot refresh.
+        // The reload takes the shared request token, so an older in-flight
+        // list response cannot overwrite it (and it cannot overwrite them).
         void loadUsers(page);
       })
       .catch((err) => setError(statusMessage(err)))
@@ -157,8 +162,7 @@ export default function UsersPage() {
       })
       .then(() => {
         closeDeactivateDialog();
-        // Fire-and-forget reload: the effect cleanup contract belongs to
-        // the listing effect only, not to this one-shot refresh.
+        // Same guarded reload as reactivate/delete.
         void loadUsers(page);
       })
       .catch((err) => setDeactivateError(statusMessage(err)))
@@ -292,7 +296,7 @@ export default function UsersPage() {
               </div>
               <button
                 type="button"
-                onClick={() => loadUsers(page)}
+                onClick={() => void loadUsers(page)}
                 className="inline-flex items-center gap-1 self-start sm:self-auto text-sm font-medium text-red-700 dark:text-red-300 hover:underline"
               >
                 <RefreshCw size={16} />
