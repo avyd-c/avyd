@@ -24,7 +24,15 @@ if [ "$sub" = inspect ]; then
   cid="${!#}"
   key="${cid//-/_}"
   var="MOCK_STATE_$key"
-  printf '%s\n' "${!var:-running healthy}"
+  state="${!var:-running healthy}"
+  # A forced recreate can change a service's state mid-run (#403): the `up`
+  # branch below writes the flag, so the post-recreate health wait sees it.
+  if [ -f "${MOCK_RECREATE_FLAG:-/nonexistent}" ]; then
+    case " ${MOCK_RECREATE_SVCS:-} " in
+      *" $key "*) state="${MOCK_RECREATE_STATE:-$state}" ;;
+    esac
+  fi
+  printf '%s\n' "$state"
   exit 0
 fi
 if [ "$sub" != compose ]; then exit 0; fi
@@ -50,7 +58,12 @@ case "$cmd" in
   up)
     printf 'up COMPOSE_PROFILES=%s\n' "${COMPOSE_PROFILES:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
     printf 'up DEV_STORAGE_DRIVER=%s\n' "${DEV_STORAGE_DRIVER:-<unset>}" >> "${MOCK_UP_LOG:-/dev/null}"
-    printf 'up\n' >> "${MOCK_SEQ_LOG:-/dev/null}"
+    case " $* " in
+      *' --force-recreate '*)
+        printf 'up --force-recreate %s\n' "${!#}" >> "${MOCK_SEQ_LOG:-/dev/null}"
+        : > "${MOCK_RECREATE_FLAG:-/dev/null}" ;;
+      *) printf 'up\n' >> "${MOCK_SEQ_LOG:-/dev/null}" ;;
+    esac
     exit 0 ;;
   ps) printf '%s\n' "${!#}"; exit 0 ;;
   port) printf '0.0.0.0:8080\n'; exit 0 ;;
@@ -58,6 +71,12 @@ case "$cmd" in
     printf '%s\n' "${1:-}" >> "${MOCK_WAIT_LOG:?}"
     exit "${MOCK_WAIT_RC:-0}" ;;
   exec)
+    case "$*" in
+      *'cat /etc/nginx/templates/default.conf.template')
+        printf 'exec %s\n' "$*" >> "${MOCK_SEQ_LOG:-/dev/null}"
+        printf '%s' "${MOCK_MOUNTED_TEMPLATE:-}"
+        exit "${MOCK_TEMPLATE_CAT_RC:-0}" ;;
+    esac
     printf 'exec %s\n' "$*" >> "${MOCK_SEQ_LOG:-/dev/null}"
     case "$*" in
       *' nginx -t') exit "${MOCK_NGINX_T_RC:-0}" ;;
@@ -139,6 +158,15 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   : > "$TMP/up.log"
   : > "$TMP/seq.log"
   : > "$TMP/files.log"
+  # The nginx template the stack mounts: one file on the host, and by default
+  # the same content inside the container, so a case stays on the reload path
+  # unless it opts into drift (#403). The TLS template has its own content so a
+  # case can prove the compare follows NGINX_CONF_FILE.
+  mkdir -p "$TMP/repo/nginx"
+  printf '%s\n' "${RUN_HOST_TEMPLATE:-server { listen 80; }}" > "$TMP/repo/nginx/nginx.conf"
+  printf '%s\n' "${RUN_TLS_HOST_TEMPLATE:-${RUN_HOST_TEMPLATE:-server { listen 80; }}}" \
+    > "$TMP/repo/nginx/nginx-tls.conf"
+  rm -f "$TMP/recreated.flag"
   {
     printf 'JWT_ACCESS_SECRET=x\n'
     printf 'JWT_REFRESH_SECRET=y\n'
@@ -165,6 +193,11 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     MOCK_UP_LOG="$TMP/up.log" MOCK_PROFILE_GATE="${RUN_PROFILE_GATE:-0}" \
     MOCK_SEQ_LOG="$TMP/seq.log" MOCK_NGINX_T_RC="${RUN_NGINX_T_RC:-0}" \
     MOCK_NGINX_RELOAD_RC="${RUN_NGINX_RELOAD_RC:-0}" \
+    MOCK_MOUNTED_TEMPLATE="${RUN_MOUNTED_TEMPLATE-${RUN_HOST_TEMPLATE:-server { listen 80; }}}" \
+    MOCK_TEMPLATE_CAT_RC="${RUN_TEMPLATE_CAT_RC:-0}" \
+    MOCK_RECREATE_FLAG="$TMP/recreated.flag" \
+    MOCK_RECREATE_SVCS="${RUN_RECREATE_SVCS:-}" \
+    MOCK_RECREATE_STATE="${RUN_RECREATE_STATE:-}" \
     MOCK_FILES_LOG="$TMP/files.log" \
     MOCK_SVCS="${RUN_SVCS:-}" MOCK_STATE_minio_init="${RUN_MINIO_STATE:-exited no-healthcheck}" \
     MOCK_STATE_minio="${RUN_MINIO_SVC_STATE:-running healthy}" \
@@ -334,9 +367,11 @@ RUN_TARGET=dev RUN_PROFILE=local RUN_DEV_DRIVER=local RUN_SHELL_DEV_DRIVER=s3 \
 
 # 18-21. Issue #251: a deploy that only changed bind-mounted Nginx files does
 # not recreate the nginx container, so deploy.sh must validate and then reload
-# the running Nginx, in that order and only after `up`.
+# the running Nginx, in that order and only after `up`. The template compare
+# runs first; here the host file and the container's copy match (#403).
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
-  RUN_EXPECT_SEQ='up>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_EXPECT_SEQ='up>exec -T nginx cat /etc/nginx/templates/default.conf.template>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_FORBID_SEQ='--force-recreate' \
   RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
   run_case deploy-nginx-reload-after-up deploy.sh 0 no 'RESULT          : PASS' PASS
 # 19. A config that fails nginx -t fails the deploy and is never reloaded.
@@ -350,6 +385,40 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_RELOAD_RC=1 \
 RUN_PROFILE=local RUN_SVCS=$'backend\nfrontend' RUN_NGINX_STATE='exited no-healthcheck' \
   RUN_FORBID_SEQ='exec ' RUN_EXPECT_TEXT='nginx: not running yet, reload skipped' \
   run_case deploy-nginx-reload-skips-cold deploy.sh 0 no 'RESULT          : PASS' PASS
+
+# 21a-21c. Issue #403: the template is a single-file bind mount, so the running
+# container keeps the OLD inode after a checkout and envsubst never re-runs. A
+# differing host template must force-recreate nginx (never validate/reload the
+# stale rendered config), and the deploy must wait for the new one to be
+# healthy; a matching template keeps the cheap reload path above.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_MOUNTED_TEMPLATE='server { listen 8080; }' \
+  RUN_EXPECT_SEQ='exec -T nginx cat /etc/nginx/templates/default.conf.template>up --force-recreate nginx' \
+  RUN_FORBID_SEQ='nginx -s reload' \
+  RUN_EXPECT_TEXT='nginx: recreated from the current template and healthy' \
+  run_case deploy-nginx-recreated-on-template-drift deploy.sh 0 no 'RESULT          : PASS' PASS
+# 21b. Same content on both sides -> no recreate, reload as before (#251).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_MOUNTED_TEMPLATE='server { listen 80; }' \
+  RUN_FORBID_SEQ='--force-recreate' \
+  RUN_EXPECT_SEQ='exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
+  run_case deploy-nginx-reload-when-template-matches deploy.sh 0 no 'RESULT          : PASS' PASS
+# 21c. A recreated nginx that never becomes healthy fails the deploy instead of
+# reporting success against the old edge.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_MOUNTED_TEMPLATE='server { listen 8080; }' \
+  RUN_RECREATE_SVCS=nginx RUN_RECREATE_STATE='running unhealthy' \
+  RUN_FORBID_SEQ='nginx -s reload' \
+  run_case deploy-nginx-recreate-unhealthy deploy.sh 1 no 'nginx did not become healthy' FAIL
+# 21d. The compare follows NGINX_CONF_FILE: with the TLS template selected a
+# matching nginx-tls.conf reloads even though nginx.conf differs (#403 covers
+# whichever template the single-file mount points at).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_TLS_HOST_TEMPLATE='server { listen 443 ssl; }' \
+  RUN_MOUNTED_TEMPLATE='server { listen 443 ssl; }' \
+  RUN_FORBID_SEQ='--force-recreate' RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
+  run_case deploy-nginx-tls-template-compared deploy.sh 0 no 'RESULT          : PASS' PASS
 
 # 22-25. Issue #340: rollback.sh must select the same compose file list as
 # deploy.sh, so a rollback on a TLS stack keeps the 443 host mapping (#214).
