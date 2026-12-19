@@ -47,12 +47,12 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 **مرجع:** [`../06-infrastructure/deployment.md`](../06-infrastructure/deployment.md) §۱.
 
-### ۱.۳ شمارش تست‌ها — **بازشماری ۲۰۲۶-۱۲-۱۲**
+### ۱.۳ شمارش تست‌ها — **بازشماری ۲۰۲۶-۱۲-۱۹**
 
 | فایل | ادعا | واقعیت |
 | --- | --- | --- |
-| `README.md` (ریشه) | «۱۱۳ فایل `*.spec.ts`» | **اصلاح شد** — اکنون ۱۴۵: `find backend/src -name '*.spec.ts' \| wc -l` |
-| `AGENTS.md` | «132 backend specs, 45 frontend specs, 16 admin specs, 19 mobile test files» | **اصلاح شد** — ۱۴۵ بک‌اند، ۸۰ فرانت‌اند، ۲۰ ادمین، ۲۷ فایل تست موبایل |
+| `README.md` (ریشه) | «۱۴۵ فایل `*.spec.ts`» | **اصلاح شد** — اکنون ۲۴۲ در `backend/src` (به‌علاوهٔ ۲ اسپک e2e در `backend/test`): `find backend/src -name '*.spec.ts' \| wc -l` |
+| `AGENTS.md` | «213 backend specs, 125 frontend specs, 29 admin specs, 49 mobile test files» | **اصلاح شد** — ۲۴۲ بک‌اند، ۱۵۱ فرانت‌اند، ۳۶ ادمین، ۵۸ فایل تست موبایل (۷۴۳ کیس، `flutter test` در ۲۰۲۶-۱۲-۱۹ سبز) |
 
 ### ۱.۴ READMEهای زیرپوشه‌ای — boilerplate قدیمی
 
@@ -69,7 +69,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 | ادعا | واقعیت | مرجع |
 | --- | --- | --- |
-| «TLS نیست» | **پیش‌فرض درست است** — `nginx.conf` فقط `listen 80` دارد؛ اما مسیر TLS در `nginx/nginx-tls.conf` موجود است و فقط صدور گواهی/DNS و فعال‌سازی (`NGINX_CONF_FILE`) باقی مانده (#214) | `nginx/nginx.conf` · `nginx/nginx-tls.conf` |
+| «TLS نیست» | **پیش‌فرض درست است** — `nginx.conf` فقط `listen 80` دارد؛ اما مسیر TLS در `nginx/nginx-tls.conf` موجود است و فقط صدور گواهی/DNS و فعال‌سازی (`NGINX_CONF_FILE`) باقی مانده است (تصمیم عملیاتی، نه باگ) | `nginx/nginx.conf` · `nginx/nginx-tls.conf` |
 
 ### ۱.۶ بازبینی ۲۰۲۶-۱۰-۲۷ — مغایرت‌های تازه (و اصلاح‌شده)
 
@@ -90,20 +90,21 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | `AGENTS.md`: «`gh` v2.46.0، احراز هویت‌شده» | تأیید شد (`gh auth status` سبز) | `gh --version` · `gh auth status` |
 | `AGENTS.md` §GitHub issues: tracker همان GitHub است | `git remote -v` اکنون `git@github-avyd:avyd-c/avyd.git` (`github.com/avyd-c/avyd`) را نشان می‌دهد و `gh` احراز هویت‌شده است ⇒ **قطعی: GitHub** | `git remote -v` · `gh auth status` |
 
+> بازشماری ۲۰۲۶-۱۲-۱۹: `page.tsx` اکنون ۶۴، endpointها اکنون ۲۲۹ مسیر در ۳۹ کنترلر و پوشه‌های ماژول ۲۳ دامنه + `common` است؛ ردیف‌های بالا لحظهٔ بازبینی ۲۰۲۶-۱۰-۲۷ را ثبت می‌کنند.
+
 ---
 
 ## ۲. فضاهای خالیِ بزرگ — قابلیت‌های ناتمام
 
 | قابلیت | وضعیت | issue |
 | --- | --- | --- |
-| **اپ اندروید** | پکیج `mobile/` فقط `auth`, `orders` و `assistant` دارد؛ **صفحهٔ منو/انبار ساخته نشده** و **در CI نیست** | فاز ۱ به بعد در [`../09-mobile/roadmap.md`](../09-mobile/roadmap.md) |
-| **تمدید/ارتقای اشتراک** | صورت‌حساب تمدید و ارتقا (با برآورد تفاوت) را نشان می‌دهد؛ لغو و کاهش پلن عمداً وجود ندارد | **#105** |
+| **اپ اندروید** | پکیج `mobile/` ورود، سفارش، منو، بدهی و دستیار دارد؛ **صفحه‌های انبار و push سیستم‌عاملی ساخته نشده‌اند** و **در CI نیست** | فاز بعدی در [`../09-mobile/roadmap.md`](../09-mobile/roadmap.md) |
 | **جستجو/فیلتر منوی عمومی** | وجود ندارد | — |
 | **تایم‌لاین وضعیت + یادداشت مشتری + ETA** | وجود ندارد | — |
 | **i18n فرانت‌اند** | بک‌اند i18n دارد، **UI فارسی hardcode است** | — |
 | **کش منوی عمومی برای آفلاین** | وجود ندارد (فقط سبد خرید در `localStorage`) | — |
 | **دستیار هوشمند** | موج ۰ کامل است: بک‌اند نوشتن تراکنشی/post-verify با `AuditLog`، binding پیشنهاد، analytics واحد، resolve نام، refund سهمیه و snapshot صادق دارد؛ وب با idempotency و بدون عدد ساختگی؛ موبایل قرارداد موج ۰ را رعایت می‌کند. باقی: موج‌های ۱–۴ (حافظه/حلقه/RAG/streaming). | موج ۱ به بعد |
-| **پوشش‌دهی رخدادهای push** | push برای **سفارش جدید**، **تغییر وضعیت سفارش** (ready/served/completed/cancelled)، **کمبود موجودی** و **انقضای نزدیک** (#223)؛ ثبت دستگاه اندروید در بک‌اند (#317) انجام شد؛ ارسال FCM و deep-link در کلاینت باقی است | فاز ۴ |
+| **پوشش‌دهی رخدادهای push** | بک‌اند رخدادها را پوشش می‌دهد (سفارش جدید، تغییر وضعیت، کمبود موجودی، انقضای نزدیک) و ثبت دستگاه هم دارد؛ ارسال FCM و deep-link در کلاینت باقی است | فاز ۴ |
 | **خرج کردن امتیاز در checkout عمومی** | عمداً ساخته نشد (#324): مسیر عمومی هویت مشتری را تأیید نمی‌کند و با شماره تلفن خودگفته هر کسی می‌توانست امتیاز دیگری را خرج کند؛ `POST /order/public/:slug` فیلد `pointsToRedeem` را ۴۰۰ می‌کند. خرج امتیاز فقط در `POST /order/create` پنل کارکنان است | نیازمند احراز هویت مشتری |
 | **گزارش جمع امتیازهای مانده (بدهی باشگاه)** | فقط خواندن به‌ازای هر مشتری (`GET /customer/:id/points`) وجود دارد؛ جمع کل امتیازهای یک کسب‌وکار endpoint ندارد. UI در تب امتیازهای مشتری مانده/نزدیک‌انقضا/ارزش را نشان می‌دهد | بک‌اند |
 
@@ -115,7 +116,6 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | --- | --- | --- |
 | **`@tanstack/react-query` وابستهٔ مرده** | نصب، در `frontend/src` استفاده نمی‌شود | — |
 | **`img` به‌جای `next/image`** | دو مورد در `frontend/src/app/dashboard/menus/[id]/qr/page.tsx` و `frontend/src/components/menus/RecommendationStrip.tsx` | — |
-| **هشدارهای انبار با تراکنش و soft-delete سازگار نیستند** | باگ باز بک‌اند | **#24** |
 
 ---
 
@@ -123,20 +123,17 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 | مورد | وضعیت | issue |
 | --- | --- | --- |
-| **TLS پیش‌فرض خاموش** | مسیر TLS آماده است (#214): `nginx/nginx-tls.conf` با 443، HSTS و mount گواهی، به‌همراه overlay پورت در `docker-compose.tls.yml`؛ فقط صدور گواهی/DNS و تنظیم `NGINX_CONF_FILE=nginx-tls.conf` + `COOKIE_SECURE=true` باقی است. تا فعال‌نشدن، `COOKIE_SECURE=true` روی HTTP **cookie auth را می‌شکند** | #214 |
+| **TLS پیش‌فرض خاموش** | مسیر TLS آماده است: `nginx/nginx-tls.conf` با 443، HSTS و mount گواهی، به‌همراه overlay پورت در `docker-compose.tls.yml`؛ فقط صدور گواهی/DNS و تنظیم `NGINX_CONF_FILE=nginx-tls.conf` + `COOKIE_SECURE=true` باقی است. تا فعال‌نشدن، `COOKIE_SECURE=true` روی HTTP **cookie auth را می‌شکند** | تصمیم عملیاتی (بخش ۷) |
 | **کوکی access/refresh در فایل متن ساده** | ✅ رفع شد (#224): ظرف کوکی اپ روی `flutter_secure_storage` است، فایل قدیمی پس از مهاجرت پاک می‌شود و `shared_preferences` فقط تم را نگه می‌دارد | فاز ۵ |
 | **refresh فقط با کوکی** | `POST /auth/refresh` فقط `req.cookies['refreshToken']` را می‌خواند؛ کلاینت بومی ناچار است کوکی مدیریت کند | [`../09-mobile/auth-and-api.md`](../09-mobile/auth-and-api.md) §۶ |
 | **کارت و تاریخچه در localStorage** | صفحهٔ سفارش‌های عمومی (`frontend/src/app/orders/page.tsx`) سفارش‌ها را از `localStorage` می‌خواند | — |
-| **امتیازهای عمومی بدون سقف‌اند و deviceId را کلاینت تعیین می‌کند** | باگ باز بک‌اند | **#23** |
 | **Zarinpal sandbox در production** می‌تواند پلن پولی را رایگان فعال کند | ✅ رفع شد (#4): `preflight.sh` برای `DEPLOY_PROFILE=server-production` اجباری است، compose پیش‌فرض ندارد (`${ZARINPAL_SANDBOX:?}`) و startup در `NODE_ENV=production` با sandbox خطای صریح لاگ می‌کند | **#4** |
 
 ---
 
 ## ۵. زیرساخت و UX
 
-| مورد | وضعیت | issue |
-| --- | --- | --- |
-| **کنتراست رنگ‌ها در دارک‌مود موبایل** | چند جفت رنگ زیر AA | **#133** |
+> مورد بازی در این دسته ثبت نشده است.
 
 > dev stack دیگر «از production جا زده» نیست: `docker-compose.dev.yml` restart policy،
 > log rotation، volume برای uploads و healthcheck برای nginx دارد و imageهای اصلی (postgres،
@@ -144,7 +141,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 ---
 
-## ۶. خلاصهٔ آماری (لحظهٔ نگارش، ۲۰۲۶-۱۲-۱۲)
+## ۶. خلاصهٔ آماری (لحظهٔ نگارش، ۲۰۲۶-۱۲-۱۲؛ در ۲۰۲۶-۱۲-۱۹ بازشماری نشد)
 
 | دسته | تعداد (باز) |
 | --- | --- |
@@ -154,7 +151,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | `area:both` | ۳ |
 | `status:in-progress` | ۱ (`#50`) |
 
-> این اعداد لحظه‌ای‌اند. برای گرفتن دوباره:
+> این اعداد لحظه‌ای‌اند و در ۲۰۲۶-۱۲-۱۲ گرفته شده‌اند؛ در بازبینی ۲۰۲۶-۱۲-۱۹ بدون دسترسی شبکه بازشماری نشدند. برای گرفتن دوباره:
 > `gh issue list --state open --limit 500 --json labels --jq '[.[] | .labels[].name] | group_by(.) | map({label: .[0], count: length})'`
 
 ---
@@ -167,13 +164,14 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | تست ویجت در اپ | فقط تست pure؛ بدون درخواست صریح اضافه نمی‌شود |
 | React Query | وضعیت سرور در Redux است — قاعدهٔ آگاهانه |
 | WebSocket/SSE | `setInterval` — آگاهانه ساده نگه داشته شده |
-| **push برای اندروید** | ثبت/ابطال دستگاه در بک‌اند ساخته شد (#317)؛ ارسال FCM و اتصال اپ باقی است — [`../09-mobile/notifications.md`](../09-mobile/notifications.md) |
+| **push برای اندروید** | ثبت/ابطال دستگاه در بک‌اند هست؛ ارسال FCM و اتصال اپ باقی است — [`../09-mobile/notifications.md`](../09-mobile/notifications.md) |
 | **تبدیل تاریخ شمسی در اپ** | تصمیم باز؛ هیچ بستهٔ دارتی با Dart 3 سازگار نیست — [`../09-mobile/stack.md`](../09-mobile/stack.md) §۳.۲ |
 | `middleware.ts` فرانت | محافظت سمت کلاینت + **authorization سمت سرور** |
 | `PUT`/`PATCH` | قاعدهٔ مسیر `POST /update` |
+| لغو/کاهش پلن اشتراک | تصمیم محصول (۲۰۲۶-۱۲-۱۲): لغو وجود ندارد و تمدید از همان مسیر خرید انجام می‌شود — [`../05-api/endpoints.md`](../05-api/endpoints.md) |
 | پیشوند `/api` در بک‌اند | Nginx پیشوند را برمی‌دارد — اضافه کردن = مسیرهای دوبل |
 | merge خودکار PR | انسان |
-| **TLS پیش‌فرض** | عمداً خاموش است تا رفتار استک فعلی و smoke روی HTTP حفظ شود؛ فعال‌سازی اختیاری است — [`../06-infrastructure/nginx.md`](../06-infrastructure/nginx.md) §TLS (#214) |
+| **TLS پیش‌فرض** | عمداً خاموش است تا رفتار استک فعلی و smoke روی HTTP حفظ شود؛ فعال‌سازی اختیاری است — [`../06-infrastructure/nginx.md`](../06-infrastructure/nginx.md) §TLS |
 
 > **deploy از CI دیگر در این فهرست نیست:** `.github/workflows/deploy.yml` بعد از سبز
 > شدن CI روی `main` با SSH دیپلوی می‌کند (و `workflow_dispatch` مسیر دستی است). این

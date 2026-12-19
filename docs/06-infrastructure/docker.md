@@ -15,8 +15,9 @@ docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up --
 | --- | --- |
 | postgres | pg_isready |
 | redis | redis-cli ping → PONG |
-| backend | fetch('http://127.0.0.1:5000/') |
+| backend | fetch('http://127.0.0.1:5000/health/ready') |
 | frontend | fetch('http://127.0.0.1:3000/') |
+| admin | wget --spider http://127.0.0.1:3100/ |
 | nginx | wget --spider |
 
 ## نکات

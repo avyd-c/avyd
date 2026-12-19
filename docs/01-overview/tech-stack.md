@@ -70,7 +70,7 @@ NestJS 11 از `@nestjs/platform-fastify` استفاده می‌کند (`main.ts
 
 | نکته | جزئیات |
 | --- | --- |
-| روتر | App Router (`src/app/**/page.tsx`) — ۴۷ صفحه |
+| روتر | App Router (`src/app/**/page.tsx`) — ۶۴ صفحه |
 | مسیر نسبی | alias `@/*` → `src/*` (`tsconfig.json`) |
 | تم | `next-themes` با `attribute="class"`، `defaultTheme="system"` |
 | فونت | Vazirmatn از `next/font/google` با `subsets: ["arabic"]` |
