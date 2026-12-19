@@ -1,6 +1,3 @@
-import 'package:equatable/equatable.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/core/assistant/assistant_bodies.dart';
 import 'package:avyd_mobile/core/assistant/assistant_history.dart';
 import 'package:avyd_mobile/core/assistant/assistant_models.dart';
@@ -8,6 +5,8 @@ import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/network/api_response.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// تعداد گفتگو در هر بار بارگذاری فهرست.
 ///

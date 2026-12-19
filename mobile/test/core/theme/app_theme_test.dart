@@ -1,7 +1,6 @@
+import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:avyd_mobile/core/theme/app_theme.dart';
 
 void main() {
   test('هر وضعیت × هر تم، palette دارد و foreground با background هم‌خانواده است', () {

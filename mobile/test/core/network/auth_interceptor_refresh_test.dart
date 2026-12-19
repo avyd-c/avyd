@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart';
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 /// آداپتر جعلی — هیچ شبکهٔ واقعی و هیچ `path_provider`ای در کار نیست.
 class _FakeAdapter implements HttpClientAdapter {

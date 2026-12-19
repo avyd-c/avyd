@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:equatable/equatable.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/core/auth/auth_repository.dart';
 import 'package:avyd_mobile/core/auth/user_profile.dart';
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// سه حالت ممکن — نه دو تا.
 ///

@@ -1,6 +1,5 @@
-import 'package:equatable/equatable.dart';
-
 import 'package:avyd_mobile/core/network/api_response.dart';
+import 'package:equatable/equatable.dart';
 
 /// پاسخ `POST /user/check-phone`.
 ///

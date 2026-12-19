@@ -1,10 +1,9 @@
-import 'package:flutter/material.dart';
-
 import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/features/orders/widgets/status_chip.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
 
 /// یک سطر سفارش — آینهٔ سطر جدول وب، ولی کارت `rounded-2xl`.
 ///

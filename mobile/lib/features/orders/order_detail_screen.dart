@@ -1,9 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-
 import 'package:avyd_mobile/app/l10n_ext.dart';
 import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
@@ -12,6 +8,9 @@ import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
 import 'package:avyd_mobile/features/orders/widgets/status_chip.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // جزئیات سفارش (فاز ۱.۲) + دکمه‌های «قدم بعدی مجاز» (فاز ۱.۳).

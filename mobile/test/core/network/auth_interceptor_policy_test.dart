@@ -1,7 +1,6 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/endpoints.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('AuthInterceptor.isSessionExpiredStatus', () {
