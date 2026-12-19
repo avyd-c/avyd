@@ -120,8 +120,8 @@ Flutter 3 / Dart برای پنل **صاحب کسب‌وکار**. انتخاب ف
 | متن و تم | `gen_l10n` (`fa` + `en`) · Vazirmatn · تم روشن/تیره با توکن‌های وب |
 | پیکربندی | فقط `--dart-define` — اپ **فایل `.env` ندارد** |
 
-> **در فاز بیس است:** هسته، ورود، تم و فید آماده‌اند؛ **صفحهٔ سفارش/منو/انبار
-> ندارد**، **push ندارد** و **job سی‌آی ندارد**. فازبندی و معیار پذیرش:
+> **در فاز سفارش‌هاست:** هسته، ورود، تم، فید، دستیار و صفحه‌های سفارش/منو/بدهی
+> آماده‌اند؛ **صفحه‌های انبار ندارد**، **ثبت push در اپ ندارد** و **job سی‌آی ندارد**. فازبندی و معیار پذیرش:
 > [`docs/09-mobile/roadmap.md`](./docs/09-mobile/roadmap.md).
 
 ---
@@ -136,7 +136,7 @@ Flutter 3 / Dart برای پنل **صاحب کسب‌وکار**. انتخاب ف
 │       ├── app.module.ts     # ریشهٔ ماژول‌ها
 │       ├── <domain>/         # auth, user, menu, order, inventory, admin, …
 │       ├── common/           # فیلترها، اینترسپتور، گاردها، دکوراتورها
-│       └── i18n/{fa,en}/     # ۲۱ namespace
+│       └── i18n/{fa,en}/     # ۲۶ namespace
 ├── frontend/                 # بستهٔ مستقل npm — Next.js App Router
 │   └── src/
 │       ├── app/              # مسیرها (page.tsx)
@@ -149,7 +149,7 @@ Flutter 3 / Dart برای پنل **صاحب کسب‌وکار**. انتخاب ف
 ├── mobile/                   # بستهٔ مستقل Flutter — اپ اندروید صاحب کسب‌وکار
 │   ├── lib/
 │   │   ├── core/             # شبکه، نشست، فید سفارش، تم، فرمت — بدون ویجت
-│   │   ├── features/         # صفحه‌ها (auth, orders, assistant)
+│   │   ├── features/         # صفحه‌ها (assistant, auth, debts, menu, orders)
 │   │   ├── app/              # MaterialApp.router، مسیرها، ترجمهٔ خطا
 │   │   └── l10n/             # ‎*.arb و خروجی gen_l10n
 │   └── test/                 # تست‌های pure، آینهٔ lib/
@@ -375,7 +375,7 @@ check نهایی `CI success` است. جزئیات در
 # بک‌اند — lint نباید فایل‌ها را تغییر دارد (اسکریپت npm run lint با --fix اجرا می‌شود)
 cd backend
 npx eslint "{src,apps,libs,test}/**/*.ts"
-npm test                    # Jest — ۱۴۵ فایل *.spec.ts
+npm test                    # Jest — ۲۴۲ فایل *.spec.ts (e2e جدا: npm run test:e2e)
 npx jest src/order/services/order.service.spec.ts   # یک اسپک
 npm run test:e2e            # پیکربندی جداگانه: test/jest-e2e.json
 npm run build && npm run start:prod
@@ -434,9 +434,10 @@ flutter analyze && flutter test && flutter build apk --release
   برمی‌گردد. `scripts/deploy.sh`، `scripts/rollback.sh`، `scripts/preflight.sh`،
   `scripts/backup.sh` و `scripts/update.sh` همچنان مسیر دستی/پشتیبان‌اند.
 * **اپ اندروید در فاز سفارش‌هاست** — [`mobile/`](./mobile/): هستهٔ شبکه و نشست،
-  ورود، تم، ترجمه، دستیار و صفحه‌های سفارش آماده‌اند؛ صفحه‌های منو/انبار هنوز
-  نیستند و **در CI نیست** (Flutter روی runner نصب نیست). اعلان سیستم‌عاملی هم
-  ندارد، چون بک‌اند مسیر ثبت دستگاه ندارد (فقط Web Push مرورگر). فازبندی:
+  ورود، تم، ترجمه، دستیار و صفحه‌های سفارش، منو و بدهی آماده‌اند؛ صفحه‌های انبار
+  هنوز نیستند و **در CI نیست** (Flutter روی runner نصب نیست). اعلان سیستم‌عاملی هم
+  ندارد: ثبت دستگاه در بک‌اند هست (`POST /devices`) اما ارسال FCM و اتصال آن در
+  اپ باقی است. فازبندی:
   [`docs/09-mobile/roadmap.md`](./docs/09-mobile/roadmap.md).
 
 ---

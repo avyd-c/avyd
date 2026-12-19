@@ -17,8 +17,8 @@
 | توکن‌ها **فقط** در کوکی `httpOnly` می‌آیند، نه در بدنه | `auth.controller.ts:46-49` و `:75-79` | اپ باید کوکی را مدیریت کند؛ Bearer کافی نیست |
 | `POST /auth/refresh` فقط `req.cookies['refreshToken']` را می‌خواند | `auth.controller.ts:89-94` | refresh بدون کوکی **غیرممکن** است |
 | عمر access ۱۵ دقیقه (پیش‌فرض؛ با `JWT_ACCESS_EXPIRES_IN` قابل تنظیم)، refresh ۷ روز | `token.service.ts:41-55` | نشست باید تمدید شود وگرنه کاربر وسط کار بیرون می‌افتد |
-| سقف refresh: **۱ درخواست در دقیقه** | `auth.controller.ts:84` | ده ۴۰۱ هم‌زمان یعنی ده refresh و هشت ۴۲۹ ⇒ یک refresh مشترک |
-| فقط **یک نشست فعال** به‌ازای هر کاربر (`refresh:<userId>` در Redis) | `token.service.ts:12` | ورود از گوشی دوم، گوشی اول را بی‌صدا باطل می‌کند |
+| سقف refresh: **۲۰ درخواست در دقیقه** | `auth.controller.ts:134-136` | چند ۴۰۱ هم‌زمان نباید چند refresh بزند و ۴۲۹ بگیرد ⇒ یک refresh مشترک |
+| **نشست per-device**: هر دستگاه کلید `refresh:<userId>:<sessionId>` خودش را دارد؛ `GET /auth/sessions` فهرست می‌دهد و لغو یکی بقیه را باطل نمی‌کند (#224) | `token.service.ts:54` | ورود از گوشی دوم، گوشی اول را باطل نمی‌کند |
 | CSRF و `helmet` وجود ندارند | — | کلاینت بومی هیچ محدودیتی از سمت مرورگر ندارد |
 | CORS بی‌اثر است | — | اپ روی `http://` می‌تواند حرف بزند (در production فقط با TLS اختیاری فعال: `NGINX_CONF_FILE=nginx-tls.conf`) |
 

@@ -9,9 +9,9 @@ directory it belongs to. `backend/`, `frontend/` and `admin/` are npm projects
 document is fixed in the same change. This file is a map, not a substitute for reading the
 module you are about to edit.
 
-Verified against the working tree on **2026-12-14**: 33 controllers / 188 routes / 21 feature
-modules plus `common/` on the backend, 52 `page.tsx` files and 23 store slices on the frontend,
-213 backend specs, 125 frontend specs, 29 admin specs, 49 mobile test files.
+Verified against the working tree on **2026-12-19**: 39 controllers / 229 routes / 23 feature
+modules plus `common/` on the backend, 64 `page.tsx` files and 30 store slices on the frontend,
+242 backend specs, 151 frontend specs, 36 admin specs, 58 mobile test files.
 
 ---
 
@@ -35,11 +35,12 @@ Entry `src/main.ts` → `src/app.module.ts`. Feature modules, plus the cross-cut
 
 `auth`, `user`, `subscription`, `upload`, `admin`, `messaging`, `menu`, `inventory`, `order`,
 `media`, `assistant`, `employee`, `push`, `audit`, `complaint`, `customer`, `ratings`,
-`recommendations`, `reports`, `expense`, `table` — plus the cross-cutting `common/`.
+`recommendations`, `reports`, `expense`, `table`, `campaign`, `kitchen` — plus the
+cross-cutting `common/`.
 
 `PushModule` is imported by `OrderModule`, not by `AppModule`. There is **no** global route
-prefix — Nginx strips `/api`. The authoritative source is the controllers (188 routes).
-[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 33
+prefix — Nginx strips `/api`. The authoritative source is the controllers (229 routes).
+[`docs/05-api/endpoints.md`](docs/05-api/endpoints.md) is rebuilt from the controllers (all 39
 of them) — regenerate it there when a route changes before relying on the table.
 
 Deepest references: `src/order/` (most layered and best tested), `src/menu/`, and
@@ -48,10 +49,11 @@ Deepest references: `src/order/` (most layered and best tested), `src/menu/`, an
 ### frontend/
 
 Next.js 15 App Router, React 19, Tailwind 4, Redux Toolkit, `react-hook-form` + `zod`.
-Path alias `@/*` → `src/*`. 23 slices under `src/store/`: `user`, `ui`, `auth`, `menu`,
-`inventory`, `order`, `assistant`, `push`, `subscription`, `employee`, `cashRegister`, `shift`,
-`complaint`, `customer`, `customerDebt`, `expense`, `media`, `messaging`, `rating`,
-`recommendations`, `reports`, `stockProposal`, `tables`.
+Path alias `@/*` → `src/*`. 30 slices under `src/store/` (29 folders; `reports/` holds two):
+`user`, `ui`, `auth`, `menu`, `inventory`, `order`, `assistant`, `push`, `subscription`,
+`employee`, `cashRegister`, `shift`, `complaint`, `customer`, `customerDebt`, `expense`, `media`,
+`messaging`, `rating`, `recommendations`, `reports`, `profitLoss`, `stockProposal`, `tables`,
+`kitchen`, `station`, `supplier`, `purchaseOrder`, `inventoryCount`, `campaign`.
 Features live in `src/features/`; pages in `src/app/`. The old
 `src/app/dashboard/admin/*` pages were removed when the panel moved to `admin/`.
 
@@ -396,7 +398,7 @@ cd frontend && npm run lint && npm run test && npm run build
 # admin
 cd admin && npm run lint && npm run test && npm run build
 
-# mobile (Flutter at /opt/flutter on this server; 49 test files / 548 cases last verified green)
+# mobile (Flutter at /opt/flutter on this server; 58 test files / 743 cases last verified green 2026-12-19)
 cd mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 

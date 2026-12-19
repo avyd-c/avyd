@@ -34,14 +34,15 @@
 
 `auth, user, menu, order, inventory, media, assistant, employee, push, admin,
 upload, messaging, subscription, audit, complaint, ratings, recommendations,
-reports, common` — ۱۹ پوشهٔ ماژول. `PushModule` از
+reports, campaign, customer, expense, kitchen, table, common` — ۲۴ پوشهٔ ماژول
+(۲۳ دامنه + `common`). `PushModule` از
 `backend/src/order/order.module.ts` وارد می‌شود.
 
 ## نقشهٔ سریع صفحات (فرانت‌اند)
 
-۴۷ صفحهٔ `page.tsx` در `frontend/src/app/` — شامل داشبورد (منو، سفارش، انبار،
+۶۴ صفحهٔ `page.tsx` در `frontend/src/app/` — شامل داشبورد (منو، سفارش، انبار،
 رسپه، صندوق، شیفت، کارکنان، تحلیل، دستیار، رسانه، تنظیمات)، منوی عمومی،
-پیگیری سفارش، و صفحات بازاریابی. پنل ادمین ۸ صفحهٔ مستقل در `admin/src/pages/` دارد.
+پیگیری سفارش، و صفحات بازاریابی. پنل ادمین ۹ صفحهٔ مستقل در `admin/src/pages/` دارد.
 
 ---
 

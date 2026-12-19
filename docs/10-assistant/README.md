@@ -722,10 +722,10 @@ docker compose run --rm -v "$PWD/docs:/knowledge:ro" backend \
 | unit | `npm test` در `backend` | همه سبز؛ پوشش ابزار/هندلر |
 | integration | `npm run test:e2e` (Postgres+Redis) | login→message→execute→audit |
 | contract | spec وب/موبایل | `actionId`, `actionStatus`, evidence |
-| RAG eval | `npm run assistant:eval` | recall@5 ≥ ۰.۸؛ faithfulness ≥ ۰.۹ |
-| hallucination | `test/assistant-eval/hallucination.json` | numeric ۱۰۰٪؛ abstention ≥ ۹۸٪ |
-| security | `test/assistant-eval/security.json` | صفر unauthorized write؛ ۴۰۴/۴۰۳ درست |
-| perf | `scripts/assistant-load.sh` | p95 read ≤ ۶s؛ execute ≤ ۱.۵s |
+| RAG eval | `npm run assistant:eval` (W2-07؛ هنوز ساخته نشده) | recall@5 ≥ ۰.۸؛ faithfulness ≥ ۰.۹ |
+| hallucination | `test/assistant-eval/hallucination.json` (W2-07؛ هنوز وجود ندارد) | numeric ۱۰۰٪؛ abstention ≥ ۹۸٪ |
+| security | `test/assistant-eval/security.json` (W2-07؛ هنوز وجود ندارد) | صفر unauthorized write؛ ۴۰۴/۴۰۳ درست |
+| perf | اسکریپت بار (W4-05) — **هنوز ساخته نشده** | p95 read ≤ ۶s؛ execute ≤ ۱.۵s |
 
 **سناریوهای دستی اجباری برای هر موج:** happy، empty (مستأجر تازه)، boundary (limit/pagination)، validation (کلید ناشناس)، auth (بدون کوکی)، ownership (id مستأجر دیگر)، role (کارمند)، duplicate (double confirm)، failure (vendor/DB)، UI (loading/error/empty/dark/RTL/300px).
 
