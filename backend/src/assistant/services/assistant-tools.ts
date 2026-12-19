@@ -1192,10 +1192,10 @@ const LABEL = {
 } as const;
 
 /**
- * Persian names for the three menu themes.
+ * Persian names for every menu theme.
  *
  * `Record<MenuThemeId, …>` rather than a lookup that falls back to `''`: a
- * fourth theme added to `MENU_THEMES` fails to compile here, and a theme the
+ * new theme added to `MENU_THEMES` fails to compile here, and a theme the
  * card cannot name is a theme the card cannot recommend. The strings match
  * `frontend/src/features/menu/themes.ts`, so the rail and the card say the same
  * thing about the same theme.
@@ -1204,6 +1204,9 @@ const THEME_LABEL: Record<MenuThemeId, string> = {
   classic: 'کلاسیک',
   midnight: 'نیمه‌شب',
   garden: 'باغ',
+  ocean: 'اقیانوس',
+  blossom: 'شکوفه',
+  sunset: 'غروب',
 };
 
 /** One line per theme, used when the caller supplied no rationale of its own. */
@@ -1211,6 +1214,9 @@ const THEME_BLURB: Record<MenuThemeId, string> = {
   classic: 'روشن و گرم؛ مناسب رستوران‌های سنتی و خانوادگی',
   midnight: 'تیره و مدرن؛ مناسب کافه‌ها و رستوران‌های لوکس',
   garden: 'سبز و تازه؛ مناسب کافه‌های گیاهی و فروشگاه‌های ارگانیک',
+  ocean: 'آبی و آرام؛ مناسب غذای دریایی، فست‌فود ساحلی و کافه‌های خنک',
+  blossom: 'صورتی و لطیف؛ مناسب دسر، شیرینی، بستنی و گل‌فروشی‌ها',
+  sunset: 'نارنجی و پرانرژی؛ مناسب برگر، فست‌فود و غذای خیابانی',
 };
 
 /**

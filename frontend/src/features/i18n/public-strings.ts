@@ -25,7 +25,7 @@
  */
 
 export interface PublicStrings {
-  // ── menu (the public page, all three themes) ───────────────────────────
+  // ── menu (the public page, all six themes) ─────────────────────────────
   /** Classic + Garden search box placeholder. */
   menu_search_placeholder: string;
   /** Midnight's shorter search placeholder. */
@@ -58,6 +58,12 @@ export interface PublicStrings {
   menu_footer_midnight: string;
   /** Garden footer. */
   menu_footer_garden: string;
+  /** Ocean footer. */
+  menu_footer_ocean: string;
+  /** Blossom footer. */
+  menu_footer_blossom: string;
+  /** Sunset footer. */
+  menu_footer_sunset: string;
   /** `document.title` suffix on the public menu page. */
   menu_page_title: string;
   menu_not_found_title: string;
@@ -393,6 +399,9 @@ export const PUBLIC_STRINGS: Record<
     menu_footer_classic: "{name} — برای سفارش به صندوق مراجعه کنید",
     menu_footer_midnight: "{name} — تجربه‌ای متفاوت",
     menu_footer_garden: "{name} — سفارش آنلاین، بدون انتظار در صف",
+    menu_footer_ocean: "{name} — سفارش تازه از دل دریا",
+    menu_footer_blossom: "{name} — شیرینی هر لحظه",
+    menu_footer_sunset: "{name} — گرم و خوشمزه، مثل غروب",
     menu_page_title: "{name} | منوی دیجیتال آوید",
     menu_not_found_title: "منو پیدا نشد",
     menu_not_found_body:
@@ -667,6 +676,9 @@ export const PUBLIC_STRINGS: Record<
     menu_footer_classic: "{name} — please place your order at the counter",
     menu_footer_midnight: "{name} — a different experience",
     menu_footer_garden: "{name} — order online, no queue",
+    menu_footer_ocean: "{name} — fresh orders from the sea",
+    menu_footer_blossom: "{name} — a little sweetness in every bite",
+    menu_footer_sunset: "{name} — warm and tasty, like a sunset",
     menu_page_title: "{name} | Avid digital menu",
     menu_not_found_title: "Menu not found",
     menu_not_found_body:
@@ -944,6 +956,9 @@ export const PUBLIC_STRINGS: Record<
     menu_footer_classic: "{name} — يرجى تقديم الطلبات عند الصندوق",
     menu_footer_midnight: "{name} — تجربة مختلفة",
     menu_footer_garden: "{name} — اطلب عبر الإنترنت دون انتظار في الطابور",
+    menu_footer_ocean: "{name} — طلبات طازجة من البحر",
+    menu_footer_blossom: "{name} — حلاوة في كل لحظة",
+    menu_footer_sunset: "{name} — دافئ ولذيذ كالغروب",
     menu_page_title: "{name} | قائمة آوید الرقمية",
     menu_not_found_title: "لم يتم العثور على القائمة",
     menu_not_found_body:
@@ -1212,6 +1227,9 @@ export const PUBLIC_STRINGS: Record<
     menu_footer_classic: "{name} — siparişinizi kasada verin",
     menu_footer_midnight: "{name} — farklı bir deneyim",
     menu_footer_garden: "{name} — sıra beklemeden online sipariş",
+    menu_footer_ocean: "{name} — denizden taze siparişler",
+    menu_footer_blossom: "{name} — her an bir tatlılık",
+    menu_footer_sunset: "{name} — gün batımı gibi sıcak ve lezzetli",
     menu_page_title: "{name} | Avid dijital menüsü",
     menu_not_found_title: "Menü bulunamadı",
     menu_not_found_body:

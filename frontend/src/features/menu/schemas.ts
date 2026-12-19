@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MENU_THEMES, SLUG_PATTERN } from "./themes";
+import { MENU_ACCENT_INPUTS, MENU_CARD_STYLE_INPUTS } from "./appearance";
 import { MENU_LANGUAGE_CODES, type TranslationEntry } from "./languages";
 
 export const menuLangSchema = z.enum(MENU_LANGUAGE_CODES as [string, ...string[]], {
@@ -52,6 +53,20 @@ export const themeSchema = z.enum(MENU_THEMES, {
 });
 
 /**
+ * The two appearance overrides. Optional on the wire: an absent value means
+ * "keep the stored one", and the `auto` sentinel means "the theme decides"
+ * (stored as null) so an override can be cleared. Responses only ever carry an
+ * id or null, never `auto`.
+ */
+export const accentSchema = z
+  .enum(MENU_ACCENT_INPUTS, { error: "رنگ انتخاب‌شده معتبر نیست" })
+  .optional();
+
+export const cardStyleSchema = z
+  .enum(MENU_CARD_STYLE_INPUTS, { error: "سبک نمایش انتخاب‌شده معتبر نیست" })
+  .optional();
+
+/**
  * Body of `POST /menu/translate` — the text to translate and the pair of
  * languages to move it between. Both ends are `MenuLanguageCode` values, the
  * same set `menuLangSchema` validates the editor against.
@@ -95,6 +110,8 @@ export interface MenuTranslatedTree {
   image: string;
   slug: string;
   theme: string;
+  accent?: string | null;
+  cardStyle?: string | null;
   description: string;
   languages: string[];
   defaultLanguage: string;
@@ -152,6 +169,8 @@ export const cerateMenuSchema = z.object({
   image: galleryImageSchema("تصویر منو الزامی است"),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
+  accent: accentSchema,
+  cardStyle: cardStyleSchema,
   description: descriptionSchema.optional(),
   languages: menuLanguagesSchema,
   defaultLanguage: menuLangSchema.optional(),
@@ -163,6 +182,8 @@ export const updateMenuSchema = z.object({
   image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
+  accent: accentSchema,
+  cardStyle: cardStyleSchema,
   description: descriptionSchema.optional(),
   languages: menuLanguagesSchema,
   defaultLanguage: menuLangSchema.optional(),

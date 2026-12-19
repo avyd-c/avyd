@@ -17,7 +17,7 @@
 | --- | --- | --- | --- |
 | کاربر | `User` | `users` | حساب کسب‌وکار/ادمین، پروفایل، پلن جاری؛ `pendingOrderTtlMinutes` (پیش‌فرض ۶۰، صفر = غیرفعال) برای انقضای خودکار سفارش‌های معلق |
 | کاربر | `Media` | `media` | فایل آپلودشده، مالک واقعی |
-| منو | `Menu` | `menus` | منو (slug, theme, languages) |
+| منو | `Menu` | `menus` | منو (slug, theme, accent, cardStyle, languages) |
 | منو | `MenuTranslation` | `menu_translations` | ترجمهٔ منو، یک ردیف per lang |
 | منو | `Category` | `categories` | دستهٔ آیتم |
 | منو | `CategoryTranslation` | `category_translations` | ترجمهٔ دسته |

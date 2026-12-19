@@ -11,7 +11,7 @@ import type { MenuThemeId } from "@/features/menu/themes";
  * filter-and-join with no `twMerge`, so a token must never be paired with
  * another utility that fights over the same CSS property.
  *
- * None of the three themes has `dark:` variants, on purpose: their palette is
+ * None of the six themes has `dark:` variants, on purpose: their palette is
  * chosen by the restaurant owner, not by the visitor's system preference —
  * exactly like the theme components. The order pages are server-rendered, so a
  * `dark:` pair would only resolve after `next-themes` hydrates and the page
@@ -133,10 +133,79 @@ const GARDEN_TOKENS: OrderThemeTokens = {
   success: "text-green-600",
 };
 
+const OCEAN_TOKENS: OrderThemeTokens = {
+  page: "bg-sky-50",
+  surface: "bg-white",
+  surfaceBorder: "border-sky-100",
+  divider: "divide-sky-50",
+  rail: "bg-sky-200",
+  text: "text-stone-800",
+  heading: "text-sky-950",
+  muted: "text-stone-500",
+  faint: "text-stone-500",
+  accent: "text-sky-700",
+  accentBg: "bg-sky-600",
+  accentSolid: "bg-sky-600 text-white hover:bg-sky-700",
+  destructiveSolid: "bg-red-500 text-white hover:bg-red-600",
+  field: "bg-white",
+  fieldBorder: "border-sky-200",
+  focusRing: "focus:ring-sky-600",
+  error: "text-red-500",
+  errorSurface: "bg-red-50 border-red-100",
+  success: "text-green-600",
+};
+
+const BLOSSOM_TOKENS: OrderThemeTokens = {
+  page: "bg-rose-50",
+  surface: "bg-white",
+  surfaceBorder: "border-rose-100",
+  divider: "divide-rose-50",
+  rail: "bg-rose-200",
+  text: "text-stone-800",
+  heading: "text-rose-950",
+  muted: "text-stone-500",
+  faint: "text-stone-500",
+  accent: "text-rose-700",
+  accentBg: "bg-rose-600",
+  accentSolid: "bg-rose-600 text-white hover:bg-rose-700",
+  destructiveSolid: "bg-red-500 text-white hover:bg-red-600",
+  field: "bg-white",
+  fieldBorder: "border-rose-200",
+  focusRing: "focus:ring-rose-600",
+  error: "text-red-500",
+  errorSurface: "bg-red-50 border-red-100",
+  success: "text-green-600",
+};
+
+const SUNSET_TOKENS: OrderThemeTokens = {
+  page: "bg-amber-50",
+  surface: "bg-white",
+  surfaceBorder: "border-amber-100",
+  divider: "divide-amber-50",
+  rail: "bg-amber-200",
+  text: "text-stone-800",
+  heading: "text-amber-950",
+  muted: "text-stone-500",
+  faint: "text-stone-500",
+  accent: "text-amber-700",
+  accentBg: "bg-amber-600",
+  accentSolid: "bg-amber-600 text-white hover:bg-amber-700",
+  destructiveSolid: "bg-red-500 text-white hover:bg-red-600",
+  field: "bg-white",
+  fieldBorder: "border-amber-200",
+  focusRing: "focus:ring-amber-600",
+  error: "text-red-500",
+  errorSurface: "bg-red-50 border-red-100",
+  success: "text-green-600",
+};
+
 const THEME_TOKENS: Record<MenuThemeId, OrderThemeTokens> = {
   classic: CLASSIC_TOKENS,
   midnight: MIDNIGHT_TOKENS,
   garden: GARDEN_TOKENS,
+  ocean: OCEAN_TOKENS,
+  blossom: BLOSSOM_TOKENS,
+  sunset: SUNSET_TOKENS,
 };
 
 /**
@@ -146,7 +215,7 @@ const THEME_TOKENS: Record<MenuThemeId, OrderThemeTokens> = {
  * check.
  *
  * The lookup table is keyed by `MenuThemeId` and typed exhaustively, so adding a
- * fourth theme to `features/menu/themes.ts` is a compile error here until its
+ * seventh theme to `features/menu/themes.ts` is a compile error here until its
  * tokens exist — the alternative (`theme === "midnight" ? … : …`) silently sent
  * every non-midnight theme to the classic palette.
  */

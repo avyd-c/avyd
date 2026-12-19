@@ -87,6 +87,12 @@ export type menuType = {
   orderingEnabled?: boolean;
   business?: menuBusinessType;
   theme: string;
+  /**
+   * Appearance overrides from the wire: `null`/absent means the theme decides
+   * (see `features/menu/appearance.ts`). Unknown values are normalized on read.
+   */
+  accent?: string | null;
+  cardStyle?: string | null;
   description: string;
   languages: string[];
   defaultLanguage: string;

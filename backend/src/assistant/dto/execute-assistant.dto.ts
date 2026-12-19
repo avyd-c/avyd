@@ -232,7 +232,7 @@ export const ASSISTANT_RECIPE_NAME_MAX_LENGTH = 120;
  *   "required": ["name"],
  *   "properties": {
  *     "name": { "type": "string", "minLength": 2, "maxLength": 80 },
- *     "theme": { "type": "string", "enum": ["classic", "midnight", "garden"] },
+ *     "theme": { "type": "string", "enum": ["classic", "midnight", "garden", "ocean", "blossom", "sunset"] },
  *     "description": { "type": "string", "maxLength": 500 },
  *     "defaultLanguage": { "type": "string" }
  *   }
@@ -248,7 +248,7 @@ export const ASSISTANT_RECIPE_NAME_MAX_LENGTH = 120;
  *
  * `theme_apply`
  * ```json
- * { "type": "object", "additionalProperties": false, "required": ["theme"], "properties": { "menuId": { "type": "string" }, "menuName": { "type": "string" }, "theme": { "type": "string", "enum": ["classic", "midnight", "garden"] } } }
+ * { "type": "object", "additionalProperties": false, "required": ["theme"], "properties": { "menuId": { "type": "string" }, "menuName": { "type": "string" }, "theme": { "type": "string", "enum": ["classic", "midnight", "garden", "ocean", "blossom", "sunset"] } } }
  * ```
  * Both accept either a menu id or the menu's name; names resolve to ids the
  * owner actually holds before the draft is returned.

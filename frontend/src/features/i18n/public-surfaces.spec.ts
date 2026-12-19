@@ -64,9 +64,7 @@ const SCOPE_FILES = [
   "components/menus/PublicMenuClient.tsx",
   "components/menus/BusinessInfo.tsx",
   "components/menus/themes/PublicMenuRenderer.tsx",
-  "components/menus/themes/ClassicMenuTheme.tsx",
-  "components/menus/themes/MidnightMenuTheme.tsx",
-  "components/menus/themes/GardenMenuTheme.tsx",
+  "components/menus/themes/MenuThemeView.tsx",
   "components/orders/CartBar.tsx",
   "app/orders/page.tsx",
   "app/order/track/[id]/page.tsx",
@@ -215,9 +213,7 @@ describe("DS v2 §10-C customer surfaces (#172)", () => {
   it("reaches customer strings through the hook and helpers, not manual dir", () => {
     // Every customer surface reads `usePublicStrings()`; none hardcodes `dir`.
     const hookUsers = [
-      "components/menus/themes/ClassicMenuTheme.tsx",
-      "components/menus/themes/MidnightMenuTheme.tsx",
-      "components/menus/themes/GardenMenuTheme.tsx",
+      "components/menus/themes/MenuThemeView.tsx",
       "components/orders/CartBar.tsx",
       "components/menus/PublicMenuClient.tsx",
       "app/menu/[slug]/complaint/page.tsx",
@@ -239,15 +235,11 @@ describe("DS v2 §10-C customer surfaces (#172)", () => {
     }
     // Quantities and tallies go through `formatNumberFor`, prices through
     // `formatPriceFor` — a raw `{qty}` or `{count: cat.items.length}` would
-    // print Latin digits on a Persian menu.
-    for (const rel of [
-      "components/menus/themes/ClassicMenuTheme.tsx",
-      "components/menus/themes/MidnightMenuTheme.tsx",
-      "components/menus/themes/GardenMenuTheme.tsx",
-    ]) {
-      expect(read(rel), rel).toContain("formatNumberFor");
-      expect(read(rel), rel).toContain("formatPriceFor");
-    }
+    // print Latin digits on a Persian menu. One renderer now serves all six
+    // themes, so it is the only theme file to check.
+    const themeRenderer = "components/menus/themes/MenuThemeView.tsx";
+    expect(read(themeRenderer), themeRenderer).toContain("formatNumberFor");
+    expect(read(themeRenderer), themeRenderer).toContain("formatPriceFor");
     expect(read("components/orders/CartBar.tsx")).toContain("formatNumberFor");
     expect(
       read("app/menu/[slug]/checkout/CheckoutClient.tsx")

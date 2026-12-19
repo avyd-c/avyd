@@ -10,7 +10,8 @@
 
 - ساخت/ویرایش/حذف منو، دسته، آیتم با تصویر، قیمت، توضیح.
 - ترجمهٔ چندزبانه (`fa`, `en`, `ar`, `tr`) — `menu-languages.ts`.
-- دو تم: `classic`, `midnight` — `menu-themes.ts`.
+- شش تم: `classic`, `midnight`, `garden`, `ocean`, `blossom`, `sunset` — `menu-themes.ts`.
+- ظاهر سفارشی‌پذیر: `accent` (هشت رنگ) و `cardStyle` (`list`/`grid`/`compact`)؛ مقدار خالی یعنی «تم تعیین می‌کند» — `menu-appearance.ts`.
 - آدرس عمومی slug دار (`/menu/public/:slug`).
 - گزینه‌های آیتم (option groups, priceDelta) — issue #125/#127 (باز).
 - رسپه (Recipe) متصل به انبار — `inventory/schemas/recipe.schema.ts`.

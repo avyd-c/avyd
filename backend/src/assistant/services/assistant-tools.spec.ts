@@ -1330,7 +1330,14 @@ describe('AssistantTools', () => {
     it('gives every theme a metric and marks the recommended one', () => {
       const report = buildThemeSuggestionReport({ recommended: 'midnight' });
       const labels = report.metrics.map((m) => m.label);
-      expect(labels).toEqual(['کلاسیک', 'نیمه‌شب', 'باغ']);
+      expect(labels).toEqual([
+        'کلاسیک',
+        'نیمه‌شب',
+        'باغ',
+        'اقیانوس',
+        'شکوفه',
+        'غروب',
+      ]);
       for (const metric of report.metrics) {
         expect(metric.value.trim()).not.toBe('');
       }

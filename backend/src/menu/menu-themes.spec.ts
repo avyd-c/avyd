@@ -12,4 +12,11 @@ describe('menu-themes', () => {
     expect(isMenuTheme('neon')).toBe(false);
     expect(isMenuTheme(undefined)).toBe(false);
   });
+
+  it('accepts every listed theme, including the newest ones', () => {
+    for (const theme of MENU_THEMES) expect(isMenuTheme(theme)).toBe(true);
+    expect(isMenuTheme('ocean')).toBe(true);
+    expect(isMenuTheme('blossom')).toBe(true);
+    expect(isMenuTheme('sunset')).toBe(true);
+  });
 });

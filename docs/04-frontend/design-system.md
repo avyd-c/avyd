@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | A — داشبورد مالک | `src/app/dashboard/*` | فارسی-only؛ بدون `PublicStringsProvider`؛ سطوح مات DS v3 |
 | B — ادمین پلتفرم | `admin/` (مرجع: `admin/AGENTS.md`) | همان توکن‌ها؛ بدون فلوی مالک |
-| C — سطوح مشتری | `src/app/menu/[slug]` (تم‌های `classic`/`midnight`/`garden`)، `CartBar.tsx`، `checkout`، `/orders`، `/order/track/[id]` | ترجمه از `usePublicStrings()` + هلپرهای `*For` + `languageDir()`؛ توکن‌های DS v2 به DS v3 مایگریت مکانیکی شدند (بازطراحی ویترین تصمیم جداست) |
+| C — سطوح مشتری | `src/app/menu/[slug]` (شش تم: `classic`/`midnight`/`garden`/`ocean`/`blossom`/`sunset`)، `CartBar.tsx`، `checkout`، `/orders`، `/order/track/[id]` | ترجمه از `usePublicStrings()` + هلپرهای `*For` + `languageDir()`؛ توکن‌های DS v2 به DS v3 مایگریت مکانیکی شدند و رندر یکپارچه شش‌تمی شد (re-art-direction لندینگ جداست) |
 | D — وب موبایل | بدون کدبیس جدا (قواعد §5 مرجع قطعی) | سوییچ `md:`، بدون ۲ستونه زیر `sm`، `flex-wrap`، دراور با اوِرلی و بستن خودکار، لمس `w-9 h-9` به بالا، `h-dvh`، کف `300px` |
 
 درخت کامل مسیرها در [`routing-and-structure.md`](./routing-and-structure.md) است.

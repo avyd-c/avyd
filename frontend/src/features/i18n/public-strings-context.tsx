@@ -12,10 +12,10 @@ export interface PublicStringsValue {
   /**
    * Writing direction for the menu language, from `languageDir(lang)`.
    *
-   * The three theme components are three levels below the page root and used to
-   * hardcode `dir="rtl"`, which forced RTL on an English or Turkish menu. They
-   * read `dir` from here instead — the page root already sets the same value, so
-   * this is one source of truth, not a second opinion.
+   * The theme renderer sits three levels below the page root and used to
+   * hardcode `dir="rtl"`, which forced RTL on an English or Turkish menu. It
+   * reads `dir` from here instead — the page root already sets the same value,
+   * so this is one source of truth, not a second opinion.
    */
   dir: "rtl" | "ltr";
 }

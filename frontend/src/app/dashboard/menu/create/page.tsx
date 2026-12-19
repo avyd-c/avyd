@@ -12,6 +12,7 @@ import { getCurrentPlan } from "@/store/subscription/action";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import CategoryList from "@/components/menus/CategoryList";
 import MenuPreviewStep from "@/components/menus/MenuPreviewStep";
+import { AppearanceStep } from "@/components/menus/appearance/AppearanceStep";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -26,7 +27,12 @@ import {
   menuTreeCounts,
 } from "@/features/menu/drafts";
 
-const STEPS = ["اطلاعات منو", "دسته‌ها و آیتم‌ها", "بازبینی و اتمام"];
+const STEPS = [
+  "اطلاعات منو",
+  "ظاهر منو",
+  "دسته‌ها و آیتم‌ها",
+  "بازبینی و اتمام",
+];
 
 /**
  * The list endpoint caps `limit` at 100 (backend PaginationQueryDto). A page
@@ -54,6 +60,10 @@ export default function CreateMenuPage() {
   const [step, setStep] = useState(1);
   // Typed but unsubmitted step-1 input, reported by CreateMenuForm.
   const [formDirty, setFormDirty] = useState(false);
+  // Changed but unsaved appearance on step 2, reported by AppearanceStep.
+  // «ادامه» is the only thing that persists it, so a forward stepper jump
+  // must be blocked while it is true.
+  const [appearanceDirty, setAppearanceDirty] = useState(false);
   // An in-app link the owner tried to follow while the wizard had unsaved work.
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   // Draft menus found while the plan cap is reached. `null` = scan running.
@@ -89,7 +99,8 @@ export default function CreateMenuPage() {
    * Leaving mid-wizard abandons either a real draft that keeps consuming the
    * plan quota or typed-but-unsubmitted form input.
    */
-  const unsaved = hasUnsavedWizardWork({ formDirty, draftMenu });
+  const unsaved =
+    hasUnsavedWizardWork({ formDirty, draftMenu }) || appearanceDirty;
 
   // Hard leaves (reload, tab close, external navigation).
   useEffect(() => {
@@ -240,6 +251,21 @@ export default function CreateMenuPage() {
     visible: { opacity: 1, x: 0, scale: 1 },
   };
 
+  /**
+   * Which stepper entries can be tapped.
+   *
+   * Backwards is always allowed; forwards needs the menu that step 1 creates.
+   * Forward is also blocked while the step-1 form holds typed input, which
+   * unmounting it would drop without a warning.
+   */
+  const canNavigate = (target: number) => {
+    if (target <= step) return true;
+    if (!menu) return false;
+    if (step === 1 && formDirty) return false;
+    if (step === 2 && appearanceDirty) return false;
+    return true;
+  };
+
   // The plan gate and the wizard are the same route; one heading literal
   // keeps it at exactly one H1 whichever branch renders.
   const pageTitle = (
@@ -385,7 +411,7 @@ export default function CreateMenuPage() {
       />
 
       {/* Stepper — a thin progress line on a phone, the full trail above it. */}
-      <Card className="p-3 sm:p-4">
+      <Card padded={false} className="p-3 sm:p-4">
         <div className="sm:hidden space-y-2">
           <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-stone-500 dark:text-stone-400">
@@ -415,12 +441,20 @@ export default function CreateMenuPage() {
             const n = i + 1;
             const active = step === n;
             const done = step > n;
+            const reachable = canNavigate(n);
             return (
               <div key={label} className="flex-1 flex items-center gap-2 min-w-0">
-                <div
+                <button
+                  type="button"
+                  onClick={() => setStep(n)}
+                  disabled={!reachable}
                   aria-current={active ? "step" : undefined}
+                  title={reachable ? label : "ابتدا مرحله قبل را کامل کنید"}
                   className={cn(
-                    "flex items-center gap-2 text-sm min-w-0",
+                    "flex min-h-11 min-w-0 items-center gap-2 rounded-xl px-1 text-sm text-start transition-colors motion-reduce:transition-none",
+                    reachable
+                      ? "cursor-pointer hover:bg-stone-100 dark:hover:bg-white/5"
+                      : "cursor-not-allowed opacity-60",
                     active
                       ? "text-ember-700 dark:text-ember-100 font-semibold"
                       : done
@@ -441,7 +475,7 @@ export default function CreateMenuPage() {
                     {done ? <CheckCircle2 size={14} /> : formatNumber(n)}
                   </span>
                   <span className="truncate">{label}</span>
-                </div>
+                </button>
                 {n < STEPS.length && (
                   <div
                     className={cn(
@@ -484,13 +518,10 @@ export default function CreateMenuPage() {
               exit={reduceMotion ? { opacity: 0 } : "hiddenLeft"}
               transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeInOut" }}
             >
-              <CategoryList
+              <AppearanceStep
                 nextStep={() => setStep(3)}
                 prevStep={() => setStep(1)}
-                onExit={(href) => {
-                  if (unsaved) setPendingHref(href);
-                  else router.push(href);
-                }}
+                onDirtyChange={setAppearanceDirty}
               />
             </motion.div>
           )}
@@ -503,9 +534,29 @@ export default function CreateMenuPage() {
               exit={reduceMotion ? { opacity: 0 } : "hiddenLeft"}
               transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeInOut" }}
             >
-              <MenuPreviewStep
+              <CategoryList
+                nextStep={() => setStep(4)}
                 prevStep={() => setStep(2)}
+                onExit={(href) => {
+                  if (unsaved) setPendingHref(href);
+                  else router.push(href);
+                }}
+              />
+            </motion.div>
+          )}
+          {step === 4 && (
+            <motion.div
+              key="step4"
+              variants={stepVariants}
+              initial={reduceMotion ? false : "hiddenRight"}
+              animate="visible"
+              exit={reduceMotion ? { opacity: 0 } : "hiddenLeft"}
+              transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeInOut" }}
+            >
+              <MenuPreviewStep
+                prevStep={() => setStep(3)}
                 editMenu={() => setStep(1)}
+                editAppearance={() => setStep(2)}
               />
             </motion.div>
           )}

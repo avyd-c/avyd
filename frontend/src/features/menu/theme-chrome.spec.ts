@@ -35,8 +35,8 @@ describe("menuThemeChrome", () => {
  * WCAG 2.x contrast, pure and local to the spec. The theme palette lives in
  * Tailwind classes, so the hex values are repeated here from the Tailwind
  * palette (and the DS overrides in `app/globals.css`) to lock the readable
- * pairs of the classic theme. Keep this table in sync with
- * `ClassicMenuTheme.tsx`.
+ * pairs of the classic theme. Keep this table in sync with the classic entry
+ * in `components/menus/themes/theme-specs.ts`.
  */
 function channel(value: number): number {
   const c = value / 255;

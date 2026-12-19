@@ -16,6 +16,7 @@
 import type { TranslationEntry } from "./languages";
 import { DEFAULT_MENU_LANGUAGE } from "./languages";
 import { normalizeMenuTheme } from "./themes";
+import { normalizeMenuAccent, normalizeMenuCardStyle } from "./appearance";
 import type { RecipePayload } from "@/features/inventory/recipe-draft";
 
 /* ------------------------------------------------------------------ keys */
@@ -79,6 +80,8 @@ export interface MenuDraft {
   slug: string;
   description: string;
   theme: string;
+  accent: string | null;
+  cardStyle: string | null;
   languages: string[];
   defaultLanguage: string;
   translations: TranslationEntry[];
@@ -153,6 +156,8 @@ export interface LoadedMenu {
   name: string;
   slug: string;
   theme: string;
+  accent?: string | null;
+  cardStyle?: string | null;
   description: string;
   languages: string[];
   defaultLanguage: string;
@@ -259,6 +264,9 @@ export function draftFromMenu(menu: LoadedMenu): MenuDraft {
     slug: menu.slug ?? "",
     description: menu.description ?? "",
     theme: normalizeMenuTheme(menu.theme),
+    // Unknown/blank wire values read as "the theme decides", exactly like null.
+    accent: normalizeMenuAccent(menu.accent),
+    cardStyle: normalizeMenuCardStyle(menu.cardStyle),
     languages: menu.languages?.length ? menu.languages : [DEFAULT_MENU_LANGUAGE],
     defaultLanguage: menu.defaultLanguage || DEFAULT_MENU_LANGUAGE,
     translations: menu.translations ?? [],
@@ -537,6 +545,19 @@ export function isHeaderDirty(values: unknown, baseline: MenuDraft): boolean {
   if (slug && slug !== baseline.slug) return true;
   if ((header.description ?? "") !== baseline.description) return true;
   if ((header.theme ?? "") !== baseline.theme) return true;
+  // `null`, `""` and an unknown id all mean "the theme decides", so they are
+  // compared after the same normalization and never read as an edit.
+  if (
+    normalizeMenuAccent(header.accent) !== normalizeMenuAccent(baseline.accent)
+  ) {
+    return true;
+  }
+  if (
+    normalizeMenuCardStyle(header.cardStyle) !==
+    normalizeMenuCardStyle(baseline.cardStyle)
+  ) {
+    return true;
+  }
   if ((header.defaultLanguage ?? "") !== baseline.defaultLanguage) return true;
   if (!sameStrings(header.languages ?? [], baseline.languages)) return true;
   if (!translationsEqual(header.translations, baseline.translations)) {

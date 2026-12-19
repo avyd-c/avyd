@@ -102,7 +102,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
               size="sm"
               onClick={() => setAddCategoryModalOpen(true)}
               disabled={draft ? !menu?.id : !menu?.id || pending}
-              className="motion-reduce:transition-none w-full sm:w-auto"
+              className="motion-reduce:transition-none w-full sm:w-auto min-h-11"
             >
               <Plus size={16} /> افزودن دسته
             </Button>
@@ -122,7 +122,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
                 type="button"
                 size="sm"
                 onClick={() => setAddCategoryModalOpen(true)}
-                className="motion-reduce:transition-none w-full sm:w-auto"
+                className="motion-reduce:transition-none w-full sm:w-auto min-h-11"
               >
                 <Plus size={16} /> افزودن اولین دسته
               </Button>
@@ -143,7 +143,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
                 type="button"
                 onClick={nextStep}
                 disabled={!menu?.id || categories.length === 0}
-                className="motion-reduce:transition-none w-full sm:w-auto"
+                className="motion-reduce:transition-none w-full sm:w-auto min-h-11"
               >
                 {continueLabel}
                 <ArrowLeft size={16} />
@@ -157,7 +157,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
                 if (onExit) onExit("/dashboard/menus");
                 else router.push("/dashboard/menus");
               }}
-              className="motion-reduce:transition-none w-full sm:w-auto"
+              className="motion-reduce:transition-none w-full sm:w-auto min-h-11"
             >
               <Eye size={16} /> مشاهده منوها
             </Button>
@@ -166,7 +166,7 @@ const CategoryList: React.FC<CategoryListProps> = ({
             type="button"
             variant="outline"
             onClick={() => prevStep()}
-            className="motion-reduce:transition-none w-full sm:w-auto"
+            className="motion-reduce:transition-none w-full sm:w-auto min-h-11"
           >
             بازگشت
             <ArrowRight size={16} />

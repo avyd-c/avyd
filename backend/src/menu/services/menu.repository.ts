@@ -11,6 +11,13 @@ import { CreateMenuDto, UpdateMenuDto } from '../dto';
 import { CategoryRepository } from './category.repository';
 import { FileService } from 'src/upload/file.service';
 import { DEFAULT_MENU_THEME, isMenuTheme, MenuThemeId } from '../menu-themes';
+import {
+  isMenuAccent,
+  isMenuCardStyle,
+  MENU_APPEARANCE_AUTO,
+  MenuAccentId,
+  MenuCardStyleId,
+} from '../menu-appearance';
 import { generateSlugFromName, normalizeSlug, resolveSlug } from '../slug.util';
 import {
   DEFAULT_MENU_LANGUAGE,
@@ -75,6 +82,8 @@ export interface MenuResponse {
   image: string;
   slug: string;
   theme: MenuThemeId;
+  accent: MenuAccentId | null;
+  cardStyle: MenuCardStyleId | null;
   description: string;
   userId: string;
   /** Whether customers may place orders on this public menu, per owner plan. */
@@ -96,6 +105,8 @@ interface StoredMenuRow {
   image: string;
   slug: string;
   theme: string;
+  accent: string | null;
+  cardStyle: string | null;
   description: string;
   languages: string[];
   defaultLanguage: string;
@@ -174,6 +185,20 @@ export class MenuRepository {
   private normalizeTheme(theme: unknown): MenuThemeId {
     if (isMenuTheme(theme)) return theme;
     return DEFAULT_MENU_THEME;
+  }
+
+  /**
+   * NULL and anything outside the vocabulary both mean "the theme decides".
+   *
+   * There is no default accent: writing one here would silently override the
+   * theme for every menu that never chose an accent.
+   */
+  private normalizeAccent(accent: unknown): MenuAccentId | null {
+    return isMenuAccent(accent) ? accent : null;
+  }
+
+  private normalizeCardStyle(cardStyle: unknown): MenuCardStyleId | null {
+    return isMenuCardStyle(cardStyle) ? cardStyle : null;
   }
 
   private async ensureUniqueSlug(
@@ -303,6 +328,8 @@ export class MenuRepository {
       image: this.imageForResponse(menu.image, paths),
       slug: menu.slug ?? '',
       theme: this.normalizeTheme(menu.theme),
+      accent: this.normalizeAccent(menu.accent),
+      cardStyle: this.normalizeCardStyle(menu.cardStyle),
       description: menu.description ?? '',
       languages: menu.languages ?? [DEFAULT_MENU_LANGUAGE],
       defaultLanguage: menu.defaultLanguage ?? DEFAULT_MENU_LANGUAGE,
@@ -340,6 +367,8 @@ export class MenuRepository {
           image: dto.image ?? '',
           slug,
           theme: this.normalizeTheme(dto.theme),
+          accent: this.normalizeAccent(dto.accent),
+          cardStyle: this.normalizeCardStyle(dto.cardStyle),
           description: dto.description ?? '',
           languages,
           defaultLanguage,
@@ -469,6 +498,25 @@ export class MenuRepository {
       nextTheme = dto.theme;
     }
 
+    // `auto` is the only way to CLEAR a stored override: an omitted field
+    // keeps it, and multipart has no null. It is stored as NULL, which every
+    // reader already treats as "the theme decides".
+    let nextAccent: MenuAccentId | null | undefined;
+    if (dto.accent !== undefined) {
+      if (dto.accent === MENU_APPEARANCE_AUTO) nextAccent = null;
+      else if (!isMenuAccent(dto.accent)) {
+        throw new BadRequestException('menu.invalid_accent');
+      } else nextAccent = dto.accent;
+    }
+
+    let nextCardStyle: MenuCardStyleId | null | undefined;
+    if (dto.cardStyle !== undefined) {
+      if (dto.cardStyle === MENU_APPEARANCE_AUTO) nextCardStyle = null;
+      else if (!isMenuCardStyle(dto.cardStyle)) {
+        throw new BadRequestException('menu.invalid_card_style');
+      } else nextCardStyle = dto.cardStyle;
+    }
+
     let nextSlug: string | undefined;
     if (dto.slug !== undefined) {
       const normalized = normalizeSlug(dto.slug);
@@ -509,6 +557,8 @@ export class MenuRepository {
       hasImage ||
       dto.description !== undefined ||
       nextTheme !== undefined ||
+      nextAccent !== undefined ||
+      nextCardStyle !== undefined ||
       nextSlug !== undefined ||
       nextLanguages !== undefined ||
       dto.translations !== undefined;
@@ -529,6 +579,8 @@ export class MenuRepository {
             ? { description: dto.description }
             : {}),
           ...(nextTheme !== undefined ? { theme: nextTheme } : {}),
+          ...(nextAccent !== undefined ? { accent: nextAccent } : {}),
+          ...(nextCardStyle !== undefined ? { cardStyle: nextCardStyle } : {}),
           ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
           ...(nextLanguages !== undefined && nextDefaultLanguage !== undefined
             ? {
