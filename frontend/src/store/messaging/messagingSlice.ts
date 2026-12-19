@@ -1,7 +1,6 @@
 import { createSlice, SerializedError } from "@reduxjs/toolkit";
 import type { MessageType } from "@/features/messaging/schemas";
 import {
-  createMessage,
   deleteMessage,
   getMessage,
   getMessages,
@@ -68,13 +67,7 @@ const messagingSlice = createSlice({
     },
   },
   extraReducers(builder) {
-    const all = [
-      createMessage,
-      deleteMessage,
-      getMessage,
-      getMessages,
-      updateMessage,
-    ];
+    const all = [deleteMessage, getMessage, getMessages, updateMessage];
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.rejected, (state, action) =>
@@ -117,10 +110,6 @@ const messagingSlice = createSlice({
     builder.addCase(getMessage.fulfilled, (state, action) => {
       setDone(state);
       state.current = dataOf<MessageType>(action.payload);
-    });
-
-    builder.addCase(createMessage.fulfilled, (state) => {
-      setDone(state);
     });
 
     builder.addCase(updateMessage.fulfilled, (state, action) => {

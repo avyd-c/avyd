@@ -21,18 +21,6 @@ export const getProposals = createAsyncThunk(
   }
 );
 
-export const getProposal = createAsyncThunk(
-  "stockProposal/getProposal",
-  async (id: string, ThunkAPI) => {
-    try {
-      const response = await api.get(`/inventory/proposal/${encodeURIComponent(id)}`);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
 export const createProposal = createAsyncThunk(
   "stockProposal/createProposal",
   async (body: CreateProposalValues, ThunkAPI) => {

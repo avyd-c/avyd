@@ -8,13 +8,11 @@ import {
   getOrders,
   getOrdersFeed,
   getOrdersSummary,
-  getOrdersTrend,
   initiateOrderPayment,
   refundOrder,
   registerTender,
   trackPublicOrder,
   verifyOrderPayment,
-  TREND_DEFAULT_DAYS,
 } from "./action";
 
 /** One payment row on an order (`GET /order/:id` → `tenders[]`). */
@@ -236,25 +234,12 @@ export interface OrderState {
   tracked: OrderType | null;
   lastCreated: OrderCreateResultType | null;
   summary: OrdersSummaryType | null;
-  /** `GET /orders/trend` for the window the page last asked for. */
-  trend: OrderTrendType | null;
   /** Watermark + flags of the last feed response; the board reads them. */
   feed: OrderFeedStateType;
   // The feed has its own loading flags: it polls on a timer beside the list
   // requests, and sharing `pending` would spin the refresh button every 30s.
   feedPending: boolean;
   feedError: SerializedError | null;
-  // The trend is the same story: the home page re-reads it whenever the owner
-  // switches the day window, and it must never drag the board's own flags with
-  // it. Kept out of the `all` loop below for exactly that reason.
-  trendPending: boolean;
-  trendError: SerializedError | null;
-  /**
-   * Window of the most recent trend request, `null` when none is in flight.
-   * A response whose `days` disagrees with it answered a window the owner has
-   * already left, so the reducer drops it instead of overwriting the current one.
-   */
-  trendRequestDays: number | null;
   /** Last accepted `POST /order/tender` answer. */
   lastTender: TenderResultType | null;
   /** `POST /order/payment/initiate` answer - the URL to redirect the payer to. */
@@ -282,13 +267,9 @@ const initialState: OrderState = {
   tracked: null,
   lastCreated: null,
   summary: null,
-  trend: null,
   feed: { serverTime: null, hasChanges: false, hasMore: false },
   feedPending: false,
   feedError: null,
-  trendPending: false,
-  trendError: null,
-  trendRequestDays: null,
   lastTender: null,
   paymentIntent: null,
   paymentResult: null,
@@ -663,41 +644,6 @@ const orderSlice = createSlice({
     builder.addCase(getOrdersSummary.fulfilled, (state, action) => {
       setDone(state);
       state.summary = dataOf<OrdersSummaryType>(action.payload);
-    });
-
-    /*
-      The trend is deliberately kept out of the `all` loop as well: it is
-      re-read every time the owner picks another day window, and folding it into
-      the shared flags would light the board's spinner for a chart refresh.
-    */
-    builder.addCase(getOrdersTrend.pending, (state, action) => {
-      state.trendPending = true;
-      state.trendError = null;
-      state.trendRequestDays = action.meta.arg?.days ?? TREND_DEFAULT_DAYS;
-    });
-
-    builder.addCase(getOrdersTrend.rejected, (state, action) => {
-      state.trendPending = false;
-      state.trendError = action.error;
-      state.trendRequestDays = null;
-    });
-
-    builder.addCase(getOrdersTrend.fulfilled, (state, action) => {
-      state.trendPending = false;
-      state.trendError = null;
-      // `points` is drawn as sent — the server already zero-filled the window.
-      const data = dataOf<OrderTrendType>(action.payload);
-      if (!data) return;
-      /*
-        A response for a window the owner has already navigated away from is
-        dropped, not stored. Switching 7 → 30 → 7 fast enough for the 30-day
-        answer to land last used to leave `trend` holding a payload for a window
-        nobody is looking at, with no request in flight — and the page, which only
-        draws a payload whose `days` matches its selection, sat in its loading
-        state forever.
-      */
-      if (data.days !== state.trendRequestDays) return;
-      state.trend = data;
     });
   },
 });

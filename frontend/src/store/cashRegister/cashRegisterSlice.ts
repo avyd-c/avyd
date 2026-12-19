@@ -1,5 +1,5 @@
 import { createSlice, type SerializedError } from "@reduxjs/toolkit";
-import { getCashRegisters, createCashRegister, updateCashRegister, getRegisterReport } from "./action";
+import { getCashRegisters, createCashRegister, getRegisterReport } from "./action";
 
 export interface CashRegisterItem {
   _id: string;
@@ -71,14 +71,6 @@ const slice = createSlice({
         const payload = a.payload as { data?: { cashRegister?: CashRegisterItem } } | undefined;
         const item = payload?.data?.cashRegister;
         if (item) s.items.unshift(item);
-      })
-      .addCase(updateCashRegister.fulfilled, (s, a) => {
-        const payload = a.payload as { data?: { cashRegister?: CashRegisterItem } } | undefined;
-        const item = payload?.data?.cashRegister;
-        if (item) {
-          const idx = s.items.findIndex((x) => x._id === item._id);
-          if (idx >= 0) s.items[idx] = item;
-        }
       })
       .addCase(getRegisterReport.pending, (s) => { s.pending = true; s.error = null; })
       .addCase(getRegisterReport.fulfilled, (s, a) => {

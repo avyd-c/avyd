@@ -3,7 +3,6 @@ import type { StockProposalType } from "@/features/stock-proposal/schemas";
 import {
   approveProposal,
   createProposal,
-  getProposal,
   getProposals,
   rejectProposal,
 } from "./action";
@@ -55,7 +54,7 @@ const stockProposalSlice = createSlice({
     },
   },
   extraReducers(builder) {
-    const all = [approveProposal, createProposal, getProposal, getProposals, rejectProposal];
+    const all = [approveProposal, createProposal, getProposals, rejectProposal];
     for (const thunk of all) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.rejected, (state, action) =>
@@ -77,11 +76,6 @@ const stockProposalSlice = createSlice({
       state.total = data?.total ?? 0;
       state.page = data?.page ?? 1;
       state.limit = data?.limit ?? 20;
-    });
-
-    builder.addCase(getProposal.fulfilled, (state, action) => {
-      setDone(state);
-      state.current = dataOf<StockProposalType>(action.payload);
     });
 
     for (const thunk of [createProposal, approveProposal, rejectProposal]) {
