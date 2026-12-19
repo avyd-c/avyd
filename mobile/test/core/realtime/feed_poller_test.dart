@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:avyd_mobile/core/realtime/feed_poller.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +104,156 @@ void main() {
       expect(second, PollOutcome.ok);
       await first;
       expect(calls, 1);
+    });
+  });
+
+  group('FeedPoller — چرخهٔ عمر', () {
+    test('poke وقتی متوقف است پولر را روشن می‌کند و فوراً یک دور می‌زند', () async {
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          return PollOutcome.ok;
+        },
+      );
+      addTearDown(poller.stop);
+
+      expect(poller.isRunning, isFalse);
+      poller.poke();
+
+      expect(poller.isRunning, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+    });
+
+    test('poke در حال اجرا بدون انتظار فاصله یک دور فوری می‌زند', () async {
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          return PollOutcome.ok;
+        },
+      );
+      addTearDown(poller.stop);
+
+      poller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+      // بدون poke دور بعدی ۳۰ ثانیه بعد است.
+      poller.poke();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 2);
+    });
+
+    test('poke وسط یک دور در جریان، دور دوم هم‌زمان نمی‌سازد', () async {
+      final gate = Completer<void>();
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          await gate.future;
+          return PollOutcome.ok;
+        },
+      );
+      addTearDown(poller.stop);
+
+      poller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+
+      poller.poke();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(calls, 1, reason: 'دور در جریان هنوز تمام نشده است');
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+      expect(poller.isScheduled, isTrue, reason: 'بعد از پایان دور، تایمر بعدی مسلح است');
+    });
+
+    test('stop تایمر را لغو می‌کند و دیگر پولی نمی‌زند', () async {
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          return PollOutcome.ok;
+        },
+      );
+      addTearDown(poller.stop);
+
+      poller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+      expect(poller.isScheduled, isTrue);
+
+      poller.stop();
+
+      expect(poller.isRunning, isFalse);
+      expect(poller.isScheduled, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+    });
+
+    test('stop وسط دور در جریان، پس از پایان دوباره زمان‌بندی نمی‌کند', () async {
+      final gate = Completer<void>();
+      var calls = 0;
+      final poller = FeedPoller(
+        // فاصلهٔ کوتاه تا اگر تایمر تازه مسلح شد، در همین تست شلیک کند.
+        interval: const Duration(milliseconds: 20),
+        onPoll: () async {
+          calls += 1;
+          await gate.future;
+          return PollOutcome.ok;
+        },
+      );
+      addTearDown(poller.stop);
+
+      poller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 1);
+
+      poller.stop();
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(calls, 1);
+      expect(poller.isScheduled, isFalse, reason: 'دور تمام‌شده نباید تایمر تازه بگذارد');
+    });
+
+    test('stop بلافاصله بعد از start تایمر را لغو می‌کند', () async {
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          return PollOutcome.ok;
+        },
+      );
+
+      poller.start();
+      poller.stop();
+
+      expect(poller.isRunning, isFalse);
+      expect(poller.isScheduled, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 0, reason: 'تایمر لغوشده نباید حتی یک دور بزند');
+    });
+
+    test('dispose مثل stop تایمر را لغو می‌کند', () async {
+      var calls = 0;
+      final poller = FeedPoller(
+        onPoll: () async {
+          calls += 1;
+          return PollOutcome.ok;
+        },
+      );
+
+      poller.start();
+      poller.dispose();
+
+      expect(poller.isRunning, isFalse);
+      expect(poller.isScheduled, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(calls, 0);
     });
   });
 }
