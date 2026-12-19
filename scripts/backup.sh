@@ -148,6 +148,11 @@ fail() {
 # docker-compose.dev.yml defaults it to local.
 OBJECT_BACKUP=skip
 MINIO_SERVICE=absent
+
+# Helper image for the read-only volume tars (#347): pinned by digest like the
+# compose image bases, so a moved tag cannot change what runs next to the data.
+# Source tag: alpine:3.21 (multi-arch index digest).
+ALPINE_IMAGE='alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab'
 STORAGE_S3=0
 if [ "$TARGET" = prod ]; then
   if [ "${STORAGE_DRIVER:-}" = s3 ] || \
@@ -252,7 +257,7 @@ if [ "$TARGET" = prod ]; then
     'docker volume ls shows no <project>_uploads-data volume.'
   printf 'volume : %s (mounted :ro)\n' "$UPLOAD_VOL"
   if docker run --rm -v "${UPLOAD_VOL}:/data:ro" -v "${OUT_ABS}:/backup" \
-    alpine:3.21 tar czf /backup/uploads.tar.gz -C /data .; then
+    "$ALPINE_IMAGE" tar czf /backup/uploads.tar.gz -C /data .; then
     :
   else
     fail 'uploads tar failed' 'The volume exists but tar could not read it.'
@@ -296,7 +301,7 @@ if [ "$OBJECT_BACKUP" = required ]; then
     "Expected a <project>_minio* volume; the s3 stack's objects cannot be backed up without it."
   printf 'volume : %s (mounted :ro)\n' "$MINIO_VOL"
   if docker run --rm -v "${MINIO_VOL}:/data:ro" -v "${OUT_ABS}:/backup" \
-    alpine:3.21 tar czf /backup/minio.tar.gz -C /data .; then
+    "$ALPINE_IMAGE" tar czf /backup/minio.tar.gz -C /data .; then
     :
   else
     fail 'minio object backup failed' \

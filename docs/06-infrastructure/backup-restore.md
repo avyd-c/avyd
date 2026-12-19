@@ -180,12 +180,12 @@ B_VALIDATED=1
 [ "${B_VALIDATED:-}" = 1 ] || { printf 'ABORT: run the validation block in this shell first\n' >&2; exit 1; }
 B="$(cd -- "$B" && pwd)"
 docker run --rm -v avyd_uploads-data:/data -v "$B:/backup" \
-  alpine sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/uploads.tar.gz -C /data'
+  alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/uploads.tar.gz -C /data'
 
 if [ "${MINIO:-0}" = 1 ]; then
   docker compose -f docker-compose.yml --profile storage stop minio
   docker run --rm -v avyd_minio-data:/data -v "$B:/backup" \
-    alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
+    alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
   docker compose -f docker-compose.yml --profile storage start minio
 fi
 ```
@@ -298,7 +298,7 @@ B="$(cd -- "$B" && pwd)"
 if [ "${MINIO:-0}" = 1 ]; then
   docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage stop minio
   docker run --rm -v avyd-dev_minio-dev-data:/data -v "$B:/backup" \
-    alpine:3.21 sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
+    alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab sh -c 'rm -rf /data/* /data/..?* 2>/dev/null; tar xzf /backup/minio.tar.gz -C /data'
   docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml --profile storage start minio
 fi
 docker compose --env-file docker-compose.dev.env -f docker-compose.dev.yml up -d --build
