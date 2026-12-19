@@ -19,6 +19,8 @@ function treeRow(
     image: storedImage,
     slug: 'kebab-house',
     theme: 'classic',
+    accent: null,
+    cardStyle: null,
     description: 'بهترین کباب شهر',
     userId: ownerId,
     languages: ['fa'],
@@ -325,6 +327,32 @@ describe('MenuRepository', () => {
       expect(persistedCreate(ctx.prisma).image).toBe('');
     });
 
+    it('persists a supplied accent and card style', async () => {
+      const ctx = setup();
+
+      await ctx.repository.create(ownerId, {
+        name: 'Kebab House',
+        slug: 'kebab-house',
+        accent: 'saffron',
+        cardStyle: 'grid',
+      } as never);
+
+      expect(persistedCreate(ctx.prisma)).toMatchObject({
+        accent: 'saffron',
+        cardStyle: 'grid',
+      });
+    });
+
+    it('stores NULL appearance when the request omits it', async () => {
+      const ctx = setup();
+
+      await ctx.repository.create(ownerId, { name: 'Kebab House' } as never);
+
+      // Null is "the theme decides": a stored default would override it.
+      expect(persistedCreate(ctx.prisma).accent).toBeNull();
+      expect(persistedCreate(ctx.prisma).cardStyle).toBeNull();
+    });
+
     it('writes translations as child rows, normalised and language-filtered', async () => {
       const ctx = setup();
 
@@ -510,6 +538,39 @@ describe('MenuRepository', () => {
 
       // A theme written before the allow-list existed still renders.
       expect(result?.theme).toBe('classic');
+    });
+
+    it('returns the stored accent and card style', async () => {
+      const ctx = setup({
+        tree: treeRow({ accent: 'saffron', cardStyle: 'grid' }),
+      });
+
+      const result = await ctx.repository.findMenuById(menuId);
+
+      expect(result?.accent).toBe('saffron');
+      expect(result?.cardStyle).toBe('grid');
+    });
+
+    it('reads a stored NULL appearance as null, never a default', async () => {
+      const ctx = setup({ tree: treeRow({ accent: null, cardStyle: null }) });
+
+      const result = await ctx.repository.findMenuById(menuId);
+
+      // Null means "the theme decides": the backend must not invent one.
+      expect(result?.accent).toBeNull();
+      expect(result?.cardStyle).toBeNull();
+    });
+
+    it('reads an unknown stored appearance as null', async () => {
+      const ctx = setup({
+        tree: treeRow({ accent: 'neon', cardStyle: 'masonry' }),
+      });
+
+      const result = await ctx.repository.findMenuById(menuId);
+
+      // A value outside the vocabulary is not echoed to the wire.
+      expect(result?.accent).toBeNull();
+      expect(result?.cardStyle).toBeNull();
     });
 
     it('resolves stored Media ids to paths with one batched read', async () => {
@@ -821,6 +882,65 @@ describe('MenuRepository', () => {
       expect(persistedUpdate(ctx.prisma).translations).toEqual({
         deleteMany: { lang: { notIn: ['fa'] } },
       });
+    });
+
+    it('persists a valid accent and card style', async () => {
+      const ctx = setup({ findFirstResults: [existingMenu()] });
+
+      await ctx.repository.update(ownerId, {
+        id: menuId,
+        accent: 'sage',
+        cardStyle: 'compact',
+      } as never);
+
+      expect(persistedUpdate(ctx.prisma)).toEqual({
+        accent: 'sage',
+        cardStyle: 'compact',
+      });
+    });
+
+    it('clears a stored override when the auto sentinel is submitted', async () => {
+      const ctx = setup({ findFirstResults: [existingMenu()] });
+
+      await ctx.repository.update(ownerId, {
+        id: menuId,
+        accent: 'auto',
+        cardStyle: 'auto',
+      } as never);
+
+      // `auto` is stored as NULL: "the theme decides" is the only clear.
+      expect(persistedUpdate(ctx.prisma)).toEqual({
+        accent: null,
+        cardStyle: null,
+      });
+    });
+
+    it('refuses an unknown accent and writes nothing', async () => {
+      const ctx = setup({ findFirstResults: [existingMenu()] });
+
+      expect(
+        await rawKey(
+          ctx.repository.update(ownerId, {
+            id: menuId,
+            accent: 'neon',
+          } as never),
+        ),
+      ).toBe('menu.invalid_accent');
+      expect(ctx.prisma.menu.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown card style and writes nothing', async () => {
+      const ctx = setup({ findFirstResults: [existingMenu()] });
+
+      expect(
+        await rawKey(
+          ctx.repository.update(ownerId, {
+            id: menuId,
+            cardStyle: 'masonry',
+          } as never),
+        ),
+      ).toBe('menu.invalid_card_style');
+      expect(ctx.prisma.menu.update).not.toHaveBeenCalled();
     });
 
     it('refuses an update that submits no fields', async () => {

@@ -1,4 +1,11 @@
-export const MENU_THEMES = ['classic', 'midnight', 'garden'] as const;
+export const MENU_THEMES = [
+  'classic',
+  'midnight',
+  'garden',
+  'ocean',
+  'blossom',
+  'sunset',
+] as const;
 
 export type MenuThemeId = (typeof MENU_THEMES)[number];
 

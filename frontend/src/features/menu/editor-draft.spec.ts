@@ -116,6 +116,20 @@ describe("draftFromMenu", () => {
       translations: [],
     });
   });
+
+  it("normalizes an unknown accent or card style to 'the theme decides'", () => {
+    const draft = draftFromMenu(
+      loaded({ accent: "neon" as never, cardStyle: "masonry" as never })
+    );
+    expect(draft.accent).toBeNull();
+    expect(draft.cardStyle).toBeNull();
+
+    const kept = draftFromMenu(
+      loaded({ accent: "plum", cardStyle: "compact" })
+    );
+    expect(kept.accent).toBe("plum");
+    expect(kept.cardStyle).toBe("compact");
+  });
 });
 
 describe("dirty and changed comparisons", () => {
@@ -201,6 +215,28 @@ describe("isHeaderDirty", () => {
         baseline
       )
     ).toBe(false);
+  });
+
+  it("counts an accent or card-style override as a header change", () => {
+    const unchanged = {
+      name: "منوی ناهار",
+      slug: "lunch",
+      description: "",
+      theme: "classic",
+      languages: ["fa", "en"],
+      defaultLanguage: "fa",
+      translations: [],
+    };
+    expect(isHeaderDirty({ ...unchanged, accent: "plum" }, baseline)).toBe(true);
+    expect(isHeaderDirty({ ...unchanged, cardStyle: "compact" }, baseline)).toBe(
+      true
+    );
+    // null and "" both mean "the theme decides", so neither is a change.
+    expect(isHeaderDirty({ ...unchanged, accent: null }, baseline)).toBe(false);
+    expect(isHeaderDirty({ ...unchanged, accent: "" }, baseline)).toBe(false);
+    expect(isHeaderDirty({ ...unchanged, cardStyle: null }, baseline)).toBe(
+      false
+    );
   });
 
   it("is true for a changed field and for a picked image", () => {

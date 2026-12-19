@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { History, MessageSquareWarning, WifiOff } from "lucide-react";
 import type { ItemOptionGroupType, menuType } from "@/store/menu/menuSlice";
 import { getPublicMenu } from "@/store/menu/action";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { normalizeMenuTheme } from "@/features/menu/themes";
+import { resolveMenuAppearance } from "@/features/menu/appearance";
 import { menuThemeChrome } from "@/features/menu/theme-chrome";
 import {
   languageLabel,
@@ -142,20 +143,31 @@ export default function PublicMenuClient({
     ? displayMenu.languages
     : [DEFAULT_MENU_LANGUAGE];
 
-  const theme = normalizeMenuTheme(displayMenu.theme);
+  // One resolved appearance for every consumer on this page: the menu
+  // renderer, the floating chrome and the cart bar all read the same
+  // theme+tone+accent+card-style instead of each re-testing theme ids.
+  const appearance = resolveMenuAppearance(displayMenu);
   // The theme is the owner's choice: the visitor's OS dark mode must not
   // repaint it. `chrome` carries the color-scheme and the class the `dark`
   // variant in globals.css reacts to.
-  const chrome = menuThemeChrome(theme);
-  const dark = chrome.colorScheme === "dark";
+  const chrome = menuThemeChrome(appearance.theme);
+  const dark = appearance.tone === "dark";
+  // The accent reaches every child as two custom properties, so components
+  // use static arbitrary utilities (`bg-[color:var(--menu-accent)]`) instead
+  // of building a Tailwind class from a variable value.
+  const accentStyle = {
+    "--menu-accent": appearance.accentHex,
+    "--menu-accent-on": appearance.accentOnHex,
+    "--menu-accent-text": appearance.accentTextHex,
+  } as CSSProperties;
 
   // Free-plan owners keep a readable menu but lose the ordering capability,
   // so the cart is never wired and the cart bar never renders for them.
   const orderingEnabled = displayMenu.orderingEnabled !== false;
 
   /*
-   * Option groups for the stepper, without touching the three themes: they
-   * pass `cart` through opaquely, and `QuantityStepper` reads
+   * Option groups for the stepper, without touching the theme renderer: it
+   * passes `cart` through opaquely, and `QuantityStepper` reads
    * `cart.getOptionGroups(itemId)` — so the lookup lives here, against the
    * painted menu, and legacy items (no `optionGroups`) resolve to `[]`.
    */
@@ -188,30 +200,29 @@ export default function PublicMenuClient({
     [cart.add, cart.setQty, cart.remove, getOptionGroups]
   );
 
+  // The two floating links share one shell; only the corner differs. Their
+  // hover is the resolved accent, not a hardcoded amber/ember branch.
+  const floatingLinkClass = `fixed top-3 z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border shadow-sm transition motion-reduce:transition-none hover:bg-[color:var(--menu-accent)] hover:text-[color:var(--menu-accent-on)] hover:border-[color:var(--menu-accent)] ${
+    dark
+      ? "bg-night-800 border-white/10 text-stone-300"
+      : "bg-white border-stone-200 text-stone-700"
+  }`;
+
   return (
     <div
-      data-menu-theme={theme}
+      data-menu-theme={appearance.theme}
+      data-menu-accent={appearance.accent}
+      data-menu-card-style={appearance.cardStyle}
       className={`public-menu-root pb-32 ${chrome.className}`}
-      style={{ colorScheme: chrome.colorScheme }}
+      style={{ colorScheme: chrome.colorScheme, ...accentStyle }}
     >
-      <Link
-        href="/orders"
-        className={`fixed top-3 left-3 z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border shadow-sm transition motion-reduce:transition-none ${
-          dark
-            ? "bg-night-800 border-white/10 text-stone-300 hover:bg-amber-400 hover:text-zinc-950"
-            : "bg-white border-stone-200 text-stone-700 hover:bg-ember-500 hover:text-white hover:border-ember-500"
-        }`}
-      >
+      <Link href="/orders" className={`${floatingLinkClass} left-3`}>
         <History size={16} />
         {s.orders_my}
       </Link>
       <Link
         href={`/menu/${encodeURIComponent(slug)}/complaint?lang=${encodeURIComponent(lang)}`}
-        className={`fixed top-3 right-3 z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border shadow-sm transition motion-reduce:transition-none ${
-          dark
-            ? "bg-night-800 border-white/10 text-stone-300 hover:bg-amber-400 hover:text-zinc-950"
-            : "bg-white border-stone-200 text-stone-700 hover:bg-ember-500 hover:text-white hover:border-ember-500"
-        }`}
+        className={`${floatingLinkClass} right-3`}
       >
         <MessageSquareWarning size={16} />
         {s.complaint_menu_link}
@@ -220,30 +231,31 @@ export default function PublicMenuClient({
         Offline badge (issue #66): the menu on screen is the last-good cached
         copy. Text comes from `menu_offline_badge` in all four locales.
         RTL comes from the page root; the icon+text flex row mirrors with it.
+        The border/icon follow the resolved accent, the surface follows tone.
       */}
       {isOffline && (
         <div
           role="status"
-          className="mx-4 mt-4 flex items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-sm transition motion-reduce:transition-none border-amber-200 bg-amber-100 text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300"
+          className={`mx-4 mt-4 flex items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-sm transition motion-reduce:transition-none border-[color:var(--menu-accent)] ${
+            dark ? "bg-night-800 text-stone-200" : "bg-white text-stone-700"
+          }`}
         >
-          <WifiOff size={16} />
+          <WifiOff size={16} className="text-[color:var(--menu-accent)]" />
           {s.menu_offline_badge}
         </div>
       )}
       {!orderingEnabled && (
         <div
-          className={`mx-4 mt-4 rounded-2xl border px-4 py-3 text-sm shadow-sm ${
-            dark
-              ? "border-amber-900/40 bg-amber-950/30 text-amber-200"
-              : "border-stone-200 bg-sand-50 text-stone-700"
+          className={`mx-4 mt-4 rounded-2xl border px-4 py-3 text-sm shadow-sm border-[color:var(--menu-accent)] ${
+            dark ? "bg-night-800 text-stone-200" : "bg-sand-50 text-stone-700"
           }`}
         >
           {s.menu_ordering_disabled}
         </div>
       )}
       {/*
-        #205: opening hours + accepted payment methods, shared by all three
-        themes. Absent `business` (an old cached menu) renders nothing.
+        #205: opening hours + accepted payment methods, shared by every menu
+        theme. Absent `business` (an old cached menu) renders nothing.
       */}
       <BusinessInfo business={displayMenu.business} />
 
@@ -259,9 +271,9 @@ export default function PublicMenuClient({
         2 of #155 except the file, so landing order decides rebase conflicts.
         The strip fetches itself after its dwell timer and renders null until
         its answer arrives, so the painted menu never waits on it. It gets the
-        same `themeCart` as the themes (#221), so an add from a card lands in
-        the one cart the bar below renders; a free-plan menu passes null and
-        the strip offers no add.
+        same `themeCart` as the renderer (#221), so an add from a card lands
+        in the one cart the bar below renders; a free-plan menu passes null
+        and the strip offers no add.
       */}
       <RecommendationStrip
         menu={displayMenu}
@@ -293,9 +305,7 @@ export default function PublicMenuClient({
                 aria-current={code === lang ? "true" : undefined}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition motion-reduce:transition-none ${
                   code === lang
-                    ? dark
-                      ? "bg-amber-400 text-zinc-950"
-                      : "bg-ember-500 text-white"
+                    ? "bg-[color:var(--menu-accent)] text-[color:var(--menu-accent-on)]"
                     : dark
                       ? "text-stone-300 hover:bg-white/5"
                       : "text-stone-600 hover:bg-stone-100"

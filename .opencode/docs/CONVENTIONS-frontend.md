@@ -179,7 +179,7 @@ themes, `components/orders/CartBar.tsx`, `/menu/[slug]/checkout`, `/orders`,
   `formatRelativeFor` / `formatRecordedAtFor` (`src/features/order/constants.ts`).
   The fa-pinned originals stay untouched: the dashboard is Persian by design.
 - `dir` comes from `languageDir(lang)`; no public component hardcodes `rtl`, and the
-  three menu themes inherit it from the page root instead of setting their own.
+  six menu themes inherit it from the page root instead of setting their own.
 - Interpolate with `formatString(template, {name, count})`, never string concatenation.
 - Validation messages on the public forms come from the schema factories
   (`createCheckoutSchema(s)` / `createCancelOrderSchema(s)`); the default fa exports stay

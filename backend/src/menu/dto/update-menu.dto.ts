@@ -13,6 +13,7 @@ import {
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { MENU_THEMES } from '../menu-themes';
+import { MENU_ACCENT_INPUTS, MENU_CARD_STYLE_INPUTS } from '../menu-appearance';
 import { MENU_LANGUAGES } from '../menu-languages';
 import { MenuTranslationDto } from './translation.dto';
 
@@ -52,6 +53,16 @@ export class UpdateMenuDto {
   @IsString()
   @IsIn(MENU_THEMES as unknown as string[])
   theme?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(MENU_ACCENT_INPUTS as unknown as string[])
+  accent?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(MENU_CARD_STYLE_INPUTS as unknown as string[])
+  cardStyle?: string;
 
   @IsOptional()
   @IsString()

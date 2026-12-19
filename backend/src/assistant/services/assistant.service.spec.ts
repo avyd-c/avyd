@@ -3366,9 +3366,30 @@ describe('AssistantService', () => {
         prompt: 'یک قالب پیشنهاد بده',
       } as never);
 
-      // Metrics follow `MENU_THEMES` order: classic, midnight, garden.
+      // Metrics follow `MENU_THEMES` order: classic, midnight, garden, ….
       expect(result.report?.metrics[1].delta).toBe('پیشنهاد');
       expect(result.report?.footer).toContain('نیمه‌شب');
+      expect(result.action).toBeUndefined();
+    });
+
+    it('recommends a theme added after classic by its own words', async () => {
+      const t = setup();
+      restoreAll = t.restore;
+      t.fetch.mockResolvedValue(
+        jsonReply(
+          toolReply('theme_suggest', {
+            cuisine: 'غذای دریایی',
+            style: 'ماهی تازه',
+          }),
+        ),
+      );
+
+      const result = await t.service.message(ownerId, {
+        prompt: 'یک قالب پیشنهاد بده',
+      } as never);
+
+      // Metrics follow `MENU_THEMES` order, so ocean is the fourth entry.
+      expect(result.report?.metrics[3].delta).toBe('پیشنهاد');
       expect(result.action).toBeUndefined();
     });
 

@@ -586,7 +586,7 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
 14. Verify with `cd frontend && npm run lint && npm run test && npm run build` (the same
     gate CI runs — see root `AGENTS.md`).
 15. **Customer-facing surfaces are translated, the dashboard is not.** Everything a
-    *visitor* sees — `/menu/[slug]` and its three themes, `components/orders/CartBar.tsx`,
+    *visitor* sees — `/menu/[slug]` and its six themes, `components/orders/CartBar.tsx`,
     `/menu/[slug]/checkout`, `/orders`, `/order/track/[id]` — takes every visible string
     from `usePublicStrings()` (`src/features/i18n/public-strings-context.tsx`, dictionary in
     `src/features/i18n/public-strings.ts`, all four menu locales, `fa` is the verbatim source
@@ -681,7 +681,7 @@ Do not merge them into one spec.
   `8ca92f7` and must not be recreated; the admin row in
   `docs/04-frontend/routing-and-structure.md` points at `admin/` for this reason.
 - **(C) Customer surfaces (translated).** Same routes as ever (`src/app/menu/[slug]`
-  SSR three themes, `CartBar`, checkout, `/orders`, `/order/track/[id]`,
+  SSR six themes, `CartBar`, checkout, `/orders`, `/order/track/[id]`,
   `/complaint/[token]`, `/order/payment/callback`, `/order/payment/result`), but their
   dead DS v2 utilities were migrated to DS v3 in the close-out (`brand-*→ember-*`,
   `dashboard-800→ink/night/white`, `cream-50→sand-50`, `sage-300→stone-200`):

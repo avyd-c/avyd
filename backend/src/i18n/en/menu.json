@@ -7,6 +7,8 @@
   "slug_taken": "This slug is already taken. Please choose another one.",
   "invalid_slug": "Invalid menu slug. Only lowercase letters, numbers and hyphens are allowed.",
   "invalid_theme": "Invalid theme selected.",
+  "invalid_accent": "Invalid accent colour selected.",
+  "invalid_card_style": "Invalid item card style selected.",
   "invalid_language": "The selected language is not enabled for this menu.",
   "menu_created": "Menu created.",
   "menu_updated": "Menu updated.",

@@ -2,20 +2,28 @@
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { InputField } from "@/components/forms/fields/InputField";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { ArrowLeft, ChevronDown, Settings2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  FileText,
+  Globe,
+  ImagePlus,
+  Languages,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
-import { ThemeSelectField } from "@/components/forms/fields/ThemeSelectField";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
 import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
 import { createMenu, updateMenu } from "@/store/menu/action";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { cn } from "@/libs/utils";
+import { formatNumber } from "@/libs/price";
 import {
   applyFieldErrors,
   getPlanLimitRequiredPlan,
@@ -23,19 +31,21 @@ import {
 } from "@/libs/api-errors";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { getUploadUrl } from "@/libs/menu-image";
+import { slugify, generateShortSlug } from "@/features/menu/themes";
 import {
-  slugify,
-  generateShortSlug,
-  normalizeMenuTheme,
-} from "@/features/menu/themes";
-import { slugSchema, themeSchema, descriptionSchema, menuLanguagesSchema, menuLangSchema, menuTranslationSchema, galleryImageSchema } from "../schemas";
+  slugSchema,
+  descriptionSchema,
+  menuLanguagesSchema,
+  menuLangSchema,
+  menuTranslationSchema,
+  galleryImageSchema,
+} from "../schemas";
 import { MENU_LANGUAGES, DEFAULT_MENU_LANGUAGE } from "../languages";
 
 const menuStepSchema = z.object({
   name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
   image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
-  theme: themeSchema.optional(),
   description: descriptionSchema.optional(),
   languages: menuLanguagesSchema,
   defaultLanguage: menuLangSchema.optional(),
@@ -51,6 +61,71 @@ type menuStepInput = z.input<typeof menuStepSchema>;
  * looking past. This says it happened, once, in Persian.
  */
 const FORM_ERROR = "فرم کامل نیست. فیلدهای مشخص‌شده را بررسی کنید.";
+
+/**
+ * One collapsible block of the step-1 form.
+ *
+ * The header is a 44px target; while the section is closed its summary line
+ * says what is inside (the menu name, the language list, the translation
+ * count), so collapsing never hides *what* was hidden, only the controls.
+ */
+function MenuFormSection({
+  icon: Icon,
+  title,
+  description,
+  summary,
+  defaultOpen = true,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  summary?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Card padded={false} className="min-w-0 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex min-h-11 w-full cursor-pointer items-center gap-3 p-4 text-start transition-colors hover:bg-stone-50 motion-reduce:transition-none dark:hover:bg-white/5"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ember-100 text-ember-700 dark:bg-ember-500/15 dark:text-ember-100">
+          <Icon size={18} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">
+            {title}
+          </span>
+          <span className="mt-0.5 block truncate text-xs text-stone-500 dark:text-stone-400">
+            {description}
+          </span>
+          {!open && summary && (
+            <span className="mt-1 block truncate text-xs text-ember-700 dark:text-ember-200">
+              {summary}
+            </span>
+          )}
+        </span>
+        <ChevronDown
+          size={16}
+          aria-hidden="true"
+          className={cn(
+            "shrink-0 text-stone-400 transition-transform motion-reduce:transition-none",
+            open && "rotate-180"
+          )}
+        />
+      </button>
+      {open && (
+        <div className="space-y-4 border-t border-stone-200 p-4 dark:border-white/10">
+          {children}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export function CreateMenuForm({
   nextStep,
@@ -69,10 +144,6 @@ export function CreateMenuForm({
   const dispatch = useAppDispatch();
 
   const [formError, setFormError] = useState<string | null>(null);
-  // Language, slug, translations and theme are real settings, but a first menu
-  // only needs a name and a picture. Keeping them collapsed is what turns the
-  // form from a settings page into a two-field start on a phone.
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [planLimit, setPlanLimit] = useState<PlanKey | null | undefined>(
     undefined,
   );
@@ -82,9 +153,6 @@ export function CreateMenuForm({
     defaultValues: {
       name: menu?.name ?? "",
       slug: menu?.slug ?? "",
-      // `normalizeMenuTheme` — not a `=== "midnight" ? … : "classic"` test —
-      // so a menu on any theme other than the default keeps the theme it has.
-      theme: normalizeMenuTheme(menu?.theme),
       description: menu?.description ?? "",
       languages: menu?.languages ?? [DEFAULT_MENU_LANGUAGE],
       defaultLanguage: menu?.defaultLanguage ?? DEFAULT_MENU_LANGUAGE,
@@ -96,14 +164,37 @@ export function CreateMenuForm({
   const watchedLanguages = form.watch("languages") ?? [DEFAULT_MENU_LANGUAGE];
   const watchedDefault = form.watch("defaultLanguage") ?? DEFAULT_MENU_LANGUAGE;
 
-  // The auto-translate buttons translate from the menu's own
-  // default-language text. `useWatch` rather than `form.watch` in render: the
+  // Summary-only values. `useWatch` rather than `form.watch` in render: the
   // latter re-renders the whole form on every keystroke in the name box.
   const watchedName = useWatch({ control: form.control, name: "name" });
   const watchedDescription = useWatch({
     control: form.control,
     name: "description",
   });
+  const watchedSlug = useWatch({ control: form.control, name: "slug" });
+  const watchedImage = useWatch({ control: form.control, name: "image" });
+  const watchedTranslations =
+    useWatch({ control: form.control, name: "translations" }) ?? [];
+
+  const languageLabels = watchedLanguages
+    .map((code) => MENU_LANGUAGES.find((l) => l.code === code)?.label ?? code)
+    .join("، ");
+  const defaultLanguageLabel =
+    MENU_LANGUAGES.find((l) => l.code === watchedDefault)?.label ??
+    watchedDefault;
+  const filledTranslations = watchedTranslations.filter(
+    (entry) =>
+      (entry.name ?? "").trim() !== "" ||
+      (entry.description ?? "").trim() !== ""
+  ).length;
+  const imageSummary =
+    watchedImage instanceof File
+      ? watchedImage.name
+      : typeof watchedImage === "string" && watchedImage !== ""
+        ? "تصویر انتخاب‌شده"
+        : menu?.image
+          ? "تصویر فعلی منو"
+          : "بدون تصویر";
 
   // Drop the form-level message as soon as the form is valid again, so a
   // corrected field is visibly acknowledged instead of leaving stale warning.
@@ -133,7 +224,6 @@ export function CreateMenuForm({
   useEffect(() => {
     if (menu?.name) form.setValue("name", menu.name);
     if (menu?.slug) form.setValue("slug", menu.slug);
-    if (menu?.theme) form.setValue("theme", normalizeMenuTheme(menu.theme));
     if (menu?.description) form.setValue("description", menu.description);
     if (menu?.languages) form.setValue("languages", menu.languages);
     if (menu?.defaultLanguage)
@@ -221,12 +311,12 @@ export function CreateMenuForm({
         />
       )}
       <div>
-        <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-          ساخت منوی جدید
-        </h1>
-        <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
-          ابتدا نام و تصویر منو را وارد کنید، سپس دسته‌بندی و آیتم‌ها را اضافه
-          کنید.
+        <h2 className="text-xl font-bold text-stone-900 dark:text-stone-100 md:text-2xl">
+          اطلاعات منو
+        </h2>
+        <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
+          نام، تصویر، زبان و ترجمه‌های منو را کامل کنید؛ در مرحله بعد ظاهر و
+          سپس دسته‌ها و آیتم‌ها را می‌سازید.
         </p>
       </div>
 
@@ -234,7 +324,12 @@ export function CreateMenuForm({
         onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         className="space-y-4"
       >
-        <Card className="p-4 sm:p-5 space-y-4">
+        <MenuFormSection
+          icon={FileText}
+          title="اطلاعات پایه"
+          description="نام و توضیحاتی که مشتری در منو و لینک عمومی می‌بیند."
+          summary={watchedName ? `نام: ${watchedName}` : "نام و توضیح منو"}
+        >
           <InputField
             control={form.control}
             name="name"
@@ -249,6 +344,14 @@ export function CreateMenuForm({
             label="توضیحات"
             requirement="optional"
           />
+        </MenuFormSection>
+
+        <MenuFormSection
+          icon={ImagePlus}
+          title="تصویر منو"
+          description="کاور منو در لیست منوها و بالای صفحه عمومی."
+          summary={imageSummary}
+        >
           <FileUploadField
             control={form.control}
             name="image"
@@ -257,92 +360,86 @@ export function CreateMenuForm({
             allowGallery
             existingUrl={menu?.image ? getUploadUrl(menu.image) : undefined}
           />
+        </MenuFormSection>
 
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((value) => !value)}
-            aria-expanded={showAdvanced}
-            className="w-full flex items-center gap-2 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 px-3 py-2.5 text-sm text-stone-700 dark:text-stone-200 transition motion-reduce:transition-none hover:border-ember-500 cursor-pointer"
-          >
-            <Settings2 size={16} className="shrink-0 text-stone-500 dark:text-stone-400" />
-            <span className="flex-1 text-start">
-              تنظیمات پیشرفته
-              <span className="block text-xs font-normal text-stone-500 dark:text-stone-400">
-                زبان، نشانی اینترنتی و قالب
-              </span>
-            </span>
-            <ChevronDown
-              size={16}
-              className={cn(
-                "shrink-0 text-stone-400 transition-transform motion-reduce:transition-none",
-                showAdvanced && "rotate-180"
-              )}
+        <MenuFormSection
+          icon={Globe}
+          title="زبان و نشانی"
+          description="زبان‌های منو، زبان پیش‌فرض و آدرس اینترنتی آن."
+          summary={`${languageLabels} • پیش‌فرض: ${defaultLanguageLabel}${
+            watchedSlug ? ` • ${watchedSlug}` : ""
+          }`}
+        >
+          <div>
+            <InputField
+              control={form.control}
+              name="slug"
+              placeholder="مثلاً lunch-menu"
+              label="نشانی اینترنتی"
+              requirement="optional"
+              dir="ltr"
             />
-          </button>
-
-          {showAdvanced && (
-            <div className="space-y-4 rounded-xl border border-stone-200 dark:border-white/10 p-3 sm:p-4">
-              <div>
-                <InputField
-                  control={form.control}
-                  name="slug"
-                  placeholder="مثلاً lunch-menu"
-                  label="نشانی اینترنتی"
-                  requirement="optional"
-                  dir="ltr"
-                />
-                <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
-                  <p className="text-xs text-stone-500 dark:text-stone-400 min-w-0 flex-1">
-                    منوی شما در آدرس <span dir="ltr">/menu/…</span> منتشر
-                    می‌شود. اگر خالی بماند، سیستم یک نشانی کوتاه و یکتا
-                    می‌سازد.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={suggestSlug}
-                    className="text-xs text-ember-600 dark:text-ember-200 hover:text-ember-700 dark:hover:text-ember-100 transition motion-reduce:transition-none cursor-pointer shrink-0"
-                  >
-                    پیشنهاد خودکار
-                  </button>
-                </div>
-              </div>
-              <MultiSelectInput
-                control={form.control}
-                name="languages"
-                label="زبان‌های منو"
-                placeholder="انتخاب زبان‌ها"
-                options={MENU_LANGUAGES.map((l) => ({
-                  value: l.code,
-                  label: l.label,
-                }))}
-              />
-              <SelectInput
-                control={form.control}
-                name="defaultLanguage"
-                label="زبان پیش‌فرض"
-                placeholder="انتخاب زبان پیش‌فرض"
-                options={watchedLanguages.map((code) => ({
-                  value: code,
-                  label:
-                    MENU_LANGUAGES.find((l) => l.code === code)?.label ?? code,
-                }))}
-              />
-              <TranslationsEditor
-                control={form.control}
-                name="translations"
-                languages={watchedLanguages}
-                defaultLanguage={watchedDefault}
-                fields={["name", "description"]}
-                nameLabel="نام منو"
-                descriptionLabel="توضیحات منو"
-                setValue={form.setValue}
-                sourceName={watchedName}
-                sourceDescription={watchedDescription}
-              />
-              <ThemeSelectField control={form.control} name="theme" />
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 flex-1 text-xs text-stone-500 dark:text-stone-400">
+                منوی شما در آدرس <span dir="ltr">/menu/…</span> منتشر می‌شود.
+                اگر خالی بماند، سیستم یک نشانی کوتاه و یکتا می‌سازد.
+              </p>
+              <button
+                type="button"
+                onClick={suggestSlug}
+                className="min-h-11 shrink-0 cursor-pointer px-1 text-xs text-ember-600 transition hover:text-ember-700 motion-reduce:transition-none dark:text-ember-200 dark:hover:text-ember-100"
+              >
+                پیشنهاد خودکار
+              </button>
             </div>
-          )}
-        </Card>
+          </div>
+          <MultiSelectInput
+            control={form.control}
+            name="languages"
+            label="زبان‌های منو"
+            placeholder="انتخاب زبان‌ها"
+            options={MENU_LANGUAGES.map((l) => ({
+              value: l.code,
+              label: l.label,
+            }))}
+          />
+          <SelectInput
+            control={form.control}
+            name="defaultLanguage"
+            label="زبان پیش‌فرض"
+            placeholder="انتخاب زبان پیش‌فرض"
+            options={watchedLanguages.map((code) => ({
+              value: code,
+              label:
+                MENU_LANGUAGES.find((l) => l.code === code)?.label ?? code,
+            }))}
+          />
+        </MenuFormSection>
+
+        <MenuFormSection
+          icon={Languages}
+          title="ترجمه‌ها"
+          description="برای هر زبان فعال، نام و توضیح منو را ترجمه کنید."
+          summary={
+            filledTranslations > 0
+              ? `${formatNumber(filledTranslations)} ترجمه ثبت شده`
+              : "بدون ترجمه"
+          }
+          defaultOpen={watchedLanguages.length > 1}
+        >
+          <TranslationsEditor
+            control={form.control}
+            name="translations"
+            languages={watchedLanguages}
+            defaultLanguage={watchedDefault}
+            fields={["name", "description"]}
+            nameLabel="نام منو"
+            descriptionLabel="توضیحات منو"
+            setValue={form.setValue}
+            sourceName={watchedName}
+            sourceDescription={watchedDescription}
+          />
+        </MenuFormSection>
 
         {formError && (
           <p role="alert" className="text-red-500 text-sm">
@@ -354,9 +451,9 @@ export function CreateMenuForm({
           <Button
             type="submit"
             disabled={pending || form.formState.isSubmitting}
-            className="motion-reduce:transition-none"
+            className="min-h-11 w-full motion-reduce:transition-none sm:w-auto"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={18} className="me-1" />
             {pending || form.formState.isSubmitting
               ? "لطفا صبر کنید..."
               : "ادامه"}

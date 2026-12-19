@@ -19,6 +19,10 @@ import {
 import { InputField } from "@/components/forms/fields/InputField";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
 import { ThemeSelectField } from "@/components/forms/fields/ThemeSelectField";
+import {
+  AccentSelectField,
+  CardStyleSelectField,
+} from "@/components/menus/appearance/AppearanceFields";
 import CategoryList from "@/components/menus/CategoryList";
 import DraftSaveBar from "@/components/menus/draft/DraftSaveBar";
 import { PublicLinkBox } from "@/components/menus/PublicLinkBox";
@@ -43,6 +47,8 @@ import { getUploadUrl } from "@/libs/menu-image";
 import {
   slugSchema,
   themeSchema,
+  accentSchema,
+  cardStyleSchema,
   descriptionSchema,
   menuLanguagesSchema,
   menuLangSchema,
@@ -83,6 +89,11 @@ import {
   normalizeMenuTheme,
 } from "@/features/menu/themes";
 import {
+  MENU_APPEARANCE_AUTO,
+  normalizeMenuAccent,
+  normalizeMenuCardStyle,
+} from "@/features/menu/appearance";
+import {
   MENU_LANGUAGES,
   DEFAULT_MENU_LANGUAGE,
 } from "@/features/menu/languages";
@@ -99,6 +110,8 @@ const editMenuHeaderSchema = z.object({
   image: galleryImageSchema("تصویر منو الزامی است").optional(),
   slug: slugSchema.optional(),
   theme: themeSchema.optional(),
+  accent: accentSchema,
+  cardStyle: cardStyleSchema,
   description: descriptionSchema.optional(),
   languages: menuLanguagesSchema,
   defaultLanguage: menuLangSchema.optional(),
@@ -130,6 +143,10 @@ const headerDefaults = (menu: LoadedMenu): editMenuHeaderInput => ({
   // `=== "midnight" ? … : "classic"` test rewrote every other theme to
   // classic as soon as the page loaded.
   theme: normalizeMenuTheme(menu.theme),
+  // Raw overrides, not resolved values: `undefined` means "the theme decides",
+  // which is exactly what keeps an untouched menu clean for the dirty check.
+  accent: normalizeMenuAccent(menu.accent) ?? undefined,
+  cardStyle: normalizeMenuCardStyle(menu.cardStyle) ?? undefined,
   description: menu.description || undefined,
   languages: menu.languages?.length ? menu.languages : [DEFAULT_MENU_LANGUAGE],
   defaultLanguage: menu.defaultLanguage || DEFAULT_MENU_LANGUAGE,
@@ -597,6 +614,16 @@ export default function EditMenuPage() {
         )
           ? (header.defaultLanguage as string)
           : languages[0];
+        // Only an override that actually moved is sent: an omitted field
+        // keeps what the backend stores. A reset travels as the `auto`
+        // sentinel ("follow the theme", stored as null), so the saved row
+        // always matches what the pickers show.
+        const accent = normalizeMenuAccent(header.accent);
+        const cardStyle = normalizeMenuCardStyle(header.cardStyle);
+        const accentChanged =
+          accent !== normalizeMenuAccent(baseline.accent);
+        const cardStyleChanged =
+          cardStyle !== normalizeMenuCardStyle(baseline.cardStyle);
         try {
           const res = await dispatch(
             updateMenu({
@@ -607,6 +634,12 @@ export default function EditMenuPage() {
                 ? header.slug.trim().toLowerCase()
                 : undefined,
               theme: header.theme,
+              ...(accentChanged
+                ? { accent: accent ?? MENU_APPEARANCE_AUTO }
+                : {}),
+              ...(cardStyleChanged
+                ? { cardStyle: cardStyle ?? MENU_APPEARANCE_AUTO }
+                : {}),
               description: header.description?.trim()
                 ? header.description.trim()
                 : undefined,
@@ -913,7 +946,7 @@ export default function EditMenuPage() {
                 )}
               </div>
               <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
-                نام، نشانی، قالب و آیتم‌های منو را مدیریت کنید.
+                نام، نشانی، ظاهر و آیتم‌های منو را مدیریت کنید.
               </p>
               {menu?.name && (
                 <p className="mt-1 text-sm font-semibold text-stone-800 dark:text-stone-100 truncate">
@@ -1030,7 +1063,19 @@ export default function EditMenuPage() {
             sourceName={watchedName}
             sourceDescription={watchedDescription}
           />
-          <ThemeSelectField control={form.control} name="theme" />
+          <ThemeSelectField control={form.control} name="theme" compact />
+          <AccentSelectField
+            control={form.control}
+            name="accent"
+            themeName="theme"
+            compact
+          />
+          <CardStyleSelectField
+            control={form.control}
+            name="cardStyle"
+            themeName="theme"
+            compact
+          />
           <FileUploadField
             control={form.control}
             name="image"

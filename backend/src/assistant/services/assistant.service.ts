@@ -347,7 +347,7 @@ const PANTRY_PAGE_SIZE = 500;
  * Words that pick a theme out of what the owner wrote.
  *
  * The model passes the cuisine or the style as free text and the card has to
- * name one of three themes, so the choice is a keyword read rather than a
+ * name one of the menu themes, so the choice is a keyword read rather than a
  * second AI call. A `MENU_THEMES` id anywhere in the text wins outright.
  */
 const THEME_KEYWORDS: { theme: MenuThemeId; words: readonly string[] }[] = [
@@ -357,6 +357,9 @@ const THEME_KEYWORDS: { theme: MenuThemeId; words: readonly string[] }[] = [
     theme: 'classic',
     words: ['classic', 'کلاسیک', 'سنتی', 'خانوادگی', 'رستوران'],
   },
+  { theme: 'ocean', words: ['ocean', 'آبی', 'دریا', 'اقیانوس', 'ماهی'] },
+  { theme: 'blossom', words: ['blossom', 'صورتی', 'گل', 'شکوفه', 'دسر'] },
+  { theme: 'sunset', words: ['sunset', 'نارنجی', 'غروب', 'برگر', 'فست‌فود'] },
 ];
 
 @Injectable()

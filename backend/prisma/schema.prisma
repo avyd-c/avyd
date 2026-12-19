@@ -67,6 +67,26 @@ enum MenuTheme {
   classic
   midnight
   garden
+  ocean
+  blossom
+  sunset
+}
+
+enum MenuAccent {
+  espresso
+  caramel
+  terracotta
+  sage
+  sky
+  plum
+  saffron
+  rose
+}
+
+enum MenuCardStyle {
+  list
+  grid
+  compact
 }
 
 enum MenuLanguage {
@@ -456,6 +476,10 @@ model Menu {
   image           String       @default("")
   slug            String       @unique
   theme           MenuTheme    @default(classic)
+  // Null means "the theme decides" (see menu-appearance.ts); every menu that
+  // predates these columns reads as null and keeps its old look.
+  accent          MenuAccent?
+  cardStyle       MenuCardStyle?
   description     String       @default("")
   languages       String[]     @default(["fa"])
   defaultLanguage MenuLanguage @default(fa)

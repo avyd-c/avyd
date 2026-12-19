@@ -59,7 +59,7 @@ src/
 
 | موضوع | فایل‌ها |
 | --- | --- |
-| تم‌های `classic`/`midnight`/`garden` | `src/features/menu/themes.ts` + `src/components/menus/themes/PublicMenuRenderer.tsx` (`ClassicMenuTheme.tsx`/`MidnightMenuTheme.tsx`/`GardenMenuTheme.tsx`) |
+| شش تم (`classic`/`midnight`/`garden`/`ocean`/`blossom`/`sunset`) + رنگ و سبک کارت | `src/features/menu/themes.ts`، `src/features/menu/appearance.ts` + `src/components/menus/themes/PublicMenuRenderer.tsx` (رندر یکپارچه: `MenuThemeView.tsx` + `theme-specs.ts`) |
 | سبد و سفارش مشتری | `src/components/orders/CartBar.tsx`، `src/app/menu/[slug]/checkout`، `src/app/orders/page.tsx`، `src/app/order/track/[id]/page.tsx` |
 | رشته‌ها و جهت | `usePublicStrings()` در `src/features/i18n/public-strings-context.tsx`، دیکشنری `src/features/i18n/public-strings.ts` (`formatString`)، جهت از `languageDir()` در `src/features/menu/languages.ts` |
 | مبلغ/تاریخ/وضعیت | `formatPriceFor`/`formatNumberFor` در `src/libs/price.ts` + `orderStatusLabelFor`/`orderTypeLabelFor`/`formatDateTimeFor`/`formatRelativeFor` در `src/features/order/constants.ts` |

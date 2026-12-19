@@ -39,7 +39,8 @@ Every upstream schema sets `additionalProperties: false`. A tool with no require
 30 for `customer_insight`, 30 for `menu_engineering`. Since W0-05 both tools also accept optional string `from` / `to`
 (local dates, `YYYY-MM-DD`); when either is present it wins over `days`, and an inverted or
 unparsable range is `400 reports.invalid_range`. `theme` is `MENU_THEMES` (`classic`,
-`midnight`, `garden`) — imported from `src/menu/menu-themes.ts`, never redeclared.
+`midnight`, `garden`, `ocean`, `blossom`, `sunset`) — imported from `src/menu/menu-themes.ts`,
+never redeclared.
 `direction` is `PRICE_DIRECTIONS` (`increase`, `decrease`), which stays in `assistant-tools.ts`.
 
 Units are free text everywhere (`kg`, `g`, `lit`, `عدد`): the inventory module derives the unit
