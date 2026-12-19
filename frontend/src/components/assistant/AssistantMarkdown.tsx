@@ -121,7 +121,7 @@ export default function AssistantMarkdown({ text }: { text: string }) {
   if (blocks.length === 0) return null;
 
   return (
-    <div className="text-sm leading-relaxed text-gray-700 dark:text-gray-200 break-words space-y-2">
+    <div className="text-sm leading-relaxed text-stone-700 dark:text-stone-200 break-words space-y-2">
       {blocks.map((block, index) => {
         if (block.kind === "list") {
           return (

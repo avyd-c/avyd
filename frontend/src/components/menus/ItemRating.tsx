@@ -127,7 +127,7 @@ function ItemRating({ itemId }: { itemId: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="mt-2 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300 cursor-pointer"
+        className="mt-2 inline-flex items-center gap-1 text-xs text-stone-600 dark:text-stone-300 cursor-pointer"
       >
         <Star size={14} className="text-amber-400" />
         {s.rating_your_rating}
@@ -138,10 +138,10 @@ function ItemRating({ itemId }: { itemId: string }) {
   return (
     <div
       dir={dir}
-      className="mt-2 rounded-xl border border-gray-200 dark:border-neutral-700 bg-gray-50/60 dark:bg-neutral-800/40 p-3 space-y-2"
+      className="mt-2 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/5 p-3 space-y-2"
     >
       {status === "loading" && (
-        <p className="text-xs text-gray-500 dark:text-gray-400">
+        <p className="text-xs text-stone-500 dark:text-stone-400">
           {s.rating_loading}
         </p>
       )}
@@ -151,14 +151,14 @@ function ItemRating({ itemId }: { itemId: string }) {
           <button
             type="button"
             onClick={retry}
-            className="px-3 py-1 rounded-lg text-xs border border-gray-300 dark:border-neutral-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-700 transition cursor-pointer"
+            className="px-3 py-1 rounded-lg text-xs border border-stone-300 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
           >
             {s.common_retry}
           </button>
         </div>
       )}
       {status === "ready" && (
-        <p className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
+        <p className="flex items-center gap-1 text-xs text-stone-600 dark:text-stone-300">
           <Star size={14} className="text-amber-400" fill="currentColor" />
           {aggregate && aggregate.count > 0
             ? formatString(s.rating_summary, {
@@ -174,7 +174,7 @@ function ItemRating({ itemId }: { itemId: string }) {
 
       <form onSubmit={submit} className="space-y-2">
         <div>
-          <p className="text-xs font-medium text-gray-700 dark:text-gray-200">
+          <p className="text-xs font-medium text-stone-700 dark:text-stone-200">
             {s.rating_your_rating}
           </p>
           <div
@@ -206,7 +206,7 @@ function ItemRating({ itemId }: { itemId: string }) {
                     "transition",
                     value <= shown
                       ? "text-amber-400"
-                      : "text-gray-300 dark:text-neutral-600"
+                      : "text-stone-300 dark:text-stone-600"
                   )}
                   fill="currentColor"
                 />
@@ -219,9 +219,9 @@ function ItemRating({ itemId }: { itemId: string }) {
         </div>
 
         <div className="flex flex-col space-y-1">
-          <label className="text-xs font-medium text-gray-700 dark:text-gray-200">
+          <label className="text-xs font-medium text-stone-700 dark:text-stone-200">
             {s.rating_comment_label}
-            <span className="text-xs font-normal text-gray-400 dark:text-gray-500 ms-1">
+            <span className="text-xs font-normal text-stone-400 dark:text-stone-500 ms-1">
               {s.common_optional}
             </span>
           </label>
@@ -229,7 +229,7 @@ function ItemRating({ itemId }: { itemId: string }) {
             {...register("comment")}
             rows={2}
             placeholder={s.rating_comment_placeholder}
-            className="w-full py-2 px-3 rounded-lg border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:ring-2 focus:ring-ember-500 focus:outline-none transition text-xs"
+            className="w-full py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:ring-2 focus:ring-ember-500 focus:outline-none transition text-xs"
           />
           {errors.comment && (
             <p className="text-red-500 text-sm">{errors.comment.message}</p>

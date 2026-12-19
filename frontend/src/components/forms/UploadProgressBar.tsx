@@ -64,7 +64,7 @@ export function UploadProgressBar({
           aria-valuenow={100}
           aria-valuemin={0}
           aria-valuemax={100}
-          className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden"
+          className="w-full h-2 bg-stone-200 dark:bg-white/10 rounded-full overflow-hidden"
         >
           <div
             className="h-full bg-ember-500 rounded-full transition-all duration-1000 motion-reduce:transition-none"
@@ -74,7 +74,7 @@ export function UploadProgressBar({
         <p
           role="status"
           aria-live="polite"
-          className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1"
+          className="text-xs text-stone-500 dark:text-stone-400 flex items-center gap-1"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0" />
           در حال پردازش...
@@ -100,14 +100,14 @@ export function UploadProgressBar({
         aria-valuenow={progress.percent}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden"
+        className="w-full h-2 bg-stone-200 dark:bg-white/10 rounded-full overflow-hidden"
       >
         <div
           className="h-full bg-ember-500 rounded-full transition-all duration-1000 motion-reduce:transition-none"
           style={{ width: `${progress.percent}%` }}
         />
       </div>
-      <p className="text-xs text-gray-500 dark:text-gray-400">
+      <p className="text-xs text-stone-500 dark:text-stone-400">
         در حال آپلود… {percentLabel} ({loadedLabel} از {totalLabel})
       </p>
     </div>
