@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- برچسب لانچر: نام برند، نه شناسهٔ فنی بسته (avyd_mobile). -->
+    <string name="app_name">آوید</string>
+</resources>

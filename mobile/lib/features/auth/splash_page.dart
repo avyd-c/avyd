@@ -81,7 +81,7 @@ class _Logo extends StatelessWidget {
         'assets/logo.png',
         width: 56,
         fit: BoxFit.contain,
-        semanticLabel: 'آوید',
+        semanticLabel: AppLocalizations.of(context).appTitle,
       ),
     ),
   );
