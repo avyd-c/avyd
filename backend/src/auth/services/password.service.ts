@@ -36,7 +36,7 @@ export class PasswordService {
 
     // The controller renders the message: a first-time set and a change read
     // differently, but the distinction is a transport concern, not a domain one.
-    return { hadPassword: Boolean(password) };
+    return { hadPassword: Boolean(user.password) };
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
