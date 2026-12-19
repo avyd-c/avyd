@@ -1,8 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/app/l10n_ext.dart';
 import 'package:avyd_mobile/app/theme_controller.dart';
 import 'package:avyd_mobile/core/assistant/assistant_history.dart';
@@ -12,6 +9,8 @@ import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/features/assistant/assistant_controller.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // صفحهٔ گفتگوی دستیار.
@@ -67,7 +66,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       <String, TextEditingController>{};
 
   TextEditingController _phraseController(String key) =>
-      _phraseControllers.putIfAbsent(key, () => TextEditingController());
+      _phraseControllers.putIfAbsent(key, TextEditingController.new);
 
   /// باز بودن نوار فهرست گفتگوها.
   bool _pickerOpen = false;

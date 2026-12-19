@@ -1,7 +1,6 @@
+import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:avyd_mobile/core/network/api_failure.dart';
 
 void main() {
   group('طبقه‌بندی خطا بر اساس کد HTTP', () {

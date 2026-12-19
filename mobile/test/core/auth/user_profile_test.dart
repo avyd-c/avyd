@@ -1,8 +1,7 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/app/navigation.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/auth/user_profile.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 /// پاسخ‌های سیم را همان‌طور می‌سازیم که سرور می‌فرستد:
 /// `UserSerializer` فیلد `role` دارد و `EmployeeSerializer` ندارد ولی

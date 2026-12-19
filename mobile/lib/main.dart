@@ -39,7 +39,7 @@ Future<void> main() async {
         localStoreProvider.overrideWithValue(localStore),
         deviceIdentityProvider.overrideWithValue(deviceIdentity),
       ],
-      child: const avydApp(),
+      child: const AvydApp(),
     ),
   );
 }

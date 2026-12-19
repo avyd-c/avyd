@@ -1,6 +1,5 @@
-import 'package:dio/dio.dart';
-
 import 'package:avyd_mobile/core/network/api_response.dart';
+import 'package:dio/dio.dart';
 
 /// دستهٔ خطا — برای تصمیم UI و برای انتخاب متن ترجمه‌شده.
 ///

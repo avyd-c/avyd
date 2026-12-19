@@ -1,7 +1,6 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/notifications/notification_center.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   Map<String, dynamic> itemJson(String id) => <String, dynamic>{

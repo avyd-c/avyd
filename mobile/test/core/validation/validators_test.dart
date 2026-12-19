@@ -1,6 +1,5 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/validation/validators.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('شمارهٔ موبایل', () {

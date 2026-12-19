@@ -1,28 +1,27 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/app/router.dart';
 import 'package:avyd_mobile/app/session_scope.dart';
 import 'package:avyd_mobile/app/theme_controller.dart';
 import 'package:avyd_mobile/core/auth/session_controller.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// ریشهٔ ویجت‌ها.
 ///
 /// دو کار در `initState` انجام می‌شود که هیچ‌کدام نباید داخل `build` باشند:
 /// بررسی نشست (یک درخواست شبکه) و خواندن تم ذخیره‌شده.
-class avydApp extends ConsumerStatefulWidget {
-  const avydApp({super.key});
+class AvydApp extends ConsumerStatefulWidget {
+  const AvydApp({super.key});
 
   @override
-  ConsumerState<avydApp> createState() => _avydAppState();
+  ConsumerState<AvydApp> createState() => _AvydAppState();
 }
 
-class _avydAppState extends ConsumerState<avydApp> {
+class _AvydAppState extends ConsumerState<AvydApp> {
   @override
   void initState() {
     super.initState();

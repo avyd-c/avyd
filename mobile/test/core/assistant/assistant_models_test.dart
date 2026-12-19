@@ -1,6 +1,5 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/assistant/assistant_models.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   // ── داده‌های نمونه ───────────────────────────────────────────────────────────

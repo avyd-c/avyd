@@ -1,7 +1,6 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/assistant/assistant_bodies.dart';
 import 'package:avyd_mobile/core/assistant/assistant_models.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   // عبارت دقیق سرور (`ASSISTANT_CONFIRMATION_TEXT` در assistant-tools.ts):

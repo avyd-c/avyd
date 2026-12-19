@@ -1,7 +1,6 @@
-import 'package:equatable/equatable.dart';
-
 import 'package:avyd_mobile/core/assistant/assistant_models.dart';
 import 'package:avyd_mobile/core/format/persian_format.dart';
+import 'package:equatable/equatable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // منطق خالص تاریخچهٔ گفتگو.

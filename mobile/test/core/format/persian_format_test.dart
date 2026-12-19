@@ -1,6 +1,5 @@
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/format/persian_format.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('ارقام', () {

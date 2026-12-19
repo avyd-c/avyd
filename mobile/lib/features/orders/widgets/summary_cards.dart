@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
-
 import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/features/orders/widgets/status_chip.dart';
 import 'package:avyd_mobile/features/orders/widgets/summary_strip_height.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
 
 /// کارت‌های خلاصهٔ امروز + شمار هر وضعیت — آینهٔ ردیف خلاصهٔ وب.
 ///

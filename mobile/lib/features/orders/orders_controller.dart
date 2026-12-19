@@ -1,8 +1,5 @@
 import 'dart:async';
 
-import 'package:equatable/equatable.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/notifications/notification_center.dart';
 import 'package:avyd_mobile/core/orders/order_board.dart';
@@ -11,6 +8,8 @@ import 'package:avyd_mobile/core/orders/order_pagination.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/feed_poller.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// گذرگاه اعلان درون‌برنامه‌ای — تک‌نمونهٔ اپ.
 ///

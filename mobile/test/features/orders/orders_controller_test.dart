@@ -1,9 +1,5 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_test/flutter_test.dart';
-
 import 'package:avyd_mobile/core/network/api_client.dart';
 import 'package:avyd_mobile/core/network/api_failure.dart';
 import 'package:avyd_mobile/core/orders/order_board.dart';
@@ -11,6 +7,9 @@ import 'package:avyd_mobile/core/orders/order_models.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 OrderFeedItem _row(String id, {String status = 'pending'}) =>
     OrderFeedItem.fromJson(<String, dynamic>{

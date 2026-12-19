@@ -1,7 +1,6 @@
-import 'package:flutter/material.dart';
-
 import 'package:avyd_mobile/core/theme/app_theme.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
+import 'package:flutter/material.dart';
 
 /// نشان وضعیت هفت‌رنگ — آینهٔ `orderStatusBadge` وب.
 ///

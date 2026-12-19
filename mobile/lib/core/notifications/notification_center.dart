@@ -1,8 +1,7 @@
 import 'dart:async';
 
-import 'package:equatable/equatable.dart';
-
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
+import 'package:equatable/equatable.dart';
 
 /// يک يادداشتِ پخته: به ازای هر سفارش **جذید** در فید، یک‌بار ساخته
 /// می‌شود. فقط فیلدهای **تمیز** (بدون متن UI) را نگه می‌دارد تا پیاده‌سازی
