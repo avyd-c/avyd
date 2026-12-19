@@ -125,7 +125,7 @@ export default function CouponsPage() {
         <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2 min-w-0">
-              <Ticket className="w-5 h-5 text-ember-500 shrink-0" />
+              <Ticket className="w-5 h-5 text-ember-500 dark:text-ember-100 shrink-0" />
               <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 truncate">
                 مدیریت کدهای تخفیف
               </h2>

@@ -152,7 +152,7 @@ function FileUploadInput({
                     className="w-16 h-16 object-cover rounded-lg"
                   />
                 ) : (
-                  <ImagePlus className="w-8 h-8 shrink-0 text-ember-600 dark:text-ember-500" />
+                  <ImagePlus className="w-8 h-8 shrink-0 text-ember-600 dark:text-ember-100" />
                 )}
                 <span className="text-sm text-stone-600 dark:text-stone-300">
                   {field.value instanceof File
