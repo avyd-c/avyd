@@ -9,6 +9,7 @@ import fastifyMultipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { join } from 'path';
 import { MAX_UPLOAD_BYTES } from './upload/upload-limits';
+import { buildUploadStaticOptions } from './upload/upload-static';
 
 dotenv.config();
 
@@ -37,16 +38,13 @@ async function bootstrap() {
     secret: process.env.COOKIE_SECRET || 'default-secret',
   });
 
-  await app.register(fastifyStatic, {
-    root: join(__dirname, '../uploads'),
-    prefix: '/uploads/',
-    // Uploaded bytes are immutable (UUID filenames, never overwritten), so a
-    // year of edge caching is safe. Nginx mirrors the same header for
-    // /api/uploads/*; this covers direct backend reads (local dev, health).
-    setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    },
-  });
+  // Uploaded bytes are served read-only at /uploads/ (Nginx strips /api from
+  // /api/uploads/*). Root, prefix and cache headers live in the helper so the
+  // registration is unit-tested - see upload/upload-static.spec.ts.
+  await app.register(
+    fastifyStatic,
+    buildUploadStaticOptions(join(__dirname, '../uploads')),
+  );
 
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
