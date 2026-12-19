@@ -1,6 +1,8 @@
 import api from "@/libs/axios";
 import { createAsyncThunk } from "@reduxjs/toolkit";
+import type { AppDispatch, RootState } from "@/store";
 import { ErrorResponse, handleError } from "../handleError";
+import { shouldFetchUnread } from "@/features/messaging/unread";
 import type {
   CreateMessageValues,
   UpdateMessageValues,
@@ -12,6 +14,13 @@ export interface MessageListParams {
   search?: string;
   page?: number;
   limit?: number;
+}
+
+/** `handleError` dispatches the logout pair, so the thunk needs the real store types. */
+interface MessagingThunkConfig {
+  state: RootState;
+  dispatch: AppDispatch;
+  rejectValue: unknown;
 }
 
 const stripEmpty = (obj: Record<string, unknown>) =>
@@ -31,9 +40,22 @@ export const getMessages = createAsyncThunk(
   }
 );
 
-export const getUnreadCount = createAsyncThunk(
+/**
+ * The unread-messages badge, fetched at most once per TTL window (issue #378).
+ *
+ * Three call sites mount together (desktop header, mobile tab bar, «بیشتر»),
+ * so `condition` reads the live store at dispatch time and collapses the burst
+ * into one request; `shouldFetchUnread` is the pure decision. `force` belongs
+ * to the messages page, whose refresh follows a read/delete and must not be
+ * throttled away. A skipped dispatch touches no slice state.
+ */
+export const getUnreadCount = createAsyncThunk<
+  unknown,
+  boolean | void,
+  MessagingThunkConfig
+>(
   "messaging/getUnreadCount",
-  async (_: void, ThunkAPI) => {
+  async (_force, ThunkAPI) => {
     try {
       const response = await api.get("/messages/", {
         params: { isRead: false, page: 1, limit: 1 },
@@ -42,6 +64,16 @@ export const getUnreadCount = createAsyncThunk(
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);
     }
+  },
+  {
+    condition: (force, { getState }) => {
+      const { unreadFetchedAt, unreadPending } = getState().messaging;
+      return shouldFetchUnread({
+        fetchedAt: unreadFetchedAt,
+        pending: unreadPending,
+        force: force === true,
+      });
+    },
   }
 );
 
