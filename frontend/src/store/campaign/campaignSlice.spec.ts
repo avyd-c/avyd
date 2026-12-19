@@ -246,7 +246,7 @@ describe("campaignSlice", () => {
       const late = reducer(
         second,
         previewCampaign.fulfilled(
-          { data: { eligible: 1, optedOut: 0, sample: [] }, message: "ok" },
+          { data: { eligible: 1, optedOut: 0, sample: [] } as never, message: "ok" },
           "req-1",
           { campaignId: "c-1" },
         ),
@@ -271,7 +271,7 @@ describe("campaignSlice", () => {
       const state = reducer(
         reducer(undefined, previewCampaign.pending("req-p", args)),
         previewCampaign.fulfilled(
-          { data: { eligible: 2, optedOut: 0, sample: [] }, message: "ok" },
+          { data: { eligible: 2, optedOut: 0, sample: [] } as never, message: "ok" },
           "req-p",
           args,
         ),
@@ -296,7 +296,7 @@ describe("campaignSlice", () => {
                 status: "sent",
                 attempts: 1,
               },
-            ],
+            ] as never,
             message: "ok",
             meta: { total: 21, page: 1, limit: 10 },
           },
@@ -318,7 +318,7 @@ describe("campaignSlice", () => {
       state = reducer(
         state,
         getCampaignDispatches.fulfilled(
-          { data: [{ _id: "d-1", id: "d-1" }], message: "ok", meta: { total: 1 } },
+          { data: [{ _id: "d-1", id: "d-1" }] as never, message: "ok", meta: { total: 1 } },
           "req-1",
           args,
         ),
@@ -343,7 +343,7 @@ describe("campaignSlice", () => {
         state,
         getCampaignDispatches.fulfilled(
           {
-            data: [{ _id: "d-1", id: "d-1" }],
+            data: [{ _id: "d-1", id: "d-1" }] as never,
             message: "ok",
             meta: { total: 21, page: 1, limit: 10 },
           },

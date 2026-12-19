@@ -113,7 +113,7 @@ describe("request bodies", () => {
   it("carries the id and every editable field on update", () => {
     expect(
       buildUpdateCampaignBody(
-        values({ id: "c-1", channel: "push", segment: "debtors" }),
+        values({ id: "c-1", channel: "push", segment: "debtors" }) as never,
       ),
     ).toEqual({
       id: "c-1",
