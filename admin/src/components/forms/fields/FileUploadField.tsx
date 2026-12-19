@@ -3,6 +3,7 @@ import type { ControllerFieldState, ControllerRenderProps } from "react-hook-for
 import { Control, Controller } from "react-hook-form";
 import { ImagePlus, X } from "lucide-react";
 import { shouldOpenFilePicker } from "./file-upload";
+import { fieldAria, fieldErrorId } from "./field-a11y";
 // Note: forward imports below are fine; restructure imports.
 // Existing image URL is assumed to be already absolute/relative-final (the
 // parent passes `buildImageUrl(user.logo)`). Do NOT re-prefix here.
@@ -82,6 +83,7 @@ function FileUploadInput({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const generatedId = useId();
   const controlId = id ?? generatedId;
+  const errorId = fieldErrorId(controlId);
 
   useEffect(() => {
     if (field.value instanceof File) {
@@ -124,6 +126,10 @@ function FileUploadInput({
                 role="button"
                 tabIndex={0}
                 aria-label={label ?? "انتخاب تصویر"}
+                {...fieldAria({
+                  controlId,
+                  hasError: Boolean(fieldState.error),
+                })}
                 className={`rounded-xl border border-dashed border-stone-300 dark:border-white/15 hover:border-ember-500 bg-white dark:bg-night-800 py-4 ps-4 ${
                   field.value instanceof File ? "pe-12" : "pe-4"
                 } flex items-center gap-3 cursor-pointer transition motion-reduce:transition-none ${
@@ -179,7 +185,9 @@ function FileUploadInput({
             />
 
             {fieldState.error && (
-              <p className="text-red-500 text-sm">{fieldState.error.message}</p>
+              <p id={errorId} className="text-red-500 text-sm">
+                {fieldState.error.message}
+              </p>
             )}
           </div>
   );

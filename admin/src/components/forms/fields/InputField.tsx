@@ -11,6 +11,7 @@ import {
   useId,
 } from "react";
 import { Control, Controller } from "react-hook-form";
+import { fieldAria, fieldErrorId } from "./field-a11y";
 
 /**
  * A digit in any of the three scripts `libs/format.ts` accepts: Latin `0-9`,
@@ -96,6 +97,7 @@ export function InputField({
   const caretRef = useRef<number | null>(null);
   const generatedId = useId();
   const controlId = id ?? generatedId;
+  const errorId = fieldErrorId(controlId);
 
   useLayoutEffect(() => {
     const caret = caretRef.current;
@@ -190,6 +192,10 @@ export function InputField({
                 }}
                 placeholder={placeholder}
                 aria-required={requirement === "required"}
+                {...fieldAria({
+                  controlId,
+                  hasError: Boolean(fieldState.error),
+                })}
                 className={`w-full py-2 px-3 ${Icon ? "ps-10" : ""} ${
                   type === "password" ? "pe-10" : ""
                 } rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 ${
@@ -210,7 +216,9 @@ export function InputField({
             </div>
 
             {fieldState.error && (
-              <p className="text-red-500 text-sm">{fieldState.error.message}</p>
+              <p id={errorId} className="text-red-500 text-sm">
+                {fieldState.error.message}
+              </p>
             )}
           </div>
         );

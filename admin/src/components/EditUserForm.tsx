@@ -11,6 +11,10 @@ import { activeTone, roleTone } from "@/libs/page-state";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
+import {
+  fieldAria,
+  fieldErrorId,
+} from "@/components/forms/fields/field-a11y";
 import { Button } from "@/components/Button";
 import {
   businessTypes,
@@ -325,7 +329,7 @@ export function EditUserForm() {
         <InputField control={form.control} name="tax_id" label="شناسه مالیاتی" placeholder="..." Icon={Building2} />
 
         <div className="space-y-1">
-          <label className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ تأسیس</label>
+          <label htmlFor="edit-user-established-date" className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ تأسیس</label>
           <div className="flex items-center justify-between gap-2 mb-1">
             <button type="button" onClick={() => setLocale((v) => (v === "fa" ? "en" : "fa"))} className="text-xs px-2 py-1 rounded-xl border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition-colors motion-reduce:transition-none">
               {locale === "fa" ? "شمسی" : "میلادی"}
@@ -344,7 +348,7 @@ export function EditUserForm() {
                 defaultValue={toDate(field.value)}
                 onChange={(e) => field.onChange(toNoonISO(e.value))}
                 inputClass="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
-                inputAttributes={{ placeholder: "انتخاب تاریخ", "aria-label": "انتخاب تاریخ" }}
+                inputAttributes={{ id: "edit-user-established-date", placeholder: "انتخاب تاریخ", "aria-label": "تاریخ تأسیس" }}
               />
             )}
           />
@@ -472,7 +476,7 @@ export function EditUserForm() {
         />
 
         <div className="space-y-1">
-          <label className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ شروع اشتراک</label>
+          <label htmlFor="edit-user-subscription-start-date" className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ شروع اشتراک</label>
           <Controller
             control={form.control}
             name="subscriptionStartDate"
@@ -487,16 +491,16 @@ export function EditUserForm() {
                   defaultValue={toDate(field.value)}
                   onChange={(e) => field.onChange(toNoonISO(e.value))}
                   inputClass="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
-                  inputAttributes={{ placeholder: "انتخاب تاریخ", "aria-label": "انتخاب تاریخ" }}
+                  inputAttributes={{ id: "edit-user-subscription-start-date", placeholder: "انتخاب تاریخ", "aria-label": "تاریخ شروع اشتراک", ...fieldAria({ controlId: "edit-user-subscription-start-date", hasError: Boolean(fieldState.error) }) }}
                 />
-                {fieldState.error && <p className="text-red-500 text-sm">{fieldState.error.message}</p>}
+                {fieldState.error && <p id={fieldErrorId("edit-user-subscription-start-date")} className="text-red-500 text-sm">{fieldState.error.message}</p>}
               </>
             )}
           />
         </div>
 
         <div className="space-y-1">
-          <label className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ پایان اشتراک</label>
+          <label htmlFor="edit-user-subscription-end-date" className="text-sm font-medium text-stone-700 dark:text-stone-200">تاریخ پایان اشتراک</label>
           <Controller
             control={form.control}
             name="subscriptionEndDate"
@@ -511,9 +515,9 @@ export function EditUserForm() {
                   defaultValue={toDate(field.value)}
                   onChange={(e) => field.onChange(toNoonISO(e.value))}
                   inputClass="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
-                  inputAttributes={{ placeholder: "انتخاب تاریخ", "aria-label": "انتخاب تاریخ" }}
+                  inputAttributes={{ id: "edit-user-subscription-end-date", placeholder: "انتخاب تاریخ", "aria-label": "تاریخ پایان اشتراک", ...fieldAria({ controlId: "edit-user-subscription-end-date", hasError: Boolean(fieldState.error) }) }}
                 />
-                {fieldState.error && <p className="text-red-500 text-sm">{fieldState.error.message}</p>}
+                {fieldState.error && <p id={fieldErrorId("edit-user-subscription-end-date")} className="text-red-500 text-sm">{fieldState.error.message}</p>}
               </>
             )}
           />
