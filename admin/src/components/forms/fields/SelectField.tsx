@@ -1,6 +1,7 @@
 import { ForwardRefExoticComponent, RefAttributes, useId } from "react";
 import { Control, Controller } from "react-hook-form";
 import { ChevronDown, LucideProps } from "lucide-react";
+import { fieldAria, fieldErrorId } from "./field-a11y";
 
 interface Option {
   value: string;
@@ -39,6 +40,7 @@ export function SelectInput({
 }: SelectInputProps) {
   const generatedId = useId();
   const controlId = id ?? generatedId;
+  const errorId = fieldErrorId(controlId);
   return (
     <Controller
       name={name}
@@ -79,6 +81,10 @@ export function SelectInput({
               // aria-only, never native `required`: native validation would
               // preempt zod's Persian message with the browser's own one.
               aria-required={requirement === "required"}
+              {...fieldAria({
+                controlId,
+                hasError: Boolean(fieldState.error),
+              })}
               className={`w-full py-2 px-3 appearance-none cursor-pointer ${
                 Icon ? "ps-10" : ""
               } pe-8 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500 ${
@@ -104,7 +110,9 @@ export function SelectInput({
           </div>
 
           {fieldState.error && (
-            <p className="text-red-500 text-sm">{fieldState.error.message}</p>
+            <p id={errorId} className="text-red-500 text-sm">
+              {fieldState.error.message}
+            </p>
           )}
         </div>
       )}

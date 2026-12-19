@@ -8,6 +8,10 @@ import { InputField } from "@/components/forms/fields/InputField";
 import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
 import { SelectInput } from "@/components/forms/fields/SelectField";
 import {
+  fieldAria,
+  fieldErrorId,
+} from "@/components/forms/fields/field-a11y";
+import {
   createCouponSchema,
   editCouponSchema,
   type Coupon,
@@ -145,7 +149,10 @@ export function CreateCouponForm({ onClose, coupon }: CreateCouponFormProps) {
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-sm font-medium text-stone-700 dark:text-stone-300">
+          <label
+            htmlFor="coupon-expires-at"
+            className="text-sm font-medium text-stone-700 dark:text-stone-300"
+          >
             تاریخ انقضا (اختیاری)
           </label>
           <div className="flex items-center gap-2">
@@ -183,10 +190,21 @@ export function CreateCouponForm({ onClose, coupon }: CreateCouponFormProps) {
                 defaultValue={toDate(field.value)}
                 onChange={(e) => field.onChange(toNoonISO(e.value))}
                 inputClass="w-full py-2 px-3 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-900 dark:text-stone-100 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500"
-                inputAttributes={{ placeholder: "انتخاب تاریخ" }}
+                inputAttributes={{
+                  id: "coupon-expires-at",
+                  placeholder: "انتخاب تاریخ",
+                  "aria-label": "تاریخ انقضا",
+                  ...fieldAria({
+                    controlId: "coupon-expires-at",
+                    hasError: Boolean(fieldState.error),
+                  }),
+                }}
               />
               {fieldState.error && (
-                <p className="text-red-500 text-sm">
+                <p
+                  id={fieldErrorId("coupon-expires-at")}
+                  className="text-red-500 text-sm"
+                >
                   {fieldState.error.message}
                 </p>
               )}
