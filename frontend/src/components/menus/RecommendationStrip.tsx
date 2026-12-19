@@ -179,14 +179,14 @@ export default function RecommendationStrip({
         aria-label={s.reco_title}
         className="mx-4 mt-4 flex items-center justify-between gap-2 flex-wrap rounded-2xl border border-stone-300/40 dark:border-white/10 bg-sand-50/60 dark:bg-ink-800/50 backdrop-blur-lg px-4 py-3 shadow-lg"
       >
-        <p className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+        <p className="flex items-center gap-2 text-sm font-medium text-stone-700 dark:text-stone-200">
           <Sparkles size={16} className="text-ember-500" />
           {s.reco_title}
         </p>
         <button
           type="button"
           onClick={() => load(elapsedSinceMount())}
-          className="inline-flex items-center gap-1.5 min-w-9 min-h-9 px-3 py-1.5 rounded-xl text-xs font-medium border border-gray-300 dark:border-neutral-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-w-9 min-h-9 px-3 py-1.5 rounded-xl text-xs font-medium border border-stone-300 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
         >
           <RotateCcw size={14} />
           {s.common_retry}
@@ -212,7 +212,7 @@ export default function RecommendationStrip({
       aria-label={s.reco_title}
       className="mx-4 mt-4 rounded-2xl border border-stone-300/40 dark:border-white/10 bg-sand-50/60 dark:bg-ink-800/50 backdrop-blur-lg shadow-lg p-4 md:p-6"
     >
-      <h2 className="flex items-center gap-2 text-base font-bold text-gray-900 dark:text-white">
+      <h2 className="flex items-center gap-2 text-base font-bold text-stone-900 dark:text-white">
         <Sparkles size={18} className="text-ember-500" />
         {s.reco_title}
       </h2>
@@ -228,7 +228,7 @@ export default function RecommendationStrip({
           return (
             <li
               key={pick.itemId}
-              className="snap-start shrink-0 w-40 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white/70 dark:bg-neutral-800/50 overflow-hidden"
+              className="snap-start shrink-0 w-40 rounded-xl border border-stone-200 dark:border-white/10 bg-white/70 dark:bg-white/5 overflow-hidden"
             >
               {imageUrl ? (
                 <img
@@ -252,13 +252,13 @@ export default function RecommendationStrip({
                 />
               ) : null}
               <div className="p-2.5 space-y-1">
-                <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                <p className="truncate text-sm font-semibold text-stone-900 dark:text-white">
                   {item.name}
                 </p>
                 <p className="text-xs font-bold text-ember-700 dark:text-ember-500">
                   {formatPriceFor(lang, item.price)}
                 </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
+                <p className="text-xs text-stone-500 dark:text-stone-400">
                   {reasonCopy[pick.reason]}
                 </p>
 
@@ -287,7 +287,7 @@ export default function RecommendationStrip({
                     aria-label={formatString(s.reco_choose_options_aria, {
                       name: item.name,
                     })}
-                    className="mt-1 inline-flex w-full min-h-9 items-center justify-center gap-1 rounded-full border border-gray-300 dark:border-neutral-600 px-2 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:border-ember-500 hover:text-ember-700 dark:hover:border-amber-400 dark:hover:text-amber-400 transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50"
+                    className="mt-1 inline-flex w-full min-h-9 items-center justify-center gap-1 rounded-full border border-stone-300 dark:border-white/10 px-2 py-1.5 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-ember-500 hover:text-ember-700 dark:hover:border-amber-400 dark:hover:text-amber-400 transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50"
                   >
                     {s.reco_choose_options}
                   </button>
@@ -313,10 +313,10 @@ export default function RecommendationStrip({
       {picking && cartWithFeedback ? (
         <div
           id="reco-option-panel"
-          className="mt-3 overflow-x-auto rounded-xl border border-gray-200 dark:border-neutral-700 bg-white/70 dark:bg-neutral-800/50 p-3 text-gray-900 dark:text-gray-100"
+          className="mt-3 overflow-x-auto rounded-xl border border-stone-200 dark:border-white/10 bg-white/70 dark:bg-white/5 p-3 text-stone-900 dark:text-stone-100"
         >
           <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 truncate text-sm font-semibold text-gray-900 dark:text-white">
+            <p className="min-w-0 truncate text-sm font-semibold text-stone-900 dark:text-white">
               {picking.item.name}
             </p>
             <button
@@ -324,7 +324,7 @@ export default function RecommendationStrip({
               onClick={() => setPickingId(null)}
               aria-label={s.common_cancel}
               title={s.common_cancel}
-              className="shrink-0 min-w-9 min-h-9 grid place-items-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-neutral-700 hover:text-gray-900 dark:hover:text-white transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50"
+              className="shrink-0 min-w-9 min-h-9 grid place-items-center rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 hover:text-stone-900 dark:hover:text-white transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50"
             >
               <X size={16} />
             </button>

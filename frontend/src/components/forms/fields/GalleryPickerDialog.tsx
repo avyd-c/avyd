@@ -76,15 +76,15 @@ export function GalleryPickerDialog({
           />
         </div>
         {pending && items.length === 0 ? (
-          <p className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
             در حال دریافت...
           </p>
         ) : items.length === 0 ? (
-          <p className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
             فایلی در کتابخانه رسانه وجود ندارد
           </p>
         ) : filtered.length === 0 ? (
-          <p className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
             فایلی با این مشخصات پیدا نشد
           </p>
         ) : (
@@ -125,7 +125,7 @@ export function GalleryPickerDialog({
                       className="object-cover"
                     />
                   ) : (
-                    <span className="w-full h-full grid place-items-center bg-gray-100 dark:bg-neutral-800 text-gray-400">
+                    <span className="w-full h-full grid place-items-center bg-stone-100 dark:bg-white/5 text-stone-400 dark:text-stone-500">
                       <FileImage size={20} />
                     </span>
                   )}
@@ -145,7 +145,7 @@ export function GalleryPickerDialog({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm rounded-xl bg-gray-100 dark:bg-neutral-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-neutral-700 cursor-pointer transition"
+            className="px-4 py-2 text-sm rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-white/10 cursor-pointer transition"
           >
             لغو
           </button>
