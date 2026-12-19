@@ -40,6 +40,28 @@ export type SubscriptionDurationMonths =
   (typeof SUBSCRIPTION_DURATION_MONTHS)[number];
 
 /**
+ * How long a pending purchase may hold its reserved discount use and its claim
+ * on the current term's upgrade credit.
+ *
+ * A pending row is written before the gateway redirect and only `verify` moves
+ * it afterwards, so a buyer who abandons the payment page would otherwise hold
+ * both forever. One hour matches the pending-order default
+ * (`User.pendingOrderTtlMinutes`) and outlives any realistic payment page
+ * visit. The expiry sweep and the upgrade-credit claimant both read this
+ * constant (through `pendingSubscriptionCutoff`), so they can never disagree
+ * about what counts as stale.
+ */
+export const PENDING_SUBSCRIPTION_EXPIRY_MINUTES = 60;
+
+/**
+ * The age boundary of a pending purchase at `now`: a row created before it is
+ * stale, a row created at or after it is still live.
+ */
+export function pendingSubscriptionCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - PENDING_SUBSCRIPTION_EXPIRY_MINUTES * 60_000);
+}
+
+/**
  * Days of paid access that survive `subscriptionEndDate`.
  *
  * Renewal is a manual payment (there is no card-on-file in this market), so an

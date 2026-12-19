@@ -44,6 +44,7 @@ import {
 import { PlanLimitsService, planLimitsOf } from './plan-limits.service';
 import {
   durationPrice,
+  pendingSubscriptionCutoff,
   SUBSCRIPTION_DURATION_MONTHS,
   type SubscriptionDurationMonths,
 } from '../subscription.constants';
@@ -368,13 +369,17 @@ export class SubscriptionService {
           });
           // A pending purchase for another plan already holds this term's
           // remaining value: crediting it again would pay the same days
-          // twice. The second buyer pays full price instead.
+          // twice. The second buyer pays full price instead. Only a live
+          // pending row claims: once it is older than the expiry window the
+          // sweep closes it (or a verify did), so it must not keep the credit
+          // reserved. Both sides read the same cutoff constant.
           const claimant = currentTerm
             ? await tx.userSubscription.findFirst({
                 where: {
                   userId,
                   status: 'pending',
                   planId: { not: currentPlan.id },
+                  createdAt: { gte: pendingSubscriptionCutoff(now) },
                   startDate: {
                     gte: currentTerm.startDate,
                     lt: currentTerm.endDate,

@@ -1138,6 +1138,88 @@ describe('SubscriptionService', () => {
       expect(charged).toEqual([356000, 399000]);
     });
 
+    it('ignores a stale pending purchase when deciding the upgrade credit', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            pricePaid: 129000,
+            startDate: new Date('2026-11-12T00:00:00.000Z'),
+            endDate: new Date('2026-12-12T00:00:00.000Z'),
+          }),
+        )
+        // The stale row is excluded by the query itself, so the read sees no
+        // claimant.
+        .mockResolvedValueOnce(null);
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-ST' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // The claimant read shares the sweep's window: one hour before the
+      // purchase instant.
+      expect(ctx.tx.userSubscription.findFirst).toHaveBeenNthCalledWith(2, {
+        where: {
+          userId,
+          status: 'pending',
+          planId: { not: plusPlanId },
+          createdAt: { gte: new Date('2026-12-01T23:00:00.000Z') },
+          startDate: {
+            gte: new Date('2026-11-12T00:00:00.000Z'),
+            lt: new Date('2026-12-12T00:00:00.000Z'),
+          },
+        },
+        select: { id: true },
+      });
+      // No live claimant: the unused remainder is credited again.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({ pricePaid: 356000, discountAmount: 43000 }),
+      });
+    });
+
+    it('lets a fresh pending purchase keep the term claimed', async () => {
+      const ctx = setup();
+      ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(planRow());
+      ctx.tx.userSubscription.findFirst
+        .mockResolvedValueOnce(
+          completedSub({
+            planId: plusPlanId,
+            pricePaid: 129000,
+            startDate: new Date('2026-11-12T00:00:00.000Z'),
+            endDate: new Date('2026-12-12T00:00:00.000Z'),
+          }),
+        )
+        .mockResolvedValueOnce({ id: subscriptionId });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-FR2' });
+
+      await withNow('2026-12-02T00:00:00.000Z', () =>
+        ctx.service.purchase(userId, {
+          planKey: 'pro',
+          durationInMonths: 1,
+        } as never),
+      );
+
+      // Inside the window the first pending purchase still holds the term:
+      // no second credit for the same days.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({ pricePaid: 399000, discountAmount: 0 }),
+      });
+    });
+
     it('reads the credit from the completed row of the current plan', async () => {
       const ctx = setup();
       ctx.planLimits.resolvePlan.mockResolvedValue(plusRow());
