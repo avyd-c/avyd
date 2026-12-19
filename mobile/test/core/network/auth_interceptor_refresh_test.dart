@@ -338,6 +338,94 @@ void main() {
       expect(harness.clears, 1);
       expect(harness.expiries, 1);
     });
+
+    test('دو ۴۰۱ هم‌زمان + refresh موفق ⇒ یک refresh و هر دو با دادهٔ تازه resolve می‌شوند', () async {
+      // دروازه تضمین می‌کند هر دو درخواست قبل از پاسخ refresh به ۴۰۱ برسند.
+      final refreshGate = Completer<void>();
+      var ordersCalls = 0;
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
+            await refreshGate.future;
+            return _json('{"ok":true}', 200);
+          }
+          ordersCalls += 1;
+          if (ordersCalls <= 2) {
+            if (ordersCalls == 2 && !refreshGate.isCompleted) {
+              refreshGate.complete();
+            }
+            return _json('{"message":"expired"}', 401);
+          }
+          return _json('{"ok":true,"attempt":$ordersCalls}', 200);
+        }),
+      );
+
+      final responses = await Future.wait(<Future<Response<Object?>>>[
+        harness.get('/orders'),
+        harness.get('/orders'),
+      ]);
+
+      expect(refreshCalls, 1, reason: 'همهٔ ۴۰۱ها یک refresh مشترک دارند');
+      expect(ordersCalls, 4, reason: 'دو درخواست اصلی + دو تکرار');
+      expect(
+        responses.map((response) => response.statusCode),
+        <int>[200, 200],
+        reason: 'تکرار هر دو درخواست بعد از refresh موفق باید resolve شود',
+      );
+      expect(harness.clears, 0);
+      expect(harness.expiries, 0);
+    });
+
+    test('دو ۴۰۱ هم‌زمان: تکرار یکی ۴۰۱ و دیگری ۲۰۰ ⇒ یک refresh، یک پایان نشست، بدون معلق ماندن', () async {
+      // تکرارِ ۴۰۱ نباید refresh دوم بزند، و موفقیت هم‌موجش نباید بلوکه شود.
+      final refreshGate = Completer<void>();
+      var ordersCalls = 0;
+      var refreshCalls = 0;
+      final harness = _Harness(
+        _FakeAdapter((options) async {
+          if (options.path == Endpoints.refresh) {
+            refreshCalls += 1;
+            await refreshGate.future;
+            return _json('{"ok":true}', 200);
+          }
+          ordersCalls += 1;
+          if (ordersCalls <= 2) {
+            if (ordersCalls == 2 && !refreshGate.isCompleted) {
+              refreshGate.complete();
+            }
+            return _json('{"message":"expired"}', 401);
+          }
+          // تکرارها: اولی موفق، دومی هم ۴۰۱.
+          return ordersCalls == 3
+              ? _json('{"ok":true}', 200)
+              : _json('{"message":"expired"}', 401);
+        }),
+      );
+
+      Future<Object?> settle(Future<Response<Object?>> future) => future
+          .then<Object?>((response) => response)
+          .catchError((Object error) => error);
+
+      final results = await Future.wait(<Future<Object?>>[
+        settle(harness.get('/orders')),
+        settle(harness.get('/orders')),
+      ]);
+
+      expect(refreshCalls, 1, reason: 'تکرارِ ۴۰۱ نباید refresh دوم بزند');
+      expect(
+        results.whereType<Response<Object?>>(),
+        hasLength(1),
+        reason: 'درخواست موفق هم‌موج نباید معلق بماند',
+      );
+      expect(
+        results.whereType<DioException>().single.response?.statusCode,
+        401,
+      );
+      expect(harness.clears, 1);
+      expect(harness.expiries, 1);
+    });
   });
 
   group('AuthInterceptor — ۴۰۱ مسیرهای auth همان پاسخ است', () {
