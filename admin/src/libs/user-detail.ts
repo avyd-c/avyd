@@ -119,3 +119,25 @@ export function valuesFromUser(data: AdminUserDetail): editUserValues {
     subscriptionEndDate: data.subscriptionEndDate || undefined,
   };
 }
+
+/**
+ * The `POST /admin/user/:id` body for the edit form: the values as filled,
+ * minus `role`/`isActive` when they still match the loaded user.
+ *
+ * `AdminService.updateUser` revokes every session whenever `role` is present
+ * or `isActive` is false, and re-runs the blacklist/tenant restore whenever
+ * `isActive` is true. Re-sending an unchanged value therefore logs the user
+ * out for an unrelated edit such as a phone number (#358). Both the DTO and
+ * the write treat an omitted field as "leave it alone".
+ */
+export function buildUserUpdateBody(
+  original: AdminUserDetail,
+  values: editUserValues,
+): editUserValues {
+  const payload: editUserValues = { ...values };
+  const originalRole = (original.role as editUserValues["role"]) || "user";
+  if (payload.role === originalRole) delete payload.role;
+  if (payload.isActive === (original.isActive !== false))
+    delete payload.isActive;
+  return payload;
+}
