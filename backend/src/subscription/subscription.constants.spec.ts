@@ -1,5 +1,7 @@
 import {
   durationPrice,
+  PENDING_SUBSCRIPTION_EXPIRY_MINUTES,
+  pendingSubscriptionCutoff,
   SUBSCRIPTION_DURATION_MONTHS,
   SUBSCRIPTION_GRACE_DAYS,
 } from './subscription.constants';
@@ -20,6 +22,23 @@ describe('SUBSCRIPTION_GRACE_DAYS', () => {
     // Renewal is manual: the owner needs a window to open the app and pay
     // before the plan falls back to رایگان.
     expect(SUBSCRIPTION_GRACE_DAYS).toBe(3);
+  });
+});
+
+describe('pendingSubscriptionCutoff', () => {
+  it('keeps an abandoned purchase for one hour before it is stale', () => {
+    // The sweep and the upgrade-credit claimant share this window: a shorter
+    // one would expire a payment still on the gateway, a longer one lets an
+    // abandoned row keep the credit claimed.
+    expect(PENDING_SUBSCRIPTION_EXPIRY_MINUTES).toBe(60);
+  });
+
+  it('is the run instant minus the window', () => {
+    const now = new Date('2026-12-13T12:00:00.000Z');
+
+    expect(pendingSubscriptionCutoff(now).toISOString()).toBe(
+      '2026-12-13T11:00:00.000Z',
+    );
   });
 });
 
