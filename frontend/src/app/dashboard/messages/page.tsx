@@ -83,7 +83,9 @@ export default function MessagesPage() {
       .unwrap()
       .then(() => {
         setPageState("ready");
-        dispatch(getUnreadCount());
+        // Forced: this refresh follows a read/delete and reconciles the badge,
+        // so the unread-count TTL must not swallow it.
+        dispatch(getUnreadCount(true));
       })
       .catch((err) => {
         if (itemsEmptyRef.current) setPageState("error");

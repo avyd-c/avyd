@@ -16,6 +16,10 @@ export interface MessagingState {
   limit: number;
   current: MessageType | null;
   unreadTotal: number;
+  /** When the unread count last came back; `null` before the first answer. */
+  unreadFetchedAt: number | null;
+  /** One `getUnreadCount` request is in flight: mount points must not repeat it. */
+  unreadPending: boolean;
   pending: boolean;
   error: SerializedError | null;
 }
@@ -27,6 +31,8 @@ const initialState: MessagingState = {
   limit: 20,
   current: null,
   unreadTotal: 0,
+  unreadFetchedAt: null,
+  unreadPending: false,
   pending: false,
   error: null,
 };
@@ -67,7 +73,6 @@ const messagingSlice = createSlice({
       deleteMessage,
       getMessage,
       getMessages,
-      getUnreadCount,
       updateMessage,
     ];
     for (const thunk of all) {
@@ -76,6 +81,17 @@ const messagingSlice = createSlice({
         setRejected(state, action.error),
       );
     }
+
+    // The unread count carries its own in-flight flag: the header, the tab bar
+    // and «بیشتر» mount together, and only the first dispatch may leave.
+    builder.addCase(getUnreadCount.pending, (state) => {
+      setPending(state);
+      state.unreadPending = true;
+    });
+    builder.addCase(getUnreadCount.rejected, (state, action) => {
+      setRejected(state, action.error);
+      state.unreadPending = false;
+    });
 
     builder.addCase(getMessages.fulfilled, (state, action) => {
       setDone(state);
@@ -90,6 +106,10 @@ const messagingSlice = createSlice({
 
     builder.addCase(getUnreadCount.fulfilled, (state, action) => {
       setDone(state);
+      state.unreadPending = false;
+      // Stamped here so the next mount points reuse this answer for a TTL
+      // window instead of re-hitting `GET /messages/`.
+      state.unreadFetchedAt = Date.now();
       const meta = metaOf(action.payload);
       state.unreadTotal = meta?.total ?? 0;
     });
