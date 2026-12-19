@@ -14,6 +14,7 @@ import {
   translatableLanguages,
 } from "@/features/menu/languages";
 import type { MenuTranslateMenuSummary } from "@/features/menu/schemas";
+import { formatNumber } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
 
 const targetSchema = z.object({
@@ -22,11 +23,6 @@ const targetSchema = z.object({
 
 /** Gap between passes. Must exceed the route's throttle window. */
 const PASS_GAP_MS = 15000;
-
-/** «۱۲» را با ارقام فارسی می‌سازد. */
-function faCount(n: number): string {
-  return n.toLocaleString("fa-IR");
-}
 
 /**
  * The one-click whole-menu translation.
@@ -146,7 +142,7 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
 
       notifySuccess(
         res.message,
-        `${faCount(summary.translated)} متن ترجمه شد`
+        `${formatNumber(summary.translated)} متن ترجمه شد`
       );
     } catch (err) {
       // A throttled pass is a pause, not a failure: the menu is not finished,
@@ -223,14 +219,14 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
 
       {!busy && lastPass && (
         <p className="text-xs text-stone-500 dark:text-stone-400">
-          {faCount(lastPass.translated)} متن ترجمه شد
+          {formatNumber(lastPass.translated)} متن ترجمه شد
           {lastPass.failed > 0 && (
             <span className="text-red-600 dark:text-red-400">
-              {`، ${faCount(lastPass.failed)} متن ناموفق`}
+              {`، ${formatNumber(lastPass.failed)} متن ناموفق`}
             </span>
           )}
           {lastPass.remaining > 0 &&
-            `، ${faCount(lastPass.remaining)} متن باقی مانده — دوباره کلیک کنید`}
+            `، ${formatNumber(lastPass.remaining)} متن باقی مانده — دوباره کلیک کنید`}
           .
         </p>
       )}

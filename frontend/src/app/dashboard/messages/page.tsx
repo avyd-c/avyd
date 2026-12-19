@@ -12,6 +12,7 @@ import {
 } from "@/store/messaging/action";
 import { clearCurrent } from "@/store/messaging/messagingSlice";
 import { MESSAGE_KIND_OPTIONS, messageKindLabel } from "@/features/messaging/schemas";
+import { formatFaDateTime } from "@/features/order/constants";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
 import Modal from "@/components/Modal";
@@ -23,17 +24,6 @@ import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
 
 const PAGE_SIZE = 10;
-
-const faDateTime = (iso?: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
 
 /** Local kind map: info → info, warning → warning, promotion → success. */
 const messageKindToTone = (kind: string): DsTone =>
@@ -178,7 +168,7 @@ export default function MessagesPage() {
                 {current.isRead ? "خوانده‌شده" : "خوانده‌نشده"}
               </Badge>
               <span className="text-xs text-stone-500 dark:text-stone-400 ms-auto">
-                {faDateTime(current.createdAt)}
+                {formatFaDateTime(current.createdAt, { monthName: true })}
               </span>
             </div>
             <h3 className="text-lg font-semibold text-stone-900 dark:text-stone-100">
@@ -328,7 +318,7 @@ export default function MessagesPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
-                          {faDateTime(msg.createdAt)}
+                          {formatFaDateTime(msg.createdAt, { monthName: true })}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <div className="inline-flex items-center gap-1">

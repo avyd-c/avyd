@@ -26,6 +26,7 @@ import {
   type ComplaintNotification,
 } from "@/features/complaint/schemas";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
+import { formatFaDateTime } from "@/features/order/constants";
 import { notifyOutcome } from "@/features/complaint/notify-outcome";
 import { getApiMessage } from "@/libs/api-errors";
 import Modal from "@/components/Modal";
@@ -37,17 +38,6 @@ import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
 
 const PAGE_SIZE = 10;
-
-const faDateTime = (iso?: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
 
 /** Local complaint-status map: new → info, in_review → warning, resolved → success, rejected → danger. */
 const complaintStatusToTone = (status: string): DsTone => {
@@ -267,7 +257,7 @@ export default function ComplaintsPage() {
               </Badge>
               <Badge tone="neutral">{complaintTypeLabel(current.type)}</Badge>
               <span className="text-xs text-stone-500 dark:text-stone-400 ms-auto">
-                {faDateTime(current.createdAt)}
+                {formatFaDateTime(current.createdAt, { monthName: true })}
               </span>
             </div>
 
@@ -488,7 +478,7 @@ export default function ComplaintsPage() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-center text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
-                        {faDateTime(complaint.createdAt)}
+                        {formatFaDateTime(complaint.createdAt, { monthName: true })}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-center">

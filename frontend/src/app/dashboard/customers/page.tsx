@@ -13,6 +13,7 @@ import {
 } from "@/features/customer/list";
 import { CustomerForm } from "@/features/customer/forms/CustomerForm";
 import type { CustomerType } from "@/features/customer/types";
+import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -21,16 +22,6 @@ import Pagination from "@/components/dashboard/Pagination";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState, StaleNotice } from "@/components/ErrorState";
-
-/** Membership date only (no time) in Persian digits. */
-const faDate = (iso: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleDateString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
 
 export default function CustomersPage() {
   const dispatch = useAppDispatch();
@@ -235,7 +226,10 @@ export default function CustomersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-center text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
-                      {faDate(customer.createdAt)}
+                      {formatFaDateTime(customer.createdAt, {
+                        monthName: true,
+                        dateOnly: true,
+                      })}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex justify-center gap-1">

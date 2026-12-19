@@ -31,6 +31,7 @@ import {
   type CustomerTab,
 } from "@/features/customer/detail";
 import { preferenceEntries } from "@/features/customer/preferences";
+import { formatFaDateTime } from "@/features/order/constants";
 import { CustomerForm } from "@/features/customer/forms/CustomerForm";
 import { CustomerNotesForm } from "@/features/customer/forms/CustomerNotesForm";
 import { PointsPanel } from "@/features/loyalty/PointsPanel";
@@ -40,16 +41,6 @@ import Modal from "@/components/Modal";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
-
-/** Membership date only (no time) in Persian digits. */
-const faDate = (iso: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleDateString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
 
 type TabIcon = ForwardRefExoticComponent<
   Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>
@@ -243,7 +234,11 @@ export default function CustomerDetailPage() {
                       size={14}
                       className="shrink-0 text-stone-400 dark:text-stone-500"
                     />
-                    عضویت از {faDate(current.createdAt)}
+                    عضویت از{" "}
+                    {formatFaDateTime(current.createdAt, {
+                      monthName: true,
+                      dateOnly: true,
+                    })}
                   </p>
 
                   <div className="min-w-0">

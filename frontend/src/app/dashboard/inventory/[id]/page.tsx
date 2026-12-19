@@ -22,6 +22,7 @@ import type {
 } from "@/store/inventory/inventorySlice";
 import { isFeatureAllowed } from "@/store/subscription/format";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
+import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber, formatPrice } from "@/libs/price";
 import type { DsTone } from "@/libs/ds";
 import { notifyError } from "@/libs/toast";
@@ -46,23 +47,6 @@ import {
 } from "@/features/inventory/stock";
 
 const LEDGER_PAGE_SIZE = 10;
-
-const faDate = (iso: string | null) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleDateString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-const faDateTime = (iso: string) =>
-  new Date(iso).toLocaleString("fa-IR", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 
 /** Items carry no category field — the unit family is the grouping shown. */
 const UNIT_TYPE_LABELS: Record<string, string> = {
@@ -110,7 +94,7 @@ function ExpiryCell({ expiryDate }: { expiryDate: string }) {
   return (
     <span className="inline-flex flex-col items-center gap-1">
       <span className="text-stone-600 dark:text-stone-300">
-        {faDate(expiryDate)}
+        {formatFaDateTime(expiryDate, { monthName: true, dateOnly: true })}
       </span>
       <Badge tone={tone}>{expiryLabel(tone)}</Badge>
     </span>
@@ -404,7 +388,10 @@ export default function InventoryDetailPage() {
                             />
                           </td>
                           <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300">
-                            {faDate(b.receivedAt)}
+                            {formatFaDateTime(b.receivedAt, {
+                              monthName: true,
+                              dateOnly: true,
+                            })}
                           </td>
                           <td className="px-4 py-3 text-center">
                             {b.expiryDate ? (
@@ -492,7 +479,7 @@ export default function InventoryDetailPage() {
                             )}
                           </td>
                           <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
-                            {faDateTime(t.createdAt)}
+                            {formatFaDateTime(t.createdAt, { monthName: true })}
                           </td>
                         </tr>
                       ))}
@@ -585,7 +572,7 @@ function BatchCard({
       </div>
       <div className="flex items-center justify-between text-sm text-stone-600 dark:text-stone-300">
         <span className="text-stone-500 dark:text-stone-400">ورود</span>
-        <span>{faDate(batch.receivedAt)}</span>
+        <span>{formatFaDateTime(batch.receivedAt, { monthName: true, dateOnly: true })}</span>
       </div>
       <div className="flex items-center justify-between text-sm text-stone-600 dark:text-stone-300">
         <span className="text-stone-500 dark:text-stone-400">انقضا</span>
@@ -656,7 +643,7 @@ function TransactionCard({
         <UnitCost perBase={t.unitCost} baseUnit={baseUnit} />
       </div>
       <p className="text-xs text-stone-500 dark:text-stone-400">
-        {faDateTime(t.createdAt)}
+        {formatFaDateTime(t.createdAt, { monthName: true })}
       </p>
     </div>
   );

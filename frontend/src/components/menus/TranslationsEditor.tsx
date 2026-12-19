@@ -12,6 +12,7 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { InputField } from "@/components/forms/fields/InputField";
 import { cn } from "@/libs/utils";
+import { formatNumber } from "@/libs/price";
 import type { DsTone } from "@/libs/ds";
 import {
   DEFAULT_MENU_LANGUAGE,
@@ -85,7 +86,7 @@ function CharCounter({
           : "text-stone-500 dark:text-stone-400"
       )}
     >
-      {length.toLocaleString("fa-IR")} از {max.toLocaleString("fa-IR")}
+      {formatNumber(length)} از {formatNumber(max)}
     </p>
   );
 }
