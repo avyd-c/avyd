@@ -5,6 +5,11 @@
   "author": "",
   "private": true,
   "license": "UNLICENSED",
+  "overrides": {
+    "@nestjs/platform-fastify": {
+      "@fastify/static": "$@fastify/static"
+    }
+  },
   "scripts": {
     "prebuild": "prisma generate",
     "build": "nest build",
