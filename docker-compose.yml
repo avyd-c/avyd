@@ -96,6 +96,9 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
       CORS_ORIGIN: ${CORS_ORIGIN}
+      # Assistant tool-step budget per answer. The backend clamps it to 1..6;
+      # 3 is the documented default in both .env.samples.
+      ASSISTANT_MAX_STEPS: ${ASSISTANT_MAX_STEPS:-3}
       # Deploy profile as a runtime signal: the payment sandbox guard refuses
       # to activate real value when this is `server-production` and the
       # gateway is sandbox/unconfigured. Empty on a laptop and in the dev
