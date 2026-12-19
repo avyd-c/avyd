@@ -33,6 +33,7 @@ import { objectToFormData } from "@/libs/form-data";
 import type { ApiEnvelope } from "@/libs/api";
 import {
   type AdminUserDetail,
+  buildUserUpdateBody,
   joinWorkingHours,
   sanitizeWorkingHours,
   splitWorkingHours,
@@ -150,7 +151,10 @@ export function EditUserForm() {
     setError(null);
     setSuccess(null);
     try {
-      const payload: editUserValues = { ...data };
+      // `role`/`isActive` travel only when they changed: the backend revokes
+      // every session on either, so re-sending them logs the user out even
+      // when the admin only edited the profile (#358).
+      const payload = buildUserUpdateBody(user, data);
       const reason = reasonForActiveChange(wasActive, nextActive, data.reason);
       if (reason) payload.reason = reason;
       else delete payload.reason;

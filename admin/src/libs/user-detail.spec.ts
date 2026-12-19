@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiEnvelope } from "./api";
 import {
   type AdminUserDetail,
+  buildUserUpdateBody,
   joinWorkingHours,
   sanitizeWorkingHours,
   splitWorkingHours,
@@ -66,6 +67,77 @@ describe("valuesFromUser", () => {
     });
 
     expect(values.workingHours).toEqual({ sat: "09:00-18:00" });
+  });
+});
+
+describe("buildUserUpdateBody", () => {
+  const values = valuesFromUser(user);
+
+  it("omits role and isActive when they still match the loaded user", () => {
+    const body = buildUserUpdateBody(user, values);
+
+    expect(body).not.toHaveProperty("role");
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("returns no admin-controlled fields when nothing changed", () => {
+    const original: AdminUserDetail = { _id: "u", role: "user", isActive: true };
+    const body = buildUserUpdateBody(original, valuesFromUser(original));
+
+    expect(body).not.toHaveProperty("role");
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("keeps other edits in the body", () => {
+    const body = buildUserUpdateBody(user, {
+      ...values,
+      phonenumber: "09222222222",
+    });
+
+    expect(body.phonenumber).toBe("09222222222");
+    expect(body.name).toBe("کافه رُز");
+  });
+
+  it("includes role only when it changed", () => {
+    const body = buildUserUpdateBody(user, { ...values, role: "user" });
+
+    expect(body.role).toBe("user");
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("includes isActive only when it changed", () => {
+    const body = buildUserUpdateBody(user, { ...values, isActive: true });
+
+    expect(body.isActive).toBe(true);
+    expect(typeof body.isActive).toBe("boolean");
+    expect(body).not.toHaveProperty("role");
+  });
+
+  it("sends isActive: false as a boolean when an active user is deactivated", () => {
+    const body = buildUserUpdateBody(
+      { ...user, isActive: true },
+      { ...values, isActive: false },
+    );
+
+    expect(body.isActive).toBe(false);
+    expect(typeof body.isActive).toBe("boolean");
+  });
+
+  it("treats a missing role/isActive on the loaded user as the form defaults", () => {
+    const body = buildUserUpdateBody(
+      { _id: user._id },
+      { ...values, role: "user", isActive: true },
+    );
+
+    expect(body).not.toHaveProperty("role");
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("does not mutate the form values", () => {
+    const input = { ...values, role: "user" as const };
+    buildUserUpdateBody(user, input);
+
+    expect(input.role).toBe("user");
   });
 });
 
