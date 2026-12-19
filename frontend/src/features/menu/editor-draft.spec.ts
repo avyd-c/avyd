@@ -90,7 +90,6 @@ describe("draftFromMenu", () => {
                 description: "",
                 price: 0,
                 available: false,
-                items: undefined as never,
                 translations: undefined as never,
                 image: undefined as never,
               },

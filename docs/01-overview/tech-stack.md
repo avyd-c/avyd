@@ -11,7 +11,7 @@
 | بک‌اند | NestJS + Fastify | `@nestjs/*` 11 · `fastify` 5.4.0 |
 | پایگاه‌داده | PostgreSQL 16 + Prisma 7 | `postgres:16-alpine` · `prisma` ^7.10.1 |
 | کش | Redis | `redis:7-alpine` · `@keyv/redis` ^4 · `ioredis` ^5 |
-| فرانت‌اند | Next.js + React | `next` 15.5.31 (App Router) · `react` ^19 |
+| فرانت‌اند | Next.js + React | `next` 16.5.3 (App Router) · `react` ^19 |
 | State | Redux Toolkit | `@reduxjs/toolkit` ^2.8 · `redux-persist` ^6 |
 | فرم | react-hook-form + zod | `react-hook-form` ^7.60 · `zod` ^4 · `@hookform/resolvers` ^5 |
 | استایل | Tailwind CSS | ^4 (`@import "tailwindcss"`) |
