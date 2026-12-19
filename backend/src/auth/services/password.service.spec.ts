@@ -133,7 +133,9 @@ describe('PasswordService', () => {
       userService.findById.mockResolvedValue(mockUser());
 
       // There is no hash to verify against, so the supplied current password
-      // is not a credential — the first set still succeeds.
+      // is not a credential — the first set still succeeds. The reported
+      // state comes from the stored hash, never from the submitted field:
+      // this is a first-time set, so the controller must say "password set".
       const result = await service.setPassword(userId, {
         password: 'any-supplied',
         newPassword: 'new-secret-6',
@@ -144,7 +146,7 @@ describe('PasswordService', () => {
         'new-secret-6',
       );
       expectRevokedAfterUpdate(userService, tokenService);
-      expect(result).toEqual({ hadPassword: true });
+      expect(result).toEqual({ hadPassword: false });
     });
   });
 
