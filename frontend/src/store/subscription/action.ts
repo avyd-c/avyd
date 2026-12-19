@@ -67,24 +67,6 @@ export const verifyPayment = createAsyncThunk(
   }
 );
 
-export interface ValidateDiscountBody {
-  code: string;
-  planKey: "free" | "plus" | "pro";
-  durationInMonths: number;
-}
-
-export const validateDiscount = createAsyncThunk(
-  "subscription/validateDiscount",
-  async (body: ValidateDiscountBody, ThunkAPI) => {
-    try {
-      const response = await api.post("/subscription/discount/validate", body);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
 /**
  * `GET /subscription/history` — the owner's own ledger, newest first, behind
  * `JwtAuthGuard`. `page`/`limit` default to 1/20 server-side and `limit` caps at

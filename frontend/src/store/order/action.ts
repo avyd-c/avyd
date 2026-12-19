@@ -362,21 +362,6 @@ export interface OrdersFeedParams {
   limit?: number;
 }
 
-export interface OrdersTrendParams {
-  /**
-   * Length of the window in days (1..30). Always a number on the wire — an
-   * omitted value is the server's default of 7, never an empty `days`.
-   */
-  days?: number;
-}
-
-/**
- * The window `GET /orders/trend` serves when the caller sends no `days`. It
- * mirrors the backend DTO's own default so the slice can recognise which request
- * a response belongs to without being told twice.
- */
-export const TREND_DEFAULT_DAYS = 7;
-
 // Public thunks never log the visitor out (no session exists here).
 const rejectPublic = (error: unknown, ThunkAPI: { rejectWithValue: (v: unknown) => unknown }) => {
   const err = error as ErrorResponse;
@@ -523,27 +508,6 @@ export const getOrdersSummary = createAsyncThunk(
   async (_: void, ThunkAPI) => {
     try {
       const response = await api.get("/orders/summary");
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
-/**
- * `GET /orders/trend?days=N` — the owner's sales series. The answer is
- * `days` zero-filled ascending local-day buckets plus a `totals` /`previous`
- * pair, so the client draws the window as-is: no re-zero-filling, no rebuilding
- * of the date axis. `previous` is the equal-length window just before `from` and
- * is the only honest basis for a period-over-period percentage.
- *
- * Authenticated, so a 401 goes through `handleError` like the rest of the board.
- */
-export const getOrdersTrend = createAsyncThunk(
-  "order/getOrdersTrend",
-  async (params: OrdersTrendParams, ThunkAPI) => {
-    try {
-      const response = await api.get("/orders/trend", { params });
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

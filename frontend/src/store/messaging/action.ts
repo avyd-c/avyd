@@ -3,10 +3,7 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import type { AppDispatch, RootState } from "@/store";
 import { ErrorResponse, handleError } from "../handleError";
 import { shouldFetchUnread } from "@/features/messaging/unread";
-import type {
-  CreateMessageValues,
-  UpdateMessageValues,
-} from "@/features/messaging/schemas";
+import type { UpdateMessageValues } from "@/features/messaging/schemas";
 
 export interface MessageListParams {
   kind?: string;
@@ -82,18 +79,6 @@ export const getMessage = createAsyncThunk(
   async (id: string, ThunkAPI) => {
     try {
       const response = await api.get(`/messages/${encodeURIComponent(id)}`);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
-export const createMessage = createAsyncThunk(
-  "messaging/createMessage",
-  async (body: CreateMessageValues, ThunkAPI) => {
-    try {
-      const response = await api.post("/messages/create", body);
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

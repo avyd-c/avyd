@@ -7,7 +7,6 @@ import {
   getSubscriptionHistory,
   purchaseSubscription,
   verifyPayment,
-  validateDiscount,
 } from "./action";
 
 /** The three seeded plans, keyed as the server keys them. */
@@ -95,15 +94,6 @@ export interface VerifyPaymentResult {
   endDate: string;
 }
 
-export interface ValidateDiscountResult {
-  code: string;
-  type: "percent" | "amount";
-  value: number;
-  baseAmount: number;
-  discountAmount: number;
-  payableAmount: number;
-}
-
 /**
  * One row of the owner's subscription ledger (`GET /subscription/history`,
  * issue #208). The wire shape is additive: the receipt fields may be absent on
@@ -149,7 +139,6 @@ export interface SubscriptionState {
   current: PlanSnapshotResponse | null;
   purchase: PurchaseResult | null;
   verifyResult: VerifyPaymentResult | null;
-  discountPreview: ValidateDiscountResult | null;
   history: SubscriptionHistoryPage | null;
   /**
    * The page of the newest dispatched history request. A slow older response
@@ -166,7 +155,6 @@ const initialState: SubscriptionState = {
   current: null,
   purchase: null,
   verifyResult: null,
-  discountPreview: null,
   history: null,
   historyRequestedPage: null,
   pending: false,
@@ -205,7 +193,7 @@ const subscriptionSlice = createSlice({
   initialState,
   reducers: {},
   extraReducers(builder) {
-    for (const thunk of [getPlans, getCurrentPlan, purchaseSubscription, verifyPayment, validateDiscount]) {
+    for (const thunk of [getPlans, getCurrentPlan, purchaseSubscription, verifyPayment]) {
       builder.addCase(thunk.pending, setPending);
       builder.addCase(thunk.rejected, (state, action) => {
         state.pending = false;
@@ -256,11 +244,6 @@ const subscriptionSlice = createSlice({
     builder.addCase(verifyPayment.fulfilled, (state, action) => {
       setDone(state);
       state.verifyResult = dataOf<VerifyPaymentResult>(action.payload);
-    });
-
-    builder.addCase(validateDiscount.fulfilled, (state, action) => {
-      setDone(state);
-      state.discountPreview = dataOf<ValidateDiscountResult>(action.payload);
     });
 
     builder.addCase(getSubscriptionHistory.fulfilled, (state, action) => {

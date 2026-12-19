@@ -29,18 +29,6 @@ export const createCashRegister = createAsyncThunk(
   }
 );
 
-export const updateCashRegister = createAsyncThunk(
-  "cashRegister/updateCashRegister",
-  async (body: Record<string, unknown>, ThunkAPI) => {
-    try {
-      const response = await api.post("/cash-register/update", body);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
 export const deleteCashRegister = createAsyncThunk(
   "cashRegister/deleteCashRegister",
   async (id: string, ThunkAPI) => {
