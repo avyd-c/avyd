@@ -17,7 +17,10 @@ vi.mock("@/libs/api", () => ({
     (err as { response?: { status?: number } })?.response?.status,
 }));
 
-import { useSubscriptionsStore } from "./subscriptions-store";
+import {
+  clampSubscriptionsPage,
+  useSubscriptionsStore,
+} from "./subscriptions-store";
 
 const ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 const PLAN_ID = "7d444840-9dc0-11d1-b245-5ffdce74fad2";
@@ -73,6 +76,23 @@ describe("subscriptions-store", () => {
     expect(useSubscriptionsStore.getState().subscriptions).toHaveLength(1);
     expect(useSubscriptionsStore.getState().totalPages).toBe(2);
     expect(useSubscriptionsStore.getState().error).toBeNull();
+  });
+
+  it("discards a stale list response", async () => {
+    const meta = { page: 1, limit: 10, total: 1, totalPages: 1 };
+    vi.mocked(api.get)
+      .mockResolvedValueOnce(envelope([{ ...row, id: "old" }], "ok", meta))
+      .mockResolvedValueOnce(envelope([row], "ok", meta));
+
+    // Both requests start before either resolves: the first is already stale
+    // when its continuation runs, so the requestId guard must drop it.
+    const stale = useSubscriptionsStore.getState().fetchSubscriptions(1, 10);
+    const fresh = useSubscriptionsStore.getState().fetchSubscriptions(2, 10);
+
+    expect(await stale).toBe(false);
+    expect(await fresh).toBe(true);
+    expect(useSubscriptionsStore.getState().subscriptions).toEqual([row]);
+    expect(useSubscriptionsStore.getState().pending).toBe(false);
   });
 
   it("maps a 404 to the Persian not-found message", async () => {
@@ -149,5 +169,31 @@ describe("subscriptions-store", () => {
     expect(useSubscriptionsStore.getState().error).toBe(
       "درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.",
     );
+  });
+});
+
+describe("clampSubscriptionsPage", () => {
+  it("steps back when the last row of the last page is deleted", () => {
+    // clamped !== page: the page effect loads page 1, exactly one request.
+    expect(clampSubscriptionsPage(2, 2, 0)).toBe(1);
+  });
+
+  it("keeps the page when rows remain so it is reloaded once", () => {
+    // clamped === page: the caller reloads page 2 directly, exactly one request.
+    expect(clampSubscriptionsPage(2, 2, 4)).toBe(2);
+    expect(clampSubscriptionsPage(1, 3, 10)).toBe(1);
+  });
+
+  it("keeps a middle page that emptied so its shifted rows load", () => {
+    expect(clampSubscriptionsPage(2, 5, 0)).toBe(2);
+  });
+
+  it("still clamps a page past the end", () => {
+    expect(clampSubscriptionsPage(9, 3, 2)).toBe(3);
+  });
+
+  it("never drops below the first page", () => {
+    expect(clampSubscriptionsPage(1, 0, 0)).toBe(1);
+    expect(clampSubscriptionsPage(1, 1, 0)).toBe(1);
   });
 });

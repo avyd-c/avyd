@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, unwrap, type ApiEnvelope } from "@/libs/api";
+import { clampPage } from "@/libs/page-state";
 import { statusMessage } from "@/libs/status-message";
 import {
   buildSubscriptionUpdatePayload,
@@ -25,6 +26,26 @@ interface SubscriptionsState {
    * response — a failed update leaves the list untouched.
    */
   updateSubscription: (values: UpdateSubscriptionValues) => Promise<string | null>;
+}
+
+/**
+ * The page to show after a successful delete. `totalPages` in the store
+ * predates the delete, so an emptied page is treated as one shorter: when the
+ * last row of the last page goes, the page moves back instead of repainting a
+ * phantom empty table. A page that still has rows stays put, and a middle page
+ * that emptied also stays put because the next page's rows shift up into it.
+ *
+ * Callers load exactly once: `clamped === page` means reload it directly,
+ * otherwise set the page and let the `[page]` effect load it.
+ */
+export function clampSubscriptionsPage(
+  page: number,
+  totalPages: number,
+  remainingRowsOnPage: number,
+): number {
+  const effectiveTotalPages =
+    remainingRowsOnPage === 0 ? totalPages - 1 : totalPages;
+  return clampPage(page, effectiveTotalPages);
 }
 
 export const useSubscriptionsStore = create<SubscriptionsState>((set, get) => ({

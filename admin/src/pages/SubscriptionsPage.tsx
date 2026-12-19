@@ -13,12 +13,14 @@ import Pagination from "@/components/Pagination";
 import { Badge } from "@/components/Badge";
 import { EditSubscriptionForm } from "@/components/EditSubscriptionForm";
 import {
-  clampPage,
   isEditableSubscriptionStatus,
   subscriptionStatusLabel,
   subscriptionStatusTone,
 } from "@/libs/page-state";
-import { useSubscriptionsStore } from "@/stores/subscriptions-store";
+import {
+  clampSubscriptionsPage,
+  useSubscriptionsStore,
+} from "@/stores/subscriptions-store";
 import { usePlansStore } from "@/stores/plans-store";
 import { formatNumber, formatPrice } from "@/libs/format";
 import type { AdminSubscription } from "@/schemas/subscription";
@@ -56,11 +58,16 @@ export default function SubscriptionsPage() {
     setSubmitting(false);
     if (msg) {
       toast.success(msg);
-      await fetchSubscriptions(page, PAGE_SIZE);
-      const totalPages = useSubscriptionsStore.getState().totalPages;
-      const clamped = clampPage(page, totalPages);
+      const state = useSubscriptionsStore.getState();
+      const clamped = clampSubscriptionsPage(
+        page,
+        state.totalPages,
+        state.subscriptions.length,
+      );
+      // The page effect loads the clamped page; fetching it here too would
+      // request the list twice.
       if (clamped !== page) setPage(clamped);
-      await fetchSubscriptions(clamped, PAGE_SIZE);
+      else await fetchSubscriptions(page, PAGE_SIZE);
     } else {
       toast.error(
         useSubscriptionsStore.getState().error ?? "خطا در حذف اشتراک",
