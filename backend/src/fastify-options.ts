@@ -74,7 +74,10 @@ export const FASTIFY_LOG_REDACT_PATHS = [
 export function buildFastifyOptions(): FastifyServerOptions {
   return {
     ignoreTrailingSlash: true,
-    trustProxy: FASTIFY_TRUST_PROXY_HOPS,
+    // proxy-addr compiles a numeric hop count to exactly `hop < n`; fastify
+    // 5.12's types no longer accept the number directly, so the equivalent
+    // trust function is written out instead of casting.
+    trustProxy: (_address, hop) => hop < FASTIFY_TRUST_PROXY_HOPS,
     // Only `x-request-id` is accepted, and only after `resolveRequestId`
     // validated it. Fastify's own `request-id` header path would bypass that
     // validation, so it is disabled.

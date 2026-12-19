@@ -15,7 +15,15 @@ function rawRequest(headers: Record<string, string | string[] | undefined>) {
 
 describe('buildFastifyOptions', () => {
   it('keeps exactly one trusted proxy hop', () => {
-    expect(buildFastifyOptions().trustProxy).toBe(FASTIFY_TRUST_PROXY_HOPS);
+    const trustProxy = buildFastifyOptions().trustProxy;
+
+    // The trust function is proxy-addr's exact equivalent of the numeric hop
+    // count (`(address, hop) => hop < n`): the closest hop is trusted, the
+    // next one already is not.
+    expect(typeof trustProxy).toBe('function');
+    const trust = trustProxy as (address: string, hop: number) => boolean;
+    expect(trust('203.0.113.9', FASTIFY_TRUST_PROXY_HOPS - 1)).toBe(true);
+    expect(trust('203.0.113.9', FASTIFY_TRUST_PROXY_HOPS)).toBe(false);
   });
 
   it('never lets Fastify read an unvalidated request-id header', () => {
