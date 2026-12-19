@@ -29,6 +29,7 @@ import {
 } from "@/features/stock-proposal/schemas";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
+import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber } from "@/libs/price";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import Pagination from "@/components/dashboard/Pagination";
@@ -39,17 +40,6 @@ import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
 
 const PAGE_SIZE = 10;
-
-const faDateTime = (iso?: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
 
 /** Local proposal-status map: pending → warning, approved → success, rejected → danger. */
 const proposalStatusToTone = (status: string): DsTone => {
@@ -487,7 +477,7 @@ export default function StockProposalsPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
-                          {faDateTime(p.createdAt)}
+                          {formatFaDateTime(p.createdAt, { monthName: true })}
                         </td>
                         {!isEmployee && (
                           <td className="px-4 py-3 text-center">

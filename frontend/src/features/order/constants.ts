@@ -122,14 +122,52 @@ export const STATUS_ACTION_LABEL: Record<OrderStatusCode, string> = {
   cancelled: "لغو سفارش",
 };
 
-export function formatFaDateTime(value?: string): string {
+/**
+ * How `formatFaDateTime` prints the date part.
+ *
+ * `monthName` keeps the «۲۴ مهر ۱۴۰۵» style the message, complaint and review
+ * lists use; the default numeric style is the compact «۱۴۰۵/۰۷/۲۴».
+ * `dateOnly` drops the clock for membership and expiry cells. Every style is
+ * `Intl` over `fa-IR`, so a caller never needs its own `toLocaleString`.
+ */
+export interface FaDateTimeOptions {
+  /** Print the month by name instead of the numeric date. */
+  monthName?: boolean;
+  /** Print only the date, without the clock. */
+  dateOnly?: boolean;
+}
+
+export function formatFaDateTime(
+  value?: string,
+  options: FaDateTimeOptions = {}
+): string {
   if (!value) return "—";
+  const { monthName = false, dateOnly = false } = options;
   try {
     const d = new Date(value);
-    return `${d.toLocaleDateString("fa-IR")} ${d.toLocaleTimeString("fa-IR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    })}`;
+    if (monthName) {
+      if (dateOnly) {
+        return d.toLocaleDateString("fa-IR", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        });
+      }
+      return d.toLocaleString("fa-IR", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+    const date = d.toLocaleDateString("fa-IR");
+    return dateOnly
+      ? date
+      : `${date} ${d.toLocaleTimeString("fa-IR", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`;
   } catch {
     return "—";
   }

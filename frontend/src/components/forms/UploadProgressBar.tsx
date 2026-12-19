@@ -1,5 +1,6 @@
 "use client";
 import type { UploadProgress } from "@/libs/upload-progress";
+import { formatNumber } from "@/libs/price";
 import { Loader2 } from "lucide-react";
 
 interface UploadProgressBarProps {
@@ -18,9 +19,6 @@ interface UploadProgressBarProps {
   processing?: boolean;
 }
 
-/** Persian digits + grouping, so 1_204_881 reads as «۱٬۲۰۴٬۸۸۱». */
-const fa = (value: number) => value.toLocaleString("fa-IR");
-
 const UNITS = ["بایت", "کیلوبایت", "مگابایت"];
 
 /**
@@ -36,8 +34,8 @@ function formatBytes(bytes: number): string {
     unit += 1;
   }
   return unit === 0
-    ? `${fa(Math.round(value))} ${UNITS[unit]}`
-    : `${value.toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ${UNITS[unit]}`;
+    ? `${formatNumber(Math.round(value))} ${UNITS[unit]}`
+    : `${formatNumber(value, { maximumFractionDigits: 1 })} ${UNITS[unit]}`;
 }
 
 /**
@@ -88,7 +86,7 @@ export function UploadProgressBar({
   // rather than claim a percentage that was never measured.
   if (!progress) return null;
   const percentLabel =
-    progress.total > 0 ? `${fa(progress.percent)}٪` : "—";
+    progress.total > 0 ? `${formatNumber(progress.percent)}٪` : "—";
   const loadedLabel = formatBytes(progress.loaded);
   const totalLabel = progress.total > 0 ? formatBytes(progress.total) : "—";
 

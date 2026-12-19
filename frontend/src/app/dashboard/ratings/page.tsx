@@ -15,30 +15,19 @@ import {
   readRatingNoticePrefs,
   serializeRatingNoticePrefs,
 } from "@/features/rating/new-reviews";
+import { formatFaDateTime } from "@/features/order/constants";
+import { formatNumber } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import { cn } from "@/libs/utils";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 
-const faDateTime = (iso: unknown) =>
-  typeof iso !== "string" || !iso
-    ? "—"
-    : new Date(iso).toLocaleString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-
-const faNum = (n: number) => n.toLocaleString("fa-IR");
-
 type PageState = "loading" | "ready" | "error";
 
 function Stars({ value }: { value: number }) {
   return (
-    <span className="flex items-center gap-0.5" aria-label={`${faNum(value)} از ۵`}>
+    <span className="flex items-center gap-0.5" aria-label={`${formatNumber(value)} از ۵`}>
       {[1, 2, 3, 4, 5].map((v) => (
         <Star
           key={v}
@@ -279,7 +268,7 @@ export default function RatingsManagePage() {
           </label>
           {noticeEnabled && newReviewCount > 0 && (
             <p className="rounded-xl border border-ember-500/30 dark:border-ember-500/40 bg-ember-50 dark:bg-ember-500/10 px-4 py-3 text-sm text-ember-700 dark:text-ember-100">
-              {faNum(newReviewCount)} نظر جدید از آخرین بازدید شما ثبت شده است.
+              {formatNumber(newReviewCount)} نظر جدید از آخرین بازدید شما ثبت شده است.
             </p>
           )}
         </div>
@@ -362,12 +351,12 @@ export default function RatingsManagePage() {
                 <Star size={16} className="text-amber-400 dark:text-amber-300" fill="currentColor" />
                 {agg ? (
                   <span className="text-stone-700 dark:text-stone-200">
-                    میانگین {faNum(Math.round(agg.average * 10) / 10)} از{" "}
-                    {faNum(agg.count)} نظر
+                    میانگین {formatNumber(Math.round(agg.average * 10) / 10)} از{" "}
+                    {formatNumber(agg.count)} نظر
                     {hiddenCount > 0 && (
                       <span className="text-stone-500 dark:text-stone-400">
                         {" "}
-                        ({faNum(hiddenCount)} مخفی)
+                        ({formatNumber(hiddenCount)} مخفی)
                       </span>
                     )}
                   </span>
@@ -414,7 +403,12 @@ export default function RatingsManagePage() {
                       )}
                       <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs text-stone-500 dark:text-stone-400">
-                          {faDateTime(entry.createdAt)}
+                          {formatFaDateTime(
+                            typeof entry.createdAt === "string"
+                              ? entry.createdAt
+                              : undefined,
+                            { monthName: true }
+                          )}
                         </span>
                         <Button
                           type="button"

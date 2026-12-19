@@ -26,6 +26,7 @@ import {
   initialDebtsView,
   type DebtsView,
 } from "@/features/customer-debt/load-state";
+import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import Modal from "@/components/Modal";
@@ -35,17 +36,6 @@ import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
-
-const faDateTime = (iso?: string) =>
-  !iso
-    ? "—"
-    : new Date(iso).toLocaleString("fa-IR", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
 
 /** paid (zero balance) → success, any open balance → neutral. */
 const debtTone = (balance: number): DsTone =>
@@ -214,7 +204,7 @@ export default function CustomerDebtsPage() {
               <ul className="max-h-32 overflow-y-auto space-y-1 text-xs text-stone-500 dark:text-stone-400">
                 {current.history.slice(-5).map((h, i) => (
                   <li key={i}>
-                    {h.from} → {h.to} — {faDateTime(h.at)}
+                    {h.from} → {h.to} — {formatFaDateTime(h.at, { monthName: true })}
                     {h.note ? ` — ${h.note}` : ""}
                   </li>
                 ))}

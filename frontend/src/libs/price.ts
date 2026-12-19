@@ -225,16 +225,32 @@ function resolve(value: number | string | null | undefined): ResolvedNumber | nu
 }
 
 /**
+ * Options for the read-only formatters. Only what a real caller needs lives
+ * here, so the default stays the value's own precision.
+ */
+export interface NumberFormatOptions {
+  /**
+   * Most fraction digits to print; `Intl` rounds the rest. Omitted keeps the
+   * value's own precision, which is what prices and counts want. The upload
+   * meter asks for one so a byte size stays on a single line.
+   */
+  maximumFractionDigits?: number;
+}
+
+/**
  * Shared body of `formatNumber` / `formatPrice`: Persian digits and "٬"
  * grouping, the original text when the value is not numeric, or null when there
  * is nothing to print.
  */
-function formatLocalized(value: number | string | null | undefined): string | null {
+function formatLocalized(
+  value: number | string | null | undefined,
+  options?: NumberFormatOptions
+): string | null {
   const resolved = resolve(value);
   if (resolved === null) return null;
 
   return resolved.kind === "number"
-    ? resolved.value.toLocaleString(PRICE_LOCALE)
+    ? resolved.value.toLocaleString(PRICE_LOCALE, options)
     : resolved.value;
 }
 
@@ -245,8 +261,11 @@ function formatLocalized(value: number | string | null | undefined): string | nu
  * than hidden. Note `Number("")` is 0, so an empty string prints "۰"; pass
  * `null`/`undefined` for a cell that has no value at all.
  */
-export function formatNumber(value: number | string | null | undefined): string {
-  return formatLocalized(value) ?? MISSING_VALUE;
+export function formatNumber(
+  value: number | string | null | undefined,
+  options?: NumberFormatOptions
+): string {
+  return formatLocalized(value, options) ?? MISSING_VALUE;
 }
 
 /** `formatNumber` plus the تومان suffix. Same fallbacks, same echo rule. */
