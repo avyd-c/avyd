@@ -37,6 +37,16 @@ cd admin && npm run lint && npm run test && npm run build
 `flutter analyze && flutter test && flutter build apk` باید دستی اجرا شود؛
 mobile عمداً در CI نیست (Flutter روی runnerهای GitHub نصب نیست).
 
+## advisoryهای پذیرفته‌شده (backend)
+
+پس از #348 و #395، `cd backend && npm audit --omit=dev` فقط زنجیرهٔ Prisma را
+گزارش می‌کند: `prisma` (مستقیم)، `@prisma/config` و `effect` (high). تنها
+«fix» پیشنهادی npm، **downgrade به `prisma@6.12.0`** است (major) که نه رفع
+آسیب‌پذیری است و نه با Prisma 7 + driver adapter فعلی سازگار؛ بنابراین تا
+انتشار نسخهٔ patch‌شدهٔ ۷.x از سوی upstream پذیرفته و پیگیری می‌شود.
+`cross-spawn` (فقط ویندوز) و `@fastify/middie` (middleware ثبت نمی‌شود) هم
+پیش‌تر به همین دلیل پذیرفته شده بودند و دیگر در گزارش audit ظاهر نمی‌شوند.
+
 ## به‌روزرسانی
 
 - job جدید → `.github/workflows/ci.yml` + این سند + [`ci-cd.md`](./ci-cd.md)
