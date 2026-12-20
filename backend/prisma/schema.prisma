@@ -461,6 +461,7 @@ model User {
   // #209: the marketing campaigns of this business.
   campaigns                    Campaign[]
 
+  @@index([subscriptionEndDate])
   @@map("users")
 }
 
@@ -1512,6 +1513,7 @@ model StockBatch {
 
   @@index([itemId, receivedAt])
   @@index([userId, expiryDate])
+  @@index([expiryDate])
   @@index([userId])
   @@index([purchaseOrderItemId])
   @@map("stock_batches")
@@ -1975,6 +1977,7 @@ model UserSubscription {
   @@index([authority])
   @@index([userId])
   @@index([planId])
+  @@index([status, createdAt])
   @@map("user_subscriptions")
 }
 
@@ -2044,6 +2047,7 @@ model AssistantConversationTurn {
 
   @@unique([conversationId, sortOrder])
   @@index([conversationId])
+  @@index([actionStatus, claimedAt])
   @@map("assistant_conversation_turns")
 }
 
