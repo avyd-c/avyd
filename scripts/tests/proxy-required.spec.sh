@@ -19,7 +19,7 @@ MOCK
 
 cat > "$TMP/bin/git" <<'MOCK'
 #!/usr/bin/env bash
-printf 'git %s\n' "$*" >> "${MOCK_CALL_LOG:?}"
+printf 'git http_proxy=%s %s\n' "${http_proxy:-}" "$*" >> "${MOCK_CALL_LOG:?}"
 case "$*" in
   *'--abbrev-ref HEAD'*)              printf 'main\n' ;;
   *'status --porcelain'*)             : ;;
@@ -41,7 +41,7 @@ bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
 run() { # <call-log> <label> <script args...> ; proxy env is unset
   local log="$1" label="$2"; shift 2
   : > "$log"
-  MOCK_CALL_LOG="$log" PATH="$TMP/bin:$PATH" \
+  MOCK_CALL_LOG="$log" MOCK_CURL_RC="${MOCK_CURL_RC:-0}" PATH="$TMP/bin:$PATH" \
     env -u PROXY_URL -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
         -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY \
         "$TMP/repo/scripts/update-with-proxy.sh" "$@" > "$TMP/$label.out" 2>&1
@@ -91,7 +91,7 @@ else
   bad '--proxy run completes with the mocked proxy'
   sed -n '1,40p' "$TMP/flag.out"
 fi
-for token in 'curl -x http://proxy.example:8080' 'git -c http.proxy=' 'deploy prod'; do
+for token in 'curl -x http://proxy.example:8080' 'git http_proxy=http://proxy.example:8080 fetch' 'deploy prod'; do
   if grep -Fq "$token" "$TMP/flag.log"; then
     ok "mocked --proxy run used: $token"
   else
@@ -119,6 +119,35 @@ else
   bad 'PROXY_URL is honoured when explicit'
   sed -n '1,40p' "$TMP/env.out"
 fi
+
+# 4b. Regression #473: a credential embedded in the proxy URL is never printed.
+#     Fully mocked (no network): curl succeeds on the first run and fails on
+#     the second, so both the success and the "no proxy was reachable" paths
+#     are exercised with an authenticated proxy URL.
+MOCK_CURL_RC=0
+run "$TMP/redact-ok.log" redact-ok prod --proxy 'http://user:supersecret@proxy.example:8080'
+rc=$?
+if [ "$rc" -eq 0 ] \
+    && grep -Fq '***@proxy.example:8080' "$TMP/redact-ok.out" \
+    && ! grep -Fq 'supersecret' "$TMP/redact-ok.out"; then
+  ok 'proxy credentials are redacted on the success path'
+else
+  bad "proxy credentials are redacted on the success path (got $rc)"
+  sed -n '1,40p' "$TMP/redact-ok.out"
+fi
+MOCK_CURL_RC=1
+run "$TMP/redact-fail.log" redact-fail prod --proxy 'http://user:supersecret@proxy.example:8080'
+rc=$?
+if [ "$rc" -ne 0 ] \
+    && grep -Fq '***@proxy.example:8080' "$TMP/redact-fail.out" \
+    && grep -Fq 'no proxy was reachable' "$TMP/redact-fail.out" \
+    && ! grep -Fq 'supersecret' "$TMP/redact-fail.out"; then
+  ok 'proxy credentials are redacted on the failure path'
+else
+  bad "proxy credentials are redacted on the failure path (got $rc)"
+  sed -n '1,40p' "$TMP/redact-fail.out"
+fi
+MOCK_CURL_RC=0
 
 # 5. Regression: a malformed timeout still fails with usage (exit 2).
 : > "$TMP/timeout.log"
