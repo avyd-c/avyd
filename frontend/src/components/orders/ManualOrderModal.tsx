@@ -242,6 +242,7 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
             منو
           </label>
           <select
+            aria-label="منو"
             value={menuId}
             onChange={(e) => setMenuId(e.target.value)}
             className={`w-full ${inputClasses}`}
