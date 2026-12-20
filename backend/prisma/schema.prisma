@@ -2139,7 +2139,7 @@ model PushSubscription {
   userId String @db.Uuid
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  endpoint    String
+  endpoint    String    @unique
   p256dh      String
   auth        String
   userAgent   String?
@@ -2149,7 +2149,6 @@ model PushSubscription {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  @@unique([userId, endpoint])
   @@index([userId, active])
   @@map("push_subscriptions")
 }
