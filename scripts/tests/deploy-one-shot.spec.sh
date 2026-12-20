@@ -441,7 +441,7 @@ RUN_TARGET=dev RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=ngin
 # 26-29. Issue #340: rollback.sh runs the same #251 nginx -t then reload step
 # as deploy.sh, in the same order and with the same failure semantics.
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
-  RUN_EXPECT_SEQ='up>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
+  RUN_EXPECT_SEQ='up>exec -T nginx cat /etc/nginx/templates/default.conf.template>exec -T nginx nginx -t>exec -T nginx nginx -s reload' \
   RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
   run_case rollback-nginx-reload-after-up rollback.sh 0 no 'RESULT          : PASS' PASS
 # 27. A config that fails nginx -t fails the rollback and is never reloaded.
@@ -455,6 +455,18 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_RELOAD_RC=1 \
 RUN_PROFILE=local RUN_SVCS=$'backend\nfrontend' RUN_NGINX_STATE='exited no-healthcheck' \
   RUN_FORBID_SEQ='exec ' RUN_EXPECT_TEXT='nginx: not running yet, reload skipped' \
   run_case rollback-nginx-reload-skips-cold rollback.sh 0 no 'RESULT          : PASS' PASS
+
+# 30-31. Issue #469: rollback applies the template like deploy (#403).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_MOUNTED_TEMPLATE='server { listen 8080; }' \
+  RUN_EXPECT_SEQ='exec -T nginx cat /etc/nginx/templates/default.conf.template>up --force-recreate nginx' \
+  RUN_EXPECT_TEXT='nginx: recreated from the current template and healthy' \
+  run_case rollback-nginx-recreated-on-template-drift rollback.sh 0 no 'RESULT          : PASS' PASS
+# 31. Same content on both sides -> no recreate, reload as before (#251).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_HOST_TEMPLATE='server { listen 80; }' RUN_MOUNTED_TEMPLATE='server { listen 80; }' \
+  RUN_FORBID_SEQ='--force-recreate' RUN_EXPECT_TEXT='nginx: config valid, reloaded' \
+  run_case rollback-nginx-reload-when-template-matches rollback.sh 0 no 'RESULT          : PASS' PASS
 
 printf '\nharness: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
