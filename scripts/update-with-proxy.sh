@@ -19,8 +19,8 @@
 #   3. refuse a detached HEAD and refuse a dirty tree (a pull on top of
 #      uncommitted changes would carry them into the deployed state)
 #   4. `git fetch` + `git pull --ff-only` on the current branch through the
-#      proxy (per-command `git -c http.proxy=...`, never a persistent
-#      `git config` change — there is nothing global left to clean)
+#      proxy (the exported environment, never a persistent `git config`
+#      change — there is nothing global left to clean)
 #   5. hand over to ./scripts/deploy.sh (inherits the exported proxy env,
 #      so image pulls and `npm ci` inside the build see it via BuildKit's
 #      predefined proxy ARGs; smoke curls bypass it via no_proxy)
@@ -220,6 +220,13 @@ printf 'root   : %s\n' "$ROOT"
 printf 'target : %s (%s)\n' "$TARGET" "$CFILE"
 
 # ── 1. prove the operator-supplied proxy works before any real work ───
+
+# Proxies may embed user:password. Redact the userinfo before a URL is
+# printed: terminal scrollback and CI logs must never hold a credential.
+redact_proxy() {
+  printf '%s' "$1" | sed -E 's#(://)[^@/]+@#\1***@#'
+}
+
 CANDIDATES=()
 if [ "${#PROXY_ARGS[@]}" -gt 0 ]; then
   CANDIDATES=("${PROXY_ARGS[@]}")
@@ -231,16 +238,18 @@ command -v curl >/dev/null 2>&1 || fail 'curl is not installed' \
   'The proxy probe and the deploy.sh smoke test both need curl. Install it and re-run.'
 
 ACTIVE_PROXY=''
+REDACTED=()
 for p in "${CANDIDATES[@]}"; do
+  REDACTED+=("$(redact_proxy "$p")")
   case "$p" in
     http://* | https://*)
       ;;
     *)
-      printf 'skipping invalid proxy URL (must start with http:// or https://): %s\n' "$p" >&2
+      printf 'skipping invalid proxy URL (must start with http:// or https://): %s\n' "$(redact_proxy "$p")" >&2
       continue
       ;;
   esac
-  printf 'probing proxy: %s ... ' "$p"
+  printf 'probing proxy: %s ... ' "$(redact_proxy "$p")"
   # A 200 from github.com through the proxy proves TCP + HTTP CONNECT work.
   # Kept short by PROXY_TIMEOUT so a dead proxy fails quickly.
   if curl -x "$p" --max-time "$PROXY_TIMEOUT" -fsS -o /dev/null https://github.com 2>/dev/null; then
@@ -252,7 +261,7 @@ for p in "${CANDIDATES[@]}"; do
   fi
 done
 [ -n "$ACTIVE_PROXY" ] || fail 'no proxy was reachable' \
-  "Tried: ${CANDIDATES[*]}. Check the host:port lines and that this machine may open them."
+  "Tried: ${REDACTED[*]}. Check the host:port lines and that this machine may open them."
 
 # Export for EVERY child process: git, docker CLI, BuildKit image pulls and
 # `npm ci` RUN steps (predefined proxy ARGs), and curl. Upper case matters:
@@ -265,7 +274,7 @@ export all_proxy="$ACTIVE_PROXY"
 export ALL_PROXY="$ACTIVE_PROXY"
 export no_proxy="$NO_PROXY_VALUE"
 export NO_PROXY="$NO_PROXY_VALUE"
-printf 'proxy  : %s (exported for this run only)\n' "$ACTIVE_PROXY"
+printf 'proxy  : %s (exported for this run only)\n' "$(redact_proxy "$ACTIVE_PROXY")"
 printf 'no_proxy: %s\n' "$NO_PROXY_VALUE"
 
 # ── 2. branch + tree guards (read-only, before any mutation) ──────────
@@ -282,16 +291,17 @@ fi
 printf 'tree   : clean\n'
 
 # ── 3. pull the current branch THROUGH the proxy ───────────────────────
-# `git -c http.proxy=...` scopes the proxy to these two commands only:
-# `git config --global http.proxy` would persist past the run and is banned
-# here — the trap above only has to unset environment, never rewrite config.
-git -c http.proxy="$ACTIVE_PROXY" -c https.proxy="$ACTIVE_PROXY" fetch origin \
+# The exported http_proxy/https_proxy are already scoped to this run (the
+# trap above restores the environment on exit): no per-command `git -c`
+# config is needed, and `git config --global http.proxy` would persist past
+# the run and is banned here.
+git fetch origin \
   || fail 'git fetch failed through the proxy' \
-    "Proxy $ACTIVE_PROXY could not reach the remote. Nothing was changed; the proxy env is already scheduled for removal on exit."
+    "Proxy $(redact_proxy "$ACTIVE_PROXY") could not reach the remote. Nothing was changed; the proxy env is already scheduled for removal on exit."
 BEFORE_SHA="$(git rev-parse --short HEAD)"
 UPSTREAM="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
 if [ -n "$UPSTREAM" ]; then
-  git -c http.proxy="$ACTIVE_PROXY" -c https.proxy="$ACTIVE_PROXY" pull --ff-only \
+  git pull --ff-only \
     || fail 'git pull --ff-only failed' \
       "The branch diverged from $UPSTREAM. Reconcile by hand (merge/rebase) — this script never merges."
 else
