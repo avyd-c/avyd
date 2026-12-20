@@ -373,6 +373,21 @@ describe("buildModalManualOrderBody (#31)", () => {
     expect(res.error).toBe("برای فروش اعتباری شماره تلفن الزامی است.");
   });
 
+  it("rejects a dine-in draft with a blank table before any request (#466)", () => {
+    const res = buildModalManualOrderBody({ ...draft, table: "   " }, true);
+    expect(res.body).toBeUndefined();
+    expect(res.error).toBe("برای سفارش حضوری شماره میز الزامی است.");
+  });
+
+  it("keeps a takeaway draft without a table (#466)", () => {
+    const res = buildModalManualOrderBody(
+      { ...draft, type: "takeaway", table: "" },
+      true
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.body).toMatchObject({ type: "takeaway" });
+  });
+
   it("keeps the owner draft unchanged: no payment method, no register", () => {
     const res = buildModalManualOrderBody(
       { ...draft, paymentMethod: undefined },

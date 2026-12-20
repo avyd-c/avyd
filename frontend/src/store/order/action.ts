@@ -302,11 +302,15 @@ export interface ManualOrderModalDraft {
  * back to the owner flow and send a body without `paymentMethod`. For an
  * owner the body is byte-for-byte what the modal used to build: no payment
  * method and no register unless the caller supplies one.
+ * A dine-in order needs a table, mirroring the backend's `order.table_required`.
  */
 export function buildModalManualOrderBody(
   draft: ManualOrderModalDraft,
   isEmployee: boolean
 ): BuildManualOrderResult {
+  if (draft.type === "dine_in" && (draft.table ?? "").trim() === "") {
+    return { error: "برای سفارش حضوری شماره میز الزامی است." };
+  }
   return buildManualOrderBody({
     ...draft,
     isEmployee,
