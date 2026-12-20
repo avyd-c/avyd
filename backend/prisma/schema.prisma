@@ -969,6 +969,8 @@ model Order {
   @@index([employeeId, createdAt(sort: Desc)])
   @@index([menuId])
   @@index([customerId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
   @@map("orders")
 }
 
