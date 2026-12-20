@@ -135,6 +135,15 @@ fail() {
   exit 1
 }
 
+env_value() {
+  # Last value of $1 in .env, unquoted exactly like Docker Compose; the
+  # canonical implementation lives in preflight.sh.
+  { grep -E "^$1=" .env 2>/dev/null || true; } | tail -n1 | cut -d= -f2- | \
+    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" \
+        -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
 # Object storage is profile-gated in Compose: without the profile, `ps -aq
 # minio` hides a running MinIO and the old script reported PASS while the
 # canonical bytes stayed in the bucket (#43). Enable it exactly as deploy.sh
@@ -156,7 +165,7 @@ ALPINE_IMAGE='alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b61
 STORAGE_S3=0
 if [ "$TARGET" = prod ]; then
   if [ "${STORAGE_DRIVER:-}" = s3 ] || \
-    grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+    [ "$(env_value STORAGE_DRIVER)" = s3 ]; then
     STORAGE_S3=1
   fi
 else

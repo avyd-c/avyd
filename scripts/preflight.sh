@@ -216,7 +216,9 @@ fi
 bad_build_arg=0
 for var in NEXT_PUBLIC_API_URL VITE_API_URL; do
   if grep -qE "^${var}=.." "$ENV_FILE"; then
-    if ! grep -qE "^${var}=/api[[:space:]]*\$" "$ENV_FILE"; then
+    # Compose strips one pair of surrounding quotes, so VAR="/api" is the same
+    # build arg as the bare value; env_value applies that same unquoting here.
+    if [ "$(env_value "$var")" != /api ]; then
       echo
       echo "FAIL: $var is set but is not '/api'."
       echo "      It is BAKED INTO THE BUNDLE AT IMAGE BUILD TIME, so behind Nginx"
@@ -249,7 +251,7 @@ fi
 
 # Advisory, not fatal: MinIO/S3 media storage. A missing secret with
 # STORAGE_DRIVER=s3 means every upload fails at the first write.
-if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' "$ENV_FILE"; then
+if [ "$(env_value STORAGE_DRIVER)" = s3 ]; then
   for var in S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY MINIO_ROOT_PASSWORD; do
     if ! grep -qE "^${var}=.." "$ENV_FILE"; then
       echo

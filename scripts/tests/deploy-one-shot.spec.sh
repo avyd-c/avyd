@@ -172,9 +172,19 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     printf 'JWT_REFRESH_SECRET=y\n'
     printf 'NEXT_PUBLIC_API_URL=/api\n'
     if [ -n "${RUN_NGINX_CONF_FILE:-}" ]; then
-      printf 'NGINX_CONF_FILE=%s\n' "$RUN_NGINX_CONF_FILE"
+      if [ "${RUN_QUOTE_ENV:-0}" = 1 ]; then
+        printf 'NGINX_CONF_FILE="%s"\n' "$RUN_NGINX_CONF_FILE"
+      else
+        printf 'NGINX_CONF_FILE=%s\n' "$RUN_NGINX_CONF_FILE"
+      fi
     fi
-    if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
+    if [ "${RUN_PROFILE:-local}" = s3 ]; then
+      if [ "${RUN_QUOTE_ENV:-0}" = 1 ]; then
+        printf 'STORAGE_DRIVER="s3"\n'
+      else
+        printf 'STORAGE_DRIVER=s3\n'
+      fi
+    fi
   } > "$TMP/repo/.env"
   # The dev stack's own driver lives in docker-compose.dev.env, never in the
   # production root .env (#344).
@@ -335,6 +345,12 @@ RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
   RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
   RUN_EXPECT_UP_STORAGE=yes \
   run_case deploy-s3-enables-storage-profile deploy.sh 0 yes 'RESULT          : PASS' PASS
+# 17-quoted. Issue #470: Compose strips the quotes, so STORAGE_DRIVER="s3" is
+# the same driver and must select the storage profile exactly like the bare one.
+RUN_PROFILE=s3 RUN_PROFILE_GATE=1 RUN_QUOTE_ENV=1 RUN_SVCS="$S3_SVCS" RUN_WAIT_RC=0 \
+  RUN_EXPECT_TEXT='profile: storage (STORAGE_DRIVER=s3 in .env)' \
+  RUN_EXPECT_UP_STORAGE=yes \
+  run_case deploy-s3-quoted-enables-storage-profile deploy.sh 0 yes 'RESULT          : PASS' PASS
 
 # 17a. Issue #344: the dev target must ignore STORAGE_DRIVER=s3 in the
 #      production root .env — no storage profile, no MinIO services, still PASS.
@@ -429,6 +445,11 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
   RUN_EXPECT_COMPOSE_FILE=docker-compose.tls.yml \
   run_case deploy-nginx-tls-overlay deploy.sh 0 no 'RESULT          : PASS' PASS
+# 23-quoted. Issue #470: NGINX_CONF_FILE="nginx-tls.conf" is the same value to
+# Compose after unquoting, so the TLS overlay is still selected.
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_QUOTE_ENV=1 RUN_EXPECT_COMPOSE_FILE=docker-compose.tls.yml \
+  run_case deploy-nginx-tls-overlay-quoted deploy.sh 0 no 'RESULT          : PASS' PASS
 # 24. HTTP-only (the default): the overlay must not appear.
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
   RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
