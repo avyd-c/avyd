@@ -83,9 +83,11 @@ Rolls back in six steps, all asserted:
                    will be checked out on, then `git checkout -B rollback/<sha>`
   3. up -d --build on the checked-out good commit
   4. a health wait bounded by DEPLOY_TIMEOUT, failing at the deadline
-  5. nginx -t inside the running Nginx, then nginx -s reload, so a rollback
-                   that only changed bind-mounted Nginx files actually takes
-                   effect (#251); skipped when Nginx is not running yet
+  5. the Nginx template is compared with the running container: a drift
+                   force-recreates Nginx and waits for health (#469), an equal
+                   template goes through nginx -t then nginx -s reload, so a
+                   rollback that only changed bind-mounted Nginx files actually
+                   takes effect (#251); skipped when Nginx is not running yet
   6. six smoke checks through the published Nginx port, with the port resolved
                    from Docker and never from a shell variable
 
@@ -204,9 +206,12 @@ esac
 # rollback must keep working while the deploy path is being changed. Keep the
 # two selections identical when either is edited.
 COMPOSE_FILES=(-f "$CFILE")
+# Names the host template file the nginx section compares (#469).
+NGINX_TEMPLATE_FILE=nginx/nginx.conf
 if [ "$TARGET" = prod ] &&
   grep -qE '^NGINX_CONF_FILE=nginx-tls\.conf[[:space:]]*$' .env 2>/dev/null; then
   COMPOSE_FILES+=(-f docker-compose.tls.yml)
+  NGINX_TEMPLATE_FILE=nginx/nginx-tls.conf
 fi
 COMPOSE_DISPLAY="${COMPOSE_FILES[*]}"
 
@@ -649,26 +654,52 @@ fi
 # just started it from the new files, so there is nothing to reload and the
 # step is skipped quietly.
 #
-# Same block as deploy.sh, kept in sync by hand (see the header for why).
+# Same block as deploy.sh, kept in sync by hand (see the header for why). It
+# now includes the #403/#469 template compare: the template is a SINGLE-FILE
+# bind mount pinned to the inode the container was created with, so a checkout
+# that replaces it is invisible to `nginx -t` and a reload would keep serving
+# the old rendered config.
 
 printf '\n== nginx config ==\n'
 case "$(svc_state nginx)" in
   running*)
-    nginx_test_out=''
-    if ! nginx_test_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -t 2>&1)"; then
-      printf '%s\n' "$nginx_test_out" >&2
-      LOGS_SERVICE=nginx
-      fail 'nginx -t rejected the mounted Nginx configuration' \
-        'The running Nginx was NOT reloaded and keeps serving its last good config. Read the nginx -t output above, fix the Nginx files (nginx/*.conf, nginx/snippets/, nginx/tls/), then roll back again.'
+    nginx_host_template="$(cat -- "$NGINX_TEMPLATE_FILE" 2>/dev/null || true)"
+    nginx_container_template="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx \
+      cat /etc/nginx/templates/default.conf.template 2>/dev/null || true)"
+    if [ "$nginx_host_template" != "$nginx_container_template" ]; then
+      printf 'nginx: host template differs from the running container, recreating\n'
+      if ! docker compose "${COMPOSE_FILES[@]}" up -d --force-recreate nginx; then
+        LOGS_SERVICE=nginx
+        fail 'nginx could not be recreated to apply the new template' \
+          'The running Nginx still serves the old template. Read the compose output above; nothing was reloaded.'
+      fi
+      nginx_deadline=$(( $(date +%s) + DEPLOY_TIMEOUT ))
+      until svc_ready nginx; do
+        if [ "$(date +%s)" -ge "$nginx_deadline" ]; then
+          LOGS_SERVICE=nginx
+          fail "nginx did not become healthy within ${DEPLOY_TIMEOUT}s after the recreate" \
+            'The new template may be invalid (read the nginx log) or the container is crash-looping. The old Nginx container is gone; fix the Nginx files and roll back again.'
+        fi
+        sleep 5
+      done
+      printf 'nginx: recreated from the current template and healthy\n'
+    else
+      nginx_test_out=''
+      if ! nginx_test_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -t 2>&1)"; then
+        printf '%s\n' "$nginx_test_out" >&2
+        LOGS_SERVICE=nginx
+        fail 'nginx -t rejected the mounted Nginx configuration' \
+          'The running Nginx was NOT reloaded and keeps serving its last good config. Read the nginx -t output above, fix the Nginx files (nginx/*.conf, nginx/snippets/, nginx/tls/), then roll back again.'
+      fi
+      nginx_reload_out=''
+      if ! nginx_reload_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -s reload 2>&1)"; then
+        printf '%s\n' "$nginx_reload_out" >&2
+        LOGS_SERVICE=nginx
+        fail 'nginx -s reload failed after a successful nginx -t' \
+          'The mounted config is valid but the running Nginx did not accept the reload; read the nginx log before retrying.'
+      fi
+      printf 'nginx: config valid, reloaded\n'
     fi
-    nginx_reload_out=''
-    if ! nginx_reload_out="$(docker compose "${COMPOSE_FILES[@]}" exec -T nginx nginx -s reload 2>&1)"; then
-      printf '%s\n' "$nginx_reload_out" >&2
-      LOGS_SERVICE=nginx
-      fail 'nginx -s reload failed after a successful nginx -t' \
-        'The mounted config is valid but the running Nginx did not accept the reload; read the nginx log before retrying.'
-    fi
-    printf 'nginx: config valid, reloaded\n'
     ;;
   *)
     printf 'nginx: not running yet, reload skipped (Compose started it with the new config)\n'
