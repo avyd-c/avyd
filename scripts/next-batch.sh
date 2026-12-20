@@ -164,8 +164,10 @@ if [ -n "$FILTER" ]; then
 fi
 
 echo "starting batch: count=$COUNT filter='${FILTER:-none}' (cap $BATCH_MAX)"
+# No --agent: a batch needs gh, git, every package and the deploy, so it runs
+# under the configured default agent (lead). `backend` is a backend-only subagent.
 if [ "$AUTO" -eq 1 ]; then
-  exec "$OPENCODE_BIN" run --agent backend --auto "$MSG"
+  exec "$OPENCODE_BIN" run --auto "$MSG"
 else
-  exec "$OPENCODE_BIN" run --agent backend "$MSG"
+  exec "$OPENCODE_BIN" run "$MSG"
 fi
