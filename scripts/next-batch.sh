@@ -115,26 +115,40 @@ fi
 
 # ── selection query (same rule as issue-workflow SKILL §3) ───────────────────
 # status:ready first, then priority high->medium->low, then size S->M, oldest
-# first. Implemented in jq so the ordering is explicit and testable here; the
+# first (issue number ascending). Labels are matched exactly (index), never by
+# substring (contains), and pull requests are excluded: the issues endpoint
+# returns both.
+#
+# `gh api --jq` runs the filter once per page, so a sort/slice inside it only
+# ever sees one page of 100: past that, a ready issue on a later page can
+# outrank one on the first page and still be dropped. So --jq is not used;
+# instead every page is piped into `jq -s`, which slurps them all into one array
+# and makes a single global pass (add merges the pages back into one list). The
 # /next-batch session applies the same rule before claiming.
 
 next_ready() { # $1 = count
   gh api "repos/avyd-c/avyd/issues?state=open&per_page=100" \
     --paginate \
-    --jq '
-      def prio: if (.labels|map(.name)|join(",")|contains("priority:high")) then 0
-                elif (.labels|map(.name)|join(",")|contains("priority:medium")) then 1
-                elif (.labels|map(.name)|join(",")|contains("priority:low")) then 2
-                else 3 end;
-      def sz: if (.labels|map(.name)|join(",")|contains("size:S")) then 0
-              elif (.labels|map(.name)|join(",")|contains("size:M")) then 1
-              else 2 end;
-      [.[] | select(.labels | map(.name) | join(",") | contains("status:ready"))
-            | select((.labels | map(.name) | join(",") | contains("size:S"))
-                     or (.labels | map(.name) | join(",") | contains("size:M")))]
-      | sort_by([.prio, .sz, .number])
-      | .[:'"$1"']
-      | .[] | "\(.number)\t\(.title)\t\(.labels | map(.name) | join(","))"'
+    | jq -s --argjson count "$1" '
+        (add // [])
+        | map(select(.pull_request == null))
+        | map(select(
+            (.labels | map(.name) | index("status:ready")) != null
+            and ((.labels | map(.name) | index("size:S")) != null
+                 or (.labels | map(.name) | index("size:M")) != null)))
+        | sort_by([
+            (if (.labels | map(.name) | index("priority:high")) != null then 0
+             elif (.labels | map(.name) | index("priority:medium")) != null then 1
+             elif (.labels | map(.name) | index("priority:low")) != null then 2
+             else 3 end),
+            (if (.labels | map(.name) | index("size:S")) != null then 0
+             elif (.labels | map(.name) | index("size:M")) != null then 1
+             else 2 end),
+            .number
+          ])
+        | .[:$count]
+        | .[] | "\(.number)\t\(.title)\t\(.labels | map(.name) | join(","))"
+      '
 }
 
 if [ "$DRY_RUN" -eq 1 ]; then
