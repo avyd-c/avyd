@@ -122,14 +122,14 @@ fi
 # `gh api --jq` runs the filter once per page, so a sort/slice inside it only
 # ever sees one page of 100: past that, a ready issue on a later page can
 # outrank one on the first page and still be dropped. So --jq is not used;
-# instead every page is piped into `jq -s`, which slurps them all into one array
+# instead every page is piped into `jq -sr`, which slurps them all into one array
 # and makes a single global pass (add merges the pages back into one list). The
 # /next-batch session applies the same rule before claiming.
 
 next_ready() { # $1 = count
   gh api "repos/avyd-c/avyd/issues?state=open&per_page=100" \
     --paginate \
-    | jq -s --argjson count "$1" '
+    | jq -sr --argjson count "$1" '
         (add // [])
         | map(select(.pull_request == null))
         | map(select(

@@ -123,10 +123,10 @@ else
   ok 'gh api is called without --jq (it would run per page)'
 fi
 
-if grep -qx -- '-s' "$TMP/jq.log"; then
-  ok 'jq runs in slurp mode (-s): one global pass over all pages'
+if grep -qx -- '-sr' "$TMP/jq.log"; then
+  ok 'jq runs in slurp+raw mode (-sr): one global pass, unquoted lines'
 else
-  bad 'jq runs in slurp mode (-s): one global pass over all pages'
+  bad 'jq runs in slurp+raw mode (-sr): one global pass, unquoted lines'
   cat "$TMP/jq.log"
 fi
 
