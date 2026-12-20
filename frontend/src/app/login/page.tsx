@@ -55,6 +55,7 @@ export default function LoginPage() {
   const [canResendOtp, setCanResendOtp] = useState(false);
   const timerRef = useRef<number | null>(null);
   const otpRefs = useRef<HTMLInputElement[]>([]);
+  const otpSendInFlight = useRef(false);
   const [otpKey, setOtpKey] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -296,7 +297,9 @@ export default function LoginPage() {
   };
 
   const handleResendOtp = async () => {
-    if (!canResendOtp) return;
+    if (!canResendOtp || otpSendInFlight.current) return;
+    otpSendInFlight.current = true;
+    setSendingOtp(true);
     const phone = getPhoneValues().phone;
     try {
       await dispatch(sendOtp({ phonenumber: phone })).unwrap();
@@ -310,6 +313,9 @@ export default function LoginPage() {
       toast.success("کد جدید ارسال شد");
     } catch (err) {
       setServerFormError(getApiMessage(err, "ارسال کد ناموفق بود"));
+    } finally {
+      otpSendInFlight.current = false;
+      setSendingOtp(false);
     }
   };
 
@@ -507,7 +513,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleResendOtp}
-                disabled={!canResendOtp || otpSubmitting}
+                disabled={!canResendOtp || otpSubmitting || sendingOtp}
                 className="text-stone-500 hover:text-ember-600 dark:text-stone-400 dark:hover:text-ember-400 transition-colors motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {canResendOtp ? "ارسال مجدد کد" : `ارسال مجدد در ${remainingTime}s`}
