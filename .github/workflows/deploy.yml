@@ -49,14 +49,62 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  # #472: CI runs for two pushes to main can finish out of order, so the older
+  # commit could deploy last and overwrite a newer deployment (and
+  # .git/avyd-last-good-sha). The guard compares the commit CI ran on with the
+  # current main tip and marks the run stale when they differ.
+  guard:
+    name: Staleness guard
+    # Manual dispatch deliberately has no guard: redeploying an older ref is
+    # the point of the button.
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-24.04
+    outputs:
+      stale: ${{ steps.check.outputs.stale }}
+    steps:
+      # Check out main, not the deploy target: an older target may not contain
+      # this script yet.
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Is the CI commit still the main tip?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -uo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)" || tip=''
+          rc=0
+          out="$(scripts/deploy-staleness.sh "$TARGET_SHA" "$tip" 2>&1)" || rc=$?
+          printf '%s\n' "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A piped `script | tee` reports tee's status, so branch on the
+          # captured rc instead. Anything but a proven current tip skips the
+          # automatic deploy; a failed lookup must never turn into a deploy.
+          if [ "$rc" -eq 0 ]; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
+
   deploy:
     name: Production
-    # Only a successful CI run for a push to main deploys automatically. A
-    # manual dispatch is always allowed (that is the point of the button).
+    needs: [guard]
+    # Only a successful CI run for a push to main deploys automatically, and
+    # only while that commit is still the main tip (#472). A manual dispatch is
+    # always allowed (that is the point of the button) and skips the guard, so
+    # `always()` keeps a skipped guard from blocking it.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+      always() &&
+      (needs.guard.result == 'success' || needs.guard.result == 'skipped') &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push')) &&
+      needs.guard.outputs.stale != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment:
