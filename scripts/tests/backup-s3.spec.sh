@@ -121,7 +121,13 @@ run_case() { # <label> <want_rc> <want_result> <cause substring>
   {
     printf 'JWT_ACCESS_SECRET=x\n'
     printf 'JWT_REFRESH_SECRET=y\n'
-    if [ "${RUN_PROFILE:-local}" = s3 ]; then printf 'STORAGE_DRIVER=s3\n'; fi
+    if [ "${RUN_PROFILE:-local}" = s3 ]; then
+      if [ "${RUN_QUOTE_ENV:-0}" = 1 ]; then
+        printf 'STORAGE_DRIVER="s3"\n'
+      else
+        printf 'STORAGE_DRIVER=s3\n'
+      fi
+    fi
   } > "$TMP/repo/.env"
   # The dev stack's own driver lives in docker-compose.dev.env, never in the
   # production root .env (#344).
@@ -215,6 +221,12 @@ RUN_PROFILE=s3 RUN_TARGET=dev RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 RUN_VOLUMES="$D
 RUN_PROFILE=s3 RUN_TARGET=prod RUN_SVCS="$S3_SVCS" RUN_MINIO=1 RUN_VOLUMES="$PROD_VOLS" \
   RUN_MANIFEST_HAS='object storage' \
   run_case prod-still-honours-storage-driver 0 PASS 'minio.tar.gz'
+
+# 6b-quoted. Issue #470: STORAGE_DRIVER="s3" is the same driver to Compose, so
+# a prod s3 stack without MinIO still fails loudly instead of skipping objects.
+RUN_PROFILE=s3 RUN_QUOTE_ENV=1 RUN_TARGET=prod RUN_SVCS="$LOCAL_SVCS" RUN_MINIO=0 \
+  RUN_VOLUMES="$PROD_VOLS" \
+  run_case prod-quoted-storage-driver-fails-without-minio 1 FAIL 'minio'
 
 # 6c. The shell value wins over the dev env file, exactly like Compose's
 #     interpolation order (shell > env-file > default).

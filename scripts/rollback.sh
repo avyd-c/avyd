@@ -196,6 +196,17 @@ case "$TARGET" in
   dev)  CFILE=docker-compose.dev.yml ;;
 esac
 
+# ── helpers ─────────────────────────────────────────────────────────────────
+
+env_value() {
+  # Last value of $1 in .env, unquoted exactly like Docker Compose; the
+  # canonical implementation lives in preflight.sh.
+  { grep -E "^$1=" .env 2>/dev/null || true; } | tail -n1 | cut -d= -f2- | \
+    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" \
+        -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
 # One list for every compose invocation in this script, built exactly as
 # deploy.sh builds it (#340). The TLS overlay only adds the 443 host mapping
 # (#214), so it is opt-in: a production rollback uses it only when the root
@@ -209,7 +220,7 @@ COMPOSE_FILES=(-f "$CFILE")
 # Names the host template file the nginx section compares (#469).
 NGINX_TEMPLATE_FILE=nginx/nginx.conf
 if [ "$TARGET" = prod ] &&
-  grep -qE '^NGINX_CONF_FILE=nginx-tls\.conf[[:space:]]*$' .env 2>/dev/null; then
+  [ "$(env_value NGINX_CONF_FILE)" = nginx-tls.conf ]; then
   COMPOSE_FILES+=(-f docker-compose.tls.yml)
   NGINX_TEMPLATE_FILE=nginx/nginx-tls.conf
 fi
@@ -471,7 +482,7 @@ printf 'checked out: %s (%s)\n' "$COMMIT_SHA" "$COMMIT_LOG"
 # docker-compose.dev.yml defaults it to local.
 STORAGE_S3=0
 if [ "$TARGET" = prod ]; then
-  if grep -qE '^STORAGE_DRIVER=s3[[:space:]]*$' .env 2>/dev/null; then
+  if [ "$(env_value STORAGE_DRIVER)" = s3 ]; then
     STORAGE_S3=1
   fi
 else
