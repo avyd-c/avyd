@@ -7,7 +7,7 @@
 | workflow | فایل | اجرا | کار |
 | --- | --- | --- | --- |
 | **CI** | `ci.yml` | هر push به `main`/`develop`، هر pull request، اجرای دستی | lint → test → build سه پکیج Node + همهٔ harnessهای `scripts/tests` + build سه image تولیدی |
-| **Deploy** | `deploy.yml` | فقط بعد از **CI سبز** روی push به `main`، یا اجرای دستی | SSH به سرور، checkout همان commit، اجرای `scripts/deploy.sh`، smoke `/admin/`، rollback خودکار در شکست |
+| **Deploy** | `deploy.yml` | فقط بعد از **CI سبز** روی push به `main` (و فقط اگر همان commit هنوز نوک `main` باشد)، یا اجرای دستی | SSH به سرور، checkout همان commit، اجرای `scripts/deploy.sh`، smoke `/admin/`، rollback خودکار در شکست |
 
 `mobile/` عمداً در CI نیست (Flutter روی runner نصب نیست)؛ دروازهٔ آن دستی است:
 `cd mobile && flutter analyze && flutter test`. دروازهٔ دستی محلی همچنان در
@@ -48,6 +48,12 @@
 
 - `workflow_run`: CI با نتیجهٔ `success` برای یک **push** روی `main` تمام شود.
   PR هرگز deploy نمی‌کند و CI قرمز هرگز deploy نمی‌کند.
+- **guard تازگی (#472):** برای اجرای خودکار، همان commitی که CI رویش سبز شده
+  با نوک فعلی `main` مقایسه می‌شود؛ اگر بعد از آن push جدیدتری آمده باشد، deploy
+  رد می‌شود. دو اجرای CI روی دو push می‌توانند خارج از ترتیب تمام شوند و deploy
+  قدیمی آخر از همه اجرا شود و deploy جدیدتر و `.git/avyd-last-good-sha` را
+  بازنویسی کند. `workflow_dispatch` این guard را ندارد و عمداً می‌تواند یک ref
+  قدیمی را deploy کند.
 - `workflow_dispatch`: دکمهٔ دستی برای redeploy یا انتشار یک commit/tag قدیمی.
 - `concurrency: deploy-production` با `cancel-in-progress: false` — دو deploy
   هرگز هم‌زمان اجرا نمی‌شوند و deploy نیمه‌کاره لغو نمی‌شود.
@@ -71,6 +77,27 @@
    خودکار اجرا می‌شود. اگر خود rollback هم شکست بخورد، job با پیام
    `ROLLBACK FAILED` قرمز می‌ماند و بازیابی انسانی لازم است.
 5. خلاصهٔ job (commit و trigger) در `GITHUB_STEP_SUMMARY` نوشته می‌شود.
+
+### guard تازگی (#472)
+
+job `guard` فقط برای `workflow_run` اجرا می‌شود و `main` را checkout می‌کند، نه
+commit هدف را (هدف ممکن است خود `scripts/deploy-staleness.sh` را نداشته باشد).
+نوک `main` با `gh api repos/<owner>/<repo>/commits/main` خوانده می‌شود و
+`scripts/deploy-staleness.sh <target> <tip>` تصمیم را می‌گیرد:
+
+| خروجی | معنی |
+| --- | --- |
+| `0` | هدف همان نوک فعلی `main` است؛ deploy خودکار ادامه می‌دهد |
+| `75` | هدف نوک `main` نیست؛ `stale=true` می‌شود و job `deploy` اجرا نمی‌شود |
+| `2` | آرگومان گم یا SHA نامعتبر (نه ۴۰ کاراکتر lowercase hex)؛ مثل ۷۵ رد می‌شود |
+
+خروجی اسکریپت با `tee -a "$GITHUB_STEP_SUMMARY"` در خلاصهٔ job ثبت می‌شود؛ در
+اجرای ردشده خطی مثل
+`SKIP: target 1a2b3c4 is not the current main tip (5d6e7f8) - an older deploy would overwrite a newer one`
+با هر دو SHA کوتاه دیده می‌شود. هر خروجی غیر از `0` (حتی وقتی نوک `main` خوانده
+نمی‌شود) به معنی `stale=true` است: شکست در خواندن، هرگز به deploy تبدیل نمی‌شود.
+در `workflow_dispatch` این job `skipped` است و چون `deploy` هم `needs: [guard]`
+دارد و هم `always()`، دکمهٔ دستی همچنان کار می‌کند.
 
 `environment: production` روی job تنظیم است. اگر در Settings → Environments
 برای `production` reviewer اجباری تعریف شود، deploy خودکار **قبل از اجرا** منتظر
@@ -188,6 +215,7 @@ direct-merge است؛ قبل از روشن کردنش، commandها را به PR
 | --- | --- | --- |
 | `Backend` در `npm ci` fail می‌شود | npm قدیمی‌تر از ۱۱ | job خودش npm@11 نصب می‌کند؛ cache یا image سفارشی را بررسی کنید |
 | `Frontend` در `next build` با `next/font` fail می‌شود | دسترسی نداشتن به `fonts.googleapis.com`/`fonts.gstatic.com` | Re-run؛ اگر تکرار شد، فونت را داخل مخزن vendoring کنید (تصمیم جدا) |
+| Deploy: خودکار اجرا نشد و در summary خطی با `SKIP` هست | commit CI دیگر نوک `main` نیست (push جدیدتر آمده) | طبیعی است؛ برای همان نسخه `Deploy → Run workflow` با `ref` همان SHA |
 | Deploy: `Repository secret ... is missing` | secret ثبت نشده | secret را اضافه و run را Re-run کنید |
 | Deploy: `Permission denied (publickey)` | کلید/کاربر/پورت غلط | `DEPLOY_SSH_KEY`، `DEPLOY_USER`، `DEPLOY_PORT` و `authorized_keys` را بررسی کنید |
 | Deploy: `Host key verification failed` | `DEPLOY_KNOWN_HOSTS` قدیمی یا پورت نادرست | `ssh-keyscan -p <port> <host>` تازه را دوباره ثبت کنید |
