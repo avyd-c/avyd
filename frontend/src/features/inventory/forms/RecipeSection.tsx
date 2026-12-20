@@ -259,6 +259,7 @@ export function RecipeSection({
 
                   <input
                     type="text"
+                    aria-label="توضیح ماده"
                     value={row.notes}
                     disabled={disabled}
                     onChange={(event) =>

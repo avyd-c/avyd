@@ -139,12 +139,14 @@ export function ChangePasswordForm() {
         name="newPassword"
         type="password"
         placeholder="رمز عبور جدید"
+        label="رمز عبور جدید"
       />
       <InputField
         control={setPasswordForm.control}
         name="confirmPassword"
         type="password"
         placeholder="تکرار رمز عبور جدید"
+        label="تکرار رمز عبور جدید"
       />
       <div className="space-x-3">
         <Button type="submit">ذخیره تغییرات</Button>
@@ -163,6 +165,7 @@ export function ChangePasswordForm() {
         name="newPassword"
         type="password"
         placeholder="رمز عبور جدید"
+        label="رمز عبور جدید"
       />
       <p>کد ارسال شده به {phonenumber} را وارد کنید</p>
       <ValidationOtp
