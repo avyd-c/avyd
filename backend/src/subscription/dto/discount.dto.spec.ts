@@ -51,3 +51,53 @@ describe('discount DTO order scope (#197)', () => {
     expect(errors.some((e) => e.property === 'applicableToOrders')).toBe(true);
   });
 });
+
+describe('discount value by type (#464)', () => {
+  const body = (type: string, value: number) => ({
+    code: 'SAVE10',
+    type,
+    value,
+  });
+
+  it('rejects a fractional amount: an amount coupon is whole Toman', async () => {
+    const errors = await validateBody(
+      CreateDiscountDto,
+      body('amount', 1000.5),
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('value');
+    expect(errors[0].constraints).toEqual({
+      discountValue: 'value must be an integer for an amount discount',
+    });
+  });
+
+  it('accepts a fractional percent: a percentage may carry decimals', async () => {
+    expect(
+      await validateBody(CreateDiscountDto, body('percent', 10.5)),
+    ).toHaveLength(0);
+  });
+
+  it('accepts a whole amount', async () => {
+    expect(
+      await validateBody(CreateDiscountDto, body('amount', 1000)),
+    ).toHaveLength(0);
+  });
+
+  it('rejects a percent above 100', async () => {
+    const errors = await validateBody(CreateDiscountDto, body('percent', 101));
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('value');
+    expect(errors[0].constraints).toEqual({
+      discountValue:
+        'value must not be greater than 100 for a percent discount',
+    });
+  });
+
+  it('leaves a value without a type to the service, which knows the stored type', async () => {
+    expect(
+      await validateBody(UpdateDiscountDto, { id: 'a-uuid', value: 1000.5 }),
+    ).toHaveLength(0);
+  });
+});

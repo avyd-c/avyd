@@ -1105,6 +1105,29 @@ describe('AdminService', () => {
       expect(prisma.discountCode.update).not.toHaveBeenCalled();
     });
 
+    it('refuses a fractional value against a stored amount code even when only value is sent', async () => {
+      const { service, prisma, i18n } = setup();
+      prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 1000 }),
+      );
+
+      const failure = service.updateDiscount({
+        id: discountId,
+        value: 1000.5,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'subscription.discount_amount_value_invalid',
+      );
+      expect(i18n.t).toHaveBeenCalledWith(
+        'subscription.discount_amount_value_invalid',
+      );
+      // The stored type made the pair invalid: no rename lookup, no write.
+      expect(prisma.discountCode.findUnique).toHaveBeenCalledTimes(1);
+      expect(prisma.discountCode.update).not.toHaveBeenCalled();
+    });
+
     it('refuses a rename onto a taken code and saves nothing', async () => {
       const { service, prisma, i18n } = setup();
       prisma.discountCode.findUnique

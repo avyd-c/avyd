@@ -11,9 +11,11 @@ import {
   IsInt,
   MaxLength,
   Min,
+  Validate,
 } from 'class-validator';
 import { PLAN_KEYS } from './plan-response';
 import { DISCOUNT_TYPES } from './discount-response';
+import { DiscountValueConstraint } from './discount-value.validator';
 
 export class CreateDiscountDto {
   @IsString()
@@ -30,6 +32,7 @@ export class CreateDiscountDto {
   @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Validate(DiscountValueConstraint)
   value: number;
 
   @IsOptional()

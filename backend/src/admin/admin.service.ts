@@ -446,6 +446,13 @@ export class AdminService {
     actorId?: string,
   ): Promise<DiscountResponse> {
     const current = await this.findDiscountOrFail(dto.id);
+    const effectiveType = dto.type ?? current.type;
+    const effectiveValue = dto.value ?? current.value;
+    if (effectiveType === 'amount' && !Number.isInteger(effectiveValue)) {
+      throw new BadRequestException(
+        this.i18n.t('subscription.discount_amount_value_invalid'),
+      );
+    }
     const code =
       dto.code !== undefined ? dto.code.trim().toUpperCase() : undefined;
     if (code !== undefined && code !== current.code) {
