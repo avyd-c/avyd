@@ -18,9 +18,11 @@ export class PushSubscriptionRepository {
 
   /**
    * Upserts a subscription for the given owner.
-   * The unique `(userId, endpoint)` pair is the key: a re-subscribe updates the
-   * existing row (unchanged `createdAt`) instead of adding a duplicate, and
-   * flips `active` back on after a prior deactivation.
+   * A web-push endpoint identifies one browser subscription, not one account,
+   * so `endpoint` alone is the key: a re-subscribe updates the existing row
+   * (unchanged `createdAt`) instead of adding a duplicate, flips `active` back
+   * on after a prior deactivation, and moves the row to the caller when a
+   * different account subscribed on the same browser before.
    */
   async upsert(
     userId: string,
@@ -29,7 +31,11 @@ export class PushSubscriptionRepository {
     auth: string,
     userAgent?: string,
   ): Promise<PushSubscription> {
-    const update: Prisma.PushSubscriptionUpdateInput = {
+    const update: Prisma.PushSubscriptionUncheckedUpdateInput = {
+      // The endpoint is the browser; the owner is whoever subscribed last.
+      // Keeping the old userId would deliver this account's notifications to
+      // the previous account's browser (and vice versa).
+      userId,
       p256dh,
       auth,
       active: true,
@@ -47,7 +53,7 @@ export class PushSubscriptionRepository {
     };
 
     return this.prisma.pushSubscription.upsert({
-      where: { userId_endpoint: { userId, endpoint } },
+      where: { endpoint },
       create,
       update,
     });

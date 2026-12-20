@@ -21,7 +21,7 @@ function setup() {
 
 describe('PushSubscriptionRepository', () => {
   describe('upsert', () => {
-    it('keys the upsert on the (userId, endpoint) unique pair', async () => {
+    it('keys the upsert on the endpoint alone: one browser is one row', async () => {
       const ctx = setup();
       const created = { id: randomUUID(), endpoint: 'https://fcm.example/1' };
       ctx.pushSubscription.upsert.mockResolvedValue(created);
@@ -41,10 +41,9 @@ describe('PushSubscriptionRepository', () => {
         create: Record<string, unknown>;
         update: Record<string, unknown>;
       };
-      // One row per device per owner: re-subscribing never duplicates.
-      expect(call.where).toEqual({
-        userId_endpoint: { userId, endpoint: 'https://fcm.example/1' },
-      });
+      // The endpoint identifies the browser subscription, not the account:
+      // a re-subscribe updates that one row instead of duplicating per owner.
+      expect(call.where).toEqual({ endpoint: 'https://fcm.example/1' });
       expect(call.create).toMatchObject({
         userId,
         endpoint: 'https://fcm.example/1',
@@ -55,7 +54,7 @@ describe('PushSubscriptionRepository', () => {
       expect(result).toBe(created);
     });
 
-    it('reactivates an existing endpoint and clears the last error', async () => {
+    it('reactivates an existing endpoint, takes ownership and clears the last error', async () => {
       const ctx = setup();
       ctx.pushSubscription.upsert.mockResolvedValue({ id: randomUUID() });
 
@@ -72,6 +71,7 @@ describe('PushSubscriptionRepository', () => {
         update: Record<string, unknown>;
       };
       expect(call.update).toEqual({
+        userId,
         p256dh: 'new-p256dh',
         auth: 'new-auth',
         active: true,
@@ -79,6 +79,29 @@ describe('PushSubscriptionRepository', () => {
       });
       // The update never touches createdAt: the upsert keeps the original row.
       expect(call.update).not.toHaveProperty('createdAt');
+    });
+
+    it('moves the row to the caller when another account already subscribed on that browser', async () => {
+      const ctx = setup();
+      ctx.pushSubscription.upsert.mockResolvedValue({ id: randomUUID() });
+
+      await ctx.repository.upsert(
+        userId,
+        'https://fcm.example/1',
+        'p256dh',
+        'auth',
+      );
+
+      const call = (
+        ctx.pushSubscription.upsert.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        where: Record<string, unknown>;
+        update: Record<string, unknown>;
+      };
+      // The previous owner's row is reused, so its userId must be overwritten:
+      // otherwise that account's notifications keep reaching this browser.
+      expect(call.where).toEqual({ endpoint: 'https://fcm.example/1' });
+      expect(call.update.userId).toBe(userId);
     });
 
     it('updates the user agent only when one is supplied', async () => {
