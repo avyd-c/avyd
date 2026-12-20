@@ -880,6 +880,37 @@ describe('SubscriptionService', () => {
       });
     });
 
+    it('floors a fractional amount coupon so the pending row stays integral', async () => {
+      const ctx = setup();
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
+      // A row from before the DTO guard: an amount code with a fraction.
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 1000.5 }),
+      );
+      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+      });
+      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-AM' });
+
+      await ctx.service.purchase(userId, {
+        planKey: 'plus',
+        durationInMonths: 6,
+        discountCode: 'welcome10',
+      } as never);
+
+      // 129000 * 6 = 774000 less the 10% term discount = 696600; the amount
+      // coupon floors to 1000 (never rounds up), so 695600 is payable and
+      // both Int columns stay whole.
+      expect(ctx.tx.userSubscription.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          pricePaid: 695600,
+          originalAmount: 696600,
+          discountAmount: 1000,
+        }),
+      });
+    });
+
     it('charges the plain monthly rate for a single month', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(
@@ -2321,6 +2352,22 @@ describe('SubscriptionService', () => {
       expect(result).toMatchObject({ id: discountId, code: 'SAVE20' });
     });
 
+    it('refuses a fractional amount on create before writing', async () => {
+      const ctx = setup();
+
+      const failure = ctx.service.createDiscount({
+        code: 'SAVE20',
+        type: 'amount',
+        value: 1000.5,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'subscription.discount_amount_value_invalid',
+      );
+      expect(ctx.prisma.discountCode.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a duplicate code and creates nothing', async () => {
       const ctx = setup();
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
@@ -2366,6 +2413,26 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toThrow('subscription.discount_not_found');
       // No row, so no clash lookup and nothing to persist.
+      expect(ctx.prisma.discountCode.findUnique).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.discountCode.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a fractional value against a stored amount code even when only value is sent', async () => {
+      const ctx = setup();
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ type: 'amount', value: 1000 }),
+      );
+
+      const failure = ctx.service.updateDiscount({
+        id: discountId,
+        value: 1000.5,
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toThrow(
+        'subscription.discount_amount_value_invalid',
+      );
+      // The stored type made the pair invalid: no rename lookup, no write.
       expect(ctx.prisma.discountCode.findUnique).toHaveBeenCalledTimes(1);
       expect(ctx.prisma.discountCode.update).not.toHaveBeenCalled();
     });

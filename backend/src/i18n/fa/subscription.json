@@ -18,6 +18,7 @@
   "discount_expired": "کد تخفیف منقضی شده است.",
   "discount_used_up": "سقف استفاده از این کد تخفیف به پایان رسیده است.",
   "discount_not_applicable": "این کد تخفیف برای پلن یا مدت انتخاب‌شده قابل استفاده نیست.",
+  "discount_amount_value_invalid": "مقدار تخفیف مبلغی باید عدد صحیح تومان باشد.",
   "discount_not_found": "کد تخفیف یافت نشد.",
   "discount_code_exists": "کد تخفیف با این کد قبلاً ثبت شده است.",
   "discount_created": "کد تخفیف با موفقیت ایجاد شد.",

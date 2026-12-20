@@ -865,7 +865,11 @@ export class SubscriptionService {
     if (codeDoc.type === 'percent') {
       discountAmount = Math.round((baseAmount * codeDoc.value) / 100);
     } else {
-      discountAmount = Math.min(codeDoc.value, baseAmount);
+      // #464: the value column is a Float shared with percent codes, but the
+      // subscription's Toman columns are Int. Floor rather than round: a
+      // discount must never round up, and a legacy fractional row must not
+      // 500 a purchase.
+      discountAmount = Math.min(Math.floor(codeDoc.value), baseAmount);
     }
     if (discountAmount >= baseAmount) {
       // leave at least 1 toman payable
@@ -922,7 +926,20 @@ export class SubscriptionService {
     return this.toDiscountResponse(d);
   }
 
+  /**
+   * #464: an amount coupon is Toman, and every column it is written to is Int.
+   * A fraction would only surface later as a 500 at the subscription write.
+   */
+  private assertDiscountValue(type: string, value: number): void {
+    if (type === 'amount' && !Number.isInteger(value)) {
+      throw new BadRequestException(
+        this.i18n.t('subscription.discount_amount_value_invalid'),
+      );
+    }
+  }
+
   async createDiscount(dto: CreateDiscountDto): Promise<DiscountResponse> {
+    this.assertDiscountValue(dto.type, dto.value);
     const code = dto.code.trim().toUpperCase();
     const existing = await this.prisma.discountCode.findUnique({
       where: { code },
@@ -955,6 +972,12 @@ export class SubscriptionService {
 
   async updateDiscount(dto: UpdateDiscountDto): Promise<DiscountResponse> {
     const current = await this.findDiscountOrFail(dto.id);
+    // An update may send only one half of the pair, so the stored half is
+    // what the effective code would keep.
+    this.assertDiscountValue(
+      dto.type ?? current.type,
+      dto.value ?? current.value,
+    );
     const code =
       dto.code !== undefined ? dto.code.trim().toUpperCase() : undefined;
     if (code !== undefined && code !== current.code) {

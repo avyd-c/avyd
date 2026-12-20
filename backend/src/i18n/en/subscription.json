@@ -18,6 +18,7 @@
   "discount_expired": "The discount code has expired.",
   "discount_used_up": "This discount code has no remaining uses.",
   "discount_not_applicable": "This discount code is not applicable to the selected plan or duration.",
+  "discount_amount_value_invalid": "An amount discount must be a whole number of Toman.",
   "discount_not_found": "Discount code not found.",
   "discount_code_exists": "A discount code with this code already exists.",
   "discount_created": "Discount code created successfully.",
