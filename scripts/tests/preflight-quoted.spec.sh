@@ -73,6 +73,21 @@ run_case blank-quoted 'JWT_ACCESS_SECRET="   "' 1 'MISSING JWT_ACCESS_SECRET' 'o
 run_case quoted-placeholder 'JWT_ACCESS_SECRET="replace-me-345"' 1 \
   'MISSING JWT_ACCESS_SECRET' 'ok      JWT_ACCESS_SECRET'
 
+# Issue #492: Docker Compose resolves a repeated key to its LAST assignment,
+# so has_value must judge that same effective value. An earlier valid line
+# must not mask a placeholder or empty last line, and an earlier placeholder
+# must not poison a valid last line. make_env writes the JWT line first, so
+# every extra line below is the LAST assignment.
+run_case duplicate-first-valid-last-placeholder "JWT_ACCESS_SECRET=$SENTINEL" 1 \
+  'MISSING JWT_ACCESS_SECRET' 'ok      JWT_ACCESS_SECRET' \
+  'JWT_ACCESS_SECRET=replace-me-492'
+run_case duplicate-first-placeholder-last-valid 'JWT_ACCESS_SECRET=replace-me-492' 0 \
+  'ok      JWT_ACCESS_SECRET' 'MISSING JWT_ACCESS_SECRET' \
+  "JWT_ACCESS_SECRET=$SENTINEL"
+run_case duplicate-first-valid-last-empty "JWT_ACCESS_SECRET=$SENTINEL" 1 \
+  'MISSING JWT_ACCESS_SECRET' 'ok      JWT_ACCESS_SECRET' \
+  'JWT_ACCESS_SECRET='
+
 # Issue #470: Compose strips one pair of surrounding quotes before the value is
 # baked into the bundle, so a quoted /api is valid and must exit 0.
 run_case dquoted-api-urls "JWT_ACCESS_SECRET=$SENTINEL" 0 'ok      JWT_ACCESS_SECRET' - \

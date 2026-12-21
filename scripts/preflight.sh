@@ -80,17 +80,17 @@ unquote() {
 }
 
 has_value() {
-  # Present when an assignment of $1 has a non-empty value once unquoted, and
-  # is not a leftover placeholder from .env.sample.
-  local raw value
-  while IFS= read -r raw; do
-    value="$(printf '%s\n' "${raw#*=}" | unquote)"
-    case "$value" in
-      ''|"$PLACEHOLDER"*) continue ;;
-    esac
-    return 0
-  done < <(grep -E "^$1=" "$ENV_FILE" || true)
-  return 1
+  # Present when the EFFECTIVE assignment of $1 has a non-empty value once
+  # unquoted, and is not a leftover placeholder from .env.sample. Docker
+  # Compose resolves a repeated key to its LAST assignment, so judge exactly
+  # that value (env_value): an earlier valid line must never mask a later
+  # placeholder or empty one.
+  local value
+  value="$(env_value "$1")"
+  case "$value" in
+    ''|"$PLACEHOLDER"*) return 1 ;;
+  esac
+  return 0
 }
 
 env_value() {
