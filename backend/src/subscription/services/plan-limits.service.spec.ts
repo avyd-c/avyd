@@ -124,6 +124,20 @@ function fakePlanFindFirst(rows: Array<Record<string, unknown>>) {
   });
 }
 
+/**
+ * The by-id lookup `resolvePlan` uses for the owner's referenced plan.
+ *
+ * A row is returned by id whether or not it is still on sale: `isActive` is
+ * "is this plan offered", never "does this reference still apply", so a mock
+ * that filtered on it would hide exactly the bug this spec pins.
+ */
+function fakePlanFindUnique(rows: Array<Record<string, unknown>>) {
+  return jest.fn((args: { where?: { id?: string } } = {}) => {
+    const id = args.where?.id;
+    return Promise.resolve(rows.find((row) => row.id === id) ?? null);
+  });
+}
+
 interface UsageCounts {
   menus?: number;
   categories?: number;
@@ -146,7 +160,7 @@ function setup(usage: UsageCounts = {}) {
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    subscriptionPlan: { findFirst: jest.fn() },
+    subscriptionPlan: { findFirst: jest.fn(), findUnique: jest.fn() },
     menu: { count: jest.fn() },
     category: { count: jest.fn() },
     item: { count: jest.fn() },
@@ -180,15 +194,20 @@ function setup(usage: UsageCounts = {}) {
 
 type Ctx = ReturnType<typeof setup>;
 
-/** The owner points at `doc` and that plan is active; `higher` rows sit above. */
+/** The owner points at `doc`; `higher` rows sit above it in the catalogue. */
 function onActivePlan(
   ctx: Ctx,
   doc: Record<string, unknown> = planRow(),
   higher: Array<Record<string, unknown>> = [],
 ) {
   ctx.prisma.user.findUnique.mockResolvedValue({ currentPlanId: doc.id });
+  // The referenced plan is read by id alone; only the upgrade search below
+  // filters on `isActive` and orders by `sortOrder`.
+  ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+    fakePlanFindUnique([doc, ...higher]),
+  );
   ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-    fakePlanFindFirst([doc, ...higher]),
+    fakePlanFindFirst(higher),
   );
   return doc;
 }
@@ -306,11 +325,11 @@ describe('PlanLimitsService', () => {
       });
       // Only the two plan fields are read: the phone number and the password
       // hash have no business travelling to a limit check.
-      expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenCalledWith({
-        where: { id: plusPlanId, isActive: true },
+      expect(ctx.prisma.subscriptionPlan.findUnique).toHaveBeenCalledWith({
+        where: { id: plusPlanId },
       });
       // A valid reference never falls through to the seeded plan.
-      expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
     });
 
     it('falls back to the seeded free plan when the owner has no plan', async () => {
@@ -345,6 +364,7 @@ describe('PlanLimitsService', () => {
       ctx.prisma.user.findUnique.mockResolvedValue({
         currentPlanId: danglingPlanId,
       });
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(null);
       ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
         fakePlanFindFirst([freePlanRow()]),
       );
@@ -371,31 +391,101 @@ describe('PlanLimitsService', () => {
       // PostgreSQL would raise 22P02 for `where: { id: 'not-a-uuid' }`; the
       // format check turns a dangling legacy value into the free fallback.
       expect(resolved.id).toBe(freePlanId);
+      expect(ctx.prisma.subscriptionPlan.findUnique).not.toHaveBeenCalled();
       expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenCalledTimes(1);
       expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenCalledWith({
         where: { key: 'free' },
       });
     });
 
-    it('falls back to the free plan when the referenced plan is deactivated', async () => {
+    it('keeps a retired plan’s limits while the paid term is unexpired', async () => {
       const ctx = setup();
       const retired = planRow({ isActive: false });
       const free = freePlanRow();
       ctx.prisma.user.findUnique.mockResolvedValue({
-        currentPlanId: plusPlanId,
+        currentPlanId: retired.id,
+        subscriptionEndDate: new Date(Date.now() + 10 * 86400000),
       });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([retired, free]),
+      );
       ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-        fakePlanFindFirst([retired, free]),
+        fakePlanFindFirst([free]),
       );
 
       const resolved = await ctx.service.resolvePlan(userId);
 
-      // A retired plan is not what the owner is on any more, so it must not be
-      // handed to a limit check that would enforce the wrong ceilings.
-      expect(resolved.id).toBe(freePlanId);
+      // `isActive` only says the plan is no longer offered: the owner paid for
+      // this term and must keep its ceilings until the end date.
+      expect(resolved.id).toBe(retired.id);
+      expect(resolved.limits.orders).toBe(true);
+      expect(ctx.prisma.subscriptionPlan.findUnique).toHaveBeenCalledWith({
+        where: { id: retired.id },
+      });
+      // Nothing expired, so no downgrade is written and no fallback is read.
+      expect(ctx.prisma.user.updateMany).not.toHaveBeenCalled();
+      expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('downgrades an inactive plan to free once its term and grace are over', async () => {
+      const ctx = setup();
+      const retired = planRow({ isActive: false });
+      const free = freePlanRow();
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        currentPlanId: retired.id,
+        subscriptionEndDate: new Date(Date.now() - 4 * 86400000),
+      });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([retired, free]),
+      );
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([free]),
+      );
+
+      const resolved = await ctx.service.resolvePlan(userId);
+
+      // The same owner after expiry resolves رایگان, and the downgrade is
+      // persisted so the next request does not repeat the paid lookup.
+      expect(resolved.id).toBe(free.id);
+      expect(ctx.prisma.user.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: userId,
+          currentPlanId: retired.id,
+          subscriptionEndDate: { lt: anyValue(Date) },
+        },
+        data: {
+          currentPlanId: free.id,
+          subscriptionStartDate: null,
+          subscriptionEndDate: null,
+        },
+      });
+    });
+
+    it('falls back to free for a retired plan with no recorded term', async () => {
+      const ctx = setup();
+      const retired = planRow({ isActive: false });
+      const free = freePlanRow();
+      ctx.prisma.user.findUnique.mockResolvedValue({
+        currentPlanId: retired.id,
+        subscriptionEndDate: null,
+      });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([retired, free]),
+      );
+      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
+        fakePlanFindFirst([free]),
+      );
+
+      const resolved = await ctx.service.resolvePlan(userId);
+
+      // With no end date there is no paid term to grandfather, so a retired
+      // plan must not keep enforcing its limits indefinitely.
+      expect(resolved.id).toBe(free.id);
       expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenLastCalledWith({
         where: { key: 'free' },
       });
+      // A read-only fallback: the user row is only rewritten on expiry.
+      expect(ctx.prisma.user.updateMany).not.toHaveBeenCalled();
     });
 
     it('keeps the paid plan inside the grace window after the end date', async () => {
@@ -406,8 +496,8 @@ describe('PlanLimitsService', () => {
         currentPlanId: plusPlanId,
         subscriptionEndDate: justExpired,
       });
-      ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-        fakePlanFindFirst([planRow(), freePlanRow()]),
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([planRow(), freePlanRow()]),
       );
 
       const resolved = await ctx.service.resolvePlan(userId);
@@ -425,8 +515,11 @@ describe('PlanLimitsService', () => {
         currentPlanId: plusPlanId,
         subscriptionEndDate: pastGrace,
       });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([planRow(), freePlanRow()]),
+      );
       ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-        fakePlanFindFirst([planRow(), freePlanRow()]),
+        fakePlanFindFirst([freePlanRow()]),
       );
 
       const resolved = await ctx.service.resolvePlan(userId);
@@ -453,8 +546,11 @@ describe('PlanLimitsService', () => {
         currentPlanId: plusPlanId,
         subscriptionEndDate: expired,
       });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([planRow(), freePlanRow()]),
+      );
       ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-        fakePlanFindFirst([planRow(), freePlanRow()]),
+        fakePlanFindFirst([freePlanRow()]),
       );
 
       const resolved = await ctx.service.resolvePlan(userId);
@@ -484,8 +580,11 @@ describe('PlanLimitsService', () => {
         currentPlanId: plusPlanId,
         subscriptionEndDate: expired,
       });
+      ctx.prisma.subscriptionPlan.findUnique.mockImplementation(
+        fakePlanFindUnique([planRow(), freePlanRow()]),
+      );
       ctx.prisma.subscriptionPlan.findFirst.mockImplementation(
-        fakePlanFindFirst([planRow(), freePlanRow()]),
+        fakePlanFindFirst([freePlanRow()]),
       );
       // verify committed a fresh paid term after resolvePlan read the stale row:
       // the conditional update matches no row.
@@ -523,7 +622,8 @@ describe('PlanLimitsService', () => {
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
         subscriptionPlan: {
-          findFirst: fakePlanFindFirst([planRow(), freePlanRow()]),
+          findUnique: fakePlanFindUnique([planRow(), freePlanRow()]),
+          findFirst: fakePlanFindFirst([freePlanRow()]),
         },
       };
 
@@ -548,6 +648,7 @@ describe('PlanLimitsService', () => {
       });
       expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
       expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
+      expect(ctx.prisma.subscriptionPlan.findUnique).not.toHaveBeenCalled();
       expect(ctx.prisma.user.updateMany).not.toHaveBeenCalled();
     });
 
@@ -655,7 +756,8 @@ describe('PlanLimitsService', () => {
       // every پرو create is a cost with no gate behind it.
       expectNoUsageQueries(ctx);
       // One lookup (the plan itself) — the upgrade search never runs on allow.
-      expect(ctx.prisma.subscriptionPlan.findFirst).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.subscriptionPlan.findUnique).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
     });
 
     it('counts employees and cashRegisters against the plan ceiling', async () => {
@@ -855,7 +957,7 @@ describe('PlanLimitsService', () => {
         user: {
           findUnique: jest.fn().mockResolvedValue({ currentPlanId: doc.id }),
         },
-        subscriptionPlan: { findFirst: fakePlanFindFirst([doc]) },
+        subscriptionPlan: { findUnique: fakePlanFindUnique([doc]) },
       };
 
       await expect(
@@ -868,6 +970,7 @@ describe('PlanLimitsService', () => {
       });
       expect(ctx.prisma.user.findUnique).not.toHaveBeenCalled();
       expect(ctx.prisma.subscriptionPlan.findFirst).not.toHaveBeenCalled();
+      expect(ctx.prisma.subscriptionPlan.findUnique).not.toHaveBeenCalled();
     });
   });
 
