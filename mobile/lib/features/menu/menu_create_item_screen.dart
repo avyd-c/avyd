@@ -277,6 +277,8 @@ class _MenuCreateItemScreenState extends ConsumerState<MenuCreateItemScreen> {
         ? draft.validate()
         : const <String, String>{};
     final formError = draft.fieldErrors[menuEditFormErrorKey];
+    // شکست تازه‌سازی هم با فرم قبلی می‌ماند؛ هر دو خطا باید دیده شوند.
+    final failure = state.loadFailure ?? state.publishFailure;
 
     if (menu.categories.isEmpty) {
       return ListView(
@@ -324,12 +326,16 @@ class _MenuCreateItemScreenState extends ConsumerState<MenuCreateItemScreen> {
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.lg),
       children: <Widget>[
-        if (state.publishFailure != null) ...<Widget>[
+        if (failure != null) ...<Widget>[
           MenuErrorBanner(
-            message: localizeFailure(l10n, state.publishFailure!),
+            message: localizeFailure(l10n, failure),
             margin: EdgeInsets.zero,
-            onRetry: () => unawaited(_publish()),
-            onClose: controller.clearPublishFailure,
+            onRetry: state.loadFailure != null
+                ? () => unawaited(_open(force: true))
+                : () => unawaited(_publish()),
+            onClose: state.publishFailure == null
+                ? null
+                : controller.clearPublishFailure,
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
