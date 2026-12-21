@@ -252,7 +252,11 @@ for p in "${CANDIDATES[@]}"; do
   printf 'probing proxy: %s ... ' "$(redact_proxy "$p")"
   # A 200 from github.com through the proxy proves TCP + HTTP CONNECT work.
   # Kept short by PROXY_TIMEOUT so a dead proxy fails quickly.
-  if curl -x "$p" --max-time "$PROXY_TIMEOUT" -fsS -o /dev/null https://github.com 2>/dev/null; then
+  # --noproxy '' overrides any ambient NO_PROXY/no_proxy for this one call:
+  # without it curl skips the proxy for a host the caller already bypasses,
+  # so a dead proxy would be reported ok (#509). The no_proxy exported for
+  # the rest of the run is unchanged.
+  if curl -x "$p" --noproxy '' --max-time "$PROXY_TIMEOUT" -fsS -o /dev/null https://github.com 2>/dev/null; then
     printf 'ok\n'
     ACTIVE_PROXY="$p"
     break
