@@ -267,6 +267,18 @@ void main() {
     expect(state.orders.single.status, 'ready');
   });
 
+  test('جستجوی بلندتر از سقف با ۸۰ کاراکتر به repository می‌رسد (#507)', () async {
+    final repo = _FakeOrdersRepository(<OrderFeedPage>[_page('t1')]);
+    final container = _container(repo);
+    final controller = container.read(ordersControllerProvider.notifier);
+
+    expect(await controller.setFilters(search: 'x' * 100), isTrue);
+
+    // سقف ListOrdersDto: طولانی‌تر از ۸۰ کاراکتر به سرور نمی‌رود.
+    expect(repo.listCalls.single.search, hasLength(80));
+    expect(container.read(ordersControllerProvider).search, hasLength(80));
+  });
+
   test('چندصفحه‌ای: همان since و کِرسر صفحهٔ قبل، نه درخواست تکراری', () async {
     final repo = _FakeOrdersRepository(<OrderFeedPage>[
       _page('t0'), // یک دور کامل: since = t0
