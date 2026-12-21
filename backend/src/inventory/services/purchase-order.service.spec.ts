@@ -348,6 +348,66 @@ describe('PurchaseOrderService', () => {
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
+    it('forwards an employee actor to the stock-in that writes the ledger row', async () => {
+      const { service, purchaseOrderRepository, inventoryService } = setup();
+      const employeeId = randomUUID();
+      const line = poItemRow({ orderedQty: 10, receivedQty: 0 });
+      const order = poRow({ status: 'approved', items: [line] });
+      const receipt = receiptRow({ purchaseOrderId: order.id });
+      const batchId = randomUUID();
+      const transactionId = randomUUID();
+
+      purchaseOrderRepository.findOwnedById.mockResolvedValue(order);
+      purchaseOrderRepository.findReceipt
+        .mockResolvedValueOnce(null) // before the transaction
+        .mockResolvedValueOnce(null) // under the row lock: no concurrent receipt
+        .mockResolvedValue({
+          ...receipt,
+          lines: [
+            {
+              purchaseOrderItemId: line.id,
+              itemId: line.itemId,
+              qty: 6,
+              batchId,
+              transactionId,
+            },
+          ],
+        });
+      purchaseOrderRepository.createReceipt.mockResolvedValue(receipt);
+      inventoryService.stockIn.mockResolvedValue({
+        batch: { id: batchId, _id: batchId },
+        transaction: { id: transactionId, _id: transactionId },
+        balanceAfter: 6000,
+      });
+      purchaseOrderRepository.incrementReceived.mockResolvedValue(1);
+      purchaseOrderRepository.listItems.mockResolvedValue([
+        { ...line, receivedQty: 6 },
+      ]);
+      purchaseOrderRepository.updateStatus.mockResolvedValue(1);
+      purchaseOrderRepository.finishReceipt.mockResolvedValue(receipt);
+
+      await service.receive(
+        ownerId,
+        {
+          purchaseOrderId: order.id,
+          idempotencyKey: 'delivery-1',
+          items: [{ purchaseOrderItemId: line.id, qty: 6 }],
+        } as never,
+        employeeId,
+      );
+
+      // The actor id is forwarded unchanged; stockIn owns the users/employee
+      // FK split, so receive never writes an employee id into a users FK.
+      expect(inventoryService.stockIn).toHaveBeenCalledTimes(1);
+      expect(inventoryService.stockIn).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ itemId: line.itemId, qty: 6 }),
+        employeeId,
+        expect.anything(),
+        expect.objectContaining({ purchaseOrderItemId: line.id }),
+      );
+    });
+
     it('marks the order received once the last unit arrives', async () => {
       const { service, purchaseOrderRepository, inventoryService } = setup();
       const line = poItemRow({ orderedQty: 10, receivedQty: 6 });

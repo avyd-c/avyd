@@ -269,6 +269,29 @@ describe('InventoryService', () => {
       expect(result.batch._id).toBeTruthy();
     });
 
+    it('stores an employee actor in the employee FK, never in the users FK', async () => {
+      const { service, prisma, tx } = setup();
+      const employeeId = randomUUID();
+      const item = itemRow({ currentStock: 0 });
+      prisma.inventoryItem.findFirst.mockResolvedValue(item);
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 0 }]);
+      tx.stockBatch.create.mockResolvedValue(batchRow({ itemId: item.id }));
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+
+      await service.stockIn(
+        userId,
+        { itemId: item.id, qty: 1, unit: 'kg', unitPrice: 10 } as never,
+        employeeId,
+      );
+
+      expect(tx.inventoryTransaction.create).toHaveBeenCalledWith({
+        data: objectContaining({
+          createdBy: null,
+          createdByEmployeeId: employeeId,
+        }),
+      });
+    });
+
     it('links a purchase-order receipt to its ordered line and ledger reference', async () => {
       const { service, prisma, tx } = setup();
       const item = itemRow({ currentStock: 0 });
@@ -1303,6 +1326,9 @@ describe('InventoryService', () => {
         groupId: 'count-group-1',
         referenceType: 'INVENTORY_COUNT',
         notes: 'cyc count',
+        // The owner is its own tenant: the users FK keeps the id.
+        createdBy: userId,
+        createdByEmployeeId: null,
       });
       // Weighted cost of exactly what FIFO took: (3000×0.2 + 1000×0.5) / 4000.
       expect(row.data.unitCost).toBeCloseTo(0.275, 10);
@@ -1357,6 +1383,37 @@ describe('InventoryService', () => {
         data: { currentStock: { increment: 1000 } },
       });
       expect(result).toMatchObject({ balanceAfter: 6000 });
+    });
+
+    it('stores an employee actor in the employee FK of the adjustment row', async () => {
+      const { service, tx } = setup();
+      const employeeId = randomUUID();
+      const itemId = randomUUID();
+      tx.inventoryItem.findFirst.mockResolvedValue(
+        itemRow({ id: itemId, currentStock: 5000 }),
+      );
+      tx.$queryRaw.mockResolvedValue([{ currentStock: 5000 }]);
+      tx.stockBatch.findFirst.mockResolvedValue(batchRow({ unitCost: 0.5 }));
+      tx.stockBatch.create.mockResolvedValue(
+        batchRow({ itemId, initialQty: 1000, remainingQty: 1000 }),
+      );
+      tx.inventoryTransaction.create.mockResolvedValue({ id: randomUUID() });
+
+      await service.applyCountAdjustment(tx as never, {
+        ownerId: userId,
+        itemId,
+        deltaBase: 1000,
+        countId: randomUUID(),
+        groupId: 'count-group-9',
+        createdBy: employeeId,
+      });
+
+      const row = (
+        tx.inventoryTransaction.create.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown> };
+      // An employee id must never reach the users FK.
+      expect(row.data.createdBy).toBeNull();
+      expect(row.data.createdByEmployeeId).toBe(employeeId);
     });
 
     it('refuses a shortage the batches cannot cover unless the item allows negative stock', async () => {
@@ -1750,6 +1807,25 @@ describe('InventoryService', () => {
       const calls = ctx.prisma.inventoryTransaction.findMany.mock.calls;
       const scoped = calls[1][0] as { where: Record<string, unknown> };
       expect(scoped.where).toEqual({ userId, itemId });
+    });
+
+    it('keeps one actor id on the wire and hides the employee-only column', async () => {
+      const ctx = setup();
+      const employeeId = randomUUID();
+      const ownerRowId = randomUUID();
+      ctx.prisma.inventoryTransaction.findMany.mockResolvedValue([
+        { id: ownerRowId, createdBy: userId, createdByEmployeeId: null },
+        { id: randomUUID(), createdBy: null, createdByEmployeeId: employeeId },
+      ]);
+      ctx.prisma.inventoryTransaction.count.mockResolvedValue(2);
+
+      const out = await ctx.service.getTransactions(userId, {});
+
+      expect(out.transactions[0].createdBy).toBe(userId);
+      expect(out.transactions[1].createdBy).toBe(employeeId);
+      expect(out.transactions[0]._id).toBe(ownerRowId);
+      // The split is storage detail: the wire shape is unchanged.
+      expect('createdByEmployeeId' in out.transactions[1]).toBe(false);
     });
 
     it('bounds expiring batches by real stock and the day horizon', async () => {
