@@ -8,6 +8,7 @@ import 'package:avyd_mobile/core/orders/order_pagination.dart';
 import 'package:avyd_mobile/core/orders/orders_repository.dart';
 import 'package:avyd_mobile/core/realtime/feed_poller.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
+import 'package:avyd_mobile/core/validation/search_query.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -317,11 +318,13 @@ class OrdersController extends Notifier<OrdersState> {
     String? type,
     String? search,
   }) async {
+    // سقف `ListOrdersDto`: جستجوی بلندتر از ۸۰ کاراکتر ۴۰۰ می‌شود (#507).
+    final nextSearch = search == null ? state.search : capSearchQuery(search);
     // فیلتر تازه یعنی صفحهٔ اول: ردیف‌های فیلتر قبلی نباید با نتایج جدید قاطی شوند.
     state = _with(
       statusFilter: status ?? state.statusFilter,
       typeFilter: type ?? state.typeFilter,
-      search: search ?? state.search,
+      search: nextSearch,
       orders: const <OrderFeedItem>[],
       total: 0,
       page: 0,

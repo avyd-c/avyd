@@ -6,6 +6,7 @@ import 'package:avyd_mobile/core/format/persian_format.dart';
 import 'package:avyd_mobile/core/notifications/notification_center.dart';
 import 'package:avyd_mobile/core/realtime/orders_feed.dart';
 import 'package:avyd_mobile/core/theme/app_theme.dart';
+import 'package:avyd_mobile/core/validation/search_query.dart';
 import 'package:avyd_mobile/features/orders/orders_controller.dart';
 import 'package:avyd_mobile/features/orders/widgets/order_card.dart';
 import 'package:avyd_mobile/features/orders/widgets/orders_tools_sheet.dart';
@@ -13,6 +14,7 @@ import 'package:avyd_mobile/features/orders/widgets/status_chip.dart';
 import 'package:avyd_mobile/features/orders/widgets/summary_cards.dart';
 import 'package:avyd_mobile/l10n/gen/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -406,6 +408,9 @@ class _FiltersState extends ConsumerState<_Filters> {
           TextField(
             controller: _searchController,
             focusNode: _searchFocus,
+            inputFormatters: <TextInputFormatter>[
+              LengthLimitingTextInputFormatter(searchQueryMaxLength),
+            ],
             onChanged: (value) => unawaited(_debouncedSearch(value)),
             decoration: InputDecoration(
               hintText: widget.l10n.ordersSearchHint,
