@@ -134,6 +134,18 @@ export interface MenuState {
    * copy only on a same-slug, same-language quiet refresh.
    */
   menuCache: PublicMenuCache<menuType>;
+  /**
+   * Request id of the newest in-flight `getMenu` / `getMenus` (#499).
+   *
+   * Thunk answers arrive in completion order, not request order: a slower
+   * request for the menu the owner already left could otherwise commit after
+   * the fresh one and repaint the editor with another menu's tree (or the
+   * list with another page's rows). Pending records the latest id and only
+   * that id may commit its fulfilled/rejected action. Transient by nature:
+   * the persisted `menu` subset is only `menuCache` (see `store/index.ts`).
+   */
+  latestGetMenuRequestId: string | null;
+  latestGetMenusRequestId: string | null;
   pending: boolean;
   /**
    * Loading flag for `translateMenuText` alone.
@@ -162,6 +174,8 @@ export const initialMenuState: MenuState = {
   menusPage: 1,
   menusLimit: 20,
   menuCache: {},
+  latestGetMenuRequestId: null,
+  latestGetMenusRequestId: null,
   error: null,
   lastError: null,
   pending: false,
@@ -218,6 +232,10 @@ const menuSlice = createSlice({
   reducers: {
     clearMenu(state) {
       state.menu = null;
+      // Leaving the page must also invalidate the in-flight getMenu (#499):
+      // an answer that lands after unmount would otherwise still match
+      // "latest" and re-commit the menu this clear just dropped.
+      state.latestGetMenuRequestId = null;
     },
   },
   extraReducers(builder) {
@@ -237,13 +255,20 @@ const menuSlice = createSlice({
       setRejected(state, action)
     );
 
-    builder.addCase(getMenu.pending, setPending);
-    builder.addCase(getMenu.fulfilled, (state, action) =>
-      setFullMenu(state, action.payload)
-    );
-    builder.addCase(getMenu.rejected, (state, action) =>
-      setRejected(state, action)
-    );
+    builder.addCase(getMenu.pending, (state, action) => {
+      state.latestGetMenuRequestId = action.meta.requestId;
+      setPending(state);
+    });
+    builder.addCase(getMenu.fulfilled, (state, action) => {
+      // A slower answer for the menu the route already left is stale.
+      if (action.meta.requestId !== state.latestGetMenuRequestId) return;
+      setFullMenu(state, action.payload);
+    });
+    builder.addCase(getMenu.rejected, (state, action) => {
+      // A stale rejection must not paint an error over the newer request.
+      if (action.meta.requestId !== state.latestGetMenuRequestId) return;
+      setRejected(state, action);
+    });
 
     builder.addCase(getPublicMenu.pending, setPending);
     builder.addCase(getPublicMenu.fulfilled, (state, action) =>
@@ -301,8 +326,14 @@ const menuSlice = createSlice({
       setRejected(state, action)
     );
 
-    builder.addCase(getMenus.pending, setPending);
+    builder.addCase(getMenus.pending, (state, action) => {
+      state.latestGetMenusRequestId = action.meta.requestId;
+      setPending(state);
+    });
     builder.addCase(getMenus.fulfilled, (state, action) => {
+      // A page/search change can leave an older list request in flight; only
+      // the newest one may repaint the rows and their pager.
+      if (action.meta.requestId !== state.latestGetMenusRequestId) return;
       state.pending = false;
       state.error = null;
       const data = dataOf(action.payload) as menusListItemType[] | null;
@@ -312,9 +343,10 @@ const menuSlice = createSlice({
       state.menusPage = meta?.page ?? 1;
       state.menusLimit = meta?.limit ?? 20;
     });
-    builder.addCase(getMenus.rejected, (state, action) =>
-      setRejected(state, action)
-    );
+    builder.addCase(getMenus.rejected, (state, action) => {
+      if (action.meta.requestId !== state.latestGetMenusRequestId) return;
+      setRejected(state, action);
+    });
 
     builder.addCase(deleteMenu.pending, setPending);
     builder.addCase(deleteMenu.fulfilled, (state, action) => {

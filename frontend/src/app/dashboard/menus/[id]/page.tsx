@@ -229,9 +229,13 @@ export default function EditMenuPage() {
 
   useEffect(() => {
     if (!menu) return;
+    // The store can still hold another menu for a moment (a late response,
+    // or navigation before this route's request lands): never seed this
+    // route's editor from it.
+    if (menu.id !== id) return;
     if (initialisedIdRef.current === menu.id) return;
     initialise(menu);
-  }, [menu, initialise]);
+  }, [menu, id, initialise]);
 
   /**
    * An in-place refresh of the same menu — the whole-menu translation pass is
@@ -267,10 +271,12 @@ export default function EditMenuPage() {
 
   /** Ask for the menu once more and adopt the answer as the new baseline. */
   const rebaseline = useCallback(() => {
-    if (!menu?.id) return;
+    // Never refetch or re-pin for a menu the route is not showing: a stale
+    // store menu must not become this editor's baseline again.
+    if (!menu?.id || menu.id !== id) return;
     initialisedIdRef.current = null;
     dispatch(getMenu(menu.id));
-  }, [dispatch, menu?.id]);
+  }, [dispatch, id, menu?.id]);
 
   const draftController = useMemo<DraftController>(
     () => ({
@@ -545,7 +551,9 @@ export default function EditMenuPage() {
   const saveAll = useCallback(async (): Promise<boolean> => {
     if (savingRef.current) return false;
     const current = draft;
-    if (!menu?.id || !current || !baseline) return false;
+    // Never write through a menu the route is not showing: the store can
+    // still carry the previous one while this page's request is in flight.
+    if (!menu?.id || menu.id !== id || !current || !baseline) return false;
 
     const headerParse = editMenuHeaderSchema.safeParse(form.getValues());
     if (!headerParse.success) {
@@ -818,7 +826,7 @@ export default function EditMenuPage() {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [baseline, dispatch, draft, form, menu?.id, rebaseline, validateDraft]);
+  }, [baseline, dispatch, draft, form, id, menu?.id, rebaseline, validateDraft]);
 
   /** The save bar's «ذخیره و خروج»: leave only after the write succeeded. */
   const saveAndExit = useCallback(async () => {
@@ -826,7 +834,9 @@ export default function EditMenuPage() {
   }, [saveAll, router]);
 
   const handleDelete = () => {
-    if (!menu?.id) return;
+    // Same route-id defence as saveAll: a stale store menu must never drive
+    // a delete for the menu the route is not showing.
+    if (!menu?.id || menu.id !== id) return;
     dispatch(deleteMenu(menu.id))
       .unwrap()
       .then((res) => {
