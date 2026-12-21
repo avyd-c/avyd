@@ -363,6 +363,26 @@ describe('AdminService', () => {
       expect(authService.suspendTenant).toHaveBeenCalledWith(userId);
     });
 
+    it('revokes but never clears the blacklist when a role change also reactivates', async () => {
+      const { service, userService, authService } = setup();
+      userService.adminUpdateUser.mockResolvedValue({ user: {} });
+
+      await service.updateUser(userId, {
+        role: 'admin',
+        isActive: true,
+      } as never);
+
+      expect(authService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(authService.revokeAllSessions).toHaveBeenCalledWith(userId);
+      // Clearing after revoking would delete the bl_user cutoff the revoke
+      // just wrote, handing the old access tokens back until they expire.
+      expect(authService.clearAccountBlacklist).not.toHaveBeenCalled();
+      // The tenant restore is a different key: it still runs on reactivation.
+      expect(authService.restoreTenant).toHaveBeenCalledTimes(1);
+      expect(authService.restoreTenant).toHaveBeenCalledWith(userId);
+      expect(authService.suspendTenant).not.toHaveBeenCalled();
+    });
+
     it('touches no session when the update sends other fields only', async () => {
       const { service, userService, authService } = setup();
       userService.adminUpdateUser.mockResolvedValue({ user: {} });

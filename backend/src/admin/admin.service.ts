@@ -124,13 +124,20 @@ export class AdminService {
     // A tenancy suspension and a role change both invalidate access that was
     // granted under the old state: the former closes every employee of the
     // owner, the latter stops a demoted admin from using a stale role claim.
-    if (dto.isActive === false || dto.role !== undefined) {
+    const revoked = dto.isActive === false || dto.role !== undefined;
+    if (revoked) {
       await this.authService.revokeAllSessions(userId);
     }
     if (dto.isActive === false) {
       await this.authService.suspendTenant(userId);
     } else if (dto.isActive === true) {
-      await this.authService.clearAccountBlacklist(userId);
+      // #511: revocation wins over reactivation. `revokeAllSessions` writes the
+      // account-wide `bl_user` cutoff, so clearing it here would delete that
+      // cutoff and hand the revoked access tokens back until they expire.
+      // `restoreTenant` is a different key and still runs.
+      if (!revoked) {
+        await this.authService.clearAccountBlacklist(userId);
+      }
       await this.authService.restoreTenant(userId);
     }
     if (actorId !== undefined) {
