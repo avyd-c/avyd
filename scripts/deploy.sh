@@ -29,9 +29,10 @@
 # whether DEPLOY_PROFILE was set and which directory it deployed. Confirm the
 # profile before running it.
 #
-# TLS is opt-in (#214): when the root .env sets NGINX_CONF_FILE=nginx-tls.conf
-# this script also loads docker-compose.tls.yml, which publishes the 443 host
-# port. Without that setting the stack is HTTP-only and the overlay is absent.
+# TLS is opt-in (#214): when NGINX_CONF_FILE=nginx-tls.conf is set in the shell
+# or the root .env this script also loads docker-compose.tls.yml, which
+# publishes the 443 host port. Without that setting the stack is HTTP-only and
+# the overlay is absent.
 
 set -euo pipefail
 
@@ -47,8 +48,8 @@ usage() {
 usage: deploy.sh [prod|dev]
 
   prod  (default)  the production stack: docker-compose.yml, project avyd;
-                   with NGINX_CONF_FILE=nginx-tls.conf in .env also
-                   docker-compose.tls.yml (the opt-in 443 host port)
+                   with NGINX_CONF_FILE=nginx-tls.conf in the shell or .env
+                   also docker-compose.tls.yml (the opt-in 443 host port)
   dev              the development stack: docker-compose.dev.yml, project
                    avyd-dev (HTTP only)
 

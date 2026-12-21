@@ -273,7 +273,11 @@ fi
 # two shipped files are valid. The TLS template cannot start without both
 # certificate files, and COOKIE_SECURE=true without TLS makes the browser drop
 # the auth cookies over plain http (every request comes back unauthenticated).
-nginx_conf="$(env_value NGINX_CONF_FILE)"
+# The shell value wins over .env, exactly like deploy.sh and rollback.sh (#508).
+nginx_conf="${NGINX_CONF_FILE:-}"
+if [ -z "$nginx_conf" ]; then
+  nginx_conf="$(env_value NGINX_CONF_FILE)"
+fi
 nginx_conf="${nginx_conf:-nginx.conf}"
 tls_enabled=0
 case "$nginx_conf" in

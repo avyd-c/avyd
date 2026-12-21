@@ -215,6 +215,7 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
     MOCK_STATE_backend="${RUN_BACKEND_STATE:-running healthy}" \
     MOCK_READY="${RUN_READY:-ok}" MOCK_SMOKE_D_CODE="${RUN_SMOKE_D:-404}" \
     DEV_STORAGE_DRIVER="${RUN_SHELL_DEV_DRIVER:-}" \
+    NGINX_CONF_FILE="${RUN_SHELL_NGINX_CONF_FILE:-}" \
     "${extra[@]}" "$TMP/repo/scripts/$script" "${RUN_TARGET:-prod}" 2>&1)" && rc=0 || rc=$?
   out="${out//$'\r'/}"
 
@@ -260,6 +261,12 @@ run_case() { # <label> <script> <expect rc> <expect wait yes|no> [cause substrin
   fi
   if [ -n "${RUN_FORBID_COMPOSE_FILE:-}" ] && grep -qF -- "$RUN_FORBID_COMPOSE_FILE" "$TMP/files.log"; then
     why="$why files-has[$RUN_FORBID_COMPOSE_FILE];"
+  fi
+  # Exact file list (order included), so deploy and rollback are compared on
+  # the whole selection rather than on one filename being present (#508).
+  if [ -n "${RUN_EXPECT_COMPOSE_LIST:-}" ] && \
+    ! grep -qxF -- "$RUN_EXPECT_COMPOSE_LIST" "$TMP/files.log"; then
+    why="$why files-line!~[$RUN_EXPECT_COMPOSE_LIST];"
   fi
 
   if [ -z "$why" ]; then
@@ -450,14 +457,45 @@ RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
   RUN_QUOTE_ENV=1 RUN_EXPECT_COMPOSE_FILE=docker-compose.tls.yml \
   run_case deploy-nginx-tls-overlay-quoted deploy.sh 0 no 'RESULT          : PASS' PASS
-# 24. HTTP-only (the default): the overlay must not appear.
+# 24. HTTP-only (the default): the exact base list, and no overlay.
 RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+  RUN_EXPECT_COMPOSE_LIST='docker-compose.yml' \
   RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
   run_case rollback-http-no-tls-overlay rollback.sh 0 no 'RESULT          : PASS' PASS
-# 25. The dev stack stays HTTP-only even when the root .env selects TLS.
+# 25. The dev stack stays HTTP-only even when the root .env selects TLS: the
+# exact dev base list, never the prod file or the overlay.
 RUN_TARGET=dev RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+  RUN_EXPECT_COMPOSE_LIST='docker-compose.dev.yml' \
   RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
   run_case rollback-dev-never-tls-overlay rollback.sh 0 no 'RESULT          : PASS' PASS
+
+# 25a-25h. Issue #508: an exported NGINX_CONF_FILE is the documented deploy
+# interface, but rollback.sh read only .env, so a TLS rollback silently ran
+# without docker-compose.tls.yml and its HTTP smoke still passed. Both scripts
+# must select the SAME exact file list for the same environment: shell value
+# first, then .env (unquoted), no overlay when neither is set, and the shell
+# value wins when both are set.
+for script in deploy.sh rollback.sh; do
+  RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_SHELL_NGINX_CONF_FILE=nginx-tls.conf \
+    RUN_EXPECT_COMPOSE_LIST='docker-compose.yml docker-compose.tls.yml' \
+    run_case "$script-nginx-tls-from-shell" "$script" 0 no 'RESULT          : PASS' PASS
+  RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf \
+    RUN_EXPECT_COMPOSE_LIST='docker-compose.yml docker-compose.tls.yml' \
+    run_case "$script-nginx-tls-from-env" "$script" 0 no 'RESULT          : PASS' PASS
+  RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" \
+    RUN_EXPECT_COMPOSE_LIST='docker-compose.yml' \
+    RUN_FORBID_COMPOSE_FILE=docker-compose.tls.yml \
+    run_case "$script-nginx-http-no-overlay" "$script" 0 no 'RESULT          : PASS' PASS
+  RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx.conf \
+    RUN_SHELL_NGINX_CONF_FILE=nginx-tls.conf \
+    RUN_EXPECT_COMPOSE_LIST='docker-compose.yml docker-compose.tls.yml' \
+    run_case "$script-nginx-tls-shell-wins-over-env" "$script" 0 no 'RESULT          : PASS' PASS
+done
+# 25i. The .env path still goes through env_value, so a quoted
+# NGINX_CONF_FILE="nginx-tls.conf" selects the overlay on rollback too (#470).
+RUN_PROFILE=local RUN_SVCS="$LOCAL_SVCS" RUN_NGINX_CONF_FILE=nginx-tls.conf RUN_QUOTE_ENV=1 \
+  RUN_EXPECT_COMPOSE_LIST='docker-compose.yml docker-compose.tls.yml' \
+  run_case rollback-nginx-tls-from-env-quoted rollback.sh 0 no 'RESULT          : PASS' PASS
 
 # 26-29. Issue #340: rollback.sh runs the same #251 nginx -t then reload step
 # as deploy.sh, in the same order and with the same failure semantics.

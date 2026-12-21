@@ -15,6 +15,14 @@ ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-preflight-quoted.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
+# Run preflight through a symlink in a throwaway root. It derives ROOT from its
+# own path, so the TLS certificate check reads $TMP/root/nginx/tls (always
+# empty) instead of the real checkout, which may hold gitignored certs on a
+# server. Every case then stays deterministic.
+FAKE_ROOT="$TMP/root"
+mkdir -p "$FAKE_ROOT/scripts"
+ln -s "$ROOT/scripts/preflight.sh" "$FAKE_ROOT/scripts/preflight.sh"
+
 SENTINEL='quoted-sentinel-345'
 
 fail=0
@@ -40,7 +48,10 @@ run_case() { # <label> <JWT line> <want_rc> <want substring|-> <reject substring
   local env_file="$TMP/$label.env" out="$TMP/$label.out" rc=0
   make_env "$env_file" "$jwt" "$@"
   # local-dev keeps each case focused: no SMS gate, and Zarinpal only warns.
-  env DEPLOY_PROFILE=local-dev "$ROOT/scripts/preflight.sh" "$env_file" >"$out" 2>&1 || rc=$?
+  # NGINX_CONF_FILE is always set explicitly so an exported value in the
+  # caller's shell cannot leak into a case.
+  env DEPLOY_PROFILE=local-dev NGINX_CONF_FILE="${RUN_SHELL_NGINX_CONF_FILE:-}" \
+    "$FAKE_ROOT/scripts/preflight.sh" "$env_file" >"$out" 2>&1 || rc=$?
   local why=''
   [ "$rc" -eq "$want" ] || why="$why rc=$rc(want $want);"
   if [ "$want_msg" != - ] && ! grep -qF "$want_msg" "$out"; then
@@ -95,6 +106,15 @@ run_case dquoted-api-urls "JWT_ACCESS_SECRET=$SENTINEL" 0 'ok      JWT_ACCESS_SE
 # ... and unquoting must not turn a quoted wrong value into a pass.
 run_case dquoted-wrong-api-url "JWT_ACCESS_SECRET=$SENTINEL" 1 \
   'FAIL: NEXT_PUBLIC_API_URL' - 'NEXT_PUBLIC_API_URL="/v1"'
+
+# Issue #508: an exported NGINX_CONF_FILE is the documented deploy interface,
+# and deploy.sh/rollback.sh read it before .env. With no .env entry, preflight
+# must validate the shell value as TLS (the TLS branch names the cert files)
+# instead of falling back to HTTP-only nginx.conf.
+RUN_SHELL_NGINX_CONF_FILE=nginx-tls.conf run_case shell-tls-selects-tls \
+  "JWT_ACCESS_SECRET=$SENTINEL" 1 \
+  'FAIL: NGINX_CONF_FILE=nginx-tls.conf but certificate material is missing.' \
+  'NGINX_CONF_FILE=nginx.conf -> HTTP only'
 
 printf '\nharness: fail=%d\n' "$fail"
 exit "$fail"

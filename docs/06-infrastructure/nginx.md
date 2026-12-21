@@ -132,6 +132,10 @@ volumeهای داده (`postgres-data`، `redis-data`، `uploads-data`) دست�
 > `.env` خارج از git است: rollback خودکار deploy (که به commit برمی‌گردد) نمی‌تواند
 > `NGINX_CONF_FILE` یا `COOKIE_SECURE` را برگرداند. این دو را دستی به حالت HTTP برگردانید،
 > وگرنه nginx با قالب TLS و بدون گواهی بالا نمی‌آید یا کوکی‌ها روی http از بین می‌روند.
+>
+> توجه: اگر `NGINX_CONF_FILE` در shell فعلی export شده باشد، همان مقدار بر `.env` مقدم
+> است (deploy/rollback/preflight اول shell را می‌خوانند)؛ برای برگشت به HTTP آن را هم
+> `unset NGINX_CONF_FILE` کنید.
 
 ## به‌روزرسانی
 
