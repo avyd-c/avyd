@@ -243,9 +243,13 @@ export default function EditMenuPage() {
 
   useEffect(() => {
     if (!menu) return;
+    // The store can still hold another menu for a moment (a late response,
+    // or navigation before this route's request lands): never seed this
+    // route's editor from it.
+    if (menu.id !== id) return;
     if (initialisedIdRef.current === menu.id) return;
     initialise(menu);
-  }, [menu, initialise]);
+  }, [menu, id, initialise]);
 
   /**
    * An in-place refresh of the same menu — the whole-menu translation pass is
@@ -289,7 +293,9 @@ export default function EditMenuPage() {
    * re-baselined", not "the request was sent".
    */
   const rebaseline = useCallback(async () => {
-    if (!menu?.id) return;
+    // Never refetch or re-pin for a menu the route is not showing: a stale
+    // store menu must not become this editor's baseline again (#499).
+    if (!menu?.id || menu.id !== id) return;
     initialisedIdRef.current = null;
     try {
       const res = await dispatch(getMenu(menu.id)).unwrap();
@@ -301,7 +307,7 @@ export default function EditMenuPage() {
       // it was built from.
       initialisedIdRef.current = menu.id;
     }
-  }, [dispatch, initialise, menu?.id]);
+  }, [dispatch, id, initialise, menu?.id]);
 
   /**
    * Remember one completed DELETE in both halves of the editor state.
@@ -591,7 +597,9 @@ export default function EditMenuPage() {
   const saveAll = useCallback(async (): Promise<boolean> => {
     if (savingRef.current) return false;
     const current = draft;
-    if (!menu?.id || !current || !baseline) return false;
+    // Never write through a menu the route is not showing: the store can
+    // still carry the previous one while this page's request is in flight.
+    if (!menu?.id || menu.id !== id || !current || !baseline) return false;
 
     const headerParse = editMenuHeaderSchema.safeParse(form.getValues());
     if (!headerParse.success) {
@@ -875,6 +883,7 @@ export default function EditMenuPage() {
     dispatch,
     draft,
     form,
+    id,
     menu?.id,
     rebaseline,
     recordSettledDelete,
@@ -887,7 +896,9 @@ export default function EditMenuPage() {
   }, [saveAll, router]);
 
   const handleDelete = () => {
-    if (!menu?.id) return;
+    // Same route-id defence as saveAll: a stale store menu must never drive
+    // a delete for the menu the route is not showing.
+    if (!menu?.id || menu.id !== id) return;
     dispatch(deleteMenu(menu.id))
       .unwrap()
       .then((res) => {
