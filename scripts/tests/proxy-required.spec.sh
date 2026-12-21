@@ -14,6 +14,28 @@ ln -s "$ROOT/scripts/update-with-proxy.sh" "$TMP/repo/scripts/update-with-proxy.
 cat > "$TMP/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >> "${MOCK_CALL_LOG:?}"
+# Mimic curl's NO_PROXY handling (regression #509): --noproxy overrides the
+# environment. An empty value bypasses nothing (the proxy is forced), '*' or a
+# list containing github.com connects directly, and any other list bypasses
+# nothing either. Without --noproxy, NO_PROXY/no_proxy decides.
+noproxy='__UNSET__'
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    --noproxy) noproxy="${args[i + 1]:-}" ;;
+    --noproxy=*) noproxy="${args[i]#--noproxy=}" ;;
+  esac
+done
+bypass=0
+if [ "$noproxy" = '__UNSET__' ]; then
+  case " ${NO_PROXY:-} ${no_proxy:-} " in *github.com*) bypass=1 ;; esac
+elif [ -n "$noproxy" ]; then
+  case ",$noproxy," in
+    *',*'*) bypass=1 ;;
+    *',github.com,'*) bypass=1 ;;
+  esac
+fi
+[ "$bypass" -eq 1 ] && exit 0
 exit "${MOCK_CURL_RC:-0}"
 MOCK
 
@@ -219,5 +241,37 @@ if grep -q 'proxy.example:8080' "$TMP/preset-after.env"; then
 else
   ok 'pre-set proxy: the temporary proxy is gone afterwards'
 fi
+
+# 7. Regression #509: an ambient NO_PROXY must not let the probe succeed
+#    without touching the proxy. The mocked curl behaves like curl (a host
+#    matched by NO_PROXY is reached directly), so a dead proxy is only
+#    rejected when the probe passes --noproxy ''.
+MOCK_CURL_RC=1
+: > "$TMP/noproxy.log"
+if MOCK_CALL_LOG="$TMP/noproxy.log" MOCK_CURL_RC=1 PATH="$TMP/bin:$PATH" \
+    env -u PROXY_URL -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+        -u all_proxy -u ALL_PROXY \
+        NO_PROXY=github.com no_proxy=github.com PROXY_TIMEOUT=1 \
+    "$TMP/repo/scripts/update-with-proxy.sh" prod --proxy http://dead.proxy:9999 \
+    > "$TMP/noproxy.out" 2>&1; then
+  bad 'ambient NO_PROXY: a dead proxy is not selected'
+else
+  rc=$?
+  if [ "$rc" -ne 0 ] \
+      && grep -Fq 'unreachable' "$TMP/noproxy.out" \
+      && grep -Fq 'no proxy was reachable' "$TMP/noproxy.out"; then
+    ok 'ambient NO_PROXY: a dead proxy is rejected by the probe'
+  else
+    bad "ambient NO_PROXY: a dead proxy is rejected by the probe (got $rc)"
+    sed -n '1,40p' "$TMP/noproxy.out"
+  fi
+fi
+if grep -Fq -- '--noproxy' "$TMP/noproxy.log"; then
+  ok 'ambient NO_PROXY: the probe passes --noproxy'
+else
+  bad 'ambient NO_PROXY: the probe passes --noproxy'
+  cat "$TMP/noproxy.log"
+fi
+MOCK_CURL_RC=0
 
 exit "$fail"
