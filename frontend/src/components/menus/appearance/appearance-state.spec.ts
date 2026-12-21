@@ -4,6 +4,7 @@ import {
   appearanceFromMenu,
   appearanceSummary,
   appearanceUpdatePayload,
+  previewItemsFor,
   resolvedAccentOf,
   resolvedCardStyleOf,
   withAlpha,
@@ -178,5 +179,34 @@ describe("withAlpha", () => {
   it("returns a non-hex value unchanged rather than guessing", () => {
     expect(withAlpha("red", 0.5)).toBe("red");
     expect(withAlpha("#fff", 0.5)).toBe("#fff");
+  });
+});
+
+describe("previewItemsFor", () => {
+  const cappuccino = { name: "کاپوچینو", price: 85000 };
+  const latte = { name: "لاته", price: 95000 };
+  const mocha = { name: "موکا", price: 105000 };
+
+  it("falls back to the two sample items only when the category is empty", () => {
+    const fallback = previewItemsFor(undefined);
+    expect(fallback.map((item) => item.name)).toEqual(["کاپوچینو", "لاته"]);
+    expect(previewItemsFor([])).toEqual(fallback);
+    expect(previewItemsFor(null)).toEqual(fallback);
+  });
+
+  it("renders exactly one real item and never appends a sample", () => {
+    expect(previewItemsFor([cappuccino])).toEqual([cappuccino]);
+  });
+
+  it("keeps the first two real items", () => {
+    expect(previewItemsFor([latte, mocha])).toEqual([latte, mocha]);
+    expect(previewItemsFor([latte, mocha, cappuccino])).toEqual([latte, mocha]);
+  });
+
+  it("returns a new array and leaves the caller's list untouched", () => {
+    const items = [latte, mocha, cappuccino];
+    const preview = previewItemsFor(items);
+    expect(preview).not.toBe(items);
+    expect(items).toEqual([latte, mocha, cappuccino]);
   });
 });

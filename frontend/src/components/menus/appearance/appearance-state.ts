@@ -166,3 +166,30 @@ export function withAlpha(hex: string, alpha: number): string {
     .padStart(2, "0");
   return `#${match[1]}${byte}`;
 }
+
+/** A menu entry exactly as the appearance preview prints it. */
+export interface MenuPreviewItem {
+  name: string;
+  price: number;
+  description?: string;
+}
+
+const FALLBACK_ITEMS: MenuPreviewItem[] = [
+  { name: "کاپوچینو", price: 85000, description: "اسپرسو با شیر بخارپز" },
+  { name: "لاته", price: 95000, description: "شیر مخملی و اسپرسو" },
+];
+
+/**
+ * The (at most two) items the preview paints.
+ *
+ * Real items win whenever the category has at least one; the samples exist
+ * only so an empty category still shows a menu card. Concatenating the samples
+ * with the real list before slicing (the old behaviour) previewed a one-item
+ * category as the real item plus an invented «کاپوچینو», which the review step
+ * then presented as what the customer would see.
+ */
+export function previewItemsFor(
+  items?: MenuPreviewItem[] | null
+): MenuPreviewItem[] {
+  return items?.length ? items.slice(0, 2) : FALLBACK_ITEMS.slice();
+}
