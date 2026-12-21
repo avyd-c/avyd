@@ -13,13 +13,13 @@ import {
 } from "@/features/menu/appearance";
 import { formatPrice } from "@/libs/price";
 import { cn } from "@/libs/utils";
-import { withAlpha } from "./appearance-state";
+import {
+  previewItemsFor,
+  withAlpha,
+  type MenuPreviewItem,
+} from "./appearance-state";
 
-export interface MenuPreviewItem {
-  name: string;
-  price: number;
-  description?: string;
-}
+export type { MenuPreviewItem };
 
 interface MenuAppearancePreviewProps {
   theme?: MenuThemeId;
@@ -32,11 +32,6 @@ interface MenuAppearancePreviewProps {
   compact?: boolean;
   className?: string;
 }
-
-const FALLBACK_ITEMS: MenuPreviewItem[] = [
-  { name: "کاپوچینو", price: 85000, description: "اسپرسو با شیر بخارپز" },
-  { name: "لاته", price: 95000, description: "شیر مخملی و اسپرسو" },
-];
 
 /**
  * A realistic mini menu painted with the current appearance.
@@ -65,7 +60,7 @@ export function MenuAppearancePreview({
     MENU_THEME_OPTIONS.find((option) => option.id === resolved.theme)?.label ??
     resolved.theme;
   const accentLabel = menuAccentMeta(resolved.accent).label;
-  const previewItems = [...(items ?? []), ...FALLBACK_ITEMS].slice(0, 2);
+  const previewItems = previewItemsFor(items);
   const category = categoryName?.trim() || "نوشیدنی‌های گرم";
 
   const surfaceStyle = { backgroundColor: palette.surface };
