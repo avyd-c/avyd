@@ -123,6 +123,57 @@ describe("buildUserUpdateBody", () => {
     expect(typeof body.isActive).toBe("boolean");
   });
 
+  it("sends isActive: true when reactivating from the fresh server original", () => {
+    // After a deactivation save the original must be the inactive row, so
+    // re-checking «فعال» is a real change and reaches the backend (#497).
+    const fresh: AdminUserDetail = { ...user, isActive: false };
+    const body = buildUserUpdateBody(fresh, {
+      ...valuesFromUser(fresh),
+      isActive: true,
+    });
+
+    expect(body.isActive).toBe(true);
+    expect(typeof body.isActive).toBe("boolean");
+  });
+
+  it("drops a reactivation while the original is still the pre-save row", () => {
+    // The pre-save original still says active: the re-check looks unchanged
+    // and is silently omitted, which is the bug fixed by re-baselining the
+    // form after every save (#497).
+    const stale: AdminUserDetail = { ...user, isActive: true };
+    const body = buildUserUpdateBody(stale, {
+      ...valuesFromUser(stale),
+      isActive: true,
+    });
+
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("does not resend role on a name-only save once the original is fresh", () => {
+    // The role change was already saved; the fresh original carries it, so an
+    // unrelated edit must not revoke that user's sessions again (#497).
+    const fresh: AdminUserDetail = { ...user, role: "admin" };
+    const body = buildUserUpdateBody(fresh, {
+      ...valuesFromUser(fresh),
+      name: "کافه رُز جدید",
+    });
+
+    expect(body.name).toBe("کافه رُز جدید");
+    expect(body).not.toHaveProperty("role");
+    expect(body).not.toHaveProperty("isActive");
+  });
+
+  it("resends role while the original is still the pre-save row", () => {
+    const stale: AdminUserDetail = { ...user, role: "user" };
+    const body = buildUserUpdateBody(stale, {
+      ...valuesFromUser(stale),
+      role: "admin",
+      name: "کافه رُز جدید",
+    });
+
+    expect(body.role).toBe("admin");
+  });
+
   it("treats a missing role/isActive on the loaded user as the form defaults", () => {
     const body = buildUserUpdateBody(
       { _id: user._id },

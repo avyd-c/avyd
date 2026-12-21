@@ -172,7 +172,19 @@ export function EditUserForm() {
         payload.workingHours = { sat: "" };
       else delete payload.workingHours;
       const formData = objectToFormData(payload);
-      const res = await api.post<ApiEnvelope<unknown>>(`/admin/user/${id}`, formData);
+      // The update response carries the saved row (the same `{ user }` shape
+      // as the detail read), so it replaces the local original. Keeping the
+      // pre-save user here made the next diff compare against stale state:
+      // a reactivation was dropped and an already-saved role was resent,
+      // revoking sessions for nothing (#497).
+      const res = await api.post<ApiEnvelope<{ user: AdminUserDetail }>>(
+        `/admin/user/${id}`,
+        formData,
+      );
+      const saved = userDetailFromEnvelope(res.data);
+      setUser(saved);
+      setHourDrafts({});
+      form.reset(valuesFromUser(saved));
       setSuccess(res.data?.message ?? "ذخیره شد");
     } catch (err) {
       setError(getErrorMessage(err));

@@ -36,9 +36,9 @@ export interface AdminUserDetail {
 }
 
 /**
- * `GET /admin/user/:id` returns the user inside a `{ user }` wrapper, and the
- * global envelope wraps that again. Unwrap the envelope exactly once so the
- * form receives the user itself, not `{ user }`.
+ * `GET /admin/user/:id` and `POST /admin/user/:id` both return the user inside
+ * a `{ user }` wrapper, and the global envelope wraps that again. Unwrap the
+ * envelope exactly once so the form receives the user itself, not `{ user }`.
  */
 export function userDetailFromEnvelope(
   envelope: ApiEnvelope<{ user: AdminUserDetail }>,
