@@ -339,7 +339,30 @@ describe('InventoryCountService', () => {
       expect(repo.claimStatus).not.toHaveBeenCalled();
     });
 
-    it('moves a fully counted draft to counted with its actor', async () => {
+    it('moves a fully counted draft to counted with the owner in the users FK', async () => {
+      const { service, repo } = setup();
+      const count = countRow({
+        lines: [lineRow({ countedQty: 5, variance: -95 })],
+      });
+      repo.findOwnedById.mockResolvedValue(count);
+      repo.claimStatus.mockResolvedValue(1);
+
+      await service.submit(ownerId, ownerId, { countId: count.id } as never);
+
+      expect(repo.claimStatus).toHaveBeenCalledWith(
+        ownerId,
+        count.id,
+        ['draft'],
+        expect.objectContaining({
+          status: 'counted',
+          countedBy: ownerId,
+          countedByEmployeeId: null,
+          countedAt: expect.any(Date) as unknown,
+        }),
+      );
+    });
+
+    it('stores an employee actor in the employee FK, never in the users FK', async () => {
       const { service, repo } = setup();
       const count = countRow({
         lines: [lineRow({ countedQty: 5, variance: -95 })],
@@ -354,9 +377,8 @@ describe('InventoryCountService', () => {
         count.id,
         ['draft'],
         expect.objectContaining({
-          status: 'counted',
-          countedBy: actorId,
-          countedAt: expect.any(Date) as unknown,
+          countedBy: null,
+          countedByEmployeeId: actorId,
         }),
       );
     });
@@ -407,7 +429,7 @@ describe('InventoryCountService', () => {
         balanceAfter: 0,
       });
 
-      await service.approve(ownerId, actorId, { countId: count.id } as never);
+      await service.approve(ownerId, ownerId, { countId: count.id } as never);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       // The status claim is the idempotency gate: it carries the actor, the
@@ -418,7 +440,8 @@ describe('InventoryCountService', () => {
         ['counted'],
         expect.objectContaining({
           status: 'approved',
-          approvedBy: actorId,
+          approvedBy: ownerId,
+          approvedByEmployeeId: null,
           resultingGroupId: expect.any(String) as unknown,
         }),
         tx,
@@ -438,7 +461,7 @@ describe('InventoryCountService', () => {
         itemId: shortage.itemId,
         deltaBase: -2,
         countId: count.id,
-        createdBy: actorId,
+        createdBy: ownerId,
       });
       expect(second).toMatchObject({ itemId: surplus.itemId, deltaBase: 3 });
       // Both rows of one approval share one ledger group.
@@ -452,6 +475,40 @@ describe('InventoryCountService', () => {
       ).toBe(tx);
       // Low-stock crossings are released only after the commit.
       expect(inventoryService.flushLowStockInbox).toHaveBeenCalledWith(tx);
+    });
+
+    it('stores an employee approver in the employee FK and forwards the actor id', async () => {
+      const { service, repo, inventoryService, tx } = setup();
+      const count = countRow({
+        status: 'counted',
+        lines: [lineRow({ variance: -2, countedQty: 98 })],
+      });
+      repo.findOwnedById.mockResolvedValue(count);
+      repo.claimStatus.mockResolvedValue(1);
+      inventoryService.applyCountAdjustment.mockResolvedValue({
+        transactionId: randomUUID(),
+        balanceAfter: 0,
+      });
+
+      await service.approve(ownerId, actorId, { countId: count.id } as never);
+
+      expect(repo.claimStatus).toHaveBeenCalledWith(
+        ownerId,
+        count.id,
+        ['counted'],
+        expect.objectContaining({
+          approvedBy: null,
+          approvedByEmployeeId: actorId,
+        }),
+        tx,
+      );
+      const adjustment = (
+        inventoryService.applyCountAdjustment.mock
+          .calls[0] as unknown as unknown[]
+      )[1] as Record<string, unknown>;
+      // The actor id is forwarded unchanged; the ledger write splits it into
+      // the users/employee FK pair.
+      expect(adjustment.createdBy).toBe(actorId);
     });
 
     it('refuses approval when the plan has no inventory, writing nothing', async () => {
@@ -651,6 +708,24 @@ describe('InventoryCountService', () => {
           },
         ],
       });
+    });
+
+    it('folds an employee actor back into the single wire id', async () => {
+      const { service, repo } = setup();
+      const employeeId = randomUUID();
+      const count = countRow({
+        countedBy: null,
+        countedByEmployeeId: employeeId,
+        approvedBy: null,
+        approvedByEmployeeId: employeeId,
+      });
+      repo.findOwnedById.mockResolvedValue(count);
+
+      const out = await service.getById(ownerId, count.id);
+
+      // The wire keeps one id per actor, exactly as before the split.
+      expect(out.countedBy).toBe(employeeId);
+      expect(out.approvedBy).toBe(employeeId);
     });
 
     it('reads one owned count and reports a foreign id as absent', async () => {

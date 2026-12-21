@@ -693,6 +693,11 @@ model Employee {
   shifts         Shift[]
   orders         Order[]
   stockProposals StockProposal[]        @relation("StockProposalProposerEmployee")
+  // #501: employee actors of inventory operations, kept apart from the users
+  // FKs those rows also carry for owner/admin actors.
+  inventoryCountsCounted       InventoryCount[]       @relation("InventoryCountCounterEmployee")
+  inventoryCountsApproved      InventoryCount[]       @relation("InventoryCountApproverEmployee")
+  inventoryTransactionsCreated InventoryTransaction[] @relation("InventoryTransactionCreatorEmployee")
 
   @@index([ownerId, createdAt(sort: Desc)])
   @@map("employees")
@@ -1549,12 +1554,17 @@ model InventoryTransaction {
   createdBy String? @db.Uuid
   creator   User?   @relation("InventoryTransactionCreator", fields: [createdBy], references: [id], onDelete: SetNull)
 
+  // #501: an employee actor is stored here, never in the users FK above.
+  createdByEmployeeId String?   @db.Uuid
+  creatorEmployee     Employee? @relation("InventoryTransactionCreatorEmployee", fields: [createdByEmployeeId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@index([userId, itemId, createdAt(sort: Desc)])
   @@index([userId, type, createdAt(sort: Desc)])
   @@index([batchId])
+  @@index([createdByEmployeeId])
   @@map("inventory_transactions")
 }
 
@@ -1733,8 +1743,15 @@ model InventoryCount {
   countedBy String? @db.Uuid
   counter   User?   @relation("InventoryCountCounter", fields: [countedBy], references: [id], onDelete: SetNull)
 
+  // #501: an employee actor is stored here, never in the users FK above.
+  countedByEmployeeId String?   @db.Uuid
+  counterEmployee     Employee? @relation("InventoryCountCounterEmployee", fields: [countedByEmployeeId], references: [id], onDelete: SetNull)
+
   approvedBy String? @db.Uuid
   approver   User?   @relation("InventoryCountApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  approvedByEmployeeId String?   @db.Uuid
+  approverEmployee     Employee? @relation("InventoryCountApproverEmployee", fields: [approvedByEmployeeId], references: [id], onDelete: SetNull)
 
   countedAt   DateTime? @db.Timestamptz(3)
   approvedAt  DateTime? @db.Timestamptz(3)
@@ -1750,6 +1767,8 @@ model InventoryCount {
 
   @@index([ownerId, status, createdAt(sort: Desc)])
   @@index([ownerId, createdAt(sort: Desc)])
+  @@index([countedByEmployeeId])
+  @@index([approvedByEmployeeId])
   @@map("inventory_counts")
 }
 

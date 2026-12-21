@@ -113,6 +113,24 @@ export class InventoryCountService {
     await this.planLimits.assertFeatureAllowed(ownerId, 'inventory');
   }
 
+  /**
+   * Splits one actor id into the users FK and the employee FK (#501).
+   *
+   * An owner/admin token is its own tenant (`actorId === ownerId`), so it
+   * stays in the users column exactly as before. An employee token carries
+   * `userId = employee.id` with the owner's id beside it; writing that id into
+   * a users FK is the bug PostgreSQL rejects, so it goes to the employee
+   * column instead (the StockProposal pattern).
+   */
+  private splitActor(
+    ownerId: string,
+    actorId: string,
+  ): { user: string | null; employee: string | null } {
+    return actorId === ownerId
+      ? { user: ownerId, employee: null }
+      : { user: null, employee: actorId };
+  }
+
   // ------------------------------------------------------------------ writes
 
   async create(ownerId: string, dto: CreateInventoryCountDto) {
@@ -227,6 +245,7 @@ export class InventoryCountService {
     if (count.lines.some((line) => line.countedQty === null)) {
       throw new BadRequestException('inventory.count_incomplete');
     }
+    const actor = this.splitActor(ownerId, actorId);
     const claimed = await this.countRepo.claimStatus(
       ownerId,
       count.id,
@@ -234,7 +253,8 @@ export class InventoryCountService {
       {
         status: 'counted',
         countedAt: new Date(),
-        countedBy: actorId,
+        countedBy: actor.user,
+        countedByEmployeeId: actor.employee,
       },
     );
     if (claimed === 0) {
@@ -256,6 +276,7 @@ export class InventoryCountService {
       throw new ConflictException('inventory.count_not_approvable');
     }
     const groupId = randomUUID();
+    const actor = this.splitActor(ownerId, actorId);
     let txRef: Prisma.TransactionClient | undefined;
     await this.prisma.$transaction(async (tx) => {
       txRef = tx;
@@ -266,7 +287,8 @@ export class InventoryCountService {
         {
           status: 'approved',
           approvedAt: new Date(),
-          approvedBy: actorId,
+          approvedBy: actor.user,
+          approvedByEmployeeId: actor.employee,
           resultingGroupId: groupId,
         },
         tx,
@@ -376,8 +398,10 @@ export class InventoryCountService {
       id: row.id,
       status: row.status as InventoryCountStatus,
       notes: row.notes,
-      countedBy: row.countedBy ?? null,
-      approvedBy: row.approvedBy ?? null,
+      // #501: the wire keeps one id per actor; the employee column is only
+      // the storage side of an employee actor.
+      countedBy: row.countedBy ?? row.countedByEmployeeId ?? null,
+      approvedBy: row.approvedBy ?? row.approvedByEmployeeId ?? null,
       countedAt: row.countedAt ?? null,
       approvedAt: row.approvedAt ?? null,
       cancelledAt: row.cancelledAt ?? null,

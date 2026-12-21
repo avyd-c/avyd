@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import type {
   InventoryItem,
+  InventoryTransaction,
   Prisma,
   StockProposal,
 } from '../../generated/prisma/client';
@@ -273,6 +274,41 @@ export class InventoryService {
    */
   private async assertReceiptsAllowed(userId: string): Promise<void> {
     await this.planLimits.assertFeatureAllowed(userId, 'receipts');
+  }
+
+  // ----------------------------------------------------------------- actors
+
+  /**
+   * Splits one actor id into the two FK columns of an inventory ledger row
+   * (#501).
+   *
+   * An owner/admin token is its own tenant (`actorId === ownerId`), so it
+   * stays in the users column exactly as before. An employee token carries
+   * `userId = employee.id` with the owner's id beside it; the employee id must
+   * never reach a users FK, so it goes to the employee column instead. Every
+   * ledger write resolves its actor here, so no call site can drift.
+   */
+  private actorColumns(
+    ownerId: string,
+    actorId?: string | null,
+  ): { createdBy: string | null; createdByEmployeeId: string | null } {
+    const actor = actorId ?? ownerId;
+    return actor === ownerId
+      ? { createdBy: ownerId, createdByEmployeeId: null }
+      : { createdBy: null, createdByEmployeeId: actor };
+  }
+
+  /**
+   * One ledger row on the wire (#501). `createdBy` keeps its single-id shape
+   * by folding the employee column back into it, and the employee-only column
+   * is dropped so an existing client never sees a new field.
+   */
+  private toTransactionWire(row: InventoryTransaction) {
+    const { createdByEmployeeId: employeeActor, ...rest } = row;
+    return withWireId({
+      ...rest,
+      createdBy: row.createdBy ?? employeeActor ?? null,
+    });
   }
 
   // ------------------------------------------------------------------ setup
@@ -557,7 +593,7 @@ export class InventoryService {
     return {
       item: withWireId(item),
       batches: withWireIds(batches),
-      transactions: withWireIds(transactions),
+      transactions: transactions.map((row) => this.toTransactionWire(row)),
       valuation,
     };
   }
@@ -651,7 +687,7 @@ export class InventoryService {
           referenceId: link?.referenceId ?? '',
           itemNameSnapshot: item.name,
           notes: dto.notes ?? '',
-          createdBy: createdBy ?? userId,
+          ...this.actorColumns(userId, createdBy),
         },
       });
       await tx.inventoryItem.update({
@@ -660,7 +696,7 @@ export class InventoryService {
       });
       return {
         batch: withWireId(batch),
-        transaction: withWireId(transaction),
+        transaction: this.toTransactionWire(transaction),
         balanceAfter,
       };
     };
@@ -909,7 +945,7 @@ export class InventoryService {
             referenceId: input.referenceId ?? '',
             itemNameSnapshot: item.name,
             notes: input.notes ?? '',
-            createdBy: input.createdBy,
+            ...this.actorColumns(userId, input.createdBy),
           };
         });
       await tx.inventoryTransaction.createMany({ data: rows });
@@ -1096,7 +1132,7 @@ export class InventoryService {
             referenceId: input.referenceId ?? '',
             itemNameSnapshot: item.name,
             notes: input.notes ?? '',
-            createdBy: input.createdBy,
+            ...this.actorColumns(userId, input.createdBy),
           };
         },
       );
@@ -1201,7 +1237,7 @@ export class InventoryService {
             referenceId: '',
             itemNameSnapshot: item.name,
             notes: dto.notes ?? '',
-            createdBy: createdBy ?? userId,
+            ...this.actorColumns(userId, createdBy),
           },
         });
         await tx.inventoryItem.update({
@@ -1231,7 +1267,7 @@ export class InventoryService {
         );
         return {
           batch: withWireId(batch),
-          transaction: withWireId(transaction),
+          transaction: this.toTransactionWire(transaction),
           balanceAfter,
         };
       };
@@ -1380,7 +1416,7 @@ export class InventoryService {
           referenceId: input.countId,
           itemNameSnapshot: item.name,
           notes,
-          createdBy: input.createdBy,
+          ...this.actorColumns(input.ownerId, input.createdBy),
         },
       });
       await tx.inventoryItem.update({
@@ -1468,7 +1504,7 @@ export class InventoryService {
         referenceId: input.countId,
         itemNameSnapshot: item.name,
         notes,
-        createdBy: input.createdBy,
+        ...this.actorColumns(input.ownerId, input.createdBy),
       },
     });
     await tx.inventoryItem.update({
@@ -1897,7 +1933,7 @@ export class InventoryService {
       this.prisma.inventoryTransaction.count({ where }),
     ]);
     return {
-      transactions: withWireIds(transactions),
+      transactions: transactions.map((row) => this.toTransactionWire(row)),
       total,
       page,
       limit,
