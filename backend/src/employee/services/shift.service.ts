@@ -48,9 +48,9 @@ function groupByEmployeeId<T extends { employeeId: string | null }>(
  * Clock-in and close are both transactional row-lock operations: the register
  * lock serializes opens on one register so at most one open shift exists, and
  * the shift lock serializes closes so two requests cannot both snapshot and
- * write totals. Open reads derive live cash from the orders; the close
- * snapshots cash-only totals and the shift update in one `$transaction`, so the
- * snapshot and the row are never written separately. An order that commits
+ * write totals. Open reads derive live cash from the tender ledger; the close
+ * snapshots cash tender totals and the shift update in one `$transaction`, so
+ * the snapshot and the row are never written separately. A tender that commits
  * after the snapshot is outside the closed window by definition.
  */
 @Injectable()
@@ -258,24 +258,32 @@ export class ShiftService {
         // close: two concurrent closes cannot both write.
         await this.lockOpenShift(tx, shift.id);
 
-        // Cash only is in the drawer. Card/credit/unknown never inflate the
-        // expected cash; orderCount stays the count of every non-cancelled
-        // order in the window, so the activity figure is not narrowed by
-        // payment method.
+        // Cash in the drawer comes from the tender ledger, not the order's
+        // creation-time paymentMethod: an order created as cash may be settled
+        // by card and vice versa, and a split payment puts only part of its
+        // total in the drawer. Refunds are deliberately not subtracted:
+        // OrderRefund records an amount with no payment method, so the schema
+        // cannot say whether cash left the drawer (an outside-order debt
+        // settlement is the same: an AuditLog row, not a cash ledger). The
+        // figure is gross cash tendered. orderCount stays the count of every
+        // non-cancelled order in the window, so the activity figure is not
+        // narrowed by method.
         let cashSalesTotal = 0;
         let orderCount = 0;
         if (shift.cashRegisterId) {
-          const aggregate = await tx.order.aggregate({
+          const cashTenders = await tx.orderTender.aggregate({
             where: {
-              userId: ownerId,
-              cashRegisterId: shift.cashRegisterId,
+              method: 'cash',
               createdAt: { gte: shift.clockInAt, lte: closedAt },
-              status: { not: 'cancelled' },
-              paymentMethod: 'cash',
+              order: {
+                userId: ownerId,
+                cashRegisterId: shift.cashRegisterId,
+                status: { not: 'cancelled' },
+              },
             },
-            _sum: { total: true },
+            _sum: { amount: true },
           });
-          cashSalesTotal = aggregate._sum.total ?? 0;
+          cashSalesTotal = cashTenders._sum.amount ?? 0;
           orderCount = await tx.order.count({
             where: {
               userId: ownerId,
@@ -326,10 +334,14 @@ export class ShiftService {
   }
 
   /**
-   * Live cash for an open shift: cash, non-cancelled orders on the register
-   * since clock-in. Closed shifts (and shifts without a register) keep the
-   * totals stored at close time. The values are passed as serializer extras so
-   * the wire shape is unchanged.
+   * Live cash for an open shift: cash tenders on the register since clock-in.
+   * Closed shifts (and shifts without a register) keep the totals stored at
+   * close time. The values are passed as serializer extras so the wire shape
+   * is unchanged.
+   *
+   * #493: the sum is the tender ledger's cash rows, the same derivation as
+   * clockOut, so an open shift and its close report the same number for the
+   * same data. An order's creation-time paymentMethod is not consulted.
    */
   private async liveCashFields(shift: {
     ownerId: string;
@@ -339,17 +351,19 @@ export class ShiftService {
     openingCash: number;
   }): Promise<{ cashSalesTotal?: number; expectedCash?: number }> {
     if (shift.status !== 'open' || !shift.cashRegisterId) return {};
-    const aggregate = await this.prisma.order.aggregate({
+    const cashTenders = await this.prisma.orderTender.aggregate({
       where: {
-        userId: shift.ownerId,
-        cashRegisterId: shift.cashRegisterId,
+        method: 'cash',
         createdAt: { gte: shift.clockInAt, lte: new Date() },
-        status: { not: 'cancelled' },
-        paymentMethod: 'cash',
+        order: {
+          userId: shift.ownerId,
+          cashRegisterId: shift.cashRegisterId,
+          status: { not: 'cancelled' },
+        },
       },
-      _sum: { total: true },
+      _sum: { amount: true },
     });
-    const cashSalesTotal = aggregate._sum.total ?? 0;
+    const cashSalesTotal = cashTenders._sum.amount ?? 0;
     return {
       cashSalesTotal,
       expectedCash: (shift.openingCash ?? 0) + cashSalesTotal,
