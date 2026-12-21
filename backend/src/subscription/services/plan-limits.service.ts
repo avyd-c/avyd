@@ -135,10 +135,18 @@ export class PlanLimitsService {
    * The plan whose limits apply to this owner.
    *
    * Falls back to the seeded `free` row for every reason a reference can fail —
-   * absent user, absent reference, malformed id, dangling id, retired plan — so
-   * an owner is never left without a plan to enforce. Only a missing `free` row
-   * is fatal: that means the seeder never ran, and guessing a ceiling would
-   * hand a deployment free use of everything it is meant to meter.
+   * absent user, absent reference, malformed id, dangling id, a retired plan
+   * with no recorded term, an expired term past its grace window — so an owner
+   * is never left without a plan to enforce. Only a missing `free` row is
+   * fatal: that means the seeder never ran, and guessing a ceiling would hand
+   * a deployment free use of everything it is meant to meter.
+   *
+   * `isActive` never invalidates a live reference: it means "this plan is
+   * still offered", not "this owner's reference is still valid". A retired
+   * plan keeps applying to its existing subscribers until `subscriptionEndDate`
+   * (plus the grace window) ends their term; only a retired plan with no term
+   * recorded at all falls back to free. The catalogue and purchase paths are
+   * where the flag belongs, and they still filter on it.
    *
    * `db` is the caller's transaction when this runs inside one (#322): the
    * interactive transaction already holds a connection, so opening a second
@@ -160,9 +168,12 @@ export class PlanLimitsService {
     // `currentPlan` is a scalar FK now (`currentPlanId`). There is no
     // populated document to unwrap, only a nullable UUID to validate.
     const referencedId = toUuidOrNull(user?.currentPlanId);
+    // By id alone: `isActive` is "is this plan still offered", never "is this
+    // reference still valid". A plan an admin retired keeps applying to the
+    // owners who already paid for it until their term ends.
     const referenced = referencedId
-      ? await db.subscriptionPlan.findFirst({
-          where: { id: referencedId, isActive: true },
+      ? await db.subscriptionPlan.findUnique({
+          where: { id: referencedId },
         })
       : null;
 
@@ -201,6 +212,13 @@ export class PlanLimitsService {
           });
           return free;
         }
+      }
+      // A retired plan is grandfathered only while a term is recorded: with
+      // no end date there is no paid period to keep, so the free plan answers.
+      // Read-only, like the old fallback - only an expiry rewrites the row.
+      if (referenced.isActive === false && !end && referenced.key !== 'free') {
+        const free = await this.findFreePlan(db);
+        if (free) return free;
       }
       return withPlanLimits(referenced);
     }
