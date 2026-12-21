@@ -237,6 +237,92 @@ void main() {
       expect(state.draft?.categoryId, 'cat-2');
     });
 
+    test('تازه‌سازی ناموفق پیش‌نویس دارای تغییر و منوی قبلی را نگه می‌دارد', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      controller
+        ..editName('چای')
+        ..editPrice(50000);
+      repository.detailFailure = _httpFailure(500);
+
+      expect(await controller.open(_menuId, force: true), isFalse);
+
+      final state = container.read(menuCreateControllerProvider);
+      expect(state.loading, isFalse);
+      expect(state.loadFailure?.kind, FailureKind.server);
+      expect(state.draft?.name, 'چای');
+      expect(state.draft?.price, 50000);
+      expect(state.menu?.categories, hasLength(2));
+    });
+
+    test('پس از شکست، تلاش دوبارهٔ موفق دستهٔ حذف‌شده را جابه‌جا می‌کند', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId); // cat-1 انتخاب می‌شود
+      controller
+        ..editName('چای')
+        ..editPrice(50000);
+      repository.detailFailure = _httpFailure(500);
+      await controller.open(_menuId, force: true);
+
+      final fresh = _menu(
+        categories: const <MenuCategory>[
+          MenuCategory(id: 'cat-2', name: 'دسر', items: <MenuItem>[]),
+        ],
+      );
+      repository
+        ..detailFailure = null
+        ..menu = fresh;
+
+      expect(await controller.open(_menuId, force: true), isTrue);
+
+      final state = container.read(menuCreateControllerProvider);
+      expect(state.loadFailure, isNull);
+      expect(state.menu, fresh);
+      expect(state.draft?.name, 'چای');
+      expect(state.draft?.price, 50000);
+      expect(state.draft?.categoryId, 'cat-2');
+    });
+
+    test('شکست باز کردن منوی دیگر پیش‌نویس منوی قبلی را نمی‌برد', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      controller
+        ..editName('چای')
+        ..editPrice(50000);
+      repository.detailFailure = _httpFailure(500);
+
+      expect(await controller.open('other-menu'), isFalse);
+
+      final state = container.read(menuCreateControllerProvider);
+      expect(state.menuId, 'other-menu');
+      expect(state.draft, isNull);
+      expect(state.menu, isNull);
+      expect(state.loadFailure?.kind, FailureKind.server);
+    });
+
+    test('شکست تازه‌سازی پیش‌نویس تمیز را دست‌نخورده نگه می‌دارد', () async {
+      final repository = _FakeMenuRepository();
+      final container = _container(repository);
+      final controller = container.read(menuCreateControllerProvider.notifier);
+      await controller.open(_menuId);
+      final before = container.read(menuCreateControllerProvider).draft;
+      repository.detailFailure = _httpFailure(500);
+
+      expect(await controller.open(_menuId, force: true), isFalse);
+
+      final state = container.read(menuCreateControllerProvider);
+      expect(state.draft, before);
+      expect(state.draft?.hasChanges, isFalse);
+      expect(state.menu?.categories, hasLength(2));
+      expect(state.loadFailure?.kind, FailureKind.server);
+    });
+
     test('درخت مرورِ هم‌محتوا کش را کهنه نمی‌کند', () async {
       final repository = _FakeMenuRepository();
       final container = _container(repository);

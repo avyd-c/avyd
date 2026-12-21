@@ -131,6 +131,7 @@ class MenuCreateController extends Notifier<MenuCreateItemState> {
         !isMenuTreeStale(ref, menuId, state.menu)) {
       return true;
     }
+    final previousMenu = state.menuId == menuId ? state.menu : null;
     final previousDraft = state.menuId == menuId ? state.draft : null;
     final request = ++_epoch;
     state = MenuCreateItemState(menuId: menuId, loading: true);
@@ -162,8 +163,12 @@ class MenuCreateController extends Notifier<MenuCreateItemState> {
       if (!ref.mounted || request != _epoch) {
         return false;
       }
+      // شکست تازه‌سازی پیش‌نویس دارای تغییر و منوی قبلی را نمی‌ریزد؛ فقط
+      // خطا را اضافه می‌کند تا بنر بالای همان فرم دیده شود.
       state = MenuCreateItemState(
         menuId: menuId,
+        menu: previousMenu,
+        draft: previousDraft,
         loading: false,
         loadFailure: failure,
       );
