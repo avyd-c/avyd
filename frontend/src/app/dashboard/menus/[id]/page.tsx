@@ -69,6 +69,7 @@ import {
   collectMenuIds,
   draftFromMenu,
   firstIssueMessage,
+  forgetSettledDeletes,
   isDraftDirty,
   isHeaderDirty,
   itemChanged,
@@ -183,6 +184,15 @@ export default function EditMenuPage() {
    * failure deliberately leaves it set so the refetch cannot discard edits.
    */
   const initialisedIdRef = useRef<string | null>(null);
+  /**
+   * Ids whose DELETE the server already answered in this editor session.
+   *
+   * A removed row keeps its id in the draft, and the save sequencer reads the
+   * draft as what still needs deleting. Without this record a retry re-sends a
+   * completed DELETE, the backend answers 404, and every later save aborts at
+   * that row. Cleared whenever the draft is re-baselined from the server.
+   */
+  const settledDeletesRef = useRef<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   // `saving` drives the button; this drives the handler, because two clicks in
   // the same tick both read the same render's `false`.
@@ -222,6 +232,10 @@ export default function EditMenuPage() {
       // meaning "different from what the server holds" after a save or a
       // discard.
       form.reset(headerDefaults(loaded));
+      // The record belongs to the snapshot it was made against: a fresh
+      // server answer re-baselines the draft, so nothing in it is settled
+      // any more.
+      settledDeletesRef.current = new Set();
       initialisedIdRef.current = loaded.id;
     },
     [form]
@@ -265,12 +279,44 @@ export default function EditMenuPage() {
     }
   }, [menu, draft, baseline, form]);
 
-  /** Ask for the menu once more and adopt the answer as the new baseline. */
-  const rebaseline = useCallback(() => {
+  /**
+   * Ask for the menu once more and adopt the answer as the new baseline.
+   *
+   * Awaited by a save before it releases its lock: until the refreshed menu is
+   * adopted the draft still holds the rows the save just wrote, and unlocking
+   * earlier would let a second click re-send them. Adopting here (rather than
+   * waiting for the effect) is what makes the await mean "the draft is
+   * re-baselined", not "the request was sent".
+   */
+  const rebaseline = useCallback(async () => {
     if (!menu?.id) return;
     initialisedIdRef.current = null;
-    dispatch(getMenu(menu.id));
-  }, [dispatch, menu?.id]);
+    try {
+      const res = await dispatch(getMenu(menu.id)).unwrap();
+      const refreshed = (res?.data ?? null) as LoadedMenu | null;
+      if (refreshed) initialise(refreshed);
+    } catch {
+      // The failure is already in the menu slice (the page renders its error
+      // or stale state); the owner's draft stays as it is, pinned to the menu
+      // it was built from.
+      initialisedIdRef.current = menu.id;
+    }
+  }, [dispatch, initialise, menu?.id]);
+
+  /**
+   * Remember one completed DELETE in both halves of the editor state.
+   *
+   * The draft is what the next save reads for removals, so the settled row has
+   * to leave it or the retry re-sends the delete. The baseline loses it too:
+   * the server no longer holds it, and keeping it there would read as an
+   * unsaved change forever.
+   */
+  const recordSettledDelete = useCallback((id: string) => {
+    settledDeletesRef.current.add(id);
+    const settled = settledDeletesRef.current;
+    setDraft((live) => (live ? forgetSettledDeletes(live, settled) : live));
+    setBaseline((live) => (live ? forgetSettledDeletes(live, settled) : live));
+  }, []);
 
   const draftController = useMemo<DraftController>(
     () => ({
@@ -664,11 +710,14 @@ export default function EditMenuPage() {
       }
 
       // (c) Removals. Deleting a category cascades to its items, so an item
-      // inside one needs no request of its own.
+      // inside one needs no request of its own. Each success is recorded
+      // before the next request: a later failure must not make the retry
+      // re-send a DELETE the server already answered.
       for (const category of current.categories) {
         if (!category.removed || !category.id) continue;
         const res = await dispatch(deleteCategory(category.id)).unwrap();
         lastMessage = res.message;
+        recordSettledDelete(category.id);
       }
 
       // (d) Categories that already exist and have moved.
@@ -725,6 +774,7 @@ export default function EditMenuPage() {
             if (!item.id) continue;
             const res = await dispatch(deleteItem(item.id)).unwrap();
             lastMessage = res.message;
+            recordSettledDelete(item.id);
             continue;
           }
           const itemBase = base?.items.find((i) => i.key === item.key);
@@ -802,9 +852,11 @@ export default function EditMenuPage() {
       }
 
       // (g) The server answered with the menu it now holds; read it back and
-      // start the next edit from there.
+      // start the next edit from there. The save lock is held until that
+      // answer is adopted, so the button cannot come back while the draft
+      // still holds the rows this run just wrote.
       notifySuccess(lastMessage, "منو ذخیره شد");
-      rebaseline();
+      await rebaseline();
       return true;
     } catch (err) {
       // (h) Stop where it stopped. The refetch refreshes the store for display
@@ -818,7 +870,16 @@ export default function EditMenuPage() {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [baseline, dispatch, draft, form, menu?.id, rebaseline, validateDraft]);
+  }, [
+    baseline,
+    dispatch,
+    draft,
+    form,
+    menu?.id,
+    rebaseline,
+    recordSettledDelete,
+    validateDraft,
+  ]);
 
   /** The save bar's «ذخیره و خروج»: leave only after the write succeeded. */
   const saveAndExit = useCallback(async () => {

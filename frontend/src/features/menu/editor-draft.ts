@@ -636,6 +636,52 @@ export function captureNewId(
   return added.length === 1 ? added[0] : undefined;
 }
 
+/* ------------------------------------------------------ delete bookkeeping */
+
+/**
+ * The ids whose DELETE the server already answered.
+ *
+ * The save sequencer reads the draft as the list of what still needs deleting,
+ * but a removed row keeps its id after its delete succeeded. Without a record
+ * of the completed deletes a retry (a second click, or a save that failed on a
+ * later request) re-sends them, the backend answers 404 for the now-missing
+ * row, and every later save aborts at the same place. The record is scoped to
+ * one loaded snapshot: it is cleared whenever the draft is re-baselined from
+ * the server.
+ */
+export type SettledDeletes = ReadonlySet<string>;
+
+/**
+ * Drop the rows whose delete was settled from a draft.
+ *
+ * Only ids in `settled` are dropped: a failed delete adds nothing to the set,
+ * so its row keeps its id and the next run still sends it (and the first 404
+ * stays reportable). Every other row is returned as it was, edits included.
+ *
+ * Applied to both halves of the editor state: the server no longer holds the
+ * row, so keeping it in the draft would re-send the delete, and keeping it in
+ * the baseline would keep the editor dirty forever.
+ */
+export function forgetSettledDeletes(
+  draft: MenuDraft,
+  settled: SettledDeletes
+): MenuDraft {
+  if (settled.size === 0) return draft;
+  return {
+    ...draft,
+    categories: draft.categories
+      .filter((category) => !(category.id && settled.has(category.id)))
+      .map((category) => {
+        const items = category.items.filter(
+          (item) => !(item.id && settled.has(item.id))
+        );
+        return items.length === category.items.length
+          ? category
+          : { ...category, items };
+      }),
+  };
+}
+
 /**
  * The first Persian message a zod schema produced.
  *
