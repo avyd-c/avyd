@@ -494,6 +494,102 @@ describe('EmployeeService', () => {
       expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
     });
 
+    // #494: a password change is a credential change, so it must end every
+    // live session exactly like deactivation and the self-service change.
+    it('revokes every session when the update changes the password', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockResolvedValue(employeeRow());
+
+      await ctx.service.update(ownerId, employeeId, {
+        password: 'new-secret',
+      } as never);
+
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledWith(
+        employeeId,
+      );
+      // The owner is editing someone else; their own session must survive.
+      expect(ctx.tokenService.revokeAllSessions).not.toHaveBeenCalledWith(
+        ownerId,
+      );
+      expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
+    });
+
+    it('touches no session when the update only changes registers or permissions', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.cashRegister.findMany.mockResolvedValue([{ id: registerB }]);
+      ctx.prisma.employee.update.mockResolvedValue(employeeRow());
+
+      await ctx.service.update(ownerId, employeeId, {
+        position: 'صندوق‌دار',
+        permissions: ['orders:read'],
+        cashRegisterIds: [registerB],
+      } as never);
+
+      expect(ctx.tokenService.revokeAllSessions).not.toHaveBeenCalled();
+      expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
+    });
+
+    it('revokes once when the password changes and the employee is deactivated', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockResolvedValue(
+        employeeRow({ isActive: false }),
+      );
+
+      await ctx.service.update(ownerId, employeeId, {
+        password: 'new-secret',
+        isActive: false,
+      } as never);
+
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledWith(
+        employeeId,
+      );
+      expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
+    });
+
+    it('revokes nothing when the update write fails', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());
+      ctx.prisma.employee.update.mockRejectedValue(new Error('write failed'));
+
+      await expect(
+        ctx.service.update(ownerId, employeeId, {
+          password: 'new-secret',
+        } as never),
+      ).rejects.toThrow('write failed');
+
+      // Revocation only happens after the committed write.
+      expect(ctx.tokenService.revokeAllSessions).not.toHaveBeenCalled();
+      expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
+    });
+
+    it('revokes but never clears the blacklist when the password changes while re-activating', async () => {
+      const ctx = setup();
+      ctx.prisma.employee.findFirst.mockResolvedValue(
+        employeeRow({ isActive: false }),
+      );
+      ctx.prisma.employee.update.mockResolvedValue(
+        employeeRow({ isActive: true }),
+      );
+
+      await ctx.service.update(ownerId, employeeId, {
+        password: 'new-secret',
+        isActive: true,
+      } as never);
+
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledTimes(1);
+      expect(ctx.tokenService.revokeAllSessions).toHaveBeenCalledWith(
+        employeeId,
+      );
+      // Clearing after revoking would delete the bl_user cutoff the revoke
+      // just wrote, handing the old sessions back.
+      expect(ctx.tokenService.clearAccountBlacklist).not.toHaveBeenCalled();
+    });
+
     it('rejects an invalid register and performs no update at all', async () => {
       const ctx = setup();
       ctx.prisma.employee.findFirst.mockResolvedValue(employeeRow());

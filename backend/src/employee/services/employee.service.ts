@@ -207,7 +207,12 @@ export class EmployeeService {
         );
         return row;
       });
-      if (dto.isActive === false) {
+      // #494: a password change is a credential change, so it ends every live
+      // session exactly like deactivation and the self-service change.
+      // Revocation wins over re-activation on purpose: `revokeAllSessions`
+      // writes the account-wide `bl_user` cutoff, and clearing it afterwards
+      // would undo the revocation. A password edit never clears the blacklist.
+      if (dto.isActive === false || dto.password) {
         await this.tokenService.revokeAllSessions(emp.id);
       } else if (dto.isActive === true) {
         await this.tokenService.clearAccountBlacklist(emp.id);
