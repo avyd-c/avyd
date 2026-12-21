@@ -119,6 +119,10 @@ class OrderSummaryCards extends StatelessWidget {
                         : theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w700,
                   ),
+                  // یک خط با ellipsis، مثل لیبل بالا؛ ارتفاع نوار
+                  // (summary_strip_height.dart) یک خط عدد را فرض می‌کند (#503).
+                  maxLines: summaryValueMaxLines,
+                  overflow: summaryValueOverflow,
                 ),
               ],
             ),
