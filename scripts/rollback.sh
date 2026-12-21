@@ -64,8 +64,8 @@ usage() {
 usage: rollback.sh [prod|dev] [<good-sha>]
 
   prod  (default)  the production stack: docker-compose.yml, project avyd;
-                   with NGINX_CONF_FILE=nginx-tls.conf in .env also
-                   docker-compose.tls.yml (the opt-in 443 host port)
+                   with NGINX_CONF_FILE=nginx-tls.conf in the shell or .env
+                   also docker-compose.tls.yml (the opt-in 443 host port)
   dev              the development stack: docker-compose.dev.yml, project
                    avyd-dev (HTTP only)
 
@@ -209,9 +209,9 @@ env_value() {
 
 # One list for every compose invocation in this script, built exactly as
 # deploy.sh builds it (#340). The TLS overlay only adds the 443 host mapping
-# (#214), so it is opt-in: a production rollback uses it only when the root
-# .env selects the TLS template. The dev stack stays HTTP-only and never gets
-# the overlay.
+# (#214), so it is opt-in: a production rollback uses it only when
+# NGINX_CONF_FILE selects the TLS template. The dev stack stays HTTP-only and
+# never gets the overlay.
 #
 # This is a copy, not a shared function, for the reason in the header: a
 # rollback must keep working while the deploy path is being changed. Keep the
@@ -219,10 +219,19 @@ env_value() {
 COMPOSE_FILES=(-f "$CFILE")
 # Names the host template file the nginx section compares (#469).
 NGINX_TEMPLATE_FILE=nginx/nginx.conf
-if [ "$TARGET" = prod ] &&
-  [ "$(env_value NGINX_CONF_FILE)" = nginx-tls.conf ]; then
-  COMPOSE_FILES+=(-f docker-compose.tls.yml)
-  NGINX_TEMPLATE_FILE=nginx/nginx-tls.conf
+if [ "$TARGET" = prod ]; then
+  # #508: mirror deploy.sh exactly, shell value first and .env second. The
+  # exported variable is the documented deploy interface, and reading only
+  # .env let a rollback drop the TLS overlay while its HTTP smoke still
+  # passed. This stays a copy (see the header), so keep both in step.
+  nginx_conf_file="${NGINX_CONF_FILE:-}"
+  if [ -z "$nginx_conf_file" ] && [ -f .env ]; then
+    nginx_conf_file="$(env_value NGINX_CONF_FILE)"
+  fi
+  if [ "$nginx_conf_file" = nginx-tls.conf ]; then
+    COMPOSE_FILES+=(-f docker-compose.tls.yml)
+    NGINX_TEMPLATE_FILE=nginx/nginx-tls.conf
+  fi
 fi
 COMPOSE_DISPLAY="${COMPOSE_FILES[*]}"
 
