@@ -7,6 +7,7 @@ import {
   categoryDirty,
   draftFromMenu,
   firstIssueMessage,
+  forgetSettledDeletes,
   isDraftDirty,
   isHeaderDirty,
   itemChanged,
@@ -437,6 +438,105 @@ describe("captureNewId", () => {
     expect(captureNewId(collectMenuIds(noItems), withNew)).toBe("cat-2");
     expect(captureNewId(new Set(), { categories: [] })).toBeUndefined();
     expect(captureNewId(collectMenuIds(loaded()), null)).toBeUndefined();
+  });
+});
+
+describe("forgetSettledDeletes", () => {
+  const base = draftFromMenu(loaded());
+
+  it("drops a removed row with an id once its delete settled", () => {
+    const draft: MenuDraft = {
+      ...base,
+      categories: [{ ...base.categories[0], removed: true }],
+    };
+
+    const next = forgetSettledDeletes(draft, new Set(["cat-1"]));
+    expect(next.categories).toHaveLength(0);
+  });
+
+  it("keeps a removed row whose delete did not settle, id and all", () => {
+    // A failed delete adds nothing to the settled set: the row stays so the
+    // retry still sends it and the first 404 stays reportable.
+    const draft: MenuDraft = {
+      ...base,
+      categories: [
+        {
+          ...base.categories[0],
+          removed: true,
+          items: [{ ...base.categories[0].items[0], removed: true }],
+        },
+      ],
+    };
+
+    const next = forgetSettledDeletes(draft, new Set());
+    expect(next).toBe(draft);
+    expect(next.categories[0].removed).toBe(true);
+    expect(next.categories[0].id).toBe("cat-1");
+    expect(next.categories[0].items[0].removed).toBe(true);
+    expect(next.categories[0].items[0].id).toBe("item-1");
+  });
+
+  it("drops one settled item and keeps its category and its siblings", () => {
+    const draft: MenuDraft = {
+      ...base,
+      categories: [
+        {
+          ...base.categories[0],
+          items: [
+            { ...base.categories[0].items[0], removed: true },
+            item({ key: "item-2", id: "item-2", name: "چای" }),
+          ],
+        },
+      ],
+    };
+
+    const next = forgetSettledDeletes(draft, new Set(["item-1"]));
+    expect(next.categories).toHaveLength(1);
+    expect(next.categories[0].id).toBe("cat-1");
+    expect(next.categories[0].items.map((row) => row.id)).toEqual(["item-2"]);
+    expect(next.categories[0].items[0].name).toBe("چای");
+  });
+
+  it("leaves unrelated rows and their edits untouched", () => {
+    const draft: MenuDraft = {
+      ...base,
+      categories: [
+        { ...base.categories[0], removed: true },
+        {
+          key: "cat-2",
+          id: "cat-2",
+          name: "نوشیدنی‌ها",
+          image: "",
+          translations: [],
+          items: [item({ key: "item-2", id: "item-2", name: "چای" })],
+        },
+      ],
+    };
+
+    const next = forgetSettledDeletes(draft, new Set(["cat-1"]));
+    expect(next.categories.map((category) => category.key)).toEqual(["cat-2"]);
+    expect(next.categories[0].items[0].name).toBe("چای");
+  });
+
+  it("never drops a row the server has not given an id yet", () => {
+    const draft: MenuDraft = {
+      ...base,
+      categories: [
+        ...base.categories,
+        {
+          key: "new-cat",
+          name: "دسرها",
+          image: "",
+          translations: [],
+          items: [],
+        },
+      ],
+    };
+
+    // Keys are not ids: a settled id can never hide an unsaved row.
+    const next = forgetSettledDeletes(draft, new Set(["new-cat"]));
+    expect(next.categories).toHaveLength(2);
+    expect(next.categories[1].key).toBe("new-cat");
   });
 });
 

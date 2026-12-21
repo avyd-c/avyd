@@ -14,6 +14,10 @@ import 'package:flutter/painting.dart';
 ///
 /// اندازه‌های فونت از تایپوگرافی M3 آمده‌اند؛ اگر `textTheme` عوض شود این‌ها
 /// هم باید عوض شوند.
+///
+/// فرمول یک خط لیبل و یک خط عدد را فرض می‌کند؛ کارت باید عدد را با
+/// [summaryValueMaxLines] و [summaryValueOverflow] در همان یک خط نگه دارد،
+/// وگرنه در ۲۰۰٪ متن یک عدد چهاررقمی به دو خط می‌شکند و سرریز می‌شود (#503).
 double stripHeight(TextScaler textScaler) {
   final labelHeight = textScaler.scale(_labelFontSize) * _labelLineHeight;
   final valueHeight = textScaler.scale(_valueFontSize) * _valueLineHeight;
@@ -41,3 +45,13 @@ const double _headroom = 16;
 
 /// حداقل ارتفاع نوار: همان ۹۲dp طراحی در مقیاس ۱.۰.
 const double _minHeight = 92;
+
+/// عدد هر کارت خلاصه در یک خط می‌ماند تا فرمول [stripHeight] معتبر بماند.
+///
+/// شمار هر وضعیت از تجمع همهٔ زمان‌ها می‌آید و به یک رقم محدود نیست؛ در ۲۰۰٪
+/// متن یک عدد چهاررقمی (مثل `۱٬۲۳۴`) بدون این محدودیت به دو خط ۶۴dp می‌شکست
+/// و نوار ۱۴۰dp سرریز می‌شد (#503).
+const int summaryValueMaxLines = 1;
+
+/// عدد بلندتر از عرض کارت با ellipsis کوتاه می‌شود، نه با شکستن خط.
+const TextOverflow summaryValueOverflow = TextOverflow.ellipsis;

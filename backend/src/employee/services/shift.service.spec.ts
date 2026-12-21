@@ -79,9 +79,11 @@ function setup() {
       updateMany: jest.fn(),
       findUnique: jest.fn(),
     },
-    order: {
-      aggregate: jest.fn().mockResolvedValue({ _sum: { total: 0 } }),
-      count: jest.fn().mockResolvedValue(0),
+    order: { count: jest.fn().mockResolvedValue(0) },
+    // #493: drawer cash is the cash tender sum, not the order's recorded
+    // payment method.
+    orderTender: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
     },
   };
   // The callback form runs against the same delegates: the open checks and
@@ -95,9 +97,9 @@ function setup() {
       findMany: jest.fn(),
       aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: {} }),
     },
-    order: {
-      findMany: jest.fn(),
-      aggregate: jest.fn().mockResolvedValue({ _sum: { total: 0 } }),
+    order: { findMany: jest.fn() },
+    orderTender: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
     },
     $transaction: jest.fn(runTransaction),
   };
@@ -144,7 +146,7 @@ function calledBefore(first: jest.Mock, second: jest.Mock) {
 
 /** Every Prisma delegate call a read makes, so N+1 growth is visible. */
 function prismaCalls(ctx: ReturnType<typeof setup>): number {
-  const { employee, shift, order, $transaction } = ctx.prisma;
+  const { employee, shift, order, orderTender, $transaction } = ctx.prisma;
   return [
     employee.findFirst,
     employee.findMany,
@@ -152,7 +154,7 @@ function prismaCalls(ctx: ReturnType<typeof setup>): number {
     shift.findMany,
     shift.aggregate,
     order.findMany,
-    order.aggregate,
+    orderTender.aggregate,
     $transaction,
   ].reduce((count, mock) => count + mock.mock.calls.length, 0);
 }
@@ -497,7 +499,7 @@ describe('ShiftService', () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 100 });
       wireClose(ctx, shift);
-      ctx.tx.order.aggregate.mockResolvedValue({ _sum: { total: 100 } });
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 100 } });
       ctx.tx.order.count.mockResolvedValue(2);
 
       const res = await ctx.service.clockOut(
@@ -511,19 +513,27 @@ describe('ShiftService', () => {
       expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(lockSql(ctx.tx.$queryRaw)).toContain('shifts');
       expect(lockSql(ctx.tx.$queryRaw)).toContain('FOR UPDATE');
-      expect(calledBefore(ctx.tx.$queryRaw, ctx.tx.order.aggregate)).toBe(true);
-      expect(ctx.tx.order.aggregate).toHaveBeenCalledWith({
+      const lockRanFirst = calledBefore(
+        ctx.tx.$queryRaw,
+        ctx.tx.orderTender.aggregate,
+      );
+      expect(lockRanFirst).toBe(true);
+      // The drawer sums cash tenders of this register/owner in the shift
+      // window; the order's creation-time payment method is not consulted.
+      expect(ctx.tx.orderTender.aggregate).toHaveBeenCalledWith({
         where: {
-          userId: ownerId,
-          cashRegisterId: registerA,
+          method: 'cash',
           createdAt: {
             gte: shift.clockInAt,
             lte: anyValue(Date),
           },
-          status: { not: 'cancelled' },
-          paymentMethod: 'cash',
+          order: {
+            userId: ownerId,
+            cashRegisterId: registerA,
+            status: { not: 'cancelled' },
+          },
         },
-        _sum: { total: true },
+        _sum: { amount: true },
       });
       expect(ctx.tx.order.count).toHaveBeenCalledWith({
         where: {
@@ -552,24 +562,24 @@ describe('ShiftService', () => {
       expect(res.shift.status).toBe('closed');
     });
 
-    it('aggregates cash only: card and credit cannot inflate expected cash, while orderCount stays activity', async () => {
+    it('aggregates cash tenders only: card and credit cannot inflate expected cash, while orderCount stays activity', async () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 50 });
       wireClose(ctx, shift);
-      // The mock returns exactly what a cash-only query matches: no card
+      // The mock returns exactly what a cash-tender query matches: no card
       // revenue, but the count still reflects every non-cancelled order.
-      ctx.tx.order.aggregate.mockResolvedValue({ _sum: { total: 30 } });
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 30 } });
       ctx.tx.order.count.mockResolvedValue(4);
 
       await ctx.service.clockOut(ownerId, shift.id as string, employeeId, 80);
 
-      const where = callArg(ctx.tx.order.aggregate).where as Record<
+      const where = callArg(ctx.tx.orderTender.aggregate).where as Record<
         string,
         unknown
       >;
       expect(where).toMatchObject({
-        status: { not: 'cancelled' },
-        paymentMethod: 'cash',
+        method: 'cash',
+        order: { status: { not: 'cancelled' } },
       });
       const countWhere = callArg(ctx.tx.order.count).where as Record<
         string,
@@ -587,11 +597,11 @@ describe('ShiftService', () => {
       expect(data.discrepancy).toBe(0);
     });
 
-    it('leaves expected cash at the opening amount when no cash order exists', async () => {
+    it('leaves expected cash at the opening amount when no cash tender exists', async () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 75 });
       wireClose(ctx, shift);
-      ctx.tx.order.aggregate.mockResolvedValue({ _sum: { total: 0 } });
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
       ctx.tx.order.count.mockResolvedValue(3);
 
       const res = await ctx.service.clockOut(
@@ -616,7 +626,7 @@ describe('ShiftService', () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 100 });
       wireClose(ctx, shift);
-      ctx.tx.order.aggregate.mockResolvedValue({ _sum: { total: 25 } });
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 25 } });
       ctx.tx.order.count.mockResolvedValue(1);
 
       const res = await ctx.service.clockOut(
@@ -636,6 +646,156 @@ describe('ShiftService', () => {
       expect(res.shift.discrepancy).toBe(0);
     });
 
+    // #493: the drawer is the tender ledger, not the order's creation-time
+    // paymentMethod. Each case below mocks what the cash-only query matches.
+    it('ignores a card tender on an order created as cash', async () => {
+      const ctx = setup();
+      const shift = shiftRow({ openingCash: 100 });
+      wireClose(ctx, shift);
+      // The order was created as cash but settled by card: no cash entered
+      // the drawer, so the cash-tender query matches nothing.
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+      ctx.tx.order.count.mockResolvedValue(1);
+
+      const res = await ctx.service.clockOut(
+        ownerId,
+        shift.id as string,
+        employeeId,
+        100,
+      );
+
+      expect(res.shift.cashSalesTotal).toBe(0);
+      expect(res.shift.expectedCash).toBe(100);
+      expect(res.shift.discrepancy).toBe(0);
+      // The order still counts as activity.
+      expect(res.shift.orderCount).toBe(1);
+    });
+
+    it('counts a cash tender on an order created as card', async () => {
+      const ctx = setup();
+      const shift = shiftRow({ openingCash: 20 });
+      wireClose(ctx, shift);
+      // Created as card, settled in cash: the drawer holds the money.
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 80 } });
+      ctx.tx.order.count.mockResolvedValue(1);
+
+      const res = await ctx.service.clockOut(
+        ownerId,
+        shift.id as string,
+        employeeId,
+        100,
+      );
+
+      expect(res.shift.cashSalesTotal).toBe(80);
+      expect(res.shift.expectedCash).toBe(100);
+      expect(res.shift.discrepancy).toBe(0);
+    });
+
+    it('counts exactly the cash part of a mixed payment', async () => {
+      const ctx = setup();
+      const shift = shiftRow({ openingCash: 0 });
+      wireClose(ctx, shift);
+      // One order of 100 paid 40 cash + 60 card: only the 40 is in the drawer.
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 40 } });
+      ctx.tx.order.count.mockResolvedValue(1);
+
+      const res = await ctx.service.clockOut(
+        ownerId,
+        shift.id as string,
+        employeeId,
+        40,
+      );
+
+      expect(res.shift.cashSalesTotal).toBe(40);
+      expect(res.shift.expectedCash).toBe(40);
+      expect(res.shift.discrepancy).toBe(0);
+    });
+
+    it('excludes cash tenders of cancelled orders', async () => {
+      const ctx = setup();
+      const shift = shiftRow({ openingCash: 50 });
+      wireClose(ctx, shift);
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+      ctx.tx.order.count.mockResolvedValue(0);
+
+      const res = await ctx.service.clockOut(
+        ownerId,
+        shift.id as string,
+        employeeId,
+        50,
+      );
+
+      const where = callArg(ctx.tx.orderTender.aggregate).where as {
+        order: Record<string, unknown>;
+      };
+      expect(where.order).toMatchObject({ status: { not: 'cancelled' } });
+      expect(res.shift.cashSalesTotal).toBe(0);
+      expect(res.shift.expectedCash).toBe(50);
+    });
+
+    it('counts a tender paid during the shift on an order created before it', async () => {
+      const ctx = setup();
+      const shift = shiftRow({ openingCash: 10 });
+      wireClose(ctx, shift);
+      // The order predates the shift (so orderCount is 0) but its cash was
+      // received inside the window: the tender window, not the order's
+      // createdAt, decides.
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 50 } });
+      ctx.tx.order.count.mockResolvedValue(0);
+
+      const res = await ctx.service.clockOut(
+        ownerId,
+        shift.id as string,
+        employeeId,
+        60,
+      );
+
+      expect(res.shift.cashSalesTotal).toBe(50);
+      expect(res.shift.expectedCash).toBe(60);
+      expect(res.shift.orderCount).toBe(0);
+      expect(res.shift.discrepancy).toBe(0);
+    });
+
+    it('reports the same cash on close and on the live read for the same tenders', async () => {
+      jest.useFakeTimers();
+      try {
+        const now = new Date('2026-10-01T18:00:00.000Z');
+        jest.setSystemTime(now);
+        const ctx = setup();
+        const shift = shiftRow({ openingCash: 100 });
+        wireClose(ctx, shift);
+        const tenders = { _sum: { amount: 60 } };
+        ctx.tx.orderTender.aggregate.mockResolvedValue(tenders);
+        ctx.tx.order.count.mockResolvedValue(2);
+        ctx.prisma.orderTender.aggregate.mockResolvedValue(tenders);
+
+        const live = await ctx.service.getOpenShift(employeeId);
+        const closed = await ctx.service.clockOut(
+          ownerId,
+          shift.id as string,
+          employeeId,
+          160,
+        );
+
+        expect(live.shift?.cashSalesTotal).toBe(60);
+        expect(live.shift?.expectedCash).toBe(160);
+        expect(closed.shift.cashSalesTotal).toBe(live.shift?.cashSalesTotal);
+        expect(closed.shift.expectedCash).toBe(live.shift?.expectedCash);
+        // Both paths use the same window: clock-in to the same instant.
+        const liveWhere = callArg(ctx.prisma.orderTender.aggregate).where as {
+          createdAt: { gte: Date; lte: Date };
+        };
+        const closeWhere = callArg(ctx.tx.orderTender.aggregate).where as {
+          createdAt: { gte: Date; lte: Date };
+        };
+        const expectedWindow = { gte: shift.clockInAt, lte: now };
+        expect(liveWhere.createdAt).toEqual(expectedWindow);
+        expect(closeWhere.createdAt).toEqual(expectedWindow);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('rejects clock-out on an already closed shift without opening a transaction', async () => {
       const ctx = setup();
       const closed = shiftRow({
@@ -651,7 +811,7 @@ describe('ShiftService', () => {
       expect(err).toBeInstanceOf(BadRequestException);
       expect((err as BadRequestException).message).toBe('shift.already_closed');
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
-      expect(ctx.tx.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.tx.orderTender.aggregate).not.toHaveBeenCalled();
       expect(ctx.tx.shift.updateMany).not.toHaveBeenCalled();
     });
 
@@ -666,7 +826,7 @@ describe('ShiftService', () => {
       expect(err).toBeInstanceOf(NotFoundException);
       expect((err as NotFoundException).message).toBe('shift.not_found');
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
-      expect(ctx.tx.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.tx.orderTender.aggregate).not.toHaveBeenCalled();
     });
 
     it('rejects clock-out by another employee and writes nothing', async () => {
@@ -699,7 +859,7 @@ describe('ShiftService', () => {
 
       expect(err).toBeInstanceOf(BadRequestException);
       expect((err as BadRequestException).message).toBe('shift.already_closed');
-      expect(ctx.tx.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.tx.orderTender.aggregate).not.toHaveBeenCalled();
       expect(ctx.tx.shift.updateMany).not.toHaveBeenCalled();
     });
 
@@ -715,7 +875,7 @@ describe('ShiftService', () => {
 
       expect(err).toBeInstanceOf(NotFoundException);
       expect((err as NotFoundException).message).toBe('shift.not_found');
-      expect(ctx.tx.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.tx.orderTender.aggregate).not.toHaveBeenCalled();
       expect(ctx.tx.shift.updateMany).not.toHaveBeenCalled();
     });
 
@@ -724,7 +884,7 @@ describe('ShiftService', () => {
       const shift = shiftRow();
       ctx.prisma.shift.findFirst.mockResolvedValue(shift);
       ctx.tx.$queryRaw.mockResolvedValue([{ id: shift.id, status: 'open' }]);
-      ctx.tx.order.aggregate.mockResolvedValue({ _sum: { total: 0 } });
+      ctx.tx.orderTender.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
       ctx.tx.order.count.mockResolvedValue(0);
       ctx.tx.shift.updateMany.mockResolvedValue({ count: 0 });
 
@@ -737,11 +897,11 @@ describe('ShiftService', () => {
       expect(ctx.tx.shift.findUnique).not.toHaveBeenCalled();
     });
 
-    it('does not update the shift when the order aggregate fails', async () => {
+    it('does not update the shift when the tender aggregate fails', async () => {
       const ctx = setup();
       const shift = shiftRow();
       wireClose(ctx, shift);
-      ctx.tx.order.aggregate.mockRejectedValue(new Error('db down'));
+      ctx.tx.orderTender.aggregate.mockRejectedValue(new Error('db down'));
 
       await expect(
         ctx.service.clockOut(ownerId, shift.id as string, employeeId, 10),
@@ -756,22 +916,26 @@ describe('ShiftService', () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 100 });
       ctx.prisma.shift.findFirst.mockResolvedValue(shift);
-      ctx.prisma.order.aggregate.mockResolvedValue({ _sum: { total: 25 } });
+      ctx.prisma.orderTender.aggregate.mockResolvedValue({
+        _sum: { amount: 25 },
+      });
 
       const res = await ctx.service.getOpenShift(employeeId);
 
       expect(ctx.prisma.shift.findFirst).toHaveBeenCalledWith({
         where: { employeeId, status: 'open' },
       });
-      expect(ctx.prisma.order.aggregate).toHaveBeenCalledWith({
+      expect(ctx.prisma.orderTender.aggregate).toHaveBeenCalledWith({
         where: {
-          userId: ownerId,
-          cashRegisterId: registerA,
+          method: 'cash',
           createdAt: { gte: shift.clockInAt, lte: anyValue(Date) },
-          status: { not: 'cancelled' },
-          paymentMethod: 'cash',
+          order: {
+            userId: ownerId,
+            cashRegisterId: registerA,
+            status: { not: 'cancelled' },
+          },
         },
-        _sum: { total: true },
+        _sum: { amount: true },
       });
       expect(res.shift?.cashSalesTotal).toBe(25);
       expect(res.shift?.expectedCash).toBe(125);
@@ -791,7 +955,7 @@ describe('ShiftService', () => {
         shift: null,
       });
       expect(ctx.prisma.shift.findFirst).toHaveBeenCalledTimes(1);
-      expect(ctx.prisma.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.prisma.orderTender.aggregate).not.toHaveBeenCalled();
     });
 
     it('lists the owner shifts with the date window, newest first, capped at 200', async () => {
@@ -825,19 +989,23 @@ describe('ShiftService', () => {
       ctx.prisma.shift.findMany.mockResolvedValue([
         shiftRow({ status: 'open', openingCash: 100 }),
       ]);
-      ctx.prisma.order.aggregate.mockResolvedValue({ _sum: { total: 25 } });
+      ctx.prisma.orderTender.aggregate.mockResolvedValue({
+        _sum: { amount: 25 },
+      });
 
       const res = await ctx.service.list(ownerId, {});
 
-      expect(ctx.prisma.order.aggregate).toHaveBeenCalledWith({
+      expect(ctx.prisma.orderTender.aggregate).toHaveBeenCalledWith({
         where: {
-          userId: ownerId,
-          cashRegisterId: registerA,
+          method: 'cash',
           createdAt: { gte: anyValue(Date), lte: anyValue(Date) },
-          status: { not: 'cancelled' },
-          paymentMethod: 'cash',
+          order: {
+            userId: ownerId,
+            cashRegisterId: registerA,
+            status: { not: 'cancelled' },
+          },
         },
-        _sum: { total: true },
+        _sum: { amount: true },
       });
       expect(res.items[0]).toMatchObject({
         status: 'open',
@@ -1262,7 +1430,9 @@ describe('ShiftService', () => {
       const ctx = setup();
       const shift = shiftRow({ openingCash: 40 });
       ctx.prisma.shift.findFirst.mockResolvedValue(shift);
-      ctx.prisma.order.aggregate.mockResolvedValue({ _sum: { total: 10 } });
+      ctx.prisma.orderTender.aggregate.mockResolvedValue({
+        _sum: { amount: 10 },
+      });
 
       const res = await ctx.service.getShift(ownerId, shift.id as string);
       expect(res.shift._id).toBe(shift.id);
@@ -1291,7 +1461,7 @@ describe('ShiftService', () => {
 
       const res = await ctx.service.getShift(ownerId, shift.id as string);
 
-      expect(ctx.prisma.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.prisma.orderTender.aggregate).not.toHaveBeenCalled();
       expect(res.shift.cashSalesTotal).toBe(90);
       expect(res.shift.expectedCash).toBe(120);
     });
@@ -1302,22 +1472,26 @@ describe('ShiftService', () => {
       const ctx = setup();
       const shift = shiftRow({ employeeId: null, openingCash: 100 });
       ctx.prisma.shift.findFirst.mockResolvedValue(shift);
-      ctx.prisma.order.aggregate.mockResolvedValue({ _sum: { total: 20 } });
+      ctx.prisma.orderTender.aggregate.mockResolvedValue({
+        _sum: { amount: 20 },
+      });
 
       const res = await ctx.service.getOpenOwnerShift(ownerId);
 
       expect(ctx.prisma.shift.findFirst).toHaveBeenCalledWith({
         where: { ownerId, employeeId: null, status: 'open' },
       });
-      expect(ctx.prisma.order.aggregate).toHaveBeenCalledWith({
+      expect(ctx.prisma.orderTender.aggregate).toHaveBeenCalledWith({
         where: {
-          userId: ownerId,
-          cashRegisterId: registerA,
+          method: 'cash',
           createdAt: { gte: shift.clockInAt, lte: anyValue(Date) },
-          status: { not: 'cancelled' },
-          paymentMethod: 'cash',
+          order: {
+            userId: ownerId,
+            cashRegisterId: registerA,
+            status: { not: 'cancelled' },
+          },
         },
-        _sum: { total: true },
+        _sum: { amount: true },
       });
       expect(res.shift?.cashSalesTotal).toBe(20);
       expect(res.shift?.expectedCash).toBe(120);
@@ -1336,7 +1510,7 @@ describe('ShiftService', () => {
         ctx.service.getOpenOwnerShift('not-a-uuid'),
       ).resolves.toEqual({ shift: null });
       expect(ctx.prisma.shift.findFirst).toHaveBeenCalledTimes(1);
-      expect(ctx.prisma.order.aggregate).not.toHaveBeenCalled();
+      expect(ctx.prisma.orderTender.aggregate).not.toHaveBeenCalled();
     });
   });
 

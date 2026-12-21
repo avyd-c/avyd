@@ -17,6 +17,13 @@ void main() {
       expect(stripHeight(const TextScaler.linear(2.0)), closeTo(140, 1e-9));
     });
 
+    test('keeps each summary value on one ellipsized line', () {
+      // فرمول ارتفاع یک خط عدد را فرض می‌کند؛ اگر این قرارداد عوض شود، عدد
+      // چهاررقمی در ۲۰۰٪ به دو خط می‌شکند و نوار سرریز می‌شود (#503).
+      expect(summaryValueMaxLines, 1);
+      expect(summaryValueOverflow, TextOverflow.ellipsis);
+    });
+
     test('never shrinks below the 92dp minimum', () {
       expect(stripHeight(const TextScaler.linear(0.5)), 92);
       expect(stripHeight(const TextScaler.linear(1.0)), 92);
