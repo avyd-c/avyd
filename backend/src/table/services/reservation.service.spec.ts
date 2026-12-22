@@ -62,6 +62,35 @@ function tableRow(overrides: Record<string, unknown> = {}) {
   return { id: tableId, capacity: 4, ...overrides };
 }
 
+/**
+ * A PostgreSQL error as Prisma 7 + the pg driver adapter reports it. Unmapped
+ * SQLSTATEs (23P01 is one) become P2039 with the adapter error - including the
+ * original SQLSTATE - under `meta.driverAdapterError`.
+ */
+function prismaDatabaseError(sqlState: string, message: string) {
+  return Object.assign(
+    new Error(`Database error. Code: \`${sqlState}\`. Message: \`${message}\``),
+    {
+      code: 'P2039',
+      meta: {
+        driverAdapterError: {
+          cause: {
+            kind: 'postgres',
+            code: sqlState,
+            originalCode: sqlState,
+            originalMessage: message,
+            message,
+          },
+        },
+      },
+    },
+  );
+}
+
+/** The exclusion constraint's message, as PostgreSQL renders it. */
+const overlapMessage =
+  'conflicting key value violates exclusion constraint "reservations_no_overlap"';
+
 function createDto(overrides: Record<string, unknown> = {}) {
   return {
     tableId,
@@ -129,6 +158,53 @@ describe('ReservationService', () => {
       });
       expect(ctx.reservationRepository.create).not.toHaveBeenCalled();
       expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('maps the database exclusion violation to the same 409 as the sequential check', async () => {
+      const ctx = setup();
+      ctx.reservationRepository.findOwnedTable.mockResolvedValue(tableRow());
+      // The pre-check counted zero; a concurrent booking committed first and
+      // the reservations_no_overlap constraint rejected this insert.
+      ctx.reservationRepository.create.mockRejectedValue(
+        prismaDatabaseError('23P01', overlapMessage),
+      );
+
+      const failure = ctx.service.create(ownerId, createDto());
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toMatchObject({
+        message: 'table.reservation_overlap',
+      });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('reads the exclusion SQLSTATE out of a raw-query P2010 as well', async () => {
+      const ctx = setup();
+      ctx.reservationRepository.findOwnedTable.mockResolvedValue(tableRow());
+      // Raw-query failures carry the SQLSTATE in `meta`, with no adapter error.
+      ctx.reservationRepository.create.mockRejectedValue({
+        code: 'P2010',
+        meta: { code: '23P01', message: overlapMessage },
+      });
+
+      await expect(
+        ctx.service.create(ownerId, createDto()),
+      ).rejects.toMatchObject({ message: 'table.reservation_overlap' });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('rethrows an unrelated database error instead of claiming an overlap', async () => {
+      const ctx = setup();
+      ctx.reservationRepository.findOwnedTable.mockResolvedValue(tableRow());
+      const dbError = prismaDatabaseError(
+        '40001',
+        'could not serialize access due to concurrent update',
+      );
+      ctx.reservationRepository.create.mockRejectedValue(dbError);
+
+      await expect(ctx.service.create(ownerId, createDto())).rejects.toBe(
+        dbError,
+      );
     });
 
     it('passes the exact half-open window so a back-to-back booking is allowed', async () => {
@@ -333,6 +409,30 @@ describe('ReservationService', () => {
         ctx.tx,
       );
       expect(ctx.reservationRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('maps the exclusion violation when a moved window lands on an overlap', async () => {
+      const ctx = setup();
+      ctx.reservationRepository.findOwnedById.mockResolvedValue(
+        reservationRow(),
+      );
+      ctx.reservationRepository.findOwnedTable.mockResolvedValue(tableRow());
+      // The pre-check saw no conflict, but the moved row collided with one that
+      // committed in between; the UPDATE is rejected by the constraint.
+      ctx.reservationRepository.update.mockRejectedValue(
+        prismaDatabaseError('23P01', overlapMessage),
+      );
+
+      const failure = ctx.service.update(ownerId, {
+        id: reservationId,
+        endsAt: '2026-12-20T21:00:00.000Z',
+      } as never);
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toMatchObject({
+        message: 'table.reservation_overlap',
+      });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
 
     it('rejects a move that would seat more than the new table holds', async () => {
