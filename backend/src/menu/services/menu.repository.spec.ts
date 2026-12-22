@@ -970,7 +970,7 @@ describe('MenuRepository', () => {
   });
 
   describe('setTranslations', () => {
-    it('replaces the rows with the deduped set', async () => {
+    it('upserts each deduped row on its [menu, lang] key instead of replacing the set', async () => {
       const ctx = setup();
 
       await ctx.repository.setTranslations(menuId, [
@@ -987,9 +987,85 @@ describe('MenuRepository', () => {
       };
       expect(args.where).toEqual({ id: menuId });
       expect(args.data.translations).toEqual({
-        deleteMany: {},
-        create: [{ lang: 'en', name: 'Lunch', description: 'Hot' }],
+        upsert: [
+          {
+            where: { menuId_lang: { menuId, lang: 'en' } },
+            create: { lang: 'en', name: 'Lunch', description: 'Hot' },
+            update: { name: 'Lunch', description: 'Hot' },
+          },
+        ],
       });
+    });
+
+    it('never deletes rows and never resets a field the row leaves empty', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(menuId, [
+        { lang: 'ar', name: 'غداء', description: '' },
+      ]);
+
+      const args = (
+        ctx.prisma.menu.update.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        data: {
+          translations: {
+            upsert: { where: unknown; update: Record<string, unknown> }[];
+          };
+        };
+      };
+      // No whole-set replacement: another language's row must survive.
+      expect(args.data.translations).not.toHaveProperty('deleteMany');
+      expect(args.data.translations.upsert).toHaveLength(1);
+      expect(args.data.translations.upsert[0].where).toEqual({
+        menuId_lang: { menuId, lang: 'ar' },
+      });
+      // The empty description is not this row's to write: a concurrent value
+      // must not be erased with ''.
+      expect(args.data.translations.upsert[0].update).toEqual({ name: 'غداء' });
+    });
+
+    it('leaves a field this pass did not translate out of the update', async () => {
+      const ctx = setup();
+
+      // The pass filled only the description; the name it read from the
+      // snapshot is not part of the write.
+      await ctx.repository.setTranslations(menuId, [
+        { lang: 'en', description: 'EN:desc' },
+      ]);
+
+      const args = (
+        ctx.prisma.menu.update.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        data: {
+          translations: {
+            upsert: {
+              create: Record<string, unknown>;
+              update: Record<string, unknown>;
+            }[];
+          };
+        };
+      };
+      // The update never touches the name: an owner rename committed during
+      // the pass survives.
+      const update = args.data.translations.upsert[0].update;
+      expect(update).toEqual({ description: 'EN:desc' });
+      expect(update).not.toHaveProperty('name');
+      // A row that does not exist yet is still created with column defaults.
+      expect(args.data.translations.upsert[0].create).toEqual({
+        lang: 'en',
+        name: '',
+        description: 'EN:desc',
+      });
+    });
+
+    it('writes nothing when every row is dropped, so an empty set cannot clear the stored rows', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(menuId, [
+        { lang: '', name: 'No language', description: '' },
+      ]);
+
+      expect(ctx.prisma.menu.update).not.toHaveBeenCalled();
     });
 
     it('throws menu_not_found for an invalid id and writes nothing', async () => {

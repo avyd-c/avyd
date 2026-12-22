@@ -615,7 +615,7 @@ describe('ItemRepository', () => {
   });
 
   describe('setTranslations', () => {
-    it('replaces the rows with the deduped set', async () => {
+    it('upserts each deduped row on its [item, lang] key instead of replacing the set', async () => {
       const ctx = setup();
 
       await ctx.repository.setTranslations(itemId, [
@@ -631,9 +631,49 @@ describe('ItemRepository', () => {
       };
       expect(args.where).toEqual({ id: itemId });
       expect(args.data.translations).toEqual({
-        deleteMany: {},
-        create: [{ lang: 'en', name: 'Burger', description: 'Beef' }],
+        upsert: [
+          {
+            where: { itemId_lang: { itemId, lang: 'en' } },
+            create: { lang: 'en', name: 'Burger', description: 'Beef' },
+            update: { name: 'Burger', description: 'Beef' },
+          },
+        ],
       });
+    });
+
+    it('never deletes rows and never resets a field the row leaves empty', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(itemId, [
+        { lang: 'ar', name: 'برغر', description: '' },
+      ]);
+
+      const args = (
+        ctx.prisma.item.update.mock.calls[0] as unknown as unknown[]
+      )[0] as {
+        data: {
+          translations: {
+            upsert: { where: unknown; update: Record<string, unknown> }[];
+          };
+        };
+      };
+      // No whole-set replacement: another language's row must survive.
+      expect(args.data.translations).not.toHaveProperty('deleteMany');
+      expect(args.data.translations.upsert[0].where).toEqual({
+        itemId_lang: { itemId, lang: 'ar' },
+      });
+      expect(args.data.translations.upsert[0].update).toEqual({ name: 'برغر' });
+    });
+
+    it('writes nothing when no row survives the sanitiser', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(itemId, [
+        { lang: '', name: 'No language', description: '' },
+      ]);
+
+      // An empty set must not clear the rows another writer stored.
+      expect(ctx.prisma.item.update).not.toHaveBeenCalled();
     });
 
     it('does nothing for a malformed id', async () => {

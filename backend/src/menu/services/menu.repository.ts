@@ -162,12 +162,29 @@ const MENU_TREE_INCLUDE = {
 };
 
 /** The wire shape of a menu translation row. */
-function translationCreates(rows: TranslationResponse[]) {
-  return rows.map((row) => ({
+function translationCreate(row: TranslationResponse) {
+  return {
     lang: row.lang,
     name: row.name?.trim() ?? '',
     description: row.description?.trim() ?? '',
-  }));
+  };
+}
+
+function translationCreates(rows: TranslationResponse[]) {
+  return rows.map(translationCreate);
+}
+
+/**
+ * The update half of a translation upsert: only the fields the row actually
+ * fills. An empty field means "this pass did not translate it", and writing ''
+ * over it would erase a value another writer (a concurrent pass, the owner)
+ * just stored (#495).
+ */
+function translationPatch(row: { name: string; description: string }) {
+  return {
+    ...(row.name ? { name: row.name } : {}),
+    ...(row.description ? { description: row.description } : {}),
+  };
 }
 
 @Injectable()
@@ -627,10 +644,14 @@ export class MenuRepository {
   }
 
   /**
-   * Replace one menu's translation rows outright (used by the whole-menu
-   * translation pass, which merges and persists every entity in one run).
-   * `dedupeTranslations` is the same sanitiser every other write uses, so a
-   * row that would be dropped at save time is dropped here too.
+   * Persist the rows of one whole-menu translation pass.
+   *
+   * Each row is upserted on its [menuId, lang] key instead of replacing the
+   * whole set: two passes for different languages (or an owner edit landing
+   * mid-pass) compose instead of silently deleting each other's rows (#495).
+   * The update half carries only the fields the row fills, so an empty field
+   * never erases a name or description someone else wrote.
+   * `dedupeTranslations` is the same sanitiser every other write uses.
    */
   async setTranslations(
     menuId: string,
@@ -639,13 +660,21 @@ export class MenuRepository {
     const mid = toUuidOrNull(menuId);
     if (!mid) throw new NotFoundException('menu.menu_not_found');
 
+    const rows = dedupeTranslations(translations).map(translationCreate);
+    // Nothing survived the sanitiser: an empty set must not clear the rows
+    // another writer may have stored since the snapshot.
+    if (rows.length === 0) return;
+
     try {
       await this.prisma.menu.update({
         where: { id: mid },
         data: {
           translations: {
-            deleteMany: {},
-            create: translationCreates(dedupeTranslations(translations)),
+            upsert: rows.map((row) => ({
+              where: { menuId_lang: { menuId: mid, lang: row.lang } },
+              create: row,
+              update: translationPatch(row),
+            })),
           },
         },
         select: { id: true },
