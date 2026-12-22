@@ -10,7 +10,7 @@
 ```
 avyd/
 ├── backend/                  NestJS 11 + Fastify + Prisma + PostgreSQL + Redis
-├── frontend/                 Next.js 15 App Router + Redux Toolkit
+├── frontend/                 Next.js 16 App Router + Redux Toolkit
 ├── admin/                    Vite 6 + React 19 SPA — پنل ادمین (سرو شده در /admin/)
 ├── mobile/                   Flutter 3 — اپ اندروید صاحب کسب‌وکار (سفارش‌ها + دستیار)
 ├── nginx/nginx.conf          reverse proxy مشترک هر دو استک
@@ -212,7 +212,7 @@ GET /menu/public/cafe-1?lang=en
 | `stockProposal` | ❌ | پیشنهاد موجودی |
 
 **وضعیت سرور در Redux است، نه React Query.** `@tanstack/react-query`
-وابستگی نصب‌شده ولی **بدون استفاده** است و `QueryClientProvider`ای وجود
+وابستگی نیست و نباید اضافه شود؛ `QueryClientProvider`ای هم وجود
 ندارد (`CONVENTIONS-frontend.md` → State).
 
 ### state در اپ موبایل

@@ -5,7 +5,7 @@ wave scheduling, conflict handling and cost discipline. The per-request loop liv
 `change-workflow` skill; this file adds the delegation mechanics.
 
 Project: **avyd / آوید** — four independent packages, no root workspace.
-`backend/` NestJS 11 + Fastify + PostgreSQLose + Redis. `frontend/` Next.js 15 App Router + Redux
+`backend/` NestJS 11 + Fastify + PostgreSQLose + Redis. `frontend/` Next.js 16 App Router + Redux
 Toolkit. `admin/` Vite + React 19 SPA. `mobile/` Flutter. Shared infra: `nginx/`, Compose,
 `scripts/`. Always-loaded rules live in root `AGENTS.md`; per-package rules live in each
 `AGENTS.md` and the two `CONVENTIONS-*.md` files. When a doc and the source disagree, the source

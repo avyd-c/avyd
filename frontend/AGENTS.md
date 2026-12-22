@@ -1,10 +1,10 @@
 # AGENTS.md — frontend (آوید / Avid)
 
-Scope: everything under `frontend/src/`. Stack: Next.js 15 App Router + Tailwind CSS v4
+Scope: everything under `frontend/src/`. Stack: Next.js 16 App Router + Tailwind CSS v4
 (`@import "tailwindcss"`) + `next-themes` + Vazirmatn + Redux Toolkit + `react-hook-form` +
 `zod` + `lucide-react` + `framer-motion` (micro-interactions only) + `react-toastify` +
-`nextjs-toploader`. (`@tanstack/react-query` is installed but unused — there is no
-`QueryClientProvider`; see §4.)
+`nextjs-toploader`. (`@tanstack/react-query` is not a dependency and must not be added —
+there is no `QueryClientProvider`; see §4.)
 Path alias `@/*` → `src/*`. API client is `src/libs/axios.ts` only.
 
 Do not change application code to "fix" design drift. Follow this file for all new UI.
@@ -228,7 +228,7 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   error ring via `outline outline-red-500 / border-red-500` (`login/page.tsx:282,325`).
 - Check `src/features/*/` (schemas + `forms/`) before adding fetch/submit logic;
   server state lives in a Redux `createAsyncThunk` in `src/store/<domain>/action.ts`
-  (`@tanstack/react-query` is an unused dependency — there is no
+  (`@tanstack/react-query` is not a dependency and must not be added — there is no
   `QueryClientProvider`; the root `AGENTS.md` is explicit about this).
 
 ### Cards

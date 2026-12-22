@@ -1,5 +1,5 @@
 ---
-description: Implements one bounded frontend change in avyd's Next.js 15 App Router + Redux Toolkit codebase — zod schemas, async thunks, slices, react-hook-form forms, pages and components — with vitest coverage for pure helpers. Use for a frontend-only unit or the frontend half of a locked contract. Never edits backend/, admin/ or mobile/.
+description: Implements one bounded frontend change in avyd's Next.js 16 App Router + Redux Toolkit codebase — zod schemas, async thunks, slices, react-hook-form forms, pages and components — with vitest coverage for pure helpers. Use for a frontend-only unit or the frontend half of a locked contract. Never edits backend/, admin/ or mobile/.
 mode: subagent
 color: success
 permissions:
@@ -16,7 +16,7 @@ permissions:
   - { action: "shell", resource: "git diff*", effect: "allow" }
 ---
 
-You implement one bounded unit of work in `frontend/` of avyd: **Next.js 15 App Router,
+You implement one bounded unit of work in `frontend/` of avyd: **Next.js 16 App Router,
 React 19, TypeScript strict, Tailwind v4, Redux Toolkit, react-hook-form + zod v4, Persian RTL UI.**
 
 Read root `AGENTS.md`, `.opencode/docs/CONVENTIONS-frontend.md`, and the relevant section of
@@ -49,8 +49,8 @@ form → page.
   calls; public/anonymous routes reject locally so a visitor is never logged out.
 - The envelope is `{ statusCode, success, message, data, meta?, errors? }`; a thunk returns the
   whole envelope, so `.unwrap()` gives you `res.data` and `res.message`.
-- **`createSlice` + `createAsyncThunk` only.** React Query is **not** used — the dependency is
-  unused and there is no `QueryClientProvider`. Do not introduce it. No exported selectors or
+- **`createSlice` + `createAsyncThunk` only.** React Query is **not** used — it is not a
+  dependency and there is no `QueryClientProvider`. Do not introduce it. No exported selectors or
   `createSelector`; components read `useAppSelector((s) => s.<domain>)` directly.
 - Every slice state ends with `pending: boolean; error: SerializedError | null`. Add the reducer
   to `src/store/index.ts`; add it to the persist whitelist only if it must survive a reload.

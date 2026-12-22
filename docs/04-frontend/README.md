@@ -2,7 +2,7 @@
 
 <div dir="rtl">
 
-`frontend/` — Next.js 15 (App Router) + Tailwind 4 + Redux Toolkit. مسیر نسبی
+`frontend/` — Next.js 16 (App Router) + Tailwind 4 + Redux Toolkit. مسیر نسبی
 `@/*` → `src/*`.
 
 | سند | چه چیزی را پوشش می‌دهد |
@@ -34,7 +34,7 @@
 | قاعده | چرا |
 | --- | --- |
 | **فقط `src/libs/axios.ts`** — هیچ کلاینت دیگری نسازید | refresh تک‌پروازه و `withCredentials` فقط اینجا هست |
-| **وضعیت سرور در Redux، نه React Query** | `@tanstack/react-query` نصب ولی بلااستفاده است؛ `QueryClientProvider`ای وجود ندارد |
+| **وضعیت سرور در Redux، نه React Query** | `@tanstack/react-query` وابستگی نیست و نباید اضافه شود؛ `QueryClientProvider`ای وجود ندارد |
 | **هر رنگ `dark:` دارد** | حالت تاریک اجباری است با `next-themes` `attribute="class"` |
 | **RTL سراسری** | `<html lang="fa" dir="rtl">` — فاصلهٔ آیکون با `pl-`/`pr-` آینه‌ای است (آیکون جست‌وجو `right-3`، چشم پسورد `left-3`، سایدبار `right-0`)، نه `ps-`/`pe-` |
 

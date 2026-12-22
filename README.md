@@ -86,11 +86,11 @@ NestJS 11 روی **Fastify** (نه Express)، Prisma + PostgreSQL، Redis.
 
 ### فرانت‌اند — `frontend/`
 
-Next.js 15 (App Router) + React 19 + Tailwind CSS 4 + Redux Toolkit.
+Next.js 16 (App Router) + React 19 + Tailwind CSS 4 + Redux Toolkit.
 
 | موضوع | پیاده‌سازی |
 | --- | --- |
-| فریم‌ورک | Next.js 15.3 (App Router) + React 19 |
+| فریم‌ورک | Next.js 16 (App Router) + React 19 |
 | استایل | Tailwind CSS 4 + فونت Vazirmatn + تم روشن/تیره (`next-themes`) |
 | وضعیت سرور | Redux Toolkit (`createSlice` + `createAsyncThunk`) در `src/store/<domain>/` |
 | احراز هویت | کوکی `HttpOnly` + `withCredentials`؛ هیچ هدر `Authorization` و هیچ توکنی در JS |
@@ -100,9 +100,10 @@ Next.js 15 (App Router) + React 19 + Tailwind CSS 4 + Redux Toolkit.
 | نمودار و نقشه | `chart.js` / `react-leaflet` |
 | مسیرها | صفحهٔ اصلی، ورود، منوی عمومی و تسویه، پیگیری سفارش، داشبورد و زیرشاخه‌ها |
 
-> **نکته:** `@tanstack/react-query`، `next-auth` و `js-cookie` در `package.json` اعلام
-> شده‌اند ولی در `frontend/src` استفاده نمی‌شوند؛ منبع حقیقتِ وضعیت سرور، thunkهای
-> Redux است. در این پروژه هیچ `QueryClientProvider` یا فریم‌ورک تستی وجود ندارد.
+> **نکته:** `@tanstack/react-query`، `next-auth` و `js-cookie` از `package.json` حذف
+> شده‌اند و نباید دوباره اضافه شوند؛ در `frontend/src` هم استفاده نمی‌شوند. منبع حقیقتِ
+> وضعیت سرور، thunkهای Redux است. در این پروژه هیچ `QueryClientProvider` یا فریم‌ورک
+> تستی وجود ندارد.
 
 ### اپ اندروید — `mobile/` _(فاز بیس)_
 

@@ -81,14 +81,15 @@ NestJS 11 از `@nestjs/platform-fastify` استفاده می‌کند (`main.ts
 | نقشه | `leaflet` + `react-leaflet` (ورودی موقعیت مکانی) |
 | تقویم جلالی | `zaman` |
 
-### بسته‌های نصب‌شده ولی **بدون استفاده**
+### بسته‌های بدون استفاده یا حذف‌شده
 
 این‌ها را به‌کار نبرید و بستهٔ جدید هم بدون پرسش اضافه نکنید
 (`CONVENTIONS-frontend.md` → Dependencies):
 
-`@tanstack/react-query` · `next-auth` · `js-cookie` ·
-`class-variance-authority` · `classnames` · `@radix-ui/react-tabs` ·
-`next-redux-wrapper`
+- نصب‌شده ولی بدون استفاده: `class-variance-authority` · `classnames` ·
+  `@radix-ui/react-tabs` · `next-redux-wrapper`
+- حذف‌شده از `package.json` و ممنوع (برنگردانید): `@tanstack/react-query` · `next-auth` ·
+  `js-cookie`
 
 ---
 
