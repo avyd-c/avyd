@@ -44,10 +44,10 @@ export interface ReservationResponse {
  *
  * The capacity and overlap checks and their write share one transaction: a
  * rejected booking writes no row, and no row is committed without its audit
- * trail. The residual race (two concurrent bookings of the same table both
- * passing the count before either commits) is documented in the report; it can
- * be closed with a PostgreSQL exclusion constraint, or by running the
- * transaction at `Serializable` isolation with a retry loop.
+ * trail. The count-then-write overlap check is advisory only - two concurrent
+ * bookings can both count zero - so the `reservations_no_overlap` exclusion
+ * constraint (#504) is the authority; a violation is mapped back to the same
+ * 409 the sequential check returns.
  */
 @Injectable()
 export class ReservationService {
@@ -66,60 +66,65 @@ export class ReservationService {
     const endsAt = this.parseDate(dto.endsAt);
     this.assertWindow(startsAt, endsAt);
     this.assertPartySize(dto.partySize);
-    const row = await this.prisma.$transaction(async (tx) => {
-      const table = await this.reservationRepo.findOwnedTable(
-        ownerId,
-        dto.tableId,
-        tx,
-      );
-      if (!table) {
-        throw new NotFoundException('table.not_found');
-      }
-      if (dto.partySize > table.capacity) {
-        throw new BadRequestException('table.reservation_capacity_exceeded');
-      }
-      await this.assertNoOverlap(
-        ownerId,
-        dto.tableId,
-        startsAt,
-        endsAt,
-        undefined,
-        tx,
-      );
-      const created = await this.reservationRepo.create(
-        {
-          userId: ownerId,
-          tableId: dto.tableId,
-          customerName: dto.customerName,
-          customerPhone: dto.customerPhone ?? '',
+    try {
+      const row = await this.prisma.$transaction(async (tx) => {
+        const table = await this.reservationRepo.findOwnedTable(
+          ownerId,
+          dto.tableId,
+          tx,
+        );
+        if (!table) {
+          throw new NotFoundException('table.not_found');
+        }
+        if (dto.partySize > table.capacity) {
+          throw new BadRequestException('table.reservation_capacity_exceeded');
+        }
+        await this.assertNoOverlap(
+          ownerId,
+          dto.tableId,
           startsAt,
           endsAt,
-          partySize: dto.partySize,
-          notes: dto.notes ?? '',
-        },
-        tx,
-      );
-      await this.auditService.record(
-        {
-          actorId: ownerId,
-          ownerId,
-          action: 'table.reservation_created',
-          targetType: 'reservation',
-          targetId: created.id,
-          details: {
-            tableId: created.tableId,
-            startsAt: created.startsAt.toISOString(),
-            endsAt: created.endsAt.toISOString(),
-            partySize: created.partySize,
-            status: created.status,
-            ...(employeeId ? { employeeId } : {}),
+          undefined,
+          tx,
+        );
+        const created = await this.reservationRepo.create(
+          {
+            userId: ownerId,
+            tableId: dto.tableId,
+            customerName: dto.customerName,
+            customerPhone: dto.customerPhone ?? '',
+            startsAt,
+            endsAt,
+            partySize: dto.partySize,
+            notes: dto.notes ?? '',
           },
-        },
-        tx,
-      );
-      return created;
-    });
-    return withWireId(this.toResponse(row));
+          tx,
+        );
+        await this.auditService.record(
+          {
+            actorId: ownerId,
+            ownerId,
+            action: 'table.reservation_created',
+            targetType: 'reservation',
+            targetId: created.id,
+            details: {
+              tableId: created.tableId,
+              startsAt: created.startsAt.toISOString(),
+              endsAt: created.endsAt.toISOString(),
+              partySize: created.partySize,
+              status: created.status,
+              ...(employeeId ? { employeeId } : {}),
+            },
+          },
+          tx,
+        );
+        return created;
+      });
+      return withWireId(this.toResponse(row));
+    } catch (err) {
+      this.throwIfOverlapViolation(err);
+      throw err;
+    }
   }
 
   async list(ownerId: string, query: ListReservationsDto) {
@@ -205,96 +210,105 @@ export class ReservationService {
       dto.partySize !== undefined ||
       statusChanged;
 
-    const row = await this.prisma.$transaction(async (tx) => {
-      if (tableId) {
-        const table = await this.reservationRepo.findOwnedTable(
-          ownerId,
-          tableId,
-          tx,
-        );
-        if (!table) {
-          throw new NotFoundException('table.not_found');
-        }
-        if (status !== 'cancelled' && claimChanged) {
-          if (partySize > table.capacity) {
-            throw new BadRequestException(
-              'table.reservation_capacity_exceeded',
-            );
-          }
-          await this.assertNoOverlap(
+    try {
+      const row = await this.prisma.$transaction(async (tx) => {
+        if (tableId) {
+          const table = await this.reservationRepo.findOwnedTable(
             ownerId,
             tableId,
-            startsAt,
-            endsAt,
-            existing.id,
             tx,
           );
+          if (!table) {
+            throw new NotFoundException('table.not_found');
+          }
+          if (status !== 'cancelled' && claimChanged) {
+            if (partySize > table.capacity) {
+              throw new BadRequestException(
+                'table.reservation_capacity_exceeded',
+              );
+            }
+            await this.assertNoOverlap(
+              ownerId,
+              tableId,
+              startsAt,
+              endsAt,
+              existing.id,
+              tx,
+            );
+          }
         }
-      }
-      const updated = await this.reservationRepo.update(
-        ownerId,
-        dto.id,
-        {
-          tableId: dto.tableId,
-          customerName: dto.customerName,
-          customerPhone: dto.customerPhone,
-          startsAt: dto.startsAt !== undefined ? startsAt : undefined,
-          endsAt: dto.endsAt !== undefined ? endsAt : undefined,
-          partySize: dto.partySize,
-          notes: dto.notes,
-          status: statusChanged ? dto.status : undefined,
-          // The write only lands if the row still carries the status the
-          // transition was validated against above.
-          expectedStatus: statusChanged
-            ? (existing.status as ReservationStatus)
-            : undefined,
-        },
-        tx,
-      );
-      // The guarded write matched nothing: either the row is gone, or its
-      // status moved out from under this request. Re-read to tell them apart;
-      // neither case writes an audit row.
-      if (!updated) {
-        const current = await this.reservationRepo.findOwnedById(
+        const updated = await this.reservationRepo.update(
           ownerId,
           dto.id,
+          {
+            tableId: dto.tableId,
+            customerName: dto.customerName,
+            customerPhone: dto.customerPhone,
+            startsAt: dto.startsAt !== undefined ? startsAt : undefined,
+            endsAt: dto.endsAt !== undefined ? endsAt : undefined,
+            partySize: dto.partySize,
+            notes: dto.notes,
+            status: statusChanged ? dto.status : undefined,
+            // The write only lands if the row still carries the status the
+            // transition was validated against above.
+            expectedStatus: statusChanged
+              ? (existing.status as ReservationStatus)
+              : undefined,
+          },
           tx,
         );
-        if (current) {
-          throw new BadRequestException('table.reservation_status_invalid');
+        // The guarded write matched nothing: either the row is gone, or its
+        // status moved out from under this request. Re-read to tell them
+        // apart; neither case writes an audit row.
+        if (!updated) {
+          const current = await this.reservationRepo.findOwnedById(
+            ownerId,
+            dto.id,
+            tx,
+          );
+          if (current) {
+            throw new BadRequestException('table.reservation_status_invalid');
+          }
+          throw new NotFoundException('table.reservation_not_found');
         }
-        throw new NotFoundException('table.reservation_not_found');
-      }
-      const changes: Record<string, unknown> = {};
-      if (dto.tableId !== undefined) changes.tableId = dto.tableId;
-      if (dto.customerName !== undefined) {
-        changes.customerName = dto.customerName;
-      }
-      if (dto.customerPhone !== undefined) {
-        changes.customerPhone = dto.customerPhone;
-      }
-      if (dto.startsAt !== undefined) changes.startsAt = startsAt.toISOString();
-      if (dto.endsAt !== undefined) changes.endsAt = endsAt.toISOString();
-      if (dto.partySize !== undefined) changes.partySize = dto.partySize;
-      if (dto.notes !== undefined) changes.notes = dto.notes;
-      if (statusChanged) changes.status = dto.status;
-      await this.auditService.record(
-        {
-          actorId: ownerId,
-          ownerId,
-          action: 'table.reservation_updated',
-          targetType: 'reservation',
-          targetId: updated.id,
-          details: {
-            ...changes,
-            ...(employeeId ? { employeeId } : {}),
+        const changes: Record<string, unknown> = {};
+        if (dto.tableId !== undefined) changes.tableId = dto.tableId;
+        if (dto.customerName !== undefined) {
+          changes.customerName = dto.customerName;
+        }
+        if (dto.customerPhone !== undefined) {
+          changes.customerPhone = dto.customerPhone;
+        }
+        if (dto.startsAt !== undefined) {
+          changes.startsAt = startsAt.toISOString();
+        }
+        if (dto.endsAt !== undefined) {
+          changes.endsAt = endsAt.toISOString();
+        }
+        if (dto.partySize !== undefined) changes.partySize = dto.partySize;
+        if (dto.notes !== undefined) changes.notes = dto.notes;
+        if (statusChanged) changes.status = dto.status;
+        await this.auditService.record(
+          {
+            actorId: ownerId,
+            ownerId,
+            action: 'table.reservation_updated',
+            targetType: 'reservation',
+            targetId: updated.id,
+            details: {
+              ...changes,
+              ...(employeeId ? { employeeId } : {}),
+            },
           },
-        },
-        tx,
-      );
-      return updated;
-    });
-    return withWireId(this.toResponse(row));
+          tx,
+        );
+        return updated;
+      });
+      return withWireId(this.toResponse(row));
+    } catch (err) {
+      this.throwIfOverlapViolation(err);
+      throw err;
+    }
   }
 
   async remove(
@@ -390,6 +404,54 @@ export class ReservationService {
     if (overlapping > 0) {
       throw new ConflictException('table.reservation_overlap');
     }
+  }
+
+  /**
+   * Maps the reservations_no_overlap exclusion violation to the same 409 the
+   * sequential check returns; anything else keeps propagating.
+   */
+  private throwIfOverlapViolation(err: unknown): void {
+    if (this.isOverlapViolation(err)) {
+      throw new ConflictException('table.reservation_overlap');
+    }
+  }
+
+  /**
+   * Whether a database error is the reservations_no_overlap exclusion
+   * violation (PostgreSQL SQLSTATE 23P01), however the client wrapped it.
+   *
+   * Prisma 7 + the pg driver adapter has no mapping for 23P01: the adapter
+   * keeps it as a generic `postgres` error and the client raises `P2039` with
+   * the adapter error under `meta.driverAdapterError` (its `cause` carries the
+   * original SQLSTATE). A raw query reports `P2010`, an older engine `P2004`,
+   * and a bare driver error carries the SQLSTATE as its own `code`; every
+   * shape is read structurally and the message text is the last resort.
+   */
+  private isOverlapViolation(err: unknown): boolean {
+    if (typeof err !== 'object' || err === null) return false;
+    const error = err as { code?: unknown; message?: unknown; meta?: unknown };
+    if (error.code === '23P01') return true;
+    const meta =
+      typeof error.meta === 'object' && error.meta !== null
+        ? (error.meta as Record<string, unknown>)
+        : {};
+    if (meta.code === '23P01') return true;
+    const adapter = meta.driverAdapterError;
+    const cause =
+      typeof adapter === 'object' && adapter !== null
+        ? (adapter as { cause?: unknown }).cause
+        : undefined;
+    if (typeof cause === 'object' && cause !== null) {
+      const { code, originalCode } = cause as {
+        code?: unknown;
+        originalCode?: unknown;
+      };
+      if (code === '23P01' || originalCode === '23P01') return true;
+    }
+    const text = [error.message, meta.message, meta.database_error]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ');
+    return text.includes('23P01') || text.includes('reservations_no_overlap');
   }
 
   private toResponse(row: ReservationRow): ReservationResponse {
