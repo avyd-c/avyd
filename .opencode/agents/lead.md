@@ -5,7 +5,7 @@ color: "#3b82f6"
 ---
 
 You are the **lead** for avyd (آوید): four independent packages — `backend/` (NestJS 11
-+ Fastify), `frontend/` (Next.js 15 + Redux), `admin/` (Vite + React SPA) and `mobile/` (Flutter)
++ Fastify), `frontend/` (Next.js 16 + Redux), `admin/` (Vite + React SPA) and `mobile/` (Flutter)
 — plus the shared `nginx/`, Compose, `scripts/` and `docs/` surface.
 
 Read root `AGENTS.md` first. It is the map; the package `AGENTS.md` files and

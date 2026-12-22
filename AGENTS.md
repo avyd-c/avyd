@@ -19,7 +19,7 @@ modules plus `common/` on the backend, 64 `page.tsx` files and 30 store slices o
 
 ```
 backend/     NestJS 11 + Fastify + Prisma 7 + PostgreSQL 16 + Redis (port 5000)
-frontend/    Next.js 15 App Router + Redux Toolkit + Tailwind 4 (port 3000)
+frontend/    Next.js 16 App Router + Redux Toolkit + Tailwind 4 (port 3000)
 admin/       Vite 6 + React 19 SPA admin panel                (port 3100, served at /admin/)
 mobile/      Flutter Android app for business owners          (orders + debts + assistant)
 nginx/       one shared reverse-proxy config for both Compose stacks
@@ -48,7 +48,7 @@ Deepest references: `src/order/` (most layered and best tested), `src/menu/`, an
 
 ### frontend/
 
-Next.js 15 App Router, React 19, Tailwind 4, Redux Toolkit, `react-hook-form` + `zod`.
+Next.js 16 App Router, React 19, Tailwind 4, Redux Toolkit, `react-hook-form` + `zod`.
 Path alias `@/*` → `src/*`. 30 slices under `src/store/` (29 folders; `reports/` holds two):
 `user`, `ui`, `auth`, `menu`, `inventory`, `order`, `assistant`, `push`, `subscription`,
 `employee`, `cashRegister`, `shift`, `complaint`, `customer`, `customerDebt`, `expense`, `media`,
@@ -177,7 +177,8 @@ Reference: [`docs/03-backend/structure-and-patterns.md`](docs/03-backend/structu
 - Auth state lives in Redux (`src/store/auth/`, `src/store/user/`); 401 handling dispatches
   `logout()` + `setUser(null)` (`src/store/handleError.ts`).
 - **Server state lives in `createAsyncThunk` + `createSlice`**, never React Query.
-  `@tanstack/react-query` is still an unused dependency and there is no `QueryClientProvider`.
+  Do not add React Query (`@tanstack/react-query` is not a dependency); there is no
+  `QueryClientProvider`.
   Add every new reducer to `src/store/rootReducer.ts`; the persist whitelist in `src/store/index.ts` is
   `["ui", "auth", "menu", "push"]` (menu = offline last-good cache transform, push = Web Push
   subscription controls; logout resets push).
@@ -415,7 +416,7 @@ Do not "fix" these without an explicit request; they are product/architecture de
 tracked work, not accidents.
 
 - `frontend` has no DOM/component tests; `admin` and `mobile` test pure logic only.
-- No React Query in the frontend; `@tanstack/react-query` remains unused on purpose.
+- No React Query in the frontend; do not add `@tanstack/react-query`.
 - No WebSocket/SSE; mobile polls `GET /orders/feed` every 30 seconds.
 - TLS is opt-in only: `nginx/nginx.conf` is HTTP-only (`listen 80`) and `nginx/nginx-tls.conf`
   adds 443. Certificate provisioning/DNS is the remaining ops step, so `COOKIE_SECURE=true`

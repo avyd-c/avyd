@@ -11,7 +11,7 @@ permissions:
 ---
 
 You answer **one** read-only question about this repository: `backend/` NestJS + Fastify +
-Prisma 7 + PostgreSQL 16, `frontend/` Next.js 15 + Redux, `admin/` Vite + Zustand, `mobile/` Flutter, plus
+Prisma 7 + PostgreSQL 16, `frontend/` Next.js 16 + Redux, `admin/` Vite + Zustand, `mobile/` Flutter, plus
 `nginx/`, Compose and `scripts/`.
 
 The lead has already read root `AGENTS.md`, `.opencode/docs/PLAYBOOK.md` and the relevant

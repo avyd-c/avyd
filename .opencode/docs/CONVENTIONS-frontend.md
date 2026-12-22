@@ -1,4 +1,4 @@
-# Frontend conventions — `frontend/` (Next.js 15 App Router + Redux Toolkit)
+# Frontend conventions — `frontend/` (Next.js 16 App Router + Redux Toolkit)
 
 Delta layer. Root `AGENTS.md` holds the cross-cutting project facts; this file holds the
 source-verified rules it omits or states imprecisely. Source wins on conflict.
@@ -65,7 +65,7 @@ A new vertical slice touches, in order:
 ## State
 
 - `createSlice` + `createAsyncThunk` only. No plain thunks, no `createAction`-only slices.
-- **React Query is not used.** `@tanstack/react-query` is an unused dependency and there is no
+- **React Query is not used.** `@tanstack/react-query` is not a dependency and there is no
   `QueryClientProvider`. Do not introduce it — server state lives in Redux thunks.
 - State shape always ends with `pending: boolean; error: SerializedError | null`. Reuse
   `action.error`, not `rejectWithValue` payloads.
@@ -159,10 +159,11 @@ A new vertical slice touches, in order:
 
 ## Dependencies
 
-Several installed packages are unused (`@tanstack/react-query`, `next-auth`, `js-cookie`,
-`class-variance-authority`, `classnames`, `@radix-ui/react-tabs`, `next-redux-wrapper`).
-**Do not use them and do not add new dependencies** without asking. Check `package.json` and a
-neighbouring file before reaching for a library.
+Several installed packages are unused (`class-variance-authority`, `classnames`,
+`@radix-ui/react-tabs`, `next-redux-wrapper`). `@tanstack/react-query`, `next-auth` and
+`js-cookie` were removed from `package.json` and must not be re-added.
+**Do not use the unused packages and do not add new dependencies** without asking. Check
+`package.json` and a neighbouring file before reaching for a library.
 
 ## Customer-facing i18n
 

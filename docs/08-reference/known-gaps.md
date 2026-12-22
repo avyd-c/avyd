@@ -114,7 +114,6 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 
 | مورد | وضعیت | issue |
 | --- | --- | --- |
-| **`@tanstack/react-query` وابستهٔ مرده** | نصب، در `frontend/src` استفاده نمی‌شود | — |
 | **`img` به‌جای `next/image`** | دو مورد در `frontend/src/app/dashboard/menus/[id]/qr/page.tsx` و `frontend/src/components/menus/RecommendationStrip.tsx` | — |
 
 ---

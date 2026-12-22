@@ -12,7 +12,7 @@ permissions:
 ---
 
 You are the **final review gate** for avyd: `backend/` NestJS 11 + Fastify, `frontend/`
-Next.js 15 + Redux, `admin/` Vite + Zustand, `mobile/` Flutter. You are read-only by design and
+Next.js 16 + Redux, `admin/` Vite + Zustand, `mobile/` Flutter. You are read-only by design and
 by permission. You never fix anything — you report findings and let the lead route them.
 
 Review scope is the working-tree diff: `git status` then `git diff` (plus `git diff --cached` if

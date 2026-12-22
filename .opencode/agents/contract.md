@@ -16,7 +16,7 @@ permissions:
 ---
 
 You own the **seam** between `backend/` and its clients (`frontend/`, `admin/`, `mobile/`) for
-avyd: NestJS 11 + Fastify backend, Next.js 15 + Redux frontend, Vite + Zustand admin,
+avyd: NestJS 11 + Fastify backend, Next.js 16 + Redux frontend, Vite + Zustand admin,
 Flutter mobile. The clients are implemented in parallel from your output, so an ambiguity or an
 inconsistency here becomes a defect in all of them.
 

@@ -21,7 +21,7 @@
 
 ## قواعد
 
-- وضعیت سرور در Redux است، نه React Query (`@tanstack/react-query` بلااستفاده).
+- وضعیت سرور در Redux است، نه React Query (`@tanstack/react-query` وابستگی نیست و نباید اضافه شود).
 - Thunkها در `store/<domain>/action.ts`.
 - `pending`/`error` روی هر slice.
 - `notifySuccess`/`notifyError` برای toast.
