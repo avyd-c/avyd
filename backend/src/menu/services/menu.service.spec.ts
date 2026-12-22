@@ -2080,6 +2080,155 @@ describe('MenuService', () => {
       ]);
     });
 
+    it('writes only the target language, so a pass never rewrites another language’s rows', async () => {
+      const { service, menuRepo, categoryRepo, itemRepo, translator } = setup();
+      const base = menuTree();
+      menuRepo.findMenuById.mockResolvedValue(
+        menuTree({
+          translations: [
+            { lang: 'fa', name: 'منوی ناهار', description: 'غذای گرم' },
+            { lang: 'ar', name: 'قائمة الغداء', description: 'طعام ساخن' },
+          ],
+          categories: [
+            {
+              ...base.categories[0],
+              translations: [{ lang: 'fa', name: 'کباب‌ها' }],
+              items: [
+                {
+                  ...base.categories[0].items[0],
+                  translations: [
+                    { lang: 'fa', name: 'کوبیده', description: 'دو سیخ' },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      translator.translate.mockResolvedValue('EN');
+
+      await service.translateMenu(userId, request);
+
+      // The bucket starts from the whole snapshot; only the rows this pass
+      // filled may reach the write, or a concurrent pass loses its language.
+      expect(menuRepo.setTranslations).toHaveBeenCalledWith(menuId, [
+        { lang: 'en', name: 'EN', description: 'EN' },
+      ]);
+      expect(categoryRepo.setTranslations).toHaveBeenCalledWith(categoryId, [
+        { lang: 'en', name: 'EN' },
+      ]);
+      expect(itemRepo.setTranslations).toHaveBeenCalledWith(itemId, [
+        { lang: 'en', name: 'EN', description: 'EN' },
+      ]);
+    });
+
+    it('does not write a snapshot field the pass did not translate', async () => {
+      const { service, menuRepo, translator } = setup();
+      menuRepo.findMenuById.mockResolvedValue(
+        menuTree({
+          // The English name is already there; only the description is work.
+          translations: [{ lang: 'en', name: 'Koobideh', description: '' }],
+        }),
+      );
+      translator.translate.mockResolvedValue('EN:desc');
+
+      await service.translateMenu(userId, request);
+
+      // The owner may rename `en` while the vendor runs: the upsert must
+      // carry only the field this pass filled, never the stale snapshot name.
+      expect(menuRepo.setTranslations).toHaveBeenCalledWith(menuId, [
+        { lang: 'en', description: 'EN:desc' },
+      ]);
+    });
+
+    it('two interleaved passes for different languages both survive', async () => {
+      const { service, menuRepo, translator } = setup();
+      const base = menuTree();
+      menuRepo.findMenuById.mockResolvedValue(
+        menuTree({
+          languages: ['fa', 'en', 'ar'],
+          translations: [
+            { lang: 'fa', name: 'منوی ناهار', description: 'غذای گرم' },
+          ],
+          categories: [
+            {
+              ...base.categories[0],
+              translations: [{ lang: 'fa', name: 'کباب‌ها' }],
+              items: [
+                {
+                  ...base.categories[0].items[0],
+                  translations: [
+                    { lang: 'fa', name: 'کوبیده', description: 'دو سیخ' },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      // The repository's new contract: upsert per [entity, lang]. A store
+      // keyed that way shows what a real database keeps.
+      const stored = new Map<string, string>();
+      const upsert = (
+        id: string,
+        rows: { lang: string; name?: string; description?: string }[],
+      ) => {
+        for (const row of rows) {
+          stored.set(`${id}:${row.lang}`, row.name ?? '');
+        }
+      };
+      menuRepo.setTranslations.mockImplementation(upsert);
+
+      // The first English call parks on the vendor; the Arabic pass runs to
+      // completion while English is still waiting.
+      let releaseEnglish: (text: string) => void = () => {};
+      let parkedEnglish: () => void = () => {};
+      const englishParked = new Promise<void>((resolve) => {
+        parkedEnglish = () => resolve();
+      });
+      let englishCalls = 0;
+      const translate = (text: string, _from: string, to: string) => {
+        if (to === 'en' && englishCalls++ === 0) {
+          return new Promise<string>((resolve) => {
+            releaseEnglish = (translated: string) => resolve(translated);
+            parkedEnglish();
+          });
+        }
+        return Promise.resolve(`${to.toUpperCase()}:${text}`);
+      };
+      translator.translate.mockImplementation(translate);
+
+      const english = service.translateMenu(userId, {
+        id: menuId,
+        to: 'en',
+      } as never);
+      const arabic = service.translateMenu(userId, {
+        id: menuId,
+        to: 'ar',
+      } as never);
+      await englishParked;
+      await arabic;
+      releaseEnglish('EN:first');
+      await english;
+
+      // Every write carried exactly one language: neither pass rewrote the
+      // other's snapshot rows.
+      const written = (
+        menuRepo.setTranslations.mock.calls as unknown as [
+          string,
+          { lang: string }[],
+        ][]
+      ).map((call) => call[1].map((row) => row.lang));
+      expect(written.every((langs) => new Set(langs).size === 1)).toBe(true);
+      expect(new Set(written.flat())).toEqual(new Set(['ar', 'en']));
+
+      // Both languages are still stored after the interleaving.
+      expect([...stored.keys()]).toEqual(
+        expect.arrayContaining([`${menuId}:en`, `${menuId}:ar`]),
+      );
+    });
+
     it('skips fields that already have a translation and empty descriptions', async () => {
       const { service, menuRepo, translator } = setup();
       menuRepo.findMenuById.mockResolvedValue(
@@ -2132,9 +2281,10 @@ describe('MenuService', () => {
       const result = await service.translateMenu(userId, request);
 
       expect(result).toMatchObject({ translated: 4, failed: 1, remaining: 1 });
-      // The item's failed name did not stop its description from landing.
+      // The item's failed name did not stop its description from landing, and
+      // the failed field is not written at all (never as '').
       expect(itemRepo.setTranslations).toHaveBeenCalledWith(itemId, [
-        { lang: 'en', name: '', description: 'EN:دو سیخ کباب' },
+        { lang: 'en', description: 'EN:دو سیخ کباب' },
       ]);
       expect(menuRepo.setTranslations).toHaveBeenCalledTimes(1);
     });

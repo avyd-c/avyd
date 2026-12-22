@@ -400,7 +400,7 @@ describe('CategoryRepository', () => {
   });
 
   describe('setTranslations', () => {
-    it('replaces the rows with the name-required set', async () => {
+    it('upserts the name-required rows on their [category, lang] key', async () => {
       const ctx = setup();
 
       await ctx.repository.setTranslations(categoryId, [
@@ -413,12 +413,41 @@ describe('CategoryRepository', () => {
           where: { id: categoryId },
           data: {
             translations: {
-              deleteMany: {},
-              create: [{ lang: 'en', name: 'Starter' }],
+              upsert: [
+                {
+                  where: { categoryId_lang: { categoryId, lang: 'en' } },
+                  create: { lang: 'en', name: 'Starter' },
+                  update: { name: 'Starter' },
+                },
+              ],
             },
           },
         }),
       );
+    });
+
+    it('never replaces the whole set: another language’s row is not deleted', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(categoryId, [
+        { lang: 'ar', name: 'مقبلات' },
+      ]);
+
+      const args = (
+        ctx.prisma.category.update.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: { translations: Record<string, unknown> } };
+      expect(args.data.translations).not.toHaveProperty('deleteMany');
+    });
+
+    it('writes nothing when no row survives the sanitiser', async () => {
+      const ctx = setup();
+
+      await ctx.repository.setTranslations(categoryId, [
+        { lang: 'fa', name: '  ' },
+      ]);
+
+      // An empty set must not clear the rows another writer stored.
+      expect(ctx.prisma.category.update).not.toHaveBeenCalled();
     });
 
     it('throws category_not_found for an invalid id and writes nothing', async () => {

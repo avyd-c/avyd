@@ -23,7 +23,6 @@ import { TranslateMenuDto } from '../dto/translate-menu.dto';
 import { MyMemoryTranslationProvider } from './mymemory-translation.provider';
 import { DEFAULT_MENU_LANGUAGE } from '../menu-languages';
 import type { MenuResponse, TranslationResponse } from './menu.repository';
-import { mergeTranslation } from '../localize.util';
 import { PlanLimitsService } from 'src/subscription/services/plan-limits.service';
 import { MediaService } from 'src/media/services/media.service';
 import { RecipeService } from 'src/inventory/services/recipe.service';
@@ -196,8 +195,6 @@ interface TranslateWorkItem {
   field: 'name' | 'description';
   /** The source text in the menu's default language — never empty. */
   text: string;
-  /** The entity's current rows, so the merge preserves its other fields. */
-  current: TranslationResponse[];
 }
 
 /** What `translateMenu` hands back: the refreshed tree plus pass counters. */
@@ -913,10 +910,15 @@ export class MenuService {
     const pass = work.slice(0, MAX_TRANSLATIONS_PER_PASS);
 
     // One bucket per entity: a menu with a name and a description to
-    // translate is written once, with both fields merged in.
+    // translate is written once, carrying only the fields the vendor filled.
     const buckets = new Map<
       string,
-      { kind: TranslateEntityKind; id: string; rows: TranslationResponse[] }
+      {
+        kind: TranslateEntityKind;
+        id: string;
+        /** Filled fields only: never a value carried from the snapshot. */
+        filled: { name?: string; description?: string };
+      }
     >();
 
     let translated = 0;
@@ -929,13 +931,14 @@ export class MenuService {
         const bucket = buckets.get(key) ?? {
           kind: item.kind,
           id: item.id,
-          rows: item.current,
+          filled: {},
         };
-        // One field per merge: a name and a description of the same entity
-        // land as two merges over one bucket, so neither erases the other.
-        const patch =
-          item.field === 'name' ? { name: text } : { description: text };
-        bucket.rows = mergeTranslation(bucket.rows, dto.to, patch);
+        // One field per vendor answer: a name and a description of the same
+        // entity accumulate on one bucket, so neither erases the other.
+        bucket.filled =
+          item.field === 'name'
+            ? { ...bucket.filled, name: text }
+            : { ...bucket.filled, description: text };
         buckets.set(key, bucket);
         translated++;
       } catch {
@@ -945,17 +948,20 @@ export class MenuService {
       }
     }
 
-    for (const { kind, id, rows } of buckets.values()) {
-      if (kind === 'menu') await this.menuRepo.setTranslations(id, rows);
+    for (const { kind, id, filled } of buckets.values()) {
+      // Only the fields this pass filled are handed over: re-writing a value
+      // read from the snapshot would clobber a concurrent pass or an owner
+      // edit, and the repositories upsert on [entityId, lang] (#495).
+      const row: TranslationResponse = { lang: dto.to, ...filled };
+      if (kind === 'menu') await this.menuRepo.setTranslations(id, [row]);
       else if (kind === 'category')
         // A category row has no `description` in its schema, so the normalised
-        // row the merge produces is narrowed here instead of trusting a
-        // strict-mode strip the schema never advertises.
-        await this.categoryRepo.setTranslations(
-          id,
-          rows.map((row) => ({ lang: row.lang, name: row.name })),
-        );
-      else await this.itemRepo.setTranslations(id, rows);
+        // row is narrowed here instead of trusting a strict-mode strip the
+        // schema never advertises.
+        await this.categoryRepo.setTranslations(id, [
+          { lang: row.lang, name: row.name },
+        ]);
+      else await this.itemRepo.setTranslations(id, [row]);
     }
     await this.invalidateMenuCaches(userId, menu.slug);
 
@@ -1000,7 +1006,6 @@ export class MenuService {
         id: menu.id,
         field: 'name',
         text: menu.name,
-        current: menu.translations ?? [],
       });
 
     if (!filled(menu.translations, 'description') && menu.description?.trim())
@@ -1009,7 +1014,6 @@ export class MenuService {
         id: menu.id,
         field: 'description',
         text: menu.description,
-        current: menu.translations ?? [],
       });
 
     for (const category of menu.categories ?? []) {
@@ -1019,7 +1023,6 @@ export class MenuService {
           id: category.id,
           field: 'name',
           text: category.name,
-          current: category.translations ?? [],
         });
 
       for (const item of category.items ?? []) {
@@ -1029,7 +1032,6 @@ export class MenuService {
             id: item.id,
             field: 'name',
             text: item.name,
-            current: item.translations ?? [],
           });
 
         if (
@@ -1041,7 +1043,6 @@ export class MenuService {
             id: item.id,
             field: 'description',
             text: item.description,
-            current: item.translations ?? [],
           });
       }
     }

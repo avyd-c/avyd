@@ -48,11 +48,15 @@ const CATEGORY_INCLUDE = {
  * other category write: a category translation with no name is useless on a
  * storefront that renders only names.
  */
-function translationCreates(rows: TranslationResponse[]) {
-  return rows.map((row) => ({
+function translationCreate(row: TranslationResponse) {
+  return {
     lang: row.lang,
     name: row.name?.trim() ?? '',
-  }));
+  };
+}
+
+function translationCreates(rows: TranslationResponse[]) {
+  return rows.map(translationCreate);
 }
 
 /** Project a stored row to the wire shape, keeping the legacy `_id` key. */
@@ -189,9 +193,13 @@ export class CategoryRepository {
   }
 
   /**
-   * Replace one category's translation rows outright. `requireName` matches
-   * every other category write: a category translation with no name is
-   * useless on a storefront that renders only names.
+   * Persist the rows of one whole-menu translation pass.
+   *
+   * Each row is upserted on its [categoryId, lang] key instead of replacing the
+   * whole set, so a concurrent pass for another language (or an owner edit)
+   * keeps its rows (#495). `requireName` matches every other category write: a
+   * category translation with no name is useless on a storefront that renders
+   * only names.
    */
   async setTranslations(
     categoryId: string,
@@ -200,15 +208,24 @@ export class CategoryRepository {
     const cid = toUuidOrNull(categoryId);
     if (!cid) throw new NotFoundException('menu.category_not_found');
 
+    const rows = dedupeTranslations(translations, { requireName: true }).map(
+      translationCreate,
+    );
+    // Nothing survived the sanitiser: an empty set must not clear the rows
+    // another writer may have stored since the snapshot.
+    if (rows.length === 0) return;
+
     try {
       await this.prisma.category.update({
         where: { id: cid },
         data: {
           translations: {
-            deleteMany: {},
-            create: translationCreates(
-              dedupeTranslations(translations, { requireName: true }),
-            ),
+            upsert: rows.map((row) => ({
+              where: { categoryId_lang: { categoryId: cid, lang: row.lang } },
+              create: row,
+              // `requireName` guarantees the one field a category row has.
+              update: { name: row.name },
+            })),
           },
         },
         select: { id: true },

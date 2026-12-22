@@ -100,12 +100,27 @@ const OWNED_ITEM_INCLUDE = {
 };
 
 /** Translation rows as nested child-table writes. */
-function translationCreates(rows: TranslationResponse[]) {
-  return rows.map((row) => ({
+function translationCreate(row: TranslationResponse) {
+  return {
     lang: row.lang,
     name: row.name?.trim() ?? '',
     description: row.description?.trim() ?? '',
-  }));
+  };
+}
+
+function translationCreates(rows: TranslationResponse[]) {
+  return rows.map(translationCreate);
+}
+
+/**
+ * The update half of a translation upsert: only the fields the row actually
+ * fills, so an empty field never erases a value another writer stored (#495).
+ */
+function translationPatch(row: { name: string; description: string }) {
+  return {
+    ...(row.name ? { name: row.name } : {}),
+    ...(row.description ? { description: row.description } : {}),
+  };
 }
 
 /**
@@ -288,8 +303,12 @@ export class ItemRepository {
   }
 
   /**
-   * Replace one item's translation rows outright (the whole-menu
-   * translation pass persists every entity it touched this way).
+   * Persist the rows of one whole-menu translation pass.
+   *
+   * Each row is upserted on its [itemId, lang] key instead of replacing the
+   * whole set, so a concurrent pass for another language (or an owner edit)
+   * keeps its rows (#495). The update half carries only the fields the row
+   * fills, so an empty field never erases a stored value.
    */
   async setTranslations(
     itemId: string,
@@ -297,13 +316,22 @@ export class ItemRepository {
   ): Promise<void> {
     const iid = toUuidOrNull(itemId);
     if (!iid) return;
+
+    const rows = dedupeTranslations(translations).map(translationCreate);
+    // Nothing survived the sanitiser: an empty set must not clear the rows
+    // another writer may have stored since the snapshot.
+    if (rows.length === 0) return;
+
     try {
       await this.prisma.item.update({
         where: { id: iid },
         data: {
           translations: {
-            deleteMany: {},
-            create: translationCreates(dedupeTranslations(translations)),
+            upsert: rows.map((row) => ({
+              where: { itemId_lang: { itemId: iid, lang: row.lang } },
+              create: row,
+              update: translationPatch(row),
+            })),
           },
         },
         select: { id: true },

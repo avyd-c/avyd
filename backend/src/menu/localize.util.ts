@@ -79,8 +79,7 @@ export function dedupeTranslations<T extends TranslationEntry>(
  * The row for `lang` is replaced outright, the other rows are kept in place,
  * and the result is deduped: an empty row must never reach the database,
  * where `dedupeTranslations` would drop it anyway — but a caller that reads
- * the returned array (the whole-menu translation pass) must see the same
- * rows the next write would persist.
+ * the returned array must see the same rows the next write would persist.
  *
  * A row for a language the entity does not translate is not created here:
  * `lang` is always one the caller has already checked against the menu.
