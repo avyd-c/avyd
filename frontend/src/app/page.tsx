@@ -842,6 +842,20 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+
+        {/* ═══════════ ENAMAD ═══════════ */}
+        <section
+          aria-label="نماد اعتماد الکترونیکی"
+          className="pb-4 bg-white dark:bg-night-900"
+        >
+          <div
+            className="flex justify-center"
+            dangerouslySetInnerHTML={{
+              __html:
+                "<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ' alt='' style='cursor:pointer' code='wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'></a>",
+            }}
+          />
+        </section>
       </main>
 
       <MainFooter />
