@@ -175,6 +175,17 @@ export default function MainFooter() {
             </div>
           </div>
 
+          {/* نماد اعتماد الکترونیکی */}
+          <div className="border-t border-stone-200 dark:border-white/10 px-6 md:px-12 py-6 flex justify-center">
+            <div
+              aria-label="نماد اعتماد الکترونیکی"
+              dangerouslySetInnerHTML={{
+                __html:
+                  "<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ' alt='' style='cursor:pointer' code='wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'></a>",
+              }}
+            />
+          </div>
+
           {/* نوار پایین */}
           <div className="border-t border-stone-200 dark:border-white/10 px-6 md:px-12 py-4">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-stone-500 dark:text-stone-400">
