@@ -62,7 +62,6 @@ const SCOPE_FILES = [
   "app/menu/[slug]/complaint/page.tsx",
   "app/complaint/[token]/page.tsx",
   "components/menus/PublicMenuClient.tsx",
-  "components/menus/BusinessInfo.tsx",
   "components/menus/themes/PublicMenuRenderer.tsx",
   "components/menus/themes/MenuThemeView.tsx",
   "components/orders/CartBar.tsx",

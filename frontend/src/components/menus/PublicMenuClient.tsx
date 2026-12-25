@@ -16,7 +16,6 @@ import {
 } from "@/features/menu/languages";
 import { usePublicStrings } from "@/features/i18n/public-strings-context";
 import PublicMenuRenderer from "@/components/menus/themes/PublicMenuRenderer";
-import BusinessInfo from "@/components/menus/BusinessInfo";
 import RecommendationStrip from "@/components/menus/RecommendationStrip";
 import { CartBar, type CartApi } from "@/components/orders/CartBar";
 import { useCart, buildQtyByItem } from "@/features/order/cart";
@@ -253,12 +252,6 @@ export default function PublicMenuClient({
           {s.menu_ordering_disabled}
         </div>
       )}
-      {/*
-        #205: opening hours + accepted payment methods, shared by every menu
-        theme. Absent `business` (an old cached menu) renders nothing.
-      */}
-      <BusinessInfo business={displayMenu.business} />
-
       <PublicMenuRenderer
         menu={displayMenu}
         cart={orderingEnabled ? themeCart : null}

@@ -74,23 +74,6 @@ export interface PublicStrings {
   menu_loading_label: string;
   /** Offline badge when the last-good cached menu is shown. */
   menu_offline_badge: string;
-  /** Heading above the business opening hours (#205). */
-  menu_working_hours: string;
-  /** Heading above the accepted payment methods (#205). */
-  menu_payment_methods: string;
-  /** Weekday names for the opening-hours list, Saturday first. */
-  day_sat: string;
-  day_sun: string;
-  day_mon: string;
-  day_tue: string;
-  day_wed: string;
-  day_thu: string;
-  day_fri: string;
-  /** Payment-method names (#205). */
-  payment_cash: string;
-  payment_card: string;
-  payment_online: string;
-  payment_wallet: string;
 
   // ── cart ───────────────────────────────────────────────────────────────
   /** Stepper's add-to-cart button. */
@@ -386,19 +369,6 @@ export const PUBLIC_STRINGS: Record<
     menu_error_body: "اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
     menu_loading_label: "در حال بارگذاری منو",
     menu_offline_badge: "شما آفلاین هستید — نسخه ذخیره‌شده منو نمایش داده می‌شود",
-    menu_working_hours: "ساعت کاری",
-    menu_payment_methods: "روش‌های پرداخت",
-    day_sat: "شنبه",
-    day_sun: "یکشنبه",
-    day_mon: "دوشنبه",
-    day_tue: "سه‌شنبه",
-    day_wed: "چهارشنبه",
-    day_thu: "پنجشنبه",
-    day_fri: "جمعه",
-    payment_cash: "نقدی",
-    payment_card: "کارت",
-    payment_online: "آنلاین",
-    payment_wallet: "کیف پول",
 
     cart_add: "افزودن",
     cart_increase_qty: "افزایش تعداد",
@@ -638,19 +608,6 @@ export const PUBLIC_STRINGS: Record<
     menu_error_body: "Check your internet connection and try again.",
     menu_loading_label: "Loading the menu",
     menu_offline_badge: "You are offline — showing the saved copy of the menu",
-    menu_working_hours: "Opening hours",
-    menu_payment_methods: "Payment methods",
-    day_sat: "Saturday",
-    day_sun: "Sunday",
-    day_mon: "Monday",
-    day_tue: "Tuesday",
-    day_wed: "Wednesday",
-    day_thu: "Thursday",
-    day_fri: "Friday",
-    payment_cash: "Cash",
-    payment_card: "Card",
-    payment_online: "Online",
-    payment_wallet: "Wallet",
 
     cart_add: "Add",
     cart_increase_qty: "Increase quantity",
@@ -892,19 +849,6 @@ export const PUBLIC_STRINGS: Record<
     menu_error_body: "يرجى التحقق من اتصالك بالإنترنت والمحاولة مرة أخرى.",
     menu_loading_label: "جارٍ تحميل القائمة",
     menu_offline_badge: "أنت غير متصل — يتم عرض النسخة المحفوظة من القائمة",
-    menu_working_hours: "ساعات العمل",
-    menu_payment_methods: "طرق الدفع",
-    day_sat: "السبت",
-    day_sun: "الأحد",
-    day_mon: "الاثنين",
-    day_tue: "الثلاثاء",
-    day_wed: "الأربعاء",
-    day_thu: "الخميس",
-    day_fri: "الجمعة",
-    payment_cash: "نقداً",
-    payment_card: "بطاقة",
-    payment_online: "عبر الإنترنت",
-    payment_wallet: "محفظة",
 
     cart_add: "إضافة",
     cart_increase_qty: "زيادة الكمية",
@@ -1137,19 +1081,6 @@ export const PUBLIC_STRINGS: Record<
     menu_error_body: "İnternet bağlantınızı kontrol edip tekrar deneyin.",
     menu_loading_label: "Menü yükleniyor",
     menu_offline_badge: "Çevrimdışısınız — menünün kaydedilmiş kopyası gösteriliyor",
-    menu_working_hours: "Çalışma saatleri",
-    menu_payment_methods: "Ödeme yöntemleri",
-    day_sat: "Cumartesi",
-    day_sun: "Pazar",
-    day_mon: "Pazartesi",
-    day_tue: "Salı",
-    day_wed: "Çarşamba",
-    day_thu: "Perşembe",
-    day_fri: "Cuma",
-    payment_cash: "Nakit",
-    payment_card: "Kart",
-    payment_online: "Online",
-    payment_wallet: "Cüzdan",
 
     cart_add: "Ekle",
     cart_increase_qty: "Adedi artır",
