@@ -11,7 +11,7 @@
   کاراکتر از `[A-Za-z0-9._:-]`)، وگرنه UUID تازه. همان شناسه در `AuditLog.requestId` هم ثبت می‌شود؛
   چون از سمت کلاینت قابل انتخاب است، برای همبستگی لاگ/ممیزی است نه اثبات هویت.
 - لاگ‌های درخواست (pino/Fastify) JSON هستند و با `redact`/serializer پاک‌سازی می‌شوند: کوکی‌ها،
-  `authorization`، `set-cookie`، توکن‌ها، رمز/OTP، شماره تلفن، `authority`/`refId` هرگز چاپ نمی‌شوند.
+  `authorization`، `set-cookie`، توکن‌ها، رمز/OTP، شماره تلفن، `trackId`/`refId` هرگز چاپ نمی‌شوند.
   خطوط bootstrap خود Nest با Logger متنی خودش می‌آیند؛ JSON فقط برای لاگ‌های درخواست/خطاست.
 - خطای ۵xx یک خط ساختاریافته با `method`، مسیر بدون query، `status`، `requestId` و
   `durationMs` می‌نویسد؛ ۴xx عمداً track نمی‌شود.

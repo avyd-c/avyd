@@ -18,7 +18,7 @@ fi
 # Synthetic production-shaped env — NEVER the real root .env.
 cat > "$TMP/.env" <<'ENV'
 AI_API_KEY=sk-prod-sentinel-issue7
-ZARINPAL_MERCHANT_ID=prod-merchant-sentinel-issue7
+ZIBAL_MERCHANT_ID=prod-merchant-sentinel-issue7
 FRONTEND_URL=https://prod-sentinel.example
 STORAGE_DRIVER=s3
 MEDIA_MAX_BYTES_PER_OWNER=999999999
@@ -29,7 +29,6 @@ REDIS_MAXMEMORY_POLICY=noeviction
 AI_BASE_URL=https://prod-vendor.example/v1
 AI_MODEL=prod-model
 AI_TIMEOUT_MS=99
-ZARINPAL_SANDBOX=false
 NEXT_PUBLIC_ASSISTANT_DEMO=true
 POSTGRES_USER=prod_user
 POSTGRES_PASSWORD=prod-pass-sentinel
@@ -59,7 +58,7 @@ for token in sk-prod-sentinel-issue7 prod-merchant-sentinel-issue7 \
              https://prod-sentinel.example 'STORAGE_DRIVER: s3' 999999999 \
              Pacific/Honolulu 65501 1gb noeviction https://prod-vendor.example/v1 \
              prod-model 'AI_TIMEOUT_MS: 99' prod-jwt-sentinel \
-             prod-refresh-sentinel prod-cookie-sentinel 'ZARINPAL_SANDBOX: false'; do
+             prod-refresh-sentinel prod-cookie-sentinel; do
   grep -Fq -- "$token" <<<"$dev_config" \
     && bad "production value leaked into dev config: $token" \
     || ok "dev config free of: $token"
@@ -67,7 +66,7 @@ done
 
 # 2. Safe dev defaults still apply when nothing is overridden.
 for token in 'STORAGE_DRIVER: local' 'TZ: Asia/Tehran' 'published: "8080"' \
-             'AI_API_KEY: ""' 'ZARINPAL_SANDBOX: "true"'; do
+             'AI_API_KEY: ""' 'ZIBAL_MERCHANT_ID: ""'; do
   grep -Fq -- "$token" <<<"$dev_config" \
     || bad "dev default missing from config: $token"
 done
@@ -97,10 +96,10 @@ else
 fi
 
 # 4. No production-named interpolation remains in the dev compose file.
-for name in AI_API_KEY ZARINPAL_MERCHANT_ID FRONTEND_URL STORAGE_DRIVER \
+for name in AI_API_KEY ZIBAL_MERCHANT_ID FRONTEND_URL STORAGE_DRIVER \
             MEDIA_MAX_BYTES_PER_OWNER TZ NGINX_PORT REDIS_MAXMEMORY \
             REDIS_MAXMEMORY_POLICY AI_BASE_URL AI_MODEL AI_TIMEOUT_MS \
-            ZARINPAL_SANDBOX NEXT_PUBLIC_ASSISTANT_DEMO; do
+            NEXT_PUBLIC_ASSISTANT_DEMO; do
   grep -Fq '${'"$name" "$ROOT/docker-compose.dev.yml" \
     && bad "dev compose still interpolates production name: \${$name}" \
     || ok "dev compose has no \${$name} interpolation"
@@ -119,7 +118,7 @@ if [ -f "$ROOT/docker-compose.dev.env" ]; then
   ok 'docker-compose.dev.env keys are all DEV_*'
   for key in DEV_NGINX_PORT DEV_TZ DEV_REDIS_MAXMEMORY DEV_REDIS_MAXMEMORY_POLICY \
              DEV_AI_BASE_URL DEV_AI_API_KEY DEV_AI_MODEL DEV_AI_TIMEOUT_MS \
-             DEV_ZARINPAL_SANDBOX DEV_ZARINPAL_MERCHANT_ID DEV_FRONTEND_URL \
+             DEV_ZIBAL_MERCHANT_ID DEV_FRONTEND_URL \
              DEV_STORAGE_DRIVER DEV_MEDIA_MAX_BYTES_PER_OWNER \
              DEV_NEXT_PUBLIC_ASSISTANT_DEMO; do
     grep -Eq "^$key=" "$ROOT/docker-compose.dev.env" \

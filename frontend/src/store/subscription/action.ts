@@ -57,7 +57,15 @@ export const purchaseSubscription = createAsyncThunk(
 
 export const verifyPayment = createAsyncThunk(
   "subscription/verifyPayment",
-  async (body: { authority: string; status?: string }, ThunkAPI) => {
+  async (
+    body: {
+      trackId: string;
+      success?: string;
+      status?: string;
+      orderId?: string;
+    },
+    ThunkAPI
+  ) => {
     try {
       const response = await api.post("/subscription/verify", body);
       return response.data;

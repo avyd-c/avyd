@@ -9,8 +9,8 @@ import { IsNotEmpty, IsUUID } from 'class-validator';
  * propose an amount: it is an undeclared field here and the strict pipe
  * (`whitelist + forbidNonWhitelisted`) rejects it with a 400.
  *
- * The answer is the gateway authority and its StartPay URL; the tender itself
- * is written only by the verified callback, never by this call.
+ * The answer is the gateway trackId and its Zibal start URL; the tender
+ * itself is written only by the verified callback, never by this call.
  */
 export class InitiateOrderPaymentDto {
   @IsNotEmpty()

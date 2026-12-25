@@ -285,8 +285,8 @@ export class OrderController {
   }
 
   // Starts one online payment for an order (#311): the amount is
-  // server-derived (the remaining balance), the authority comes from
-  // Zarinpal, and the tender is written only by the verified callback.
+  // server-derived (the remaining balance), the trackId comes from
+  // Zibal, and the tender is written only by the verified callback.
   // `ThrottlerGuard` is what applies the limit — `@Throttle` alone enforces
   // nothing under the global `ThrottlerSkipGuard`.
   @Post('/payment/initiate')
@@ -309,10 +309,10 @@ export class OrderController {
     return this.results.message(data, 'order.payment_initiated');
   }
 
-  // Public gateway callback (#311): Zarinpal redirects the customer's browser
-  // back with `Authority`/`Status` and no session, so this route has no auth
-  // guard. `Authority` is the capability: the order is resolved from the
-  // unique authority on the payment intent, never from a client order id.
+  // Public gateway callback (#311): Zibal redirects the customer's browser
+  // back with `trackId`/`success` and no session, so this route has no auth
+  // guard. `trackId` is the capability: the order is resolved from the
+  // unique trackId on the payment intent, never from a client order id.
   // Generous throttle (60/min) like the other public routes; `ThrottlerGuard`
   // is what applies it.
   @Post('/payment/verify')

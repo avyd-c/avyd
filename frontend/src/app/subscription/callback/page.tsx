@@ -15,7 +15,7 @@ import { verifyPayment } from "@/store/subscription/action";
 import {
   callbackView,
   parseCallbackParams,
-  type CallbackStatus,
+  type CallbackSuccess,
 } from "@/features/subscription/payment-callback";
 
 const BILLING_PATH = "/dashboard/settings/billing";
@@ -23,28 +23,41 @@ const BILLING_PATH = "/dashboard/settings/billing";
 export default function SubscriptionCallbackPage() {
   const dispatch = useAppDispatch();
   const { verifyResult, pending, error } = useAppSelector((s) => s.subscription);
-  const [authority, setAuthority] = useState<string | null>(null);
-  const [status, setStatus] = useState<CallbackStatus | null>(null);
+  const [trackId, setTrackId] = useState<string | null>(null);
+  const [success, setSuccess] = useState<CallbackSuccess | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
   const [paramsReady, setParamsReady] = useState(false);
   const [started, setStarted] = useState(false);
 
   useEffect(() => {
     const params = parseCallbackParams(window.location.search);
-    setAuthority(params.authority);
+    setTrackId(params.trackId);
+    setSuccess(params.success);
     setStatus(params.status);
+    setOrderId(params.orderId);
     setParamsReady(true);
   }, []);
 
   useEffect(() => {
-    if (!authority || started) return;
+    if (!trackId || started) return;
     setStarted(true);
-    // A NOK callback still goes to verify: the backend closes the pending
-    // subscription and releases the reserved discount on that call.
-    dispatch(verifyPayment({ authority, status: status ?? undefined }));
-  }, [authority, status, started, dispatch]);
+    // A failed callback (`success=0`) still goes to verify: the backend
+    // closes the pending subscription and releases the reserved discount
+    // on that call.
+    dispatch(
+      verifyPayment({
+        trackId,
+        ...(success ? { success } : {}),
+        ...(status ? { status } : {}),
+        ...(orderId ? { orderId } : {}),
+      })
+    );
+  }, [trackId, success, status, orderId, started, dispatch]);
 
   const view = callbackView({
-    authority,
+    trackId,
+    success,
     status,
     pending,
     attempted: started,
@@ -54,8 +67,15 @@ export default function SubscriptionCallbackPage() {
   });
 
   const retry = () => {
-    if (!authority) return;
-    dispatch(verifyPayment({ authority, status: status ?? undefined }));
+    if (!trackId) return;
+    dispatch(
+      verifyPayment({
+        trackId,
+        ...(success ? { success } : {}),
+        ...(status ? { status } : {}),
+        ...(orderId ? { orderId } : {}),
+      })
+    );
   };
 
   return (

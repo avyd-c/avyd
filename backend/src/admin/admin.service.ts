@@ -56,7 +56,7 @@ interface SubscriptionRow {
   status: string;
   startDate: Date | string;
   endDate: Date | string;
-  authority: string | null;
+  trackId: string | null;
   refId: string | null;
   createdAt: Date | string;
   updatedAt: Date | string;
@@ -366,7 +366,7 @@ export class AdminService {
       status: doc.status ?? null,
       startDate: toIso(doc.startDate),
       endDate: toIso(doc.endDate),
-      authority: doc.authority ?? null,
+      trackId: doc.trackId ?? null,
       refId: doc.refId ?? null,
       createdAt: toIso(doc.createdAt),
       updatedAt: toIso(doc.updatedAt),

@@ -1,8 +1,10 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { I18nService } from 'nestjs-i18n';
@@ -48,7 +50,11 @@ import {
   SUBSCRIPTION_DURATION_MONTHS,
   type SubscriptionDurationMonths,
 } from '../subscription.constants';
-import { ZarinpalService } from './zarinpal.service';
+import {
+  ZibalService,
+  ZIBAL_TEST_MERCHANT,
+  type ZibalVerifyResult,
+} from './zibal.service';
 import { MessagingService } from 'src/messaging/messaging.service';
 import { AuditService } from 'src/audit/services/audit.service';
 import { calculateUpgradeCredit } from '../upgrade-credit';
@@ -148,10 +154,12 @@ export function toUserSubscriptionResponse(
 
 @Injectable()
 export class SubscriptionService {
+  private readonly logger = new Logger(SubscriptionService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
-    private readonly zarinpal: ZarinpalService,
+    private readonly zibal: ZibalService,
     private readonly i18n: I18nService,
     private readonly config: ConfigService,
     private readonly messaging: MessagingService,
@@ -283,7 +291,7 @@ export class SubscriptionService {
     // discount: validated before anything is written, so a refused code never
     // leaves a pending subscription behind. The use is then reserved here —
     // before the gateway call — with a conditional increment: two buyers
-    // racing for the last use cannot both reach Zarinpal, and verify only
+    // racing for the last use cannot both reach Zibal, and verify only
     // activates what purchase already reserved.
     let discountDoc: DiscountCode | null = null;
     let discountAmount = 0;
@@ -425,14 +433,14 @@ export class SubscriptionService {
 
     if (payable === 0) {
       // The credit (and any coupon) covers the whole price, so there is
-      // nothing to charge and no gateway authority to obtain. The pending row
+      // nothing to charge and no gateway trackId to obtain. The pending row
       // is activated exactly like a verified payment. The response keeps its
-      // shape with an empty `authority`/`paymentUrl` and `amount: 0`: callers
+      // shape with an empty `trackId`/`paymentUrl` and `amount: 0`: callers
       // must branch on `amount === 0`, never redirect to an empty URL.
       try {
         await this.activatePendingTerm(userId, sub, plan, null, requestId);
       } catch (err) {
-        // The row can never be verified (no authority), so it must not stay
+        // The row can never be verified (no trackId), so it must not stay
         // pending, and its reserved discount use must go back.
         await this.prisma.userSubscription.update({
           where: { id: sub.id },
@@ -441,39 +449,45 @@ export class SubscriptionService {
         await this.releaseDiscount(sub.discountCode);
         throw err;
       }
-      return { authority: '', amount: 0, paymentUrl: '' };
+      return { trackId: '', amount: 0, paymentUrl: '' };
     }
 
-    let authority: string;
+    let trackId: string;
     let paymentUrl: string;
     try {
-      const req = await this.zarinpal.requestPayment({
+      // #4 money boundary, same guard as the order payment flow: on an
+      // explicit production profile the test merchant must never start a
+      // charge. The fully-credited path above never reaches here (it makes
+      // no gateway call), so it stays exempt.
+      this.assertPaymentGatewayConfigured();
+      const req = await this.zibal.requestPayment({
         amount: payable,
         callbackUrl,
         description: `avyd subscription ${plan.key} ${months}m`,
       });
-      authority = req.authority;
-      paymentUrl = this.zarinpal.startPayUrl + authority;
-    } catch {
+      trackId = req.trackId;
+      paymentUrl = this.zibal.startPayUrl + trackId;
+    } catch (err) {
       await this.prisma.userSubscription.update({
         where: { id: sub.id },
         data: { status: 'failed' },
       });
-      // No authority was obtained, so this row can never be verified. The
+      // No trackId was obtained, so this row can never be verified. The
       // reservation would otherwise burn a use of a capped code for nothing.
       await this.releaseDiscount(sub.discountCode);
+      if (err instanceof ServiceUnavailableException) throw err;
       throw new BadRequestException(
-        this.i18n.t('subscription.zarinpal_request_failed'),
+        this.i18n.t('subscription.zibal_request_failed'),
       );
     }
 
     try {
       await this.prisma.userSubscription.update({
         where: { id: sub.id },
-        data: { authority },
+        data: { trackId },
       });
     } catch (err) {
-      // Without the authority the row cannot be verified or paid, so its
+      // Without the trackId the row cannot be verified or paid, so its
       // reservation must not survive the failure.
       await this.prisma.userSubscription.update({
         where: { id: sub.id },
@@ -483,7 +497,32 @@ export class SubscriptionService {
       throw err;
     }
 
-    return { authority, amount: payable, paymentUrl };
+    return { trackId, amount: payable, paymentUrl };
+  }
+
+  /**
+   * #4 at the subscription money boundary, mirroring the order payment
+   * guard: the Zibal test merchant accepts its own verify() as paid, so an
+   * explicit `DEPLOY_PROFILE=server-production` process configured with an
+   * empty merchant id (or the literal test merchant) must refuse to start
+   * or verify a subscription charge. Everywhere else the test merchant is
+   * the normal dev/staging state and nothing refuses.
+   */
+  private assertPaymentGatewayConfigured(): void {
+    if (this.config.get<string>('DEPLOY_PROFILE') !== 'server-production') {
+      return;
+    }
+    const merchant = (
+      this.config.get<string>('ZIBAL_MERCHANT_ID') ?? ''
+    ).trim();
+    if (merchant === '' || merchant === ZIBAL_TEST_MERCHANT) {
+      this.logger.error(
+        'Zibal is using the test merchant (or has no merchant id) under DEPLOY_PROFILE=server-production: refusing to start or verify a subscription payment. Set a real ZIBAL_MERCHANT_ID.',
+      );
+      throw new ServiceUnavailableException(
+        this.i18n.t('subscription.payment_gateway_not_configured'),
+      );
+    }
   }
 
   async verify(
@@ -492,7 +531,7 @@ export class SubscriptionService {
     requestId?: string,
   ): Promise<VerifyPaymentResponse> {
     const sub = await this.prisma.userSubscription.findFirst({
-      where: { authority: dto.authority },
+      where: { trackId: dto.trackId },
     });
     if (!sub) {
       throw new NotFoundException(
@@ -517,13 +556,15 @@ export class SubscriptionService {
       });
       return {
         refId: sub.refId ?? '',
-        authority: sub.authority ?? dto.authority,
+        trackId: sub.trackId ?? dto.trackId,
         amount: sub.pricePaid,
         planKey: (plan?.key ?? 'free') as PlanKey,
         endDate: sub.endDate.toISOString(),
       };
     }
-    if (dto.status && dto.status.toUpperCase() === 'NOK') {
+    // Zibal's callback failure signal: `success=0` means the customer
+    // cancelled or the gateway failed the payment before any capture.
+    if (dto.success === '0') {
       // Claim the transition conditionally: only the callback that actually
       // closes a pending row releases its reservation, so a repeated callback
       // cannot decrement the counter twice.
@@ -542,11 +583,15 @@ export class SubscriptionService {
       throw new NotFoundException(this.i18n.t('subscription.plan_not_found'));
     }
 
-    let verifyRes: { code: number; refId: string | number };
+    // #4: the same production guard as purchase and the order flow. It
+    // leaves the row pending (a correctly configured retry can still
+    // settle it) and never reaches the gateway.
+    this.assertPaymentGatewayConfigured();
+
+    let verifyRes: ZibalVerifyResult;
     try {
-      verifyRes = await this.zarinpal.verifyPayment({
-        amount: sub.pricePaid,
-        authority: dto.authority,
+      verifyRes = await this.zibal.verifyPayment({
+        trackId: dto.trackId,
       });
     } catch {
       // Keep the row pending: verify is retryable, so a gateway outage never
@@ -554,11 +599,18 @@ export class SubscriptionService {
       // The reserved use stays held until a retry succeeds or the callback
       // reports a definitive failure above.
       throw new BadRequestException(
-        this.i18n.t('subscription.zarinpal_verify_failed'),
+        this.i18n.t('subscription.zibal_verify_failed'),
       );
     }
 
-    if (verifyRes.code !== 100 && verifyRes.code !== 101) {
+    // Paid iff the gateway confirms success (100) or an already-verified
+    // replay (201), and — when it reports the captured amount — that amount
+    // in Rials matches what the row froze in Toman. A mismatch is a decline:
+    // never activate a plan for a different sum than was charged.
+    const paid =
+      (verifyRes.code === 100 || verifyRes.code === 201) &&
+      (verifyRes.amount == null || verifyRes.amount === sub.pricePaid * 10);
+    if (!paid) {
       const closed = await this.prisma.userSubscription.updateMany({
         where: { id: sub.id, status: 'pending' },
         data: { status: 'failed' },
@@ -606,7 +658,7 @@ export class SubscriptionService {
       // result without charging the gateway or writing anything again.
       return {
         refId: outcome.refId ?? sub.refId ?? '',
-        authority: sub.authority ?? dto.authority,
+        trackId: sub.trackId ?? dto.trackId,
         amount: sub.pricePaid,
         planKey: plan.key as PlanKey,
         endDate: outcome.endDate.toISOString(),
@@ -642,7 +694,7 @@ export class SubscriptionService {
 
     return {
       refId: verifyRes.refId ?? '',
-      authority: dto.authority,
+      trackId: dto.trackId,
       amount: sub.pricePaid,
       planKey: plan.key as PlanKey,
       endDate: endDate.toISOString(),

@@ -6,7 +6,7 @@
  * maps it to display decisions (status vocabulary, receipt amounts, page
  * arithmetic), so `history.spec.ts` pins them without a DOM.
  *
- * `authority` is deliberately absent from the row type: it is a payment token,
+ * `trackId` is deliberately absent from the row type: it is a payment token,
  * not a receipt field, and the server never sends it on this route.
  */
 import type { DsTone } from "@/libs/ds";

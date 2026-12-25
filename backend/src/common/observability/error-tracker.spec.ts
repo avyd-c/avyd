@@ -50,9 +50,9 @@ describe('StructuredLogErrorTracker', () => {
     const { tracker, write } = setup();
     const context = {
       requestId: 'req-1',
-      path: '/pay?authority=AUTH-1&refId=REF-1',
+      path: '/pay?trackId=15966442233311&refId=REF-1',
       phone: '09121234567',
-      payment: { authority: 'AUTH-1', refId: 'REF-1' },
+      payment: { trackId: '15966442233311', refId: 'REF-1' },
       password: 'hunter2',
     };
 
@@ -62,14 +62,19 @@ describe('StructuredLogErrorTracker', () => {
     );
 
     const [line] = write.mock.calls[0] as [string];
-    for (const secret of ['09121234567', 'AUTH-1', 'REF-1', 'hunter2']) {
+    for (const secret of [
+      '09121234567',
+      '15966442233311',
+      'REF-1',
+      'hunter2',
+    ]) {
       expect(line).not.toContain(secret);
     }
     expect(lastEntry(write)).toMatchObject({
       requestId: 'req-1',
       phone: REDACTED,
       password: REDACTED,
-      payment: { authority: REDACTED, refId: REDACTED },
+      payment: { trackId: REDACTED, refId: REDACTED },
     });
   });
 

@@ -201,11 +201,11 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     // #311: online payment intents. Defaults describe a first initiate with a
     // healthy gateway and an unclaimed callback; each test overrides what it
     // is about.
-    findPaymentIntentByAuthority: jest.fn().mockResolvedValue(null),
+    findPaymentIntentByTrackId: jest.fn().mockResolvedValue(null),
     findLatestPendingPaymentIntent: jest.fn().mockResolvedValue(null),
     createPaymentIntent: jest.fn(),
     failPaymentIntent: jest.fn().mockResolvedValue(1),
-    attachPaymentIntentAuthority: jest.fn().mockResolvedValue(1),
+    attachPaymentIntentTrackId: jest.fn().mockResolvedValue(1),
     storePaymentIntentRef: jest.fn().mockResolvedValue(1),
     verifyPaymentIntent: jest.fn().mockResolvedValue(1),
   };
@@ -322,13 +322,13 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
       return Promise.resolve(typeof raw === 'string' ? raw.trim() : '');
     }),
   };
-  // #311: the gateway guard's env, per test. Nothing set means a laptop in
-  // sandbox: the guard only refuses under DEPLOY_PROFILE=server-production.
+  // #311: the gateway guard's env, per test. Nothing set means a laptop on
+  // the test merchant: the guard only refuses under DEPLOY_PROFILE=server-production.
   const config = {
     get: jest.fn((key: string) => env[key]),
   };
-  const zarinpal = {
-    startPayUrl: 'https://sandbox.zarinpal.com/pg/StartPay/',
+  const zibal = {
+    startPayUrl: 'https://gateway.zibal.ir/start/',
     requestPayment: jest.fn(),
     verifyPayment: jest.fn(),
   };
@@ -379,7 +379,7 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     auditService as never,
     tableService as never,
     config as never,
-    zarinpal as never,
+    zibal as never,
     loyaltyService as never,
     cache as never,
   );
@@ -400,7 +400,7 @@ function setup(cache?: unknown, env: Record<string, string | undefined> = {}) {
     auditService,
     tableService,
     config,
-    zarinpal,
+    zibal,
     loyaltyService,
   };
 }
@@ -7962,7 +7962,7 @@ describe('OrderService', () => {
         id: randomUUID(),
         orderId: randomUUID(),
         userId: ownerId,
-        authority: 'A0000000000000000000000000000000001',
+        trackId: '15966442233311',
         amount: 100000,
         status: 'pending',
         refId: null,
@@ -7978,23 +7978,23 @@ describe('OrderService', () => {
     }
 
     function verifyDto(overrides: Record<string, unknown> = {}) {
-      return { Authority: 'AUTH-1', ...overrides } as never;
+      return { trackId: '111111', ...overrides } as never;
     }
 
     describe('initiate', () => {
-      it('opens one intent for the remaining balance and attaches the gateway authority', async () => {
+      it('opens one intent for the remaining balance and attaches the gateway trackId', async () => {
         const ctx = setup();
         const base = payableOrder();
         const intent = intentRow({
           orderId: base.id,
           amount: 60000,
-          authority: null,
+          trackId: null,
         });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
         // 40000 already tendered: only 60000 is left to charge.
         ctx.orderRepository.sumTenderAmount.mockResolvedValue(40000);
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(intent);
-        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-1' });
+        ctx.zibal.requestPayment.mockResolvedValue({ trackId: '111111' });
 
         const result = await ctx.service.initiateOrderPayment(
           ownerId,
@@ -8009,9 +8009,9 @@ describe('OrderService', () => {
         // the server derived (never a client value).
         expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
         expect(
-          ctx.zarinpal.requestPayment.mock.invocationCallOrder[0],
+          ctx.zibal.requestPayment.mock.invocationCallOrder[0],
         ).toBeGreaterThan(ctx.prisma.$transaction.mock.invocationCallOrder[0]);
-        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith({
+        expect(ctx.zibal.requestPayment).toHaveBeenCalledWith({
           amount: 60000,
           callbackUrl: 'http://localhost:3000/order/payment/callback',
           description: 'avyd order A-1001',
@@ -8022,14 +8022,14 @@ describe('OrderService', () => {
           'orders',
         );
         expect(
-          ctx.orderRepository.attachPaymentIntentAuthority,
-        ).toHaveBeenCalledWith(intent.id, 'AUTH-1');
+          ctx.orderRepository.attachPaymentIntentTrackId,
+        ).toHaveBeenCalledWith(intent.id, '111111');
         expect(result).toMatchObject({
           intentId: intent.id,
           orderId: base.id,
           orderNumber: 'A-1001',
-          authority: 'AUTH-1',
-          paymentUrl: 'https://sandbox.zarinpal.com/pg/StartPay/AUTH-1',
+          trackId: '111111',
+          paymentUrl: 'https://gateway.zibal.ir/start/111111',
           amount: 60000,
         });
       });
@@ -8043,11 +8043,11 @@ describe('OrderService', () => {
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(
           intentRow({ orderId: base.id }),
         );
-        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-2' });
+        ctx.zibal.requestPayment.mockResolvedValue({ trackId: '222222' });
 
         await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
 
-        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith(
+        expect(ctx.zibal.requestPayment).toHaveBeenCalledWith(
           expect.objectContaining({
             callbackUrl: 'https://panel.avyd.example/order/payment/callback',
           }),
@@ -8059,7 +8059,7 @@ describe('OrderService', () => {
         const base = payableOrder();
         const pending = intentRow({
           orderId: base.id,
-          authority: 'AUTH-R',
+          trackId: '100001',
           amount: 100000,
         });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
@@ -8074,10 +8074,10 @@ describe('OrderService', () => {
 
         expect(result).toMatchObject({
           intentId: pending.id,
-          authority: 'AUTH-R',
-          paymentUrl: 'https://sandbox.zarinpal.com/pg/StartPay/AUTH-R',
+          trackId: '100001',
+          paymentUrl: 'https://gateway.zibal.ir/start/100001',
         });
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
         expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
       });
@@ -8087,7 +8087,7 @@ describe('OrderService', () => {
         const base = payableOrder();
         const stale = intentRow({
           orderId: base.id,
-          authority: 'AUTH-OLD',
+          trackId: '100002',
           amount: 50000,
         });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
@@ -8095,10 +8095,10 @@ describe('OrderService', () => {
           stale,
         );
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(
-          intentRow({ orderId: base.id, authority: null }),
+          intentRow({ orderId: base.id, trackId: null }),
         );
-        ctx.zarinpal.requestPayment.mockResolvedValue({
-          authority: 'AUTH-NEW',
+        ctx.zibal.requestPayment.mockResolvedValue({
+          trackId: '100003',
         });
 
         await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
@@ -8114,29 +8114,29 @@ describe('OrderService', () => {
         );
       });
 
-      it('supersedes a pending intent that never received an authority', async () => {
+      it('supersedes a pending intent that never received a trackId', async () => {
         const ctx = setup();
         const base = payableOrder();
-        const abandoned = intentRow({ orderId: base.id, authority: null });
+        const abandoned = intentRow({ orderId: base.id, trackId: null });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
         ctx.orderRepository.findLatestPendingPaymentIntent.mockResolvedValue(
           abandoned,
         );
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(
-          intentRow({ orderId: base.id, authority: null }),
+          intentRow({ orderId: base.id, trackId: null }),
         );
-        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-N' });
+        ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100004' });
 
         await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
 
-        // No authority means the customer was never sent anywhere: it cannot
+        // No trackId means the customer was never sent anywhere: it cannot
         // be replayed, it is replaced.
         expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
           abandoned.id,
           undefined,
           expect.anything(),
         );
-        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+        expect(ctx.zibal.requestPayment).toHaveBeenCalledTimes(1);
       });
 
       it('refuses the initiate when the owner plan has no orders, before any read', async () => {
@@ -8152,7 +8152,7 @@ describe('OrderService', () => {
 
         await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
         expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
       it('rejects a cancelled order before any intent write', async () => {
@@ -8169,7 +8169,7 @@ describe('OrderService', () => {
           message: 'order.tender_order_cancelled',
         });
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
       it('rejects an order that is already fully paid', async () => {
@@ -8187,18 +8187,16 @@ describe('OrderService', () => {
           message: 'order.tender_already_paid',
         });
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
       it('marks the intent failed when the gateway request throws', async () => {
         const ctx = setup();
         const base = payableOrder();
-        const intent = intentRow({ orderId: base.id, authority: null });
+        const intent = intentRow({ orderId: base.id, trackId: null });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(intent);
-        ctx.zarinpal.requestPayment.mockRejectedValue(
-          new Error('gateway down'),
-        );
+        ctx.zibal.requestPayment.mockRejectedValue(new Error('gateway down'));
 
         const failure = ctx.service.initiateOrderPayment(
           ownerId,
@@ -8207,14 +8205,14 @@ describe('OrderService', () => {
 
         await expect(failure).rejects.toBeInstanceOf(BadRequestException);
         await expect(failure).rejects.toMatchObject({
-          message: 'order.zarinpal_request_failed',
+          message: 'order.zibal_request_failed',
         });
-        // No authority was obtained: the intent can never be verified.
+        // No trackId was obtained: the intent can never be verified.
         expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
           intent.id,
         );
         expect(
-          ctx.orderRepository.attachPaymentIntentAuthority,
+          ctx.orderRepository.attachPaymentIntentTrackId,
         ).not.toHaveBeenCalled();
       });
 
@@ -8231,7 +8229,7 @@ describe('OrderService', () => {
         await expect(failure).rejects.toThrow('order.order_not_found');
         await expect(failure).rejects.not.toBeInstanceOf(ForbiddenException);
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
       it('reports an order outside the employee’s registers as absent', async () => {
@@ -8251,7 +8249,7 @@ describe('OrderService', () => {
           message: 'order.order_not_found',
         });
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
       it('answers 409 when the intent was resolved while the gateway was answering', async () => {
@@ -8259,12 +8257,12 @@ describe('OrderService', () => {
         const base = payableOrder();
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(
-          intentRow({ orderId: base.id, authority: null }),
+          intentRow({ orderId: base.id, trackId: null }),
         );
-        ctx.zarinpal.requestPayment.mockResolvedValue({
-          authority: 'AUTH-LATE',
+        ctx.zibal.requestPayment.mockResolvedValue({
+          trackId: '100005',
         });
-        ctx.orderRepository.attachPaymentIntentAuthority.mockResolvedValue(0);
+        ctx.orderRepository.attachPaymentIntentTrackId.mockResolvedValue(0);
 
         const failure = ctx.service.initiateOrderPayment(
           ownerId,
@@ -8277,7 +8275,7 @@ describe('OrderService', () => {
         });
       });
 
-      it('refuses in production when the gateway is still sandbox, writing nothing', async () => {
+      it('refuses in production when no merchant id is set, writing nothing', async () => {
         const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
 
         const failure = ctx.service.initiateOrderPayment(
@@ -8293,13 +8291,13 @@ describe('OrderService', () => {
         });
         expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
         expect(ctx.orderRepository.createPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
-      it('refuses in production when the merchant id is the test placeholder', async () => {
+      it('refuses in production when the merchant id is the Zibal test merchant', async () => {
         const ctx = setup(undefined, {
           DEPLOY_PROFILE: 'server-production',
-          ZARINPAL_SANDBOX: 'false',
+          ZIBAL_MERCHANT_ID: 'zibal',
         });
 
         const failure = ctx.service.initiateOrderPayment(
@@ -8310,25 +8308,24 @@ describe('OrderService', () => {
         await expect(failure).rejects.toMatchObject({
           message: 'order.payment_gateway_not_configured',
         });
-        expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       });
 
-      it('lets a production profile through when sandbox is off and a merchant id is set', async () => {
+      it('lets a production profile through when a real merchant id is set', async () => {
         const ctx = setup(undefined, {
           DEPLOY_PROFILE: 'server-production',
-          ZARINPAL_SANDBOX: 'false',
-          ZARINPAL_MERCHANT_ID: randomUUID(),
+          ZIBAL_MERCHANT_ID: randomUUID(),
         });
         const base = payableOrder();
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
         ctx.orderRepository.createPaymentIntent.mockResolvedValue(
           intentRow({ orderId: base.id }),
         );
-        ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-P' });
+        ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100006' });
 
         await ctx.service.initiateOrderPayment(ownerId, initiateDto(base.id));
 
-        expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+        expect(ctx.zibal.requestPayment).toHaveBeenCalledTimes(1);
       });
     });
 
@@ -8346,12 +8343,12 @@ describe('OrderService', () => {
         const ctx = setup();
         const base = payableOrder(overrides.order);
         const intent = intentRow({ orderId: base.id, ...overrides.intent });
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intent,
         );
         ctx.orderRepository.findById.mockResolvedValue(base);
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
-        ctx.zarinpal.verifyPayment.mockResolvedValue({
+        ctx.zibal.verifyPayment.mockResolvedValue({
           code: 100,
           refId: 'REF-1',
         });
@@ -8360,13 +8357,13 @@ describe('OrderService', () => {
 
       it('writes the online tender and reports the order as paid', async () => {
         const { ctx, base, intent } = wired({
-          intent: { authority: 'AUTH-1' },
+          intent: { trackId: '111111' },
         });
         const tender = tenderRow({
           orderId: base.id,
           method: 'online',
           amount: 100000,
-          gatewayRef: 'AUTH-1',
+          gatewayRef: '111111',
         });
         ctx.orderRepository.createTender.mockResolvedValue(tender);
 
@@ -8374,10 +8371,10 @@ describe('OrderService', () => {
 
         // The callback is public: an expired plan must never fail a captured payment.
         expect(ctx.planLimits.assertFeatureAllowed).not.toHaveBeenCalled();
-        // The stored amount, never a client value.
-        expect(ctx.zarinpal.verifyPayment).toHaveBeenCalledWith({
-          amount: 100000,
-          authority: 'AUTH-1',
+        // Verified by trackId only: the gateway confirms the captured
+        // amount against the intent's frozen amount, never a client value.
+        expect(ctx.zibal.verifyPayment).toHaveBeenCalledWith({
+          trackId: '111111',
         });
         expect(ctx.orderRepository.storePaymentIntentRef).toHaveBeenCalledWith(
           intent.id,
@@ -8389,7 +8386,7 @@ describe('OrderService', () => {
             userId: ownerId,
             method: 'online',
             amount: 100000,
-            gatewayRef: 'AUTH-1',
+            gatewayRef: '111111',
             idempotencyKey: `online:${intent.id}`,
             actorId: ownerId,
             actorRole: 'user',
@@ -8411,7 +8408,7 @@ describe('OrderService', () => {
             targetId: base.id,
             details: expect.objectContaining({
               intentId: intent.id,
-              authority: 'AUTH-1',
+              trackId: '111111',
               refId: 'REF-1',
               tenderId: tender.id,
               amount: 100000,
@@ -8439,7 +8436,7 @@ describe('OrderService', () => {
       it('completes a served order when the verified payment fills it', async () => {
         const { ctx, base } = wired({
           order: { status: 'served' },
-          intent: { authority: 'AUTH-1' },
+          intent: { trackId: '111111' },
         });
         ctx.orderRepository.createTender.mockResolvedValue(
           tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
@@ -8473,7 +8470,7 @@ describe('OrderService', () => {
       it('credits loyalty when the verified payment completes the order', async () => {
         const { ctx, base } = wired({
           order: { status: 'served', customerId: randomUUID() },
-          intent: { authority: 'AUTH-1' },
+          intent: { trackId: '111111' },
         });
         ctx.orderRepository.createTender.mockResolvedValue(
           tenderRow({ orderId: base.id, method: 'online', amount: 100000 }),
@@ -8488,17 +8485,17 @@ describe('OrderService', () => {
         );
       });
 
-      it('closes a NOK callback as failed with no tender, no status move and no audit', async () => {
+      it('closes a success=0 callback as failed with no tender, no status move and no audit', async () => {
         const { ctx, base, intent } = wired();
 
         const result = await ctx.service.verifyOrderPayment(
-          verifyDto({ Status: 'NOK' }),
+          verifyDto({ success: '0' }),
         );
 
         expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
           intent.id,
         );
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
         expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
         expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
         expect(ctx.auditService.record).not.toHaveBeenCalled();
@@ -8514,7 +8511,7 @@ describe('OrderService', () => {
         );
       });
 
-      it('answers the winner’s outcome when a NOK callback loses the claim race', async () => {
+      it('answers the winner’s outcome when a success=0 callback loses the claim race', async () => {
         const ctx = setup();
         const base = payableOrder();
         const pending = intentRow({ orderId: base.id });
@@ -8524,7 +8521,7 @@ describe('OrderService', () => {
           tenderId: randomUUID(),
           refId: 'REF-W',
         });
-        ctx.orderRepository.findPaymentIntentByAuthority
+        ctx.orderRepository.findPaymentIntentByTrackId
           .mockResolvedValueOnce(pending)
           .mockResolvedValueOnce(winner);
         ctx.orderRepository.failPaymentIntent.mockResolvedValue(0);
@@ -8532,12 +8529,12 @@ describe('OrderService', () => {
         ctx.orderRepository.sumTenderAmount.mockResolvedValue(100000);
 
         const result = await ctx.service.verifyOrderPayment(
-          verifyDto({ Status: 'NOK' }),
+          verifyDto({ success: '0' }),
         );
 
         expect(result.status).toBe('paid');
         expect(result.tenderId).toBe(winner.tenderId);
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       });
 
       it('replays a verified intent without a gateway call or a write', async () => {
@@ -8545,7 +8542,7 @@ describe('OrderService', () => {
         const ctx = setup(cache);
         const base = payableOrder();
         const tenderId = randomUUID();
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intentRow({
             orderId: base.id,
             status: 'verified',
@@ -8565,17 +8562,17 @@ describe('OrderService', () => {
           paidAmount: 100000,
           isPaid: true,
         });
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
         expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
         expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
         // A replay wrote nothing: no cached projection to invalidate.
         expect(cache.del).not.toHaveBeenCalled();
       });
 
-      it('replays a failed intent on NOK', async () => {
+      it('replays a failed intent on success=0', async () => {
         const ctx = setup();
         const base = payableOrder();
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intentRow({
             orderId: base.id,
             status: 'failed',
@@ -8585,17 +8582,17 @@ describe('OrderService', () => {
         ctx.orderRepository.findById.mockResolvedValue(base);
 
         const result = await ctx.service.verifyOrderPayment(
-          verifyDto({ Status: 'NOK' }),
+          verifyDto({ success: '0' }),
         );
 
         expect(result).toMatchObject({ status: 'failed', refId: 'REF-X' });
         expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       });
 
-      it('rejects an OK callback on an already failed intent with a conflict', async () => {
+      it('rejects a success=1 callback on an already failed intent with a conflict', async () => {
         const ctx = setup();
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intentRow({ status: 'failed' }),
         );
 
@@ -8605,12 +8602,12 @@ describe('OrderService', () => {
         await expect(failure).rejects.toMatchObject({
           message: 'order.payment_not_pending',
         });
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       });
 
       it('keeps the intent pending when the gateway verify throws (timeout)', async () => {
         const { ctx } = wired();
-        ctx.zarinpal.verifyPayment.mockRejectedValue(new Error('ETIMEDOUT'));
+        ctx.zibal.verifyPayment.mockRejectedValue(new Error('ETIMEDOUT'));
 
         const failure = ctx.service.verifyOrderPayment(verifyDto());
 
@@ -8628,7 +8625,7 @@ describe('OrderService', () => {
 
       it('closes the intent when the gateway declines the payment', async () => {
         const { ctx, intent } = wired();
-        ctx.zarinpal.verifyPayment.mockResolvedValue({
+        ctx.zibal.verifyPayment.mockResolvedValue({
           code: -9,
           refId: 'REF-X',
         });
@@ -8644,6 +8641,34 @@ describe('OrderService', () => {
         ).not.toHaveBeenCalled();
         expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
         expect(result).toMatchObject({ status: 'failed', refId: 'REF-X' });
+      });
+
+      it('closes the intent when the verified amount does not match the frozen amount', async () => {
+        const { ctx, intent } = wired();
+        // The intent froze 100000 Toman; the gateway captured a different
+        // Rial amount. A mismatched capture must never settle the order.
+        ctx.zibal.verifyPayment.mockResolvedValue({
+          code: 100,
+          refId: 'REF-1',
+          amount: 999,
+        });
+
+        const result = await ctx.service.verifyOrderPayment(verifyDto());
+
+        expect(ctx.zibal.verifyPayment).toHaveBeenCalledWith({
+          trackId: '111111',
+        });
+        expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
+          intent.id,
+          'REF-1',
+        );
+        expect(
+          ctx.orderRepository.storePaymentIntentRef,
+        ).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.createTender).not.toHaveBeenCalled();
+        expect(ctx.orderRepository.verifyPaymentIntent).not.toHaveBeenCalled();
+        expect(ctx.auditService.record).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ status: 'failed', refId: 'REF-1' });
       });
 
       it('rejects a balance that shrank below the verified amount, writing no tender', async () => {
@@ -8701,23 +8726,23 @@ describe('OrderService', () => {
         expect(ctx.auditService.record).not.toHaveBeenCalled();
       });
 
-      it('reports an unknown authority as a missing payment', async () => {
+      it('reports an unknown trackId as a missing payment', async () => {
         const ctx = setup();
 
         const failure = ctx.service.verifyOrderPayment(
-          verifyDto({ Authority: 'AUTH-NOPE' }),
+          verifyDto({ trackId: '999999999' }),
         );
 
         await expect(failure).rejects.toBeInstanceOf(NotFoundException);
         await expect(failure).rejects.toMatchObject({
           message: 'order.payment_not_found',
         });
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       });
 
-      it('refuses in production when the gateway is sandbox, leaving the intent pending', async () => {
+      it('refuses in production when no real merchant id is set, leaving the intent pending', async () => {
         const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intentRow(),
         );
 
@@ -8729,7 +8754,7 @@ describe('OrderService', () => {
         await expect(failure).rejects.toMatchObject({
           message: 'order.payment_gateway_not_configured',
         });
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
         expect(ctx.orderRepository.failPaymentIntent).not.toHaveBeenCalled();
         expect(
           ctx.orderRepository.storePaymentIntentRef,
@@ -8738,21 +8763,21 @@ describe('OrderService', () => {
         expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
       });
 
-      it('still closes a NOK intent in production even when the gateway is sandbox', async () => {
+      it('still closes a success=0 intent in production even when no merchant id is set', async () => {
         const ctx = setup(undefined, { DEPLOY_PROFILE: 'server-production' });
         const intent = intentRow();
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intent,
         );
 
         const result = await ctx.service.verifyOrderPayment(
-          verifyDto({ Status: 'NOK' }),
+          verifyDto({ success: '0' }),
         );
 
         expect(ctx.orderRepository.failPaymentIntent).toHaveBeenCalledWith(
           intent.id,
         );
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
         expect(result.status).toBe('failed');
       });
 
@@ -8785,14 +8810,14 @@ describe('OrderService', () => {
           method: 'online',
           amount: 100000,
           // The replay is credible only for this intent's own online tender
-          // carrying this gateway authority.
-          gatewayRef: 'AUTH-1',
+          // carrying this gateway trackId.
+          gatewayRef: '111111',
         });
-        ctx.orderRepository.findPaymentIntentByAuthority.mockResolvedValue(
+        ctx.orderRepository.findPaymentIntentByTrackId.mockResolvedValue(
           intentRow({ orderId: base.id }),
         );
-        ctx.zarinpal.verifyPayment.mockResolvedValue({
-          code: 101,
+        ctx.zibal.verifyPayment.mockResolvedValue({
+          code: 201,
           refId: 'REF-1',
         });
         ctx.orderRepository.findOwnedById.mockResolvedValue(base);
@@ -8829,16 +8854,16 @@ describe('OrderService', () => {
       it('re-reads instead of trusting a stale intent when the ref store loses', async () => {
         const ctx = setup();
         const base = payableOrder();
-        const pending = intentRow({ orderId: base.id, authority: 'AUTH-1' });
+        const pending = intentRow({ orderId: base.id, trackId: '111111' });
         const failed = intentRow({
           ...pending,
           status: 'failed',
           refId: 'REF-1',
         });
-        ctx.orderRepository.findPaymentIntentByAuthority
+        ctx.orderRepository.findPaymentIntentByTrackId
           .mockResolvedValueOnce(pending)
           .mockResolvedValueOnce(failed);
-        ctx.zarinpal.verifyPayment.mockResolvedValue({
+        ctx.zibal.verifyPayment.mockResolvedValue({
           code: 100,
           refId: 'REF-1',
         });
@@ -8869,11 +8894,11 @@ describe('OrderService', () => {
         expect(ctx.auditService.record).not.toHaveBeenCalled();
       });
 
-      it('verifies the stored intent amount, not the order’s remaining balance', async () => {
+      it('settles the stored intent amount, not the order’s remaining balance', async () => {
         // The intent froze 30000 when it was created; the order still shows
-        // 100000 remaining. The gateway must confirm the stored amount.
+        // 100000 remaining. The tender written is the stored amount.
         const { ctx } = wired({
-          intent: { amount: 30000, authority: 'AUTH-1' },
+          intent: { amount: 30000, trackId: '111111' },
         });
         ctx.orderRepository.createTender.mockResolvedValue(
           tenderRow({ method: 'online', amount: 30000 }),
@@ -8881,9 +8906,8 @@ describe('OrderService', () => {
 
         await ctx.service.verifyOrderPayment(verifyDto());
 
-        expect(ctx.zarinpal.verifyPayment).toHaveBeenCalledWith({
-          amount: 30000,
-          authority: 'AUTH-1',
+        expect(ctx.zibal.verifyPayment).toHaveBeenCalledWith({
+          trackId: '111111',
         });
         expect(ctx.orderRepository.createTender).toHaveBeenCalledWith(
           expect.objectContaining({ amount: 30000 }),

@@ -81,14 +81,14 @@ export interface PlanSnapshotResponse {
 }
 
 export interface PurchaseResult {
-  authority: string;
+  trackId: string;
   amount: number;
   paymentUrl: string;
 }
 
 export interface VerifyPaymentResult {
   refId: string | number;
-  authority: string;
+  trackId: string;
   amount: number;
   planKey: PlanKey;
   endDate: string;
@@ -99,7 +99,7 @@ export interface VerifyPaymentResult {
  * issue #208). The wire shape is additive: the receipt fields may be absent on
  * older rows, hence the `null`s.
  *
- * There is deliberately no `authority` field: it is a payment token, not a
+ * There is deliberately no `trackId` field: it is a payment token, not a
  * receipt field, and the server never sends it on this route.
  */
 export interface SubscriptionHistoryItem {
@@ -116,7 +116,7 @@ export interface SubscriptionHistoryItem {
   /** Coupon + upgrade credit, in Toman; null when not recorded, 0 = none. */
   discountAmount: number | null;
   discountCode: string | null;
-  /** Gateway reference for the receipt. Never the payment `authority` token. */
+  /** Gateway reference for the receipt. Never the payment `trackId` token. */
   refId: string | null;
   startDate: string | null;
   endDate: string | null;

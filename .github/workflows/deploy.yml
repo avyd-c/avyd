@@ -261,8 +261,8 @@ jobs:
           #    six smoke checks (HTML pages plus every built asset each references).
           #    This deployment target is the staging server (the prod-shaped
           #    compose stack on a staging host, AGENTS §9): DEPLOY_PROFILE is
-          #    server-staging so staging-only settings (e.g. the Zarinpal
-          #    sandbox, #4) warn instead of blocking. A real production host
+          #    server-staging so staging-only settings (e.g. the Zibal
+          #    test merchant, #4) warn instead of blocking. A real production host
           #    must deploy with DEPLOY_PROFILE=server-production.
           if ! DEPLOY_PROFILE=server-staging ./scripts/deploy.sh prod; then
             rollback || true

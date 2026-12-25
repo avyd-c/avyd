@@ -166,47 +166,39 @@ else
   echo "note  DEPLOY_PROFILE=local-dev -> SMS vendor check skipped; the console adapter is fine locally."
 fi
 
-# Zarinpal (#4). The sandbox gateway accepts its own verify() as paid, so a
-# production stack left in sandbox activates paid plans for free. Only an
-# EXPLICIT server-production profile fails here: production is never inferred
-# (AGENTS §9) and the staging stack currently runs the sandbox on purpose, so
+# Zibal (#4). The test merchant ('zibal') accepts its own verify() as paid,
+# so a production stack left on it (or with no merchant id at all, which
+# falls back to it) activates paid plans for free. Only an EXPLICIT
+# server-production profile fails here: production is never inferred
+# (AGENTS §9) and the staging stack runs the test merchant on purpose, so
 # every other profile (including unset) just warns. Values are never printed.
-zarinpal_sandbox="$(env_value ZARINPAL_SANDBOX)"
-zarinpal_bad_sandbox=0
-case "$zarinpal_sandbox" in
-  ''|true) zarinpal_bad_sandbox=1 ;;
-esac
-zarinpal_bad_merchant=0
-has_value ZARINPAL_MERCHANT_ID || zarinpal_bad_merchant=1
+zibal_bad_merchant=0
+has_value ZIBAL_MERCHANT_ID || zibal_bad_merchant=1
+if [ "$zibal_bad_merchant" -eq 0 ] && [ "$(env_value ZIBAL_MERCHANT_ID)" = zibal ]; then
+  zibal_bad_merchant=1
+fi
 
 if [ "${DEPLOY_PROFILE:-}" = server-production ]; then
-  if [ "$zarinpal_bad_sandbox" -eq 0 ] && [ "$zarinpal_bad_merchant" -eq 0 ]; then
-    echo "ok      ZARINPAL_SANDBOX=false"
-    echo "ok      ZARINPAL_MERCHANT_ID"
+  if [ "$zibal_bad_merchant" -eq 0 ]; then
+    echo "ok      ZIBAL_MERCHANT_ID (real merchant)"
   else
-    [ "$zarinpal_bad_sandbox" -eq 0 ] ||
-      echo "MISSING ZARINPAL_SANDBOX=false (it is true or empty)"
-    [ "$zarinpal_bad_merchant" -eq 0 ] ||
-      echo "MISSING ZARINPAL_MERCHANT_ID (empty or still a placeholder)"
+    echo "MISSING ZIBAL_MERCHANT_ID (empty, the test merchant 'zibal', or still a placeholder)"
     echo
-    echo "FAIL: Zarinpal is not production-safe."
-    echo "      A sandbox gateway accepts its own verify() as paid and activates"
-    echo "      a paid plan for free. Set ZARINPAL_SANDBOX=false and a real"
-    echo "      ZARINPAL_MERCHANT_ID in the root .env before deploying."
+    echo "FAIL: Zibal is not production-safe."
+    echo "      The test merchant accepts its own verify() as paid and activates"
+    echo "      a paid plan for free. Set a real ZIBAL_MERCHANT_ID (from the"
+    echo "      Zibal panel) in the root .env before deploying."
     exit 1
   fi
-elif [ "$zarinpal_bad_sandbox" -ne 0 ] || [ "$zarinpal_bad_merchant" -ne 0 ]; then
+elif [ "$zibal_bad_merchant" -ne 0 ]; then
   echo
-  echo "WARN  Zarinpal is not production-safe (DEPLOY_PROFILE is not server-production, so this is not fatal)."
-  [ "$zarinpal_bad_sandbox" -eq 0 ] ||
-    echo "      ZARINPAL_SANDBOX is true or empty."
-  [ "$zarinpal_bad_merchant" -eq 0 ] ||
-    echo "      ZARINPAL_MERCHANT_ID is empty or still a placeholder."
-  echo "      The sandbox gateway accepts its own verify() as paid and activates"
-  echo "      paid plans for free. Set ZARINPAL_SANDBOX=false and a real"
-  echo "      ZARINPAL_MERCHANT_ID before a production deploy."
+  echo "WARN  Zibal is not production-safe (DEPLOY_PROFILE is not server-production, so this is not fatal)."
+  echo "      ZIBAL_MERCHANT_ID is empty, the test merchant 'zibal', or still a placeholder."
+  echo "      The test merchant accepts its own verify() as paid and activates"
+  echo "      paid plans for free. Set a real ZIBAL_MERCHANT_ID before a"
+  echo "      production deploy."
 else
-  echo "ok      Zarinpal production settings present."
+  echo "ok      Zibal production settings present."
 fi
 
 # Fatal: both API URLs are BAKED INTO THE BUNDLE AT IMAGE BUILD TIME. Behind

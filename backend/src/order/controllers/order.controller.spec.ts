@@ -479,7 +479,7 @@ describe('OrderController', () => {
     const { controller, orderService } = setup();
     orderService.initiateOrderPayment.mockResolvedValue({
       intentId: randomUUID(),
-      authority: 'AUTH-1',
+      trackId: '111111',
     });
     const dto = { orderId } as never;
 
@@ -529,7 +529,7 @@ describe('OrderController', () => {
 
   it('verifies a callback and answers the paid message key', async () => {
     const { controller, orderService } = setup();
-    const dto = { Authority: 'AUTH-1', Status: 'OK' } as never;
+    const dto = { trackId: '111111', success: '1' } as never;
     orderService.verifyOrderPayment.mockResolvedValue({
       status: 'paid',
       orderId,
@@ -544,7 +544,7 @@ describe('OrderController', () => {
 
   it('answers the failed message key for a handled failure', async () => {
     const { controller, orderService } = setup();
-    const dto = { Authority: 'AUTH-1', Status: 'NOK' } as never;
+    const dto = { trackId: '111111', success: '0' } as never;
     orderService.verifyOrderPayment.mockResolvedValue({
       status: 'failed',
       orderId,

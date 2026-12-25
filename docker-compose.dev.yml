@@ -105,8 +105,7 @@ services:
       AI_API_KEY: ${DEV_AI_API_KEY:-}
       AI_MODEL: ${DEV_AI_MODEL:-gapgpt-agent}
       AI_TIMEOUT_MS: ${DEV_AI_TIMEOUT_MS:-30000}
-      ZARINPAL_SANDBOX: ${DEV_ZARINPAL_SANDBOX:-true}
-      ZARINPAL_MERCHANT_ID: ${DEV_ZARINPAL_MERCHANT_ID:-}
+      ZIBAL_MERCHANT_ID: ${DEV_ZIBAL_MERCHANT_ID:-}
       FRONTEND_URL: ${DEV_FRONTEND_URL:-}
       # Media storage (dev defaults to local; set DEV_STORAGE_DRIVER=s3 to try MinIO).
       STORAGE_DRIVER: ${DEV_STORAGE_DRIVER:-local}

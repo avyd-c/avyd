@@ -13,7 +13,7 @@ import {
 import type { PublicStrings } from "@/features/i18n/public-strings";
 import {
   parseCallbackParams,
-  type CallbackStatus,
+  type CallbackSuccess,
 } from "@/features/subscription/payment-callback";
 import {
   classifyVerifyError,
@@ -28,13 +28,14 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 /**
  * The gateway's return URL for an order payment (#312).
  *
- * It reads `Authority` / `Status` from the query string (the same pure parser
- * the subscription callback uses), posts them to the public verify endpoint and
- * follows the `redirectUrl` the server answers with. The order is identified by
- * the authority only - never by an id from the client.
+ * It reads `trackId` / `success` / `status` / `orderId` from the query string
+ * (the same pure parser the subscription callback uses), posts them to the
+ * public verify endpoint and follows the `redirectUrl` the server answers
+ * with. The order is identified by the trackId only - never by an id from
+ * the client.
  *
  * The page renders one of four cards, never an empty one: loading, invalid
- * link (no usable Authority), failed verification (with a retry) or the
+ * link (no usable trackId), failed verification (with a retry) or the
  * redirect in flight.
  */
 export default function OrderPaymentCallbackPage() {
@@ -77,8 +78,10 @@ function PaymentCallbackContent() {
   const tokens = orderThemeTokens(DEFAULT_MENU_THEME);
   const pending = useAppSelector((state) => state.order.paymentPending);
 
-  const [authority, setAuthority] = useState<string | null>(null);
-  const [status, setStatus] = useState<CallbackStatus | null>(null);
+  const [trackId, setTrackId] = useState<string | null>(null);
+  const [success, setSuccess] = useState<CallbackSuccess | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
   const [paramsReady, setParamsReady] = useState(false);
   const [errorKind, setErrorKind] = useState<VerifyErrorKind | null>(null);
   // Strict mode mounts the effect twice; one verify per visit is enough (the
@@ -89,21 +92,26 @@ function PaymentCallbackContent() {
   // subscription callback: reading it in an effect keeps SSR markup stable.
   useEffect(() => {
     const params = parseCallbackParams(window.location.search);
-    setAuthority(params.authority);
+    setTrackId(params.trackId);
+    setSuccess(params.success);
     setStatus(params.status);
+    setOrderId(params.orderId);
     setParamsReady(true);
   }, []);
 
   const verify = useCallback(() => {
-    if (!authority) return;
+    if (!trackId) return;
     setErrorKind(null);
     // Public route: the thunk rejects locally, so a bad link never logs the
-    // visitor out. A NOK callback still verifies - the server closes the
-    // intent and answers the failed result (both are managed 200s).
+    // visitor out. A failed callback (`success=0`) still verifies - the
+    // server closes the intent and answers the failed result (both are
+    // managed 200s).
     dispatch(
       verifyOrderPayment({
-        Authority: authority,
-        ...(status ? { Status: status } : {}),
+        trackId,
+        ...(success ? { success } : {}),
+        ...(status ? { status } : {}),
+        ...(orderId ? { orderId } : {}),
       })
     )
       .unwrap()
@@ -127,13 +135,13 @@ function PaymentCallbackContent() {
       .catch((err) => {
         setErrorKind(classifyVerifyError(orderErrorInput(err)));
       });
-  }, [authority, status, dispatch, router]);
+  }, [trackId, success, status, orderId, dispatch, router]);
 
   useEffect(() => {
-    if (!paramsReady || !authority || startedRef.current) return;
+    if (!paramsReady || !trackId || startedRef.current) return;
     startedRef.current = true;
     verify();
-  }, [paramsReady, authority, verify]);
+  }, [paramsReady, trackId, verify]);
 
   const retry = () => {
     if (pending) return;
@@ -149,7 +157,7 @@ function PaymentCallbackContent() {
           {s.payment_callback_title}
         </h1>
 
-        {!paramsReady || (authority && pending) ? (
+        {!paramsReady || (trackId && pending) ? (
           <p
             aria-busy="true"
             className={`flex items-center justify-center gap-2 text-sm ${tokens.muted}`}
@@ -160,10 +168,10 @@ function PaymentCallbackContent() {
             />
             {s.payment_callback_verifying}
           </p>
-        ) : !authority ? (
+        ) : !trackId ? (
           <p className={`flex items-start gap-2 text-sm ${tokens.muted}`}>
             <AlertTriangle size={18} className="shrink-0 mt-0.5" />
-            {status === "NOK"
+            {success === "0"
               ? s.payment_callback_failed
               : s.payment_callback_invalid}
           </p>

@@ -33,7 +33,7 @@ export const FASTIFY_TRUST_PROXY_HOPS = 1;
  * headers, so this list is defence in depth for future log calls - and it is
  * the single place that names what counts as a secret: auth cookies
  * (`accessToken`/`refreshToken` live in `cookie`/`set-cookie`), authorization,
- * phone numbers, payment refs (`authority`/`refId`), passwords and OTPs.
+ * phone numbers, payment refs (`trackId`/`refId`), passwords and OTPs.
  */
 export const FASTIFY_LOG_REDACT_PATHS = [
   'req.headers.authorization',
@@ -53,14 +53,14 @@ export const FASTIFY_LOG_REDACT_PATHS = [
   '*.refreshToken',
   '*.password',
   '*.otp',
-  '*.authority',
+  '*.trackId',
   '*.refId',
   '*.phone',
   '*.phonenumber',
   '*.token',
   'password',
   'otp',
-  'authority',
+  'trackId',
   'refId',
   'phone',
   'phonenumber',

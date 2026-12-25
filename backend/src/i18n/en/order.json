@@ -62,7 +62,7 @@
   "payment_amount_changed": "The order's payable amount has changed, so the online payment was not recorded. Please check the order.",
   "payment_verify_failed": "Could not verify the payment. Please try again.",
   "payment_gateway_not_configured": "The payment gateway is not configured in this environment.",
-  "zarinpal_request_failed": "Could not create the payment request. Please try again.",
+  "zibal_request_failed": "Could not create the payment request. Please try again.",
   "tender_online_requires_verification": "An online payment is recorded only after gateway verification.",
   "online_payment_verified": "Order online payment verified and recorded in the tender ledger."
 }

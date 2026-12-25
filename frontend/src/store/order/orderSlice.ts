@@ -125,7 +125,7 @@ export type PaymentIntentType = {
   intentId: string;
   orderId: string;
   orderNumber: string;
-  authority: string;
+  trackId: string;
   paymentUrl: string;
   amount: number;
 };

@@ -169,7 +169,7 @@ function subscriptionRow(over: Record<string, unknown> = {}) {
     status: 'completed',
     startDate: new Date('2026-01-01T00:00:00.000Z'),
     endDate: new Date('2026-04-01T00:00:00.000Z'),
-    authority: 'auth-1',
+    trackId: '111111',
     refId: 'ref-1',
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-02T00:00:00.000Z'),

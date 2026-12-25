@@ -26,10 +26,10 @@ describe('redactText', () => {
 
   it('masks payment refs and tokens embedded in a url', () => {
     const text = redactText(
-      '/pay?authority=AUTH-1&refId=REF-1&token=tok-1&amount=1000',
+      '/pay?trackId=15966442233311&refId=REF-1&token=tok-1&amount=1000',
     );
 
-    expect(text).not.toContain('AUTH-1');
+    expect(text).not.toContain('15966442233311');
     expect(text).not.toContain('REF-1');
     expect(text).not.toContain('tok-1');
     // Non-sensitive parameters survive for debugging.
@@ -63,7 +63,7 @@ describe('redactContext', () => {
       body: {
         password: 'hunter2',
         otp: '123456',
-        authority: 'A000000000000000000000000000000000',
+        trackId: '15966442233311',
         refId: '987654321',
       },
     });
@@ -136,7 +136,7 @@ describe('serializeRequest', () => {
   it('never logs the query string', () => {
     const request = {
       method: 'GET',
-      url: '/orders?phone=09121234567&authority=A1&refId=R1&token=secret',
+      url: '/orders?phone=09121234567&trackId=15966442233311&refId=R1&token=secret',
       id: 'req-1',
     };
 

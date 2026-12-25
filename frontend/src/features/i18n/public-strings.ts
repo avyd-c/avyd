@@ -337,11 +337,11 @@ export interface PublicStrings {
   // ── order payment callback / result (#312) ─────────────────────────────
   payment_callback_title: string;
   payment_callback_verifying: string;
-  /** No usable Authority in the URL - nothing can be verified. */
+  /** No usable trackId in the URL - nothing can be verified. */
   payment_callback_invalid: string;
   payment_callback_retry: string;
   payment_callback_back: string;
-  /** Shown when the gateway reports NOK without a server error. */
+  /** Shown when the gateway reports `success=0` without a server error. */
   payment_callback_failed: string;
   payment_verify_error_conflict: string;
   payment_verify_error_gateway: string;

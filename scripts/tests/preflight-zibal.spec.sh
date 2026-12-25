@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Regression harness for issue #4 — a production preflight must reject a
-# Zarinpal configuration that can accept a sandbox payment as paid and activate
-# a paid plan for free, while a non-production profile only warns.
+# Zibal configuration that can accept a test-merchant payment as paid and
+# activate a paid plan for free, while a non-production profile only warns.
 #
 # Config-only: every env file is synthetic in a temp dir, and the real root
 # .env is never read, printed or modified. No gateway is contacted.
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-preflight-zarinpal.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/avyd-preflight-zibal.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 MERCHANT='merchant-sentinel-4'
@@ -26,7 +26,7 @@ make_env() { # <path> <extra lines...>
     printf 'POSTGRES_USER=u\nPOSTGRES_PASSWORD=p\nPOSTGRES_DB=d\n'
     printf 'CORS_ORIGIN=https://prod.example\n'
     # The SMS gate runs for every production-shaped profile; keep it satisfied
-    # so each case isolates the Zarinpal rule.
+    # so each case isolates the Zibal rule.
     printf 'MELIPAYAMAK_USERNAME=sms-user-sentinel-4\n'
     printf 'MELIPAYAMAK_PASSWORD=sms-pass-sentinel-4\n'
     printf 'MELIPAYAMAK_SENDER=sms-sender-sentinel-4\n'
@@ -76,59 +76,50 @@ reject() { # <label> <substring>
   fi
 }
 
-echo '== Issue #4: Zarinpal sandbox must not pass a production preflight =='
+echo '== Issue #4: Zibal test merchant must not pass a production preflight =='
 
-# 1. Explicit production with the sandbox on: fail even though a merchant id is
-#    set, because the sandbox accepts its own verify as paid.
-run_case prod-sandbox server-production 1 \
-  'ZARINPAL_SANDBOX=true' "ZARINPAL_MERCHANT_ID=$MERCHANT"
-expect prod-sandbox 'FAIL: Zarinpal is not production-safe.'
-expect prod-sandbox 'ZARINPAL_SANDBOX'
-reject prod-sandbox 'ZARINPAL_MERCHANT_ID (empty'
+# 1. Explicit production with the Zibal TEST merchant: fail, because the test
+#    gateway accepts its own verify as paid.
+run_case prod-test-merchant server-production 1 \
+  'ZIBAL_MERCHANT_ID=zibal'
+expect prod-test-merchant 'FAIL: Zibal is not production-safe.'
+expect prod-test-merchant 'ZIBAL_MERCHANT_ID'
 
-# 2. An absent ZARINPAL_SANDBOX means sandbox too: ZarinpalService defaults to
-#    true when the variable is empty/absent.
-run_case prod-sandbox-unset server-production 1 \
-  "ZARINPAL_MERCHANT_ID=$MERCHANT"
-expect prod-sandbox-unset 'FAIL: Zarinpal is not production-safe.'
+# 2. Explicit production with no merchant id at all: fail. The service falls
+#    back to the test merchant when the variable is empty/absent.
+run_case prod-merchant-absent server-production 1
+expect prod-merchant-absent 'FAIL: Zibal is not production-safe.'
+expect prod-merchant-absent 'MISSING ZIBAL_MERCHANT_ID'
 
-# 3. Explicit production with sandbox off but no merchant id: fail. The service
-#    would fall back to the sandbox test merchant.
-run_case prod-merchant-empty server-production 1 \
-  'ZARINPAL_SANDBOX=false'
-expect prod-merchant-empty 'FAIL: Zarinpal is not production-safe.'
-expect prod-merchant-empty 'ZARINPAL_MERCHANT_ID'
-reject prod-merchant-empty 'MISSING ZARINPAL_SANDBOX'
-
-# 4. A leftover .env.sample placeholder counts as missing.
+# 3. A leftover .env.sample placeholder counts as missing.
 run_case prod-merchant-placeholder server-production 1 \
-  'ZARINPAL_SANDBOX=false' 'ZARINPAL_MERCHANT_ID=replace-me-merchant'
-expect prod-merchant-placeholder 'FAIL: Zarinpal is not production-safe.'
+  'ZIBAL_MERCHANT_ID=replace-me-merchant'
+expect prod-merchant-placeholder 'FAIL: Zibal is not production-safe.'
 
-# 5. Explicit production, sandbox off, real merchant: pass.
+# 4. Explicit production with a real merchant: pass.
 run_case prod-configured server-production 0 \
-  'ZARINPAL_SANDBOX=false' "ZARINPAL_MERCHANT_ID=$MERCHANT"
+  "ZIBAL_MERCHANT_ID=$MERCHANT"
 expect prod-configured 'PASS: all'
-reject prod-configured 'WARN  Zarinpal'
+reject prod-configured 'WARN  Zibal'
 
-# 6. Staging is NOT an explicit production profile: sandbox on only warns, so a
-#    live staging stack keeps deploying.
-run_case staging-sandbox server-staging 0 \
-  'ZARINPAL_SANDBOX=true' 'ZARINPAL_MERCHANT_ID='
-expect staging-sandbox 'WARN  Zarinpal is not production-safe'
-expect staging-sandbox 'PASS: all'
+# 5. Staging is NOT an explicit production profile: the test merchant only
+#    warns, so a live staging stack keeps deploying.
+run_case staging-test-merchant server-staging 0 \
+  'ZIBAL_MERCHANT_ID='
+expect staging-test-merchant 'WARN  Zibal is not production-safe'
+expect staging-test-merchant 'PASS: all'
 
-# 7. Unset DEPLOY_PROFILE is not server-production either: production is never
+# 6. Unset DEPLOY_PROFILE is not server-production either: production is never
 #    inferred (AGENTS §9), even though the SMS gate treats unset as production.
-run_case unset-profile-sandbox - 0 \
-  'ZARINPAL_SANDBOX=true'
-expect unset-profile-sandbox 'WARN  Zarinpal is not production-safe'
-expect unset-profile-sandbox 'PASS: all'
+run_case unset-profile-test - 0 \
+  'ZIBAL_MERCHANT_ID=zibal'
+expect unset-profile-test 'WARN  Zibal is not production-safe'
+expect unset-profile-test 'PASS: all'
 
-# 8. local-dev behaves like any other non-production profile.
-run_case dev-local-sandbox local-dev 0 \
-  'ZARINPAL_SANDBOX=true'
-expect dev-local-sandbox 'WARN  Zarinpal is not production-safe'
+# 7. local-dev behaves like any other non-production profile.
+run_case dev-local-test local-dev 0 \
+  'ZIBAL_MERCHANT_ID='
+expect dev-local-test 'WARN  Zibal is not production-safe'
 
 printf '\nharness: fail=%d\n' "$fail"
 exit "$fail"

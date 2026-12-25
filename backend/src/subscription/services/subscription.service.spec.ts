@@ -113,7 +113,7 @@ function pendingSub(overrides: Record<string, unknown> = {}) {
     durationInMonths: 3,
     pricePaid: 1197000,
     status: 'pending',
-    authority: 'AUTH-1',
+    trackId: '111111',
     discountCode: null,
     refId: null,
     startDate: new Date('2026-01-01T00:00:00.000Z'),
@@ -204,10 +204,10 @@ function setup() {
     resolvePlan: jest.fn().mockResolvedValue(freePlanRow()),
     usageFor: jest.fn(),
   };
-  const zarinpal = {
+  const zibal = {
     requestPayment: jest.fn(),
     verifyPayment: jest.fn(),
-    startPayUrl: 'https://sandbox.zarinpal.com/pg/StartPay/',
+    startPayUrl: 'https://gateway.zibal.ir/start/',
   };
   const i18n = { t: jest.fn((key: string) => key) };
   const config = { get: () => 'http://localhost:3000' };
@@ -216,7 +216,7 @@ function setup() {
   const service = new SubscriptionService(
     prisma as never,
     planLimits as never,
-    zarinpal as never,
+    zibal as never,
     i18n as never,
     config as never,
     messaging as never,
@@ -227,7 +227,7 @@ function setup() {
     prisma,
     tx,
     planLimits,
-    zarinpal,
+    zibal,
     i18n,
     config,
     messaging,
@@ -614,7 +614,7 @@ describe('SubscriptionService', () => {
         'subscription.plan_not_purchasable',
       );
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
     });
 
     it('rejects a duration the catalogue does not sell', async () => {
@@ -629,7 +629,7 @@ describe('SubscriptionService', () => {
       await expect(failure).rejects.toThrow('subscription.duration_invalid');
       // No pending row and no gateway call: the refusal happens before both.
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
     });
 
     it('refuses the retired 3-month term before writing anything', async () => {
@@ -646,7 +646,7 @@ describe('SubscriptionService', () => {
       await expect(failure).rejects.toBeInstanceOf(BadRequestException);
       await expect(failure).rejects.toThrow('subscription.duration_invalid');
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.findUnique).not.toHaveBeenCalled();
     });
 
@@ -669,7 +669,7 @@ describe('SubscriptionService', () => {
         where: { code: 'WELCOME10' },
       });
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
     });
 
@@ -683,7 +683,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-R' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100001' });
 
       await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -697,7 +697,7 @@ describe('SubscriptionService', () => {
         data: { usedCount: { increment: 1 } },
       });
       expect(ctx.tx.userSubscription.create).toHaveBeenCalledTimes(1);
-      expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+      expect(ctx.zibal.requestPayment).toHaveBeenCalledTimes(1);
     });
 
     it('refuses the loser of a last-use race before any gateway call', async () => {
@@ -719,7 +719,7 @@ describe('SubscriptionService', () => {
       await expect(failure).rejects.toBeInstanceOf(BadRequestException);
       await expect(failure).rejects.toThrow('subscription.discount_used_up');
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
     });
 
@@ -731,7 +731,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-U' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100002' });
 
       await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -743,7 +743,7 @@ describe('SubscriptionService', () => {
         where: { code: 'WELCOME10', isActive: true },
         data: { usedCount: { increment: 1 } },
       });
-      expect(ctx.zarinpal.requestPayment).toHaveBeenCalledTimes(1);
+      expect(ctx.zibal.requestPayment).toHaveBeenCalledTimes(1);
     });
 
     it('releases the reserved use when the gateway request fails', async () => {
@@ -757,7 +757,7 @@ describe('SubscriptionService', () => {
         id: subscriptionId,
         discountCode: 'WELCOME10',
       });
-      ctx.zarinpal.requestPayment.mockRejectedValue(new Error('gateway down'));
+      ctx.zibal.requestPayment.mockRejectedValue(new Error('gateway down'));
 
       const failure = ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -766,13 +766,55 @@ describe('SubscriptionService', () => {
       } as never);
 
       await expect(failure).rejects.toThrow(
-        'subscription.zarinpal_request_failed',
+        'subscription.zibal_request_failed',
       );
       expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
         where: { id: subscriptionId },
         data: { status: 'failed' },
       });
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(2);
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
+        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+    });
+
+    it('refuses to start a charge in production without a real merchant id (#4)', async () => {
+      const ctx = setup();
+      (ctx.config as unknown as { get: (key: string) => string }).get = (
+        key: string,
+      ) =>
+        ({
+          DEPLOY_PROFILE: 'server-production',
+          ZIBAL_MERCHANT_ID: '',
+        })[key] ?? '';
+      ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
+      ctx.prisma.discountCode.findUnique.mockResolvedValue(
+        discountRow({ maxUses: 1, usedCount: 0 }),
+      );
+      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.userSubscription.create.mockResolvedValue({
+        id: subscriptionId,
+        discountCode: 'WELCOME10',
+      });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '111111' });
+
+      const failure = ctx.service.purchase(userId, {
+        planKey: 'plus',
+        durationInMonths: 6,
+        discountCode: 'welcome10',
+      } as never);
+
+      await expect(failure).rejects.toThrow(
+        'subscription.payment_gateway_not_configured',
+      );
+      // The gateway is never called, and the row + reservation are unwound
+      // exactly like a gateway failure.
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
+        where: { id: subscriptionId },
+        data: { status: 'failed' },
+      });
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
         where: { code: 'WELCOME10', usedCount: { gt: 0 } },
         data: { usedCount: { decrement: 1 } },
@@ -797,14 +839,14 @@ describe('SubscriptionService', () => {
       } as never);
 
       await expect(failure).rejects.toThrow('database down');
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
         where: { code: 'WELCOME10', usedCount: { gt: 0 } },
         data: { usedCount: { decrement: 1 } },
       });
     });
 
-    it('releases the reserved use when the authority cannot be stored', async () => {
+    it('releases the reserved use when the trackId cannot be stored', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
@@ -815,7 +857,7 @@ describe('SubscriptionService', () => {
         id: subscriptionId,
         discountCode: 'WELCOME10',
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-A' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100003' });
       ctx.prisma.userSubscription.update.mockRejectedValueOnce(
         new Error('database down'),
       );
@@ -837,7 +879,7 @@ describe('SubscriptionService', () => {
       });
     });
 
-    it('creates a pending row, then attaches the gateway authority', async () => {
+    it('creates a pending row, then attaches the gateway trackId', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
@@ -845,7 +887,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-9' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '999999' });
 
       const result = await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -871,12 +913,12 @@ describe('SubscriptionService', () => {
       });
       expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
         where: { id: subscriptionId },
-        data: { authority: 'AUTH-9' },
+        data: { trackId: '999999' },
       });
       expect(result).toEqual({
-        authority: 'AUTH-9',
+        trackId: '999999',
         amount: 626940,
-        paymentUrl: 'https://sandbox.zarinpal.com/pg/StartPay/AUTH-9',
+        paymentUrl: 'https://gateway.zibal.ir/start/999999',
       });
     });
 
@@ -891,7 +933,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-AM' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100005' });
 
       await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -919,7 +961,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-1M' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100006' });
 
       const result = await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -947,7 +989,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-6M' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100007' });
 
       const result = await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -975,7 +1017,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-12M' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100008' });
 
       const result = await ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -1012,7 +1054,7 @@ describe('SubscriptionService', () => {
       // A refused tier never leaves a pending row, calls the gateway or
       // spends a discount lookup.
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.discountCode.findUnique).not.toHaveBeenCalled();
     });
 
@@ -1027,7 +1069,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-RN' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100009' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1061,7 +1103,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-EX' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100010' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1096,7 +1138,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-UP' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100011' });
 
       const result = await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1117,7 +1159,7 @@ describe('SubscriptionService', () => {
         }),
       });
       // The gateway is asked for the credited amount, not the list price.
-      expect(ctx.zarinpal.requestPayment).toHaveBeenCalledWith(
+      expect(ctx.zibal.requestPayment).toHaveBeenCalledWith(
         objectContaining({ amount: 356000 }),
       );
       expect(result.amount).toBe(356000);
@@ -1145,9 +1187,9 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockImplementation(() =>
         Promise.resolve({ id: `row-${++row}`, discountCode: null }),
       );
-      ctx.zarinpal.requestPayment
-        .mockResolvedValueOnce({ authority: 'AUTH-1' })
-        .mockResolvedValueOnce({ authority: 'AUTH-2' });
+      ctx.zibal.requestPayment
+        .mockResolvedValueOnce({ trackId: '111111' })
+        .mockResolvedValueOnce({ trackId: '222222' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1162,7 +1204,7 @@ describe('SubscriptionService', () => {
         } as never),
       );
 
-      const charged = ctx.zarinpal.requestPayment.mock.calls.map(
+      const charged = ctx.zibal.requestPayment.mock.calls.map(
         (call: unknown[]) => (call[0] as { amount: number }).amount,
       );
       // 399000 - 43000 credit first, then the catalogue price.
@@ -1188,7 +1230,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-ST' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100012' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1235,7 +1277,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-FR2' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100013' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1259,7 +1301,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-NC' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100014' });
 
       await ctx.service.purchase(userId, {
         planKey: 'pro',
@@ -1286,7 +1328,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-FR' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100015' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1326,7 +1368,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockResolvedValue({ authority: 'AUTH-CP' });
+      ctx.zibal.requestPayment.mockResolvedValue({ trackId: '100016' });
 
       await withNow('2026-12-02T00:00:00.000Z', () =>
         ctx.service.purchase(userId, {
@@ -1392,7 +1434,7 @@ describe('SubscriptionService', () => {
       // Nothing to charge: no gateway call. The pending row is activated
       // exactly as a verified payment would be (one transaction for the
       // purchase, one for the activation).
-      expect(ctx.zarinpal.requestPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(2);
       expect(ctx.tx.userSubscription.updateMany).toHaveBeenCalledWith({
         where: { id: subscriptionId, status: 'pending' },
@@ -1402,9 +1444,9 @@ describe('SubscriptionService', () => {
         where: { id: userId },
         data: objectContaining({ currentPlanId: proPlanId }),
       });
-      // The response keeps its shape; empty authority/paymentUrl is the
+      // The response keeps its shape; empty trackId/paymentUrl is the
       // documented signal that there is no gateway step.
-      expect(result).toEqual({ authority: '', amount: 0, paymentUrl: '' });
+      expect(result).toEqual({ trackId: '', amount: 0, paymentUrl: '' });
     });
 
     it('fails the row and releases the discount when the zero-price activation throws', async () => {
@@ -1445,7 +1487,7 @@ describe('SubscriptionService', () => {
       );
 
       await expect(failure).rejects.toThrow('lock timeout');
-      // The row can never be verified (no authority), so it is closed, not
+      // The row can never be verified (no trackId), so it is closed, not
       // left pending.
       expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
         where: { id: subscriptionId },
@@ -1470,7 +1512,7 @@ describe('SubscriptionService', () => {
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
-      ctx.zarinpal.requestPayment.mockRejectedValue(new Error('gateway down'));
+      ctx.zibal.requestPayment.mockRejectedValue(new Error('gateway down'));
 
       const failure = ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -1478,7 +1520,7 @@ describe('SubscriptionService', () => {
       } as never);
 
       await expect(failure).rejects.toThrow(
-        'subscription.zarinpal_request_failed',
+        'subscription.zibal_request_failed',
       );
       expect(ctx.prisma.userSubscription.update).toHaveBeenCalledTimes(1);
       expect(ctx.prisma.userSubscription.update).toHaveBeenCalledWith({
@@ -1496,14 +1538,15 @@ describe('SubscriptionService', () => {
       const sub = pendingSub();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(sub);
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
 
       const result = await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'OK',
+        trackId: '111111',
+        success: '1',
       } as never);
 
       expect(result.planKey).toBe('pro');
@@ -1531,19 +1574,78 @@ describe('SubscriptionService', () => {
       expect(ctx.messaging.send).not.toHaveBeenCalled();
     });
 
+    it('refuses verify in production on the test merchant and leaves the row pending (#4)', async () => {
+      const ctx = setup();
+      (ctx.config as unknown as { get: (key: string) => string }).get = (
+        key: string,
+      ) =>
+        ({
+          DEPLOY_PROFILE: 'server-production',
+          ZIBAL_MERCHANT_ID: 'zibal',
+        })[key] ?? '';
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zibal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+        amount: 11970000,
+      });
+
+      const failure = ctx.service.verify(userId, {
+        trackId: '111111',
+        success: '1',
+      } as never);
+
+      await expect(failure).rejects.toThrow(
+        'subscription.payment_gateway_not_configured',
+      );
+      expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
+      // No activation, and the pending row is untouched so a correctly
+      // configured retry can still settle it.
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.prisma.userSubscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('lets a production verify through when a real merchant id is set (#4)', async () => {
+      const ctx = setup();
+      (ctx.config as unknown as { get: (key: string) => string }).get = (
+        key: string,
+      ) =>
+        ({
+          DEPLOY_PROFILE: 'server-production',
+          ZIBAL_MERCHANT_ID: 'real-merchant-id',
+        })[key] ?? '';
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zibal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+        amount: 11970000,
+      });
+
+      const result = await ctx.service.verify(userId, {
+        trackId: '111111',
+        success: '1',
+      } as never);
+
+      expect(result.planKey).toBe('pro');
+      expect(ctx.zibal.verifyPayment).toHaveBeenCalledTimes(1);
+    });
+
     it('audits the activation inside the same transaction', async () => {
       const ctx = setup();
       const sub = pendingSub();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(sub);
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
 
       await ctx.service.verify(
         userId,
-        { authority: 'AUTH-1', status: 'OK' } as never,
+        { trackId: '111111', success: '1' } as never,
         'req-11',
       );
 
@@ -1581,16 +1683,17 @@ describe('SubscriptionService', () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       ctx.auditService.record.mockRejectedValue(new Error('audit store down'));
 
       await expect(
         ctx.service.verify(userId, {
-          authority: 'AUTH-1',
-          status: 'OK',
+          trackId: '111111',
+          success: '1',
         } as never),
       ).rejects.toThrow('audit store down');
     });
@@ -1602,8 +1705,8 @@ describe('SubscriptionService', () => {
       );
 
       await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'OK',
+        trackId: '111111',
+        success: '1',
       } as never);
 
       expect(ctx.auditService.record).not.toHaveBeenCalled();
@@ -1613,17 +1716,18 @@ describe('SubscriptionService', () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       ctx.prisma.user.findUnique.mockResolvedValue({
         email: 'sara@example.com',
       });
 
       await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'OK',
+        trackId: '111111',
+        success: '1',
       } as never);
 
       expect(ctx.messaging.send).toHaveBeenCalledWith(
@@ -1640,8 +1744,8 @@ describe('SubscriptionService', () => {
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'NOK',
+        trackId: '111111',
+        success: '0',
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.payment_failed');
@@ -1654,15 +1758,15 @@ describe('SubscriptionService', () => {
       expect(ctx.tx.user.update).not.toHaveBeenCalled();
     });
 
-    it('releases a reserved use once when the gateway callback is NOK', async () => {
+    it('releases a reserved use once when the gateway callback reports success=0', async () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(
         pendingSub({ discountCode: 'WELCOME10' }),
       );
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'NOK',
+        trackId: '111111',
+        success: '0',
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.payment_failed');
@@ -1678,7 +1782,7 @@ describe('SubscriptionService', () => {
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('does not release twice when a repeated NOK callback lost the claim', async () => {
+    it('does not release twice when a repeated success=0 callback lost the claim', async () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(
         pendingSub({ discountCode: 'WELCOME10' }),
@@ -1686,8 +1790,8 @@ describe('SubscriptionService', () => {
       ctx.prisma.userSubscription.updateMany.mockResolvedValue({ count: 0 });
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
-        status: 'NOK',
+        trackId: '111111',
+        success: '0',
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.payment_failed');
@@ -1701,44 +1805,42 @@ describe('SubscriptionService', () => {
       );
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('subscription.payment_not_found');
       // Ownership is the filter itself: nothing is written or charged.
       expect(ctx.prisma.userSubscription.update).not.toHaveBeenCalled();
-      expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('reports an unknown authority as absent', async () => {
+    it('reports an unknown trackId as absent', async () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(null);
 
       const failure = ctx.service.verify(userId, {
-        authority: 'NOPE',
+        trackId: '999999999',
       } as never);
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('subscription.payment_not_found');
-      expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
     });
 
     it('reports a gateway verification error without writing', async () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockRejectedValue(new Error('gateway down'));
+      ctx.zibal.verifyPayment.mockRejectedValue(new Error('gateway down'));
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toBeInstanceOf(BadRequestException);
-      await expect(failure).rejects.toThrow(
-        'subscription.zarinpal_verify_failed',
-      );
+      await expect(failure).rejects.toThrow('subscription.zibal_verify_failed');
       // The row stays pending: verify is retryable, so a gateway outage never
       // turns a captured payment into an unrecoverable inactive subscription.
       expect(ctx.prisma.userSubscription.update).not.toHaveBeenCalled();
@@ -1755,12 +1857,12 @@ describe('SubscriptionService', () => {
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
 
       const result = await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       expect(result.refId).toBe('REF-7');
       expect(result.planKey).toBe('pro');
-      expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
@@ -1773,7 +1875,7 @@ describe('SubscriptionService', () => {
         );
 
         const failure = ctx.service.verify(userId, {
-          authority: 'AUTH-1',
+          trackId: '111111',
         } as never);
 
         await expect(failure).rejects.toBeInstanceOf(ConflictException);
@@ -1785,7 +1887,7 @@ describe('SubscriptionService', () => {
         );
         // A non-pending row is never charged, claimed or activated.
         expect(ctx.prisma.subscriptionPlan.findUnique).not.toHaveBeenCalled();
-        expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+        expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
         expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
         expect(ctx.tx.user.update).not.toHaveBeenCalled();
       },
@@ -1797,10 +1899,10 @@ describe('SubscriptionService', () => {
         pendingSub({ discountCode: 'WELCOME10' }),
       );
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({ code: -9, refId: '' });
+      ctx.zibal.verifyPayment.mockResolvedValue({ code: -9, refId: '' });
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.payment_failed');
@@ -1815,17 +1917,71 @@ describe('SubscriptionService', () => {
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it('marks the row failed when the verified amount does not match the frozen price', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(
+        pendingSub({ discountCode: 'WELCOME10' }),
+      );
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      // The row froze 1197000 Toman; the gateway captured one Rial more.
+      // A mismatched capture must never activate the plan.
+      ctx.zibal.verifyPayment.mockResolvedValue({
+        code: 100,
+        refId: 'REF-1',
+        amount: 11970001,
+      });
+
+      const failure = ctx.service.verify(userId, {
+        trackId: '111111',
+      } as never);
+
+      await expect(failure).rejects.toThrow('subscription.payment_failed');
+      expect(ctx.zibal.verifyPayment).toHaveBeenCalledWith({
+        trackId: '111111',
+      });
+      expect(ctx.prisma.userSubscription.updateMany).toHaveBeenCalledWith({
+        where: { id: subscriptionId, status: 'pending' },
+        data: { status: 'failed' },
+      });
+      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.tx.user.update).not.toHaveBeenCalled();
+    });
+
+    it('activates on an already-verified replay (code 201) with the matching amount', async () => {
+      const ctx = setup();
+      ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
+      ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
+      ctx.zibal.verifyPayment.mockResolvedValue({
+        code: 201,
+        refId: 'REF-201',
+        amount: 11970000,
+      });
+
+      const result = await ctx.service.verify(userId, {
+        trackId: '111111',
+      } as never);
+
+      expect(result.refId).toBe('REF-201');
+      expect(result.trackId).toBe('111111');
+      expect(result.planKey).toBe('pro');
+      expect(ctx.tx.user.update).toHaveBeenCalled();
+    });
+
     it('reports a missing plan as absent before charging the gateway', async () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(null);
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.plan_not_found');
-      expect(ctx.zarinpal.verifyPayment).not.toHaveBeenCalled();
+      expect(ctx.zibal.verifyPayment).not.toHaveBeenCalled();
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
@@ -1835,13 +1991,14 @@ describe('SubscriptionService', () => {
         pendingSub({ discountCode: 'WELCOME10' }),
       );
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
 
       await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       expect(ctx.tx.discountCode.findUnique).not.toHaveBeenCalled();
@@ -1856,9 +2013,10 @@ describe('SubscriptionService', () => {
         pendingSub({ discountCode: 'WELCOME10' }),
       );
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       // The single use was reserved by this purchase at buy time; a fresh
       // read now sees usedCount == maxUses. Money was captured — the plan must
@@ -1868,7 +2026,7 @@ describe('SubscriptionService', () => {
       );
 
       const result = await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       expect(result.planKey).toBe('pro');
@@ -1884,14 +2042,15 @@ describe('SubscriptionService', () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       ctx.tx.userSubscription.updateMany.mockRejectedValue({ code: 'P2025' });
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
@@ -1904,17 +2063,18 @@ describe('SubscriptionService', () => {
       const secondId = randomUUID();
       const priorEnd = addMonths(new Date(), 2);
       ctx.prisma.userSubscription.findFirst.mockImplementation(
-        ({ where }: { where: { authority: string } }) =>
+        ({ where }: { where: { trackId: string } }) =>
           Promise.resolve(
-            where.authority === 'AUTH-A'
-              ? pendingSub({ id: firstId, authority: 'AUTH-A' })
-              : pendingSub({ id: secondId, authority: 'AUTH-B' }),
+            where.trackId === '100003'
+              ? pendingSub({ id: firstId, trackId: '100003' })
+              : pendingSub({ id: secondId, trackId: '100004' }),
           ),
       );
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       // The second transaction only sees the end the first committed once it
       // holds the same user row lock.
@@ -1928,8 +2088,8 @@ describe('SubscriptionService', () => {
           subscriptionEndDate: addMonths(priorEnd, 3),
         });
 
-      await ctx.service.verify(userId, { authority: 'AUTH-A' } as never);
-      await ctx.service.verify(userId, { authority: 'AUTH-B' } as never);
+      await ctx.service.verify(userId, { trackId: '100003' } as never);
+      await ctx.service.verify(userId, { trackId: '100004' } as never);
 
       const updates = ctx.tx.user.update.mock.calls.map(
         (call: unknown[]) =>
@@ -1963,9 +2123,10 @@ describe('SubscriptionService', () => {
       const oldEnd = addMonths(new Date(), 2);
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       // The owner is still on پلاس while verifying a پرو upgrade: its credit
       // already paid for the remaining days, so the window must not also keep
@@ -1975,7 +2136,7 @@ describe('SubscriptionService', () => {
         subscriptionEndDate: oldEnd,
       });
 
-      await ctx.service.verify(userId, { authority: 'AUTH-1' } as never);
+      await ctx.service.verify(userId, { trackId: '111111' } as never);
 
       const call = (ctx.tx.user.update.mock.calls as unknown[][])[0]?.[0] as {
         data: Record<string, Date>;
@@ -1992,9 +2153,10 @@ describe('SubscriptionService', () => {
       const storedEnd = new Date('2030-01-01T00:00:00.000Z');
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       ctx.tx.userSubscription.updateMany.mockResolvedValueOnce({ count: 0 });
       ctx.tx.userSubscription.findUnique.mockResolvedValue(
@@ -2002,7 +2164,7 @@ describe('SubscriptionService', () => {
       );
 
       const result = await ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       expect(result.refId).toBe('REF-9');
@@ -2015,9 +2177,10 @@ describe('SubscriptionService', () => {
       const ctx = setup();
       ctx.prisma.userSubscription.findFirst.mockResolvedValue(pendingSub());
       ctx.prisma.subscriptionPlan.findUnique.mockResolvedValue(planRow());
-      ctx.zarinpal.verifyPayment.mockResolvedValue({
+      ctx.zibal.verifyPayment.mockResolvedValue({
         code: 100,
         refId: 'REF-1',
+        amount: 11970000,
       });
       ctx.tx.userSubscription.updateMany.mockResolvedValueOnce({ count: 0 });
       ctx.tx.userSubscription.findUnique.mockResolvedValue(
@@ -2025,7 +2188,7 @@ describe('SubscriptionService', () => {
       );
 
       const failure = ctx.service.verify(userId, {
-        authority: 'AUTH-1',
+        trackId: '111111',
       } as never);
 
       await expect(failure).rejects.toBeInstanceOf(ConflictException);
@@ -2088,7 +2251,7 @@ describe('SubscriptionService', () => {
           discountAmount: 300000,
           discountCode: 'WELCOME10',
           refId: 'REF-208',
-          authority: 'AUTH-208',
+          trackId: '100208',
         }),
       ]);
       ctx.prisma.userSubscription.count.mockResolvedValue(1);
@@ -2112,8 +2275,8 @@ describe('SubscriptionService', () => {
         endDate: '2026-04-01T00:00:00.000Z',
         createdAt: '2026-01-01T00:00:00.000Z',
       });
-      // `authority` is the gateway payment token, never a receipt field.
-      expect(result.items[0]).not.toHaveProperty('authority');
+      // `trackId` is the gateway payment token, never a receipt field.
+      expect(result.items[0]).not.toHaveProperty('trackId');
     });
 
     it('reads a legacy row with no receipt columns as null, never zero or empty', async () => {

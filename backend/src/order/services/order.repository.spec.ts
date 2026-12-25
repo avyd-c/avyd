@@ -228,7 +228,7 @@ function intentRow(overrides: Record<string, unknown> = {}) {
     id: randomUUID(),
     orderId,
     userId: ownerId,
-    authority: 'AUTH-1',
+    trackId: '111111',
     amount: 60000,
     status: 'pending',
     refId: null,
@@ -1835,22 +1835,22 @@ describe('OrderRepository', () => {
   });
 
   describe('payment intents (#311)', () => {
-    it('reads an intent by its unique authority and skips an empty one', async () => {
+    it('reads an intent by its unique trackId and skips an empty one', async () => {
       const ctx = setup();
       const row = intentRow();
       ctx.orderPaymentIntent.findUnique.mockResolvedValue(row);
 
       await expect(
-        ctx.repository.findPaymentIntentByAuthority('AUTH-1'),
+        ctx.repository.findPaymentIntentByTrackId('111111'),
       ).resolves.toBe(row);
       expect(ctx.orderPaymentIntent.findUnique).toHaveBeenCalledWith({
-        where: { authority: 'AUTH-1' },
+        where: { trackId: '111111' },
       });
 
-      // An empty authority can never match: NULLs are not equal, and '' is
+      // An empty trackId can never match: NULLs are not equal, and '' is
       // not a gateway token.
       await expect(
-        ctx.repository.findPaymentIntentByAuthority(''),
+        ctx.repository.findPaymentIntentByTrackId(''),
       ).resolves.toBeNull();
       expect(ctx.orderPaymentIntent.findUnique).toHaveBeenCalledTimes(1);
     });
@@ -1879,7 +1879,7 @@ describe('OrderRepository', () => {
       expect(ctx.orderPaymentIntent.findFirst).not.toHaveBeenCalled();
     });
 
-    it('opens a pending intent with the frozen amount and no authority', async () => {
+    it('opens a pending intent with the frozen amount and no trackId', async () => {
       const ctx = setup();
       const row = intentRow();
       ctx.orderPaymentIntent.create.mockResolvedValue(row);
@@ -1926,17 +1926,17 @@ describe('OrderRepository', () => {
       });
     });
 
-    it('attaches the authority under the pending guard', async () => {
+    it('attaches the trackId under the pending guard', async () => {
       const ctx = setup();
       ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
 
       await expect(
-        ctx.repository.attachPaymentIntentAuthority('intent-1', 'AUTH-1'),
+        ctx.repository.attachPaymentIntentTrackId('intent-1', '111111'),
       ).resolves.toBe(1);
 
       expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
         where: { id: 'intent-1', status: 'pending' },
-        data: { authority: 'AUTH-1' },
+        data: { trackId: '111111' },
       });
     });
 

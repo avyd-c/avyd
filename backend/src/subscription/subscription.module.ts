@@ -8,7 +8,7 @@ import { PlanLimitsService } from './services/plan-limits.service';
 import { PlanSeederService } from './services/plan-seeder.service';
 import { SubscriptionReminderService } from './services/subscription-reminder.service';
 import { PendingSubscriptionExpiryService } from './services/pending-subscription-expiry.service';
-import { ZarinpalService } from './services/zarinpal.service';
+import { ZibalService } from './services/zibal.service';
 
 /**
  * Prisma is global (`PrismaModule`), so this module registers no model: it only
@@ -31,11 +31,11 @@ import { ZarinpalService } from './services/zarinpal.service';
     // #352: closes abandoned pending purchases and releases their reserved
     // discount use so a stale row cannot keep claiming the upgrade credit.
     PendingSubscriptionExpiryService,
-    ZarinpalService,
+    ZibalService,
   ],
   controllers: [SubscriptionController],
-  // #311: the order payment flow reuses the one Zarinpal client instead of
+  // #311: the order payment flow reuses the one Zibal client instead of
   // registering a second provider.
-  exports: [PlanLimitsService, SubscriptionService, ZarinpalService],
+  exports: [PlanLimitsService, SubscriptionService, ZibalService],
 })
 export class SubscriptionModule {}

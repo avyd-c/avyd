@@ -545,12 +545,15 @@ export interface InitiateOrderPaymentBody {
 
 /**
  * The gateway's return parameters, sent verbatim from the callback URL.
- * `Authority` identifies the intent (never the order id); `Status` is only
- * forwarded when it is exactly `OK` / `NOK`.
+ * `trackId` identifies the intent (never the order id); `success` is only
+ * forwarded when it is exactly `1` / `0`, and the raw `status` / `orderId`
+ * are forwarded trimmed when present.
  */
 export interface VerifyOrderPaymentBody {
-  Authority: string;
-  Status?: "OK" | "NOK";
+  trackId: string;
+  success?: "0" | "1";
+  status?: string;
+  orderId?: string;
 }
 
 export const registerTender = createAsyncThunk(

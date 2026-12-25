@@ -228,7 +228,7 @@ describe("order payment state (#312)", () => {
     intentId: "i1",
     orderId: "A",
     orderNumber: A.orderNumber,
-    authority: "AUTH-1",
+    trackId: "15966442233311",
     paymentUrl: "https://gateway/1",
     amount: 50000,
   };
@@ -302,7 +302,7 @@ describe("order payment state (#312)", () => {
     state = reducer(
       state,
       verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
-        Authority: "AUTH-1",
+        trackId: "15966442233311",
       })
     );
     expect(state.paymentResult).toEqual(verifyResult);
@@ -331,7 +331,7 @@ describe("order payment state (#312)", () => {
     let state = reducer(
       undefined,
       verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
-        Authority: "AUTH-1",
+        trackId: "15966442233311",
       })
     );
     state = reducer(state, clearPayment());

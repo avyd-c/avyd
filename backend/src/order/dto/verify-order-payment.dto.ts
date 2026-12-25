@@ -9,54 +9,62 @@ import {
 } from 'class-validator';
 
 /**
- * `Status` values Zarinpal appends to the callback URL (#311).
- *
- * `OK` means the gateway says the payment succeeded, `NOK` that the customer
- * cancelled or it failed. The gateway's own verify call is the authority in
- * both cases: `OK` alone never marks an order paid.
+ * Zibal trackIds are numeric (a long integer the gateway mints at request
+ * time). Mirrored from the subscription payment DTO so a mangled or
+ * hand-typed callback link is rejected identically on both flows.
  */
-export const ORDER_PAYMENT_CALLBACK_STATUSES = ['OK', 'NOK'] as const;
+export const ORDER_PAYMENT_TRACK_ID_PATTERN = /^\d+$/;
 
-export type OrderPaymentCallbackStatus =
-  (typeof ORDER_PAYMENT_CALLBACK_STATUSES)[number];
+/** Defensive bound: a trackId is a short numeric token, not a document. */
+export const ORDER_PAYMENT_TRACK_ID_MAX_LENGTH = 32;
 
 /**
- * Zarinpal authorities are URL-safe tokens. Mirrored from
- * `frontend/src/features/subscription/payment-callback.ts` so a mangled or
- * hand-typed link is rejected identically on both sides.
- */
-export const ORDER_PAYMENT_AUTHORITY_PATTERN = /^[A-Za-z0-9._~-]+$/;
-
-/** Defensive bound: an authority is a short token, not a document. */
-export const ORDER_PAYMENT_AUTHORITY_MAX_LENGTH = 128;
-
-/**
- * The callback parameters exactly as Zarinpal sends them (#311): capitalised
- * `Authority` and `Status`. The order is identified by `Authority` alone
- * (unique lookup on the payment intent) — a client-supplied order id is never
- * trusted and is not part of this DTO.
+ * The callback parameters exactly as Zibal sends them (#311): `trackId`
+ * identifies the payment, `success` is `1` when the gateway says the
+ * payment succeeded and `0` when the customer cancelled or it failed. The
+ * order is identified by `trackId` alone (unique lookup on the payment
+ * intent) — a client-supplied order id is never trusted as the lookup key;
+ * `orderId` is accepted only as the gateway's echoed merchant reference.
  *
- * `Status` stays optional because the gateway verify call, not the query
- * string, decides whether money was captured: a dropped `Status` must not
+ * `success` stays optional because the gateway verify call, not the query
+ * string, decides whether money was captured: a dropped `success` must not
  * lose a real payment. When present it only allows the two gateway values.
+ * `status` is Zibal's numeric result code and is advisory only.
  */
 export class VerifyOrderPaymentDto {
   @IsNotEmpty()
   @IsString()
-  @MaxLength(ORDER_PAYMENT_AUTHORITY_MAX_LENGTH)
-  @Matches(ORDER_PAYMENT_AUTHORITY_PATTERN)
+  @MaxLength(ORDER_PAYMENT_TRACK_ID_MAX_LENGTH)
+  @Matches(ORDER_PAYMENT_TRACK_ID_PATTERN)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
-  Authority: string;
+  trackId: string;
 
   @IsOptional()
-  @IsIn([...ORDER_PAYMENT_CALLBACK_STATUSES])
+  @IsIn(['0', '1'])
   @Transform(({ value }: { value: unknown }) =>
-    // An empty query value (`?Status=`) means "not sent": the frontend passes
-    // '' when the gateway dropped it, and it must verify like OK instead of
+    // An empty query value (`?success=`) means "not sent": the frontend
+    // forwards it verbatim, and it must verify like absent instead of
     // failing validation and losing a real payment.
     typeof value === 'string' ? value.trim() || undefined : value,
   )
-  Status?: OrderPaymentCallbackStatus;
+  success?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^-?\d+$/)
+  @MaxLength(8)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  orderId?: string;
 }

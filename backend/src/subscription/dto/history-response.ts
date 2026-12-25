@@ -6,7 +6,7 @@
  * describe what the service maps onto before `ResponseInterceptor` wraps it.
  *
  * The receipt fields are additive to the original ledger row: the stored price
- * breakdown plus the gateway reference. `authority` is deliberately absent —
+ * breakdown plus the gateway reference. `trackId` is deliberately absent —
  * it is a payment token, never a receipt field.
  */
 
@@ -31,7 +31,7 @@ export interface UserSubscriptionItem {
   /** The coupon code applied, if any. Never a secret. */
   discountCode: string | null;
   /**
-   * Gateway reference id, for the receipt. Never the `authority` token.
+   * Gateway reference id, for the receipt. Never the `trackId` token.
    * An empty stored value normalizes to `null`.
    */
   refId: string | null;

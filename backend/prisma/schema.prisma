@@ -136,7 +136,7 @@ enum OrderTenderMethod {
 }
 
 // #311: the online-payment intent lifecycle. One intent is one gateway
-// authority: `pending` until the callback verifies it (or it fails), then
+// trackId: `pending` until the callback verifies it (or it fails), then
 // `verified` or `failed` for good — an intent is never reopened.
 enum OrderPaymentIntentStatus {
   pending
@@ -1176,7 +1176,7 @@ model OrderTender {
 
 // #311: one online-payment attempt for an order (slice 3 of #228).
 //
-// `authority` is the Zarinpal token and the callback's ONLY identifier: it is
+// `trackId` is the Zibal token and the callback's ONLY identifier: it is
 // unique, so POST /order/payment/verify resolves its intent without trusting a
 // client-supplied order id. `amount` is frozen when the intent is created (the
 // order's remaining balance at that moment, in the app's money unit) and is
@@ -1195,8 +1195,8 @@ model OrderPaymentIntent {
 
   userId String @db.Uuid
 
-  // The gateway authority; null until Zarinpal answers the request.
-  authority String? @unique
+  // The gateway trackId; null until Zibal answers the request.
+  trackId String? @unique
 
   // The remaining balance at initiate time, in the app's money unit (INT4,
   // like every money column in this schema).
@@ -1984,7 +1984,7 @@ model UserSubscription {
   originalAmount   Int?
   discountAmount   Int?
   discountCode     String?
-  authority        String?
+  trackId          String?
   refId            String?
   startDate        DateTime           @db.Timestamptz(3)
   endDate          DateTime           @db.Timestamptz(3)
@@ -1993,7 +1993,7 @@ model UserSubscription {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  @@index([authority])
+  @@index([trackId])
   @@index([userId])
   @@index([planId])
   @@index([status, createdAt])

@@ -6,8 +6,9 @@ import {
   callbackView,
   formatCallbackDate,
   formatRefId,
-  normalizeAuthority,
-  normalizeCallbackStatus,
+  normalizeCallbackSuccess,
+  normalizeStatus,
+  normalizeTrackId,
   parseCallbackParams,
   type CallbackInput,
 } from "./payment-callback";
@@ -15,15 +16,16 @@ import {
 /**
  * Pure-helper coverage for the payment callback state machine — no DOM, no
  * store (see CONVENTIONS-frontend). The point is the state matrix: a direct
- * visit, a gateway NOK, a verified payment, a rejected verify and an invalid
- * date must each land on a distinct, renderable view.
+ * visit, a gateway `success=0`, a verified payment, a rejected verify and an
+ * invalid date must each land on a distinct, renderable view.
  */
 
-const AUTHORITY = "A000000000000000000000000000000001";
+const TRACK_ID = "15966442233311";
 const ISO_DATE = "2026-12-12T10:00:00.000Z";
 
 const input = (overrides: Partial<CallbackInput> = {}): CallbackInput => ({
-  authority: AUTHORITY,
+  trackId: TRACK_ID,
+  success: null,
   status: null,
   pending: false,
   attempted: true,
@@ -34,43 +36,95 @@ const input = (overrides: Partial<CallbackInput> = {}): CallbackInput => ({
 });
 
 describe("parseCallbackParams", () => {
-  it("reads and trims the two gateway parameters", () => {
+  it("reads and trims the four gateway parameters", () => {
     expect(
-      parseCallbackParams(`?Authority=%20${AUTHORITY}%20&Status=nok`)
-    ).toEqual({ authority: AUTHORITY, status: "NOK" });
-    expect(parseCallbackParams("?Authority=AUTH-1&Status=OK")).toEqual({
-      authority: "AUTH-1",
-      status: "OK",
+      parseCallbackParams(
+        "?trackId=15966442233311&success=1&status=2&orderId=42"
+      )
+    ).toEqual({
+      trackId: "15966442233311",
+      success: "1",
+      status: "2",
+      orderId: "42",
+    });
+    expect(
+      parseCallbackParams(`?trackId=%20${TRACK_ID}%20&success=%200%20&status=%202%20&orderId=%2042%20`)
+    ).toEqual({
+      trackId: TRACK_ID,
+      success: "0",
+      status: "2",
+      orderId: "42",
     });
   });
 
   it("returns nulls for an empty query string", () => {
-    expect(parseCallbackParams("")).toEqual({ authority: null, status: null });
-    expect(parseCallbackParams("?foo=bar")).toEqual({
-      authority: null,
+    expect(parseCallbackParams("")).toEqual({
+      trackId: null,
+      success: null,
       status: null,
+      orderId: null,
+    });
+    expect(parseCallbackParams("?foo=bar")).toEqual({
+      trackId: null,
+      success: null,
+      status: null,
+      orderId: null,
     });
   });
 
-  it("rejects an empty, over-long or non-token Authority", () => {
-    expect(parseCallbackParams("?Authority=%20%20").authority).toBeNull();
-    expect(parseCallbackParams(`?Authority=${"A".repeat(129)}`).authority).toBeNull();
-    expect(parseCallbackParams("?Authority=has%20space").authority).toBeNull();
-    expect(parseCallbackParams("?Authority=%D8%A2").authority).toBeNull();
+  it("rejects an empty, over-long or non-numeric trackId", () => {
+    expect(parseCallbackParams("?trackId=%20%20").trackId).toBeNull();
+    expect(parseCallbackParams(`?trackId=${"1".repeat(33)}`).trackId).toBeNull();
+    expect(parseCallbackParams("?trackId=has%20space").trackId).toBeNull();
+    expect(parseCallbackParams("?trackId=AUTH-1").trackId).toBeNull();
+    expect(parseCallbackParams("?trackId=%D8%A2").trackId).toBeNull();
   });
 
-  it("only recognises OK / NOK as Status", () => {
-    expect(normalizeCallbackStatus("ok")).toBe("OK");
-    expect(normalizeCallbackStatus(" NOK ")).toBe("NOK");
-    expect(normalizeCallbackStatus("FAILED")).toBeNull();
-    expect(normalizeCallbackStatus(null)).toBeNull();
-    expect(parseCallbackParams("?Status=whatever").status).toBeNull();
+  it("bounds orderId to 128 chars and blank parameters to null", () => {
+    expect(parseCallbackParams(`?orderId=${"4".repeat(128)}`).orderId).toBe(
+      "4".repeat(128)
+    );
+    expect(parseCallbackParams(`?orderId=${"4".repeat(129)}`).orderId).toBeNull();
+    expect(parseCallbackParams("?orderId=%20%20").orderId).toBeNull();
+    expect(parseCallbackParams("?status=%20%20").status).toBeNull();
+    expect(parseCallbackParams("?status=2").status).toBe("2");
   });
 
-  it("keeps a URL-safe authority", () => {
-    expect(normalizeAuthority(" AUTH-1 ")).toBe("AUTH-1");
-    expect(normalizeAuthority("")).toBeNull();
-    expect(normalizeAuthority(undefined)).toBeNull();
+  it("forwards only a short signed-integer status, like the backend DTO", () => {
+    expect(normalizeStatus("2")).toBe("2");
+    expect(normalizeStatus(" -1 ")).toBe("-1");
+    expect(normalizeStatus("12345678")).toBe("12345678");
+    expect(normalizeStatus("123456789")).toBeNull();
+    expect(normalizeStatus("abc")).toBeNull();
+    expect(normalizeStatus("2.5")).toBeNull();
+    expect(normalizeStatus("")).toBeNull();
+    expect(normalizeStatus(null)).toBeNull();
+    // A mangled status is dropped, never forwarded into a strict-pipe 400.
+    expect(parseCallbackParams(`?trackId=${TRACK_ID}&status=abc`).status).toBeNull();
+    expect(parseCallbackParams(`?trackId=${TRACK_ID}&status=${"9".repeat(20)}`).status).toBeNull();
+  });
+
+  it("only recognises 1 / 0 as success", () => {
+    expect(normalizeCallbackSuccess("1")).toBe("1");
+    expect(normalizeCallbackSuccess(" 1 ")).toBe("1");
+    expect(normalizeCallbackSuccess("0")).toBe("0");
+    expect(normalizeCallbackSuccess(" 0 ")).toBe("0");
+    expect(normalizeCallbackSuccess("yes")).toBeNull();
+    expect(normalizeCallbackSuccess("FAILED")).toBeNull();
+    expect(normalizeCallbackSuccess("")).toBeNull();
+    expect(normalizeCallbackSuccess(null)).toBeNull();
+    expect(parseCallbackParams("?success=whatever").success).toBeNull();
+  });
+
+  it("keeps a numeric trackId and trims it", () => {
+    expect(normalizeTrackId(` ${TRACK_ID} `)).toBe(TRACK_ID);
+    expect(normalizeTrackId("15966442233311")).toBe("15966442233311");
+    expect(normalizeTrackId("")).toBeNull();
+    expect(normalizeTrackId("   ")).toBeNull();
+    expect(normalizeTrackId(undefined)).toBeNull();
+    expect(normalizeTrackId("12a3")).toBeNull();
+    expect(normalizeTrackId("1".repeat(32))).toBe("1".repeat(32));
+    expect(normalizeTrackId("1".repeat(33))).toBeNull();
   });
 });
 
@@ -83,7 +137,7 @@ describe("callbackView", () => {
 
   it("is invalid on a direct visit without parameters — never an empty card", () => {
     const view = callbackView(
-      input({ authority: null, status: null, attempted: false })
+      input({ trackId: null, success: null, status: null, attempted: false })
     );
     expect(view.kind).toBe("invalid");
     if (view.kind === "invalid") {
@@ -92,14 +146,18 @@ describe("callbackView", () => {
     }
   });
 
-  it("is invalid for an authority that is present but unusable", () => {
+  it("is invalid for a trackId that is present but unusable", () => {
     expect(
-      callbackView(input({ authority: "has space", attempted: false })).kind
+      callbackView(input({ trackId: "has space", attempted: false })).kind
+    ).toBe("invalid");
+    expect(
+      callbackView(input({ trackId: "ABC-1", success: "1", attempted: false }))
+        .kind
     ).toBe("invalid");
   });
 
-  it("shows the gateway failure for Status=NOK", () => {
-    const view = callbackView(input({ status: "NOK" }));
+  it("shows the gateway failure for success=0", () => {
+    const view = callbackView(input({ success: "0" }));
     expect(view.kind).toBe("failed");
     if (view.kind === "failed") {
       expect(view.message).toBe(FAILED_MESSAGE);
@@ -107,11 +165,22 @@ describe("callbackView", () => {
     }
   });
 
-  it("still shows the failure for Status=NOK without an authority", () => {
+  it("still shows the failure for success=0 without a trackId", () => {
     const view = callbackView(
-      input({ authority: null, status: "NOK", attempted: false })
+      input({ trackId: null, success: "0", attempted: false })
     );
     expect(view.kind).toBe("failed");
+    if (view.kind === "failed") {
+      expect(view.message).toBe(FAILED_MESSAGE);
+      expect(view.canRetry).toBe(false);
+    }
+  });
+
+  it("does not treat the raw status as failure — success drives the view", () => {
+    // A numeric gateway status with no explicit success=0 is not a failure.
+    expect(callbackView(input({ status: "2", attempted: false }))).toEqual({
+      kind: "pending",
+    });
   });
 
   it("is pending while verify is in flight", () => {
@@ -120,7 +189,7 @@ describe("callbackView", () => {
     });
   });
 
-  it("is pending on the first render with an authority, before the dispatch", () => {
+  it("is pending on the first render with a trackId, before the dispatch", () => {
     expect(callbackView(input({ attempted: false }))).toEqual({
       kind: "pending",
     });
@@ -174,10 +243,10 @@ describe("callbackView", () => {
     }
   });
 
-  it("lets a verify result win over a NOK status", () => {
+  it("lets a verify result win over a success=0", () => {
     const view = callbackView(
       input({
-        status: "NOK",
+        success: "0",
         verifyResult: { refId: 7, endDate: ISO_DATE },
       })
     );

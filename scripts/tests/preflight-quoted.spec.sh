@@ -47,7 +47,7 @@ run_case() { # <label> <JWT line> <want_rc> <want substring|-> <reject substring
   shift 5
   local env_file="$TMP/$label.env" out="$TMP/$label.out" rc=0
   make_env "$env_file" "$jwt" "$@"
-  # local-dev keeps each case focused: no SMS gate, and Zarinpal only warns.
+  # local-dev keeps each case focused: no SMS gate, and Zibal only warns.
   # NGINX_CONF_FILE is always set explicitly so an exported value in the
   # caller's shell cannot leak into a case.
   env DEPLOY_PROFILE=local-dev NGINX_CONF_FILE="${RUN_SHELL_NGINX_CONF_FILE:-}" \

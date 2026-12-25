@@ -208,8 +208,6 @@ jobs:
       POSTGRES_PASSWORD: ci
       POSTGRES_DB: ci
       CORS_ORIGIN: http://localhost
-      # #4: compose now requires this explicitly (no silent sandbox default).
-      ZARINPAL_SANDBOX: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

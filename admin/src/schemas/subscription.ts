@@ -33,7 +33,7 @@ export interface AdminSubscription {
   status: SubscriptionStatus | null;
   startDate: string | null;
   endDate: string | null;
-  authority: string | null;
+  trackId: string | null;
   refId: string | null;
   createdAt: string | null;
   updatedAt: string | null;

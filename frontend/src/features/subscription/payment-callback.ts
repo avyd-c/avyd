@@ -1,5 +1,5 @@
 /**
- * The pure state machine behind `/subscription/callback` (the Zarinpal return
+ * The pure state machine behind `/subscription/callback` (the Zibal return
  * URL). No React, no store, no axios: the page reads the query string, this
  * module decides what the user sees.
  *
@@ -7,23 +7,27 @@
  * inputs lands on exactly one of four views:
  *   pending → we are (about to be) verifying with the server
  *   success → the verify thunk returned a result
- *   failed  → the gateway said NOK, or verify rejected
- *   invalid → there is no usable `Authority`, so nothing can be verified
+ *   failed  → the gateway said `success=0`, or verify rejected
+ *   invalid → there is no usable `trackId`, so nothing can be verified
  *
- * `Authority` is validated before it is sent anywhere (trimmed, non-empty,
- * URL-safe, bounded) and `Status` is only recognised as `OK` / `NOK`; anything
- * else is treated as absent instead of being trusted. A date is only printed
- * when it parses — `new Date("garbage").toLocaleDateString()` would otherwise
- * put «Invalid Date» in front of the user.
+ * `trackId` is validated before it is sent anywhere (trimmed, non-empty,
+ * numeric, bounded) and `success` is only recognised as `1` / `0`; anything
+ * else is treated as absent instead of being trusted. The raw `status` and
+ * `orderId` query parameters are forwarded to the backend verbatim (trimmed)
+ * but never drive the view. A date is only printed when it parses —
+ * `new Date("garbage").toLocaleDateString()` would otherwise put
+ * «Invalid Date» in front of the user.
  */
 
-/** `Status` values the payment gateway sends back. */
-export type CallbackStatus = "OK" | "NOK";
+/** `success` values the payment gateway sends back. */
+export type CallbackSuccess = "1" | "0";
 
-/** The two query parameters the gateway appends to the callback URL. */
+/** The query parameters the gateway appends to the callback URL. */
 export interface CallbackParams {
-  authority: string | null;
-  status: CallbackStatus | null;
+  trackId: string | null;
+  success: CallbackSuccess | null;
+  status: string | null;
+  orderId: string | null;
 }
 
 /** Only the verified fields the callback renders. `VerifyPaymentResult` fits. */
@@ -34,7 +38,9 @@ export interface CallbackVerifyResult {
 
 /** Everything the page knows when it renders. */
 export interface CallbackInput {
-  authority: string | null | undefined;
+  trackId: string | null | undefined;
+  success: string | null | undefined;
+  /** Raw gateway `status` (e.g. `2`), forwarded to the backend; never drives the view. */
   status: string | null | undefined;
   /** The verify thunk is in flight. */
   pending: boolean;
@@ -62,41 +68,74 @@ export const UNCONFIRMED_MESSAGE =
 export const INVALID_LINK_MESSAGE =
   "اطلاعات پرداخت در این صفحه دیده نشد. اگر مبلغی از حساب شما کسر شده، وضعیت اشتراک را از صفحه اشتراک بررسی کنید.";
 
-/** Zarinpal authorities are URL-safe tokens; anything else is not one. */
-const AUTHORITY_PATTERN = /^[A-Za-z0-9._~-]+$/;
-/** Defensive bound: an authority is a short token, not a document. */
-const AUTHORITY_MAX_LENGTH = 128;
+/** Zibal trackIds are numeric strings; anything else is not one. */
+const TRACK_ID_PATTERN = /^\d+$/;
+/** Defensive bound: a trackId is a short token, not a document. */
+const TRACK_ID_MAX_LENGTH = 32;
+/** Defensive bound for the echoed `orderId` parameter. */
+const ORDER_ID_MAX_LENGTH = 128;
+/** Zibal `status` codes are short signed integers (e.g. `-1`, `2`). */
+const STATUS_PATTERN = /^-?\d+$/;
+/** Same bound the backend DTOs enforce; anything longer is dropped, not sent. */
+const STATUS_MAX_LENGTH = 8;
 
 /**
- * A usable `Authority`, or null. Trims the query-string whitespace, rejects an
- * empty value, an over-long one and anything that is not a URL-safe token, so
- * a mangled/hand-typed link can never reach `POST /subscription/verify`.
+ * A usable `trackId`, or null. Trims the query-string whitespace, rejects an
+ * empty value, an over-long one and anything that is not numeric, so a
+ * mangled/hand-typed link can never reach `POST /subscription/verify`.
  */
-export function normalizeAuthority(
+export function normalizeTrackId(
   raw: string | null | undefined
 ): string | null {
   const value = raw?.trim() ?? "";
-  if (!value || value.length > AUTHORITY_MAX_LENGTH) return null;
-  return AUTHORITY_PATTERN.test(value) ? value : null;
+  if (!value || value.length > TRACK_ID_MAX_LENGTH) return null;
+  return TRACK_ID_PATTERN.test(value) ? value : null;
 }
 
 /**
- * `OK` / `NOK` (case-insensitive), or null for a missing/unknown status. An
- * unknown status is never treated as success or failure by itself.
+ * `1` / `0`, or null for a missing/unknown success value. An unknown success
+ * is never treated as success or failure by itself.
  */
-export function normalizeCallbackStatus(
+export function normalizeCallbackSuccess(
   raw: string | null | undefined
-): CallbackStatus | null {
-  const value = raw?.trim().toUpperCase() ?? "";
-  return value === "OK" || value === "NOK" ? value : null;
+): CallbackSuccess | null {
+  const value = raw?.trim() ?? "";
+  return value === "1" || value === "0" ? value : null;
 }
 
-/** Read and validate the two callback parameters from a query string. */
+/**
+ * A forwardable `status`, or null. The backend DTOs accept only a short
+ * signed integer under the strict pipe, so a mangled/over-long value is
+ * dropped here instead of failing the whole verify with a 400 that no
+ * retry could ever clear.
+ */
+export function normalizeStatus(
+  raw: string | null | undefined
+): string | null {
+  const value = raw?.trim() ?? "";
+  if (!value || value.length > STATUS_MAX_LENGTH) return null;
+  return STATUS_PATTERN.test(value) ? value : null;
+}
+
+/** A trimmed parameter, or null when missing/blank (or over `maxLength`). */
+function normalizeTrimmedParam(
+  raw: string | null | undefined,
+  maxLength?: number
+): string | null {
+  const value = raw?.trim() ?? "";
+  if (!value) return null;
+  if (maxLength !== undefined && value.length > maxLength) return null;
+  return value;
+}
+
+/** Read and validate the callback parameters from a query string. */
 export function parseCallbackParams(search: string): CallbackParams {
   const params = new URLSearchParams(search);
   return {
-    authority: normalizeAuthority(params.get("Authority")),
-    status: normalizeCallbackStatus(params.get("Status")),
+    trackId: normalizeTrackId(params.get("trackId")),
+    success: normalizeCallbackSuccess(params.get("success")),
+    status: normalizeStatus(params.get("status")),
+    orderId: normalizeTrimmedParam(params.get("orderId"), ORDER_ID_MAX_LENGTH),
   };
 }
 
@@ -127,11 +166,11 @@ export function formatRefId(
  * The single decision the callback page renders from. Order matters:
  *   1. reading the query string → pending (never a one-frame «invalid» flash)
  *   2. a verify result wins over everything → success
- *   3. no usable authority → failed for an explicit NOK, else invalid
+ *   3. no usable trackId → failed for an explicit `success=0`, else invalid
  *   4. verify in flight → pending
  *   5. a rejected verify → failed with the server message, retryable
- *   6. gateway NOK without a server error yet → failed
- *   7. authority but no attempt yet → pending (the effect is about to dispatch)
+ *   6. gateway `success=0` without a server error yet → failed
+ *   7. trackId but no attempt yet → pending (the effect is about to dispatch)
  *   8. attempted and still no outcome → failed, retryable
  */
 export function callbackView(input: CallbackInput): CallbackView {
@@ -145,11 +184,11 @@ export function callbackView(input: CallbackInput): CallbackView {
     };
   }
 
-  const authority = normalizeAuthority(input.authority);
-  const status = normalizeCallbackStatus(input.status);
+  const trackId = normalizeTrackId(input.trackId);
+  const success = normalizeCallbackSuccess(input.success);
 
-  if (!authority) {
-    return status === "NOK"
+  if (!trackId) {
+    return success === "0"
       ? { kind: "failed", message: FAILED_MESSAGE, canRetry: false }
       : { kind: "invalid", message: INVALID_LINK_MESSAGE };
   }
@@ -159,7 +198,7 @@ export function callbackView(input: CallbackInput): CallbackView {
   const error = input.error?.trim() || null;
   if (error) return { kind: "failed", message: error, canRetry: true };
 
-  if (status === "NOK") {
+  if (success === "0") {
     return { kind: "failed", message: FAILED_MESSAGE, canRetry: false };
   }
 

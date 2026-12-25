@@ -22,7 +22,7 @@ const SENSITIVE_KEYS = new Set([
   'idtoken',
   'apikey',
   'secret',
-  'authority',
+  'trackid',
   'refid',
   'referenceid',
   'phone',
@@ -75,7 +75,7 @@ const MOBILE_NUMBER = new RegExp(
  * string, so the value after `=` is masked up to the next separator.
  */
 const SENSITIVE_QUERY_VALUE =
-  /((?:^|[?&])(?:authority|ref_?id|reference_?id|token|access_?token|refresh_?token|phone|phone_?number|otp|password|code)=)[^&\s#]+/gi;
+  /((?:^|[?&])(?:trackId|ref_?id|reference_?id|token|access_?token|refresh_?token|phone|phone_?number|otp|password|code)=)[^&\s#]+/gi;
 
 /** Mask every phone number, payment ref and token in `value`. */
 export function redactText(value: string): string {

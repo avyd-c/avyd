@@ -886,17 +886,17 @@ export class OrderRepository {
   // -------------------------------------------------- payment intents (#311)
 
   /**
-   * One online-payment intent by its gateway authority: the callback's only
-   * identifier. `authority` is unique, so the first match is the row; an
-   * empty authority matches nothing (many NULLs are allowed, none equal '').
+   * One online-payment intent by its gateway trackId: the callback's only
+   * identifier. `trackId` is unique, so the first match is the row; an
+   * empty trackId matches nothing (many NULLs are allowed, none equal '').
    */
-  async findPaymentIntentByAuthority(
-    authority: string,
+  async findPaymentIntentByTrackId(
+    trackId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<OrderPaymentIntentRow | null> {
-    if (!authority) return null;
+    if (!trackId) return null;
     const db = tx ?? this.prisma;
-    return db.orderPaymentIntent.findUnique({ where: { authority } });
+    return db.orderPaymentIntent.findUnique({ where: { trackId } });
   }
 
   /** The newest pending intent of one order: what a retried initiate replays. */
@@ -914,7 +914,7 @@ export class OrderRepository {
   }
 
   /**
-   * Opens one pending intent. `authority` stays null until the gateway
+   * Opens one pending intent. `trackId` stays null until the gateway
    * answers, so a crash between the two leaves a recognisable row instead of
    * a payment nobody can verify.
    */
@@ -952,18 +952,18 @@ export class OrderRepository {
   }
 
   /**
-   * Stores the gateway authority on the still-pending intent (guarded).
+   * Stores the gateway trackId on the still-pending intent (guarded).
    * 0 means the intent was resolved while the gateway was answering.
    */
-  async attachPaymentIntentAuthority(
+  async attachPaymentIntentTrackId(
     id: string,
-    authority: string,
+    trackId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<number> {
     const db = tx ?? this.prisma;
     const { count } = await db.orderPaymentIntent.updateMany({
       where: { id, status: 'pending' },
-      data: { authority },
+      data: { trackId },
     });
     return count;
   }

@@ -29,7 +29,7 @@ const row: AdminSubscription = {
   status: "completed",
   startDate: "2026-01-01T08:30:00.000Z",
   endDate: "2026-07-01T08:30:00.000Z",
-  authority: null,
+  trackId: null,
   refId: null,
   createdAt: "2026-01-01T08:00:00.000Z",
   updatedAt: "2026-01-01T08:00:00.000Z",
