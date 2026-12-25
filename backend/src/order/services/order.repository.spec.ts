@@ -67,14 +67,6 @@ function setup() {
     aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
     create: jest.fn(),
   };
-  // #311: online payment intents.
-  const orderPaymentIntent = {
-    findUnique: jest.fn(),
-    findFirst: jest.fn(),
-    create: jest.fn(),
-    updateMany: jest.fn(),
-  };
-
   const prisma: Record<string, unknown> = {
     order,
     orderItem,
@@ -84,7 +76,6 @@ function setup() {
     customerDebt,
     orderRefund,
     orderTender,
-    orderPaymentIntent,
     user,
     $queryRaw,
   };
@@ -109,7 +100,6 @@ function setup() {
     customerDebt,
     orderRefund,
     orderTender,
-    orderPaymentIntent,
     user,
     $queryRaw,
   };
@@ -218,23 +208,6 @@ function tenderRow(overrides: Record<string, unknown> = {}) {
     actorId: ownerId,
     actorRole: 'user',
     createdAt: new Date('2026-01-01T10:00:00.000Z'),
-    ...overrides,
-  };
-}
-
-/** One online-payment intent row as Prisma returns it (#311). */
-function intentRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: randomUUID(),
-    orderId,
-    userId: ownerId,
-    trackId: '111111',
-    amount: 60000,
-    status: 'pending',
-    refId: null,
-    tenderId: null,
-    createdAt: new Date('2026-01-01T10:00:00.000Z'),
-    updatedAt: new Date('2026-01-01T10:00:00.000Z'),
     ...overrides,
   };
 }
@@ -1831,140 +1804,6 @@ describe('OrderRepository', () => {
         }
       ).data;
       expect(data).not.toHaveProperty('gatewayRef');
-    });
-  });
-
-  describe('payment intents (#311)', () => {
-    it('reads an intent by its unique trackId and skips an empty one', async () => {
-      const ctx = setup();
-      const row = intentRow();
-      ctx.orderPaymentIntent.findUnique.mockResolvedValue(row);
-
-      await expect(
-        ctx.repository.findPaymentIntentByTrackId('111111'),
-      ).resolves.toBe(row);
-      expect(ctx.orderPaymentIntent.findUnique).toHaveBeenCalledWith({
-        where: { trackId: '111111' },
-      });
-
-      // An empty trackId can never match: NULLs are not equal, and '' is
-      // not a gateway token.
-      await expect(
-        ctx.repository.findPaymentIntentByTrackId(''),
-      ).resolves.toBeNull();
-      expect(ctx.orderPaymentIntent.findUnique).toHaveBeenCalledTimes(1);
-    });
-
-    it('reads the newest pending intent of one order', async () => {
-      const ctx = setup();
-      const row = intentRow();
-      ctx.orderPaymentIntent.findFirst.mockResolvedValue(row);
-
-      await expect(
-        ctx.repository.findLatestPendingPaymentIntent(orderId),
-      ).resolves.toBe(row);
-
-      expect(ctx.orderPaymentIntent.findFirst).toHaveBeenCalledWith({
-        where: { orderId, status: 'pending' },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      });
-    });
-
-    it('does not query for a malformed order id', async () => {
-      const ctx = setup();
-
-      await expect(
-        ctx.repository.findLatestPendingPaymentIntent('nope'),
-      ).resolves.toBeNull();
-      expect(ctx.orderPaymentIntent.findFirst).not.toHaveBeenCalled();
-    });
-
-    it('opens a pending intent with the frozen amount and no trackId', async () => {
-      const ctx = setup();
-      const row = intentRow();
-      ctx.orderPaymentIntent.create.mockResolvedValue(row);
-
-      await expect(
-        ctx.repository.createPaymentIntent({
-          orderId,
-          userId: ownerId,
-          amount: 60000,
-        }),
-      ).resolves.toBe(row);
-
-      expect(ctx.orderPaymentIntent.create).toHaveBeenCalledWith({
-        data: { orderId, userId: ownerId, amount: 60000, status: 'pending' },
-      });
-    });
-
-    it('closes only a still-pending intent, keeping the gateway ref', async () => {
-      const ctx = setup();
-      ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
-
-      await expect(
-        ctx.repository.failPaymentIntent('intent-1', 'REF-1'),
-      ).resolves.toBe(1);
-
-      // The pending guard is what stops a supersede from overwriting a
-      // verification that committed meanwhile.
-      expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
-        where: { id: 'intent-1', status: 'pending' },
-        data: { status: 'failed', refId: 'REF-1' },
-      });
-    });
-
-    it('omits the ref when closing without one', async () => {
-      const ctx = setup();
-      ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
-
-      await ctx.repository.failPaymentIntent('intent-1');
-
-      // An exact object match: a stray `refId: undefined` would fail here.
-      expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
-        where: { id: 'intent-1', status: 'pending' },
-        data: { status: 'failed' },
-      });
-    });
-
-    it('attaches the trackId under the pending guard', async () => {
-      const ctx = setup();
-      ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
-
-      await expect(
-        ctx.repository.attachPaymentIntentTrackId('intent-1', '111111'),
-      ).resolves.toBe(1);
-
-      expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
-        where: { id: 'intent-1', status: 'pending' },
-        data: { trackId: '111111' },
-      });
-    });
-
-    it('stores the gateway ref without moving the status', async () => {
-      const ctx = setup();
-      ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
-
-      await ctx.repository.storePaymentIntentRef('intent-1', 'REF-1');
-
-      expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
-        where: { id: 'intent-1', status: 'pending' },
-        data: { refId: 'REF-1' },
-      });
-    });
-
-    it('claims the intent for one tender under the pending guard', async () => {
-      const ctx = setup();
-      const tenderId = randomUUID();
-      ctx.orderPaymentIntent.updateMany.mockResolvedValue({ count: 1 });
-
-      await expect(
-        ctx.repository.verifyPaymentIntent('intent-1', tenderId),
-      ).resolves.toBe(1);
-
-      expect(ctx.orderPaymentIntent.updateMany).toHaveBeenCalledWith({
-        where: { id: 'intent-1', status: 'pending' },
-        data: { status: 'verified', tenderId },
-      });
     });
   });
 });

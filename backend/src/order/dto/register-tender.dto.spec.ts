@@ -46,6 +46,16 @@ describe('RegisterTenderDto (#310)', () => {
     expect(errors.some((e) => e.property === 'method')).toBe(true);
   });
 
+  it('rejects the removed online method: online payment is no longer accepted', async () => {
+    // The online order-payment flow was removed: `online` is not a tender
+    // method any more, so the strict DTO validation rejects it (400) before
+    // the service or the ledger ever see it.
+    const errors = await validateDto(tenderDto({ method: 'online' }));
+
+    expect(errors.some((e) => e.property === 'method')).toBe(true);
+    expect([...ORDER_TENDER_METHODS]).not.toContain('online');
+  });
+
   it('coerces a numeric string amount the way form bodies arrive', async () => {
     const dto = tenderDto({ amount: '30000' });
 

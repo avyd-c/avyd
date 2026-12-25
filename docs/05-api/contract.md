@@ -94,8 +94,8 @@
 
 ## پرداخت چندبخشی سفارش (`POST /order/tender`)
 
-- ثبت یک پرداخت (tender) روی سفارش: `orderId` (UUID)، `method` (`cash`/`card`/`credit`/
-  `online`)، `amount` (ریال صحیح، ۱ تا ماندهٔ قابل پرداخت)، `idempotencyKey` (اجباری، ۱ تا ۱۰۰
+- ثبت یک پرداخت (tender) روی سفارش: `orderId` (UUID)، `method` (`cash`/`card`/`credit`)،
+  `amount` (ریال صحیح، ۱ تا ماندهٔ قابل پرداخت)، `idempotencyKey` (اجباری، ۱ تا ۱۰۰
   کاراکتر بعد از trim) و `gatewayRef` اختیاری (حداکثر ۱۰۰). هر فیلد اضافی ۴۰۰ است.
 - پاسخ `201` با `order.tender_registered`: ردیف `tender`، `orderNumber`، `total`، `paidAmount`،
   `remaining`، `isPaid` و `status` فعلی سفارش.
@@ -115,39 +115,13 @@
 - `GET /order/:id` (فقط جزئیات) حالا `paidAmount`، `remaining`، `isPaid` و `tenders` (قدیمی‌ترین
   اول) را هم دارد؛ فهرست‌ها، فید و `/admin/order/:id` تغییر نمی‌کنند.
 
-## پرداخت آنلاین سفارش (`POST /order/payment/initiate` و `POST /order/payment/verify`)
-
-- `initiate` (JWT، `orders:write`، ۲۰/دقیقه) فقط `orderId` می‌گیرد؛ **مبلغ از سرور** است
-  (ماندهٔ قابل پرداخت = `max(0, total - paidAmount)`)، نه از کلاینت. پاسخ ۲۰۱ با
-  `order.payment_initiated`: `intentId`، `orderId`، `orderNumber`، `trackId`، `paymentUrl`،
-  `amount`.
-- `verify` عمومی است (۶۰/دقیقه، `200` برای هر نتیجهٔ مدیریت‌شده) و پارامترهای کالبک زیبال را
-  می‌گیرد: `trackId` (الزامی، عددی) و `success` (`1`/`0`، اختیاری) و `status` و `orderId`
-  (اختیاری)؛ سفارش از روی `trackId` یکتا پیدا می‌شود، نه شناسهٔ کلاینت.
-  کلاینت پس از بازگشت از درگاه، همان پارامترها را به این مسیر می‌فرستد.
-- پاسخ موفق `order.payment_verified` با `status: 'paid'`، `paidAmount`، `remaining`، `isPaid`،
-  `orderStatus`، `tenderId`، `refId` و `redirectUrl`؛ پاسخ ناموفق `order.payment_failed` با
-  `status: 'failed'` و وضعیت فعلی سفارش. هر دو `redirectUrl` صفحهٔ نتیجهٔ فرانت را می‌دهند.
-- ماشین حالت intent: `pending` → `verified` | `failed`. فقط callback تأییدشدهٔ درگاه آن را
-  `verified` می‌کند و تنها تأیید درگاه می‌تواند tender بسازد؛ callback تکراری idempotent است و
-  tender دوم نمی‌سازد.
-- خطاها: `404 order.payment_not_found` (trackId ناشناخته)،
-  `409 order.payment_not_pending` / `409 order.payment_amount_changed` /
-  `409 order.payment_pending` (درخواست پرداخت دیگری در جریان است),
-  `400 order.tender_order_cancelled`، `502 order.payment_verify_failed` (قطعی درگاه، قابل تلاش مجدد)،
-  `503 order.payment_gateway_not_configured` (مرچنت تست زیبال در محیط production هرگز ارزش واقعی فعال نمی‌کند).
-- پرداخت آنلاین فقط از همین مسیر ثبت می‌شود: `POST /order/tender` با `method: 'online'` ۴۰۰
-  `order.tender_online_requires_verification` است.
-- واحد مبلغ‌ها همان واحد ذخیره‌شدهٔ برنامه است (همان `Order.total`؛ آداپتر درگاه خودش تبدیل را
-  انجام می‌دهد) و کلید `amount` هرگز از کلاینت پذیرفته نمی‌شود.
-
 ## باشگاه امتیازی مشتریان (`GET /customer/:id/points` و تنظیمات loyalty)
 
 - تنظیمات روی ردیف کسب‌وکار است (`GET /user/me`؛ نوشتن با `POST /user/update` و
   `POST /admin/user/:id`): `loyaltyEnabled`، `loyaltyEarnRate` (basis point، ۱۰۰ = ۱٪)،
   `loyaltyRedemptionValue` (ارزش یک امتیاز به واحد پول) و `loyaltyExpiryDays` (۰ = بدون انقضا).
-- کسب امتیاز: فقط وقتی سفارش `completed` می‌شود (هر سه مسیر: تغییر وضعیت، ثبت tender و تأیید
-  پرداخت آنلاین)، داخل همان تراکنش، برای مشتری زندهٔ همان کسب‌وکار:
+- کسب امتیاز: فقط وقتی سفارش `completed` می‌شود (هر دو مسیر: تغییر وضعیت و ثبت tender)، داخل
+  همان تراکنش، برای مشتری زندهٔ همان کسب‌وکار:
   `base = max(0, subtotal - discount)` و `points = floor(base * rate / 10000)`؛ انعام، حق سرویس و
   مالیات حساب نمی‌شوند. کمتر از ۱ امتیاز نوشته نمی‌شود.
 - دفتر امتیازها فقط-افزودنی است و هر ردیف `reference` یکتا دارد (`earn:<orderId>` و…)، پس

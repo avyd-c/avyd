@@ -10,11 +10,11 @@
 | 401 | احراز هویت ناموفق / توکن منقضی | |
 | 403 | دسترسی رد شد — نقش یا قابلیت، یا سقف پلن (مالکیت همیشه ۴۰۴ است) | `subscription.plan_limit_exceeded` (+`requiredPlan`)، `auth.forbidden` |
 | 404 | منبع یافت نشد / عدم مالکیت | |
-| 409 | تعارض با وضعیت موجود (مثلاً کلید idempotency با بدنهٔ دیگر) | `order.create_idempotency_conflict`، `order.tender_idempotency_conflict`، `order.payment_not_pending`، `order.payment_amount_changed`، `order.payment_pending` |
+| 409 | تعارض با وضعیت موجود (مثلاً کلید idempotency با بدنهٔ دیگر) | `order.create_idempotency_conflict`، `order.tender_idempotency_conflict` |
 | 429 | محدودسازی (throttle) | |
 | 500 | خطای داخلی | |
-| 502 | خطای درگاه بالادستی (قابل تلاش مجدد) | `order.payment_verify_failed` |
-| 503 | سرویس موقتاً در دسترس نیست (Redis) | `order.payment_gateway_not_configured` |
+| 502 | خطای درگاه بالادستی (قابل تلاش مجدد) | |
+| 503 | سرویس موقتاً در دسترس نیست (Redis) | |
 
 ## پوشش خطا
 

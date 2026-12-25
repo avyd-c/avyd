@@ -11,8 +11,6 @@
 | `/menu/[slug]` | منوی عمومی |
 | `/menu/[slug]/checkout` | تسویه حساب |
 | `/order/track/[id]` | پیگیری سفارش |
-| `/order/payment/callback` | بازگشت از درگاه پرداخت سفارش (تأیید verify) |
-| `/order/payment/result` | نتیجهٔ پرداخت آنلاین سفارش |
 | `/complaint/[token]` | مشاهدهٔ عمومی وضعیت و پاسخ شکایت |
 | `/orders` | تاریخچهٔ سفارش‌های مشتری |
 | `/dashboard` | داشبورد owner |

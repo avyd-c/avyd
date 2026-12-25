@@ -334,30 +334,6 @@ export interface PublicStrings {
   checkout_tip_invalid: string;
   track_cancel_reason_too_long: string;
 
-  // ── order payment callback / result (#312) ─────────────────────────────
-  payment_callback_title: string;
-  payment_callback_verifying: string;
-  /** No usable trackId in the URL - nothing can be verified. */
-  payment_callback_invalid: string;
-  payment_callback_retry: string;
-  payment_callback_back: string;
-  /** Shown when the gateway reports `success=0` without a server error. */
-  payment_callback_failed: string;
-  payment_verify_error_conflict: string;
-  payment_verify_error_gateway: string;
-  payment_verify_error_unavailable: string;
-  payment_verify_error_auth: string;
-  payment_verify_error_unknown: string;
-  payment_result_title: string;
-  payment_result_paid_title: string;
-  payment_result_paid_body: string;
-  payment_result_failed_title: string;
-  payment_result_failed_body: string;
-  /** Label of the order UUID shown on the result page. */
-  payment_result_order_id: string;
-  payment_result_orders: string;
-  payment_result_home: string;
-
   // ── order status / type ────────────────────────────────────────────────
   // `ORDER_STATUS_FA` / `ORDER_TYPE_FA` stay the dashboard's Persian source; these
   // are the per-language copies the public pages read.
@@ -477,31 +453,6 @@ export const PUBLIC_STRINGS: Record<
       "یک گزینه ضروری انتخاب نشده است؛ لطفاً انتخاب‌ها را بررسی کنید",
     checkout_invalid_option_selection:
       "برخی گزینه‌ها معتبر نیستند؛ لطفاً دوباره انتخاب کنید",
-
-    payment_callback_title: "نتیجه پرداخت",
-    payment_callback_verifying: "در حال تأیید پرداخت...",
-    payment_callback_invalid:
-      "اطلاعات پرداخت در این صفحه دیده نشد. اگر مبلغی از حساب شما کسر شده، وضعیت سفارش را از صفحهٔ سفارش‌ها بررسی کنید.",
-    payment_callback_retry: "تلاش دوباره",
-    payment_callback_back: "بازگشت به سفارش‌های من",
-    payment_callback_failed: "پرداخت ناموفق بود.",
-    payment_verify_error_conflict:
-      "وضعیت این پرداخت تغییر کرده است؛ سفارش را دوباره بررسی کنید.",
-    payment_verify_error_gateway:
-      "تأیید پرداخت از سمت درگاه انجام نشد؛ کمی بعد دوباره تلاش کنید.",
-    payment_verify_error_unavailable:
-      "پرداخت آنلاین روی این سرور فعال نیست.",
-    payment_verify_error_auth: "برای بررسی این پرداخت دوباره وارد شوید.",
-    payment_verify_error_unknown: "تأیید پرداخت انجام نشد؛ دوباره تلاش کنید.",
-    payment_result_title: "نتیجه پرداخت",
-    payment_result_paid_title: "پرداخت با موفقیت انجام شد",
-    payment_result_paid_body: "مبلغ پرداخت روی سفارش شما ثبت شد.",
-    payment_result_failed_title: "پرداخت انجام نشد",
-    payment_result_failed_body:
-      "اگر مبلغی از حساب شما کسر شده، کمی بعد وضعیت سفارش را بررسی کنید یا دوباره تلاش کنید.",
-    payment_result_order_id: "شناسه سفارش",
-    payment_result_orders: "سفارش‌های من",
-    payment_result_home: "بازگشت به خانه",
 
     orders_my: "سفارشات من",
     orders_loading: "در حال بارگذاری سفارشات...",
@@ -754,32 +705,6 @@ export const PUBLIC_STRINGS: Record<
       "A required option is missing — please review your selections",
     checkout_invalid_option_selection:
       "Some selections are invalid — please choose again",
-
-    payment_callback_title: "Payment result",
-    payment_callback_verifying: "Confirming the payment...",
-    payment_callback_invalid:
-      "Payment information was not found on this page. If you were charged, check the order status on your orders page.",
-    payment_callback_retry: "Try again",
-    payment_callback_back: "Back to my orders",
-    payment_callback_failed: "The payment failed.",
-    payment_verify_error_conflict:
-      "This payment has changed state; please check the order again.",
-    payment_verify_error_gateway:
-      "The gateway could not confirm the payment; please try again in a moment.",
-    payment_verify_error_unavailable:
-      "Online payment is not enabled on this server.",
-    payment_verify_error_auth: "Sign in again to check this payment.",
-    payment_verify_error_unknown:
-      "The payment could not be confirmed; please try again.",
-    payment_result_title: "Payment result",
-    payment_result_paid_title: "Payment completed",
-    payment_result_paid_body: "The amount was recorded on your order.",
-    payment_result_failed_title: "Payment failed",
-    payment_result_failed_body:
-      "If you were charged, check the order status in a moment or try again.",
-    payment_result_order_id: "Order ID",
-    payment_result_orders: "My orders",
-    payment_result_home: "Back to home",
 
     orders_my: "My orders",
     orders_loading: "Loading your orders...",
@@ -1034,32 +959,6 @@ export const PUBLIC_STRINGS: Record<
     checkout_invalid_option_selection:
       "بعض الخيارات غير صالحة؛ يرجى الاختيار مرة أخرى",
 
-    payment_callback_title: "نتيجة الدفع",
-    payment_callback_verifying: "جارٍ تأكيد الدفع...",
-    payment_callback_invalid:
-      "لم تُعرض معلومات الدفع في هذه الصفحة. إذا خُصم مبلغ من حسابك، تحقق من حالة الطلب في صفحة طلباتك.",
-    payment_callback_retry: "إعادة المحاولة",
-    payment_callback_back: "العودة إلى طلباتي",
-    payment_callback_failed: "فشل الدفع.",
-    payment_verify_error_conflict:
-      "تغيّرت حالة هذا الدفع؛ يرجى مراجعة الطلب مرة أخرى.",
-    payment_verify_error_gateway:
-      "لم تؤكد البوابة الدفع؛ حاول مرة أخرى بعد قليل.",
-    payment_verify_error_unavailable:
-      "الدفع الإلكتروني غير مفعّل على هذا الخادم.",
-    payment_verify_error_auth:
-      "سجّل الدخول مرة أخرى للتحقق من هذا الدفع.",
-    payment_verify_error_unknown: "لم يتم تأكيد الدفع؛ حاول مرة أخرى.",
-    payment_result_title: "نتيجة الدفع",
-    payment_result_paid_title: "تم الدفع بنجاح",
-    payment_result_paid_body: "تم تسجيل المبلغ على طلبك.",
-    payment_result_failed_title: "لم يتم الدفع",
-    payment_result_failed_body:
-      "إذا خُصم مبلغ من حسابك، تحقق من حالة الطلب بعد قليل أو حاول مرة أخرى.",
-    payment_result_order_id: "معرّف الطلب",
-    payment_result_orders: "طلباتي",
-    payment_result_home: "العودة إلى الرئيسية",
-
     orders_my: "طلباتي",
     orders_loading: "جارٍ تحميل الطلبات...",
     orders_number_label: "رقم الطلب",
@@ -1305,33 +1204,6 @@ export const PUBLIC_STRINGS: Record<
       "Zorunlu bir seçenek eksik; lütfen seçimlerinizi gözden geçirin",
     checkout_invalid_option_selection:
       "Bazı seçimler geçersiz; lütfen yeniden seçin",
-
-    payment_callback_title: "Ödeme sonucu",
-    payment_callback_verifying: "Ödeme doğrulanıyor...",
-    payment_callback_invalid:
-      "Bu sayfada ödeme bilgisi bulunamadı. Hesabınızdan tutar çekildiyse sipariş durumunu siparişler sayfanızdan kontrol edin.",
-    payment_callback_retry: "Tekrar dene",
-    payment_callback_back: "Siparişlerime dön",
-    payment_callback_failed: "Ödeme başarısız oldu.",
-    payment_verify_error_conflict:
-      "Bu ödemenin durumu değişti; lütfen siparişi yeniden kontrol edin.",
-    payment_verify_error_gateway:
-      "Ödeme geçidi ödemeyi doğrulayamadı; birazdan tekrar deneyin.",
-    payment_verify_error_unavailable:
-      "Bu sunucuda çevrimiçi ödeme etkin değil.",
-    payment_verify_error_auth:
-      "Bu ödemeyi kontrol etmek için yeniden giriş yapın.",
-    payment_verify_error_unknown:
-      "Ödeme doğrulanamadı; lütfen tekrar deneyin.",
-    payment_result_title: "Ödeme sonucu",
-    payment_result_paid_title: "Ödeme tamamlandı",
-    payment_result_paid_body: "Tutar siparişinize işlendi.",
-    payment_result_failed_title: "Ödeme gerçekleşmedi",
-    payment_result_failed_body:
-      "Hesabınızdan tutar çekildiyse birazdan sipariş durumunu kontrol edin veya tekrar deneyin.",
-    payment_result_order_id: "Sipariş kimliği",
-    payment_result_orders: "Siparişlerim",
-    payment_result_home: "Ana sayfaya dön",
 
     orders_my: "Siparişlerim",
     orders_loading: "Siparişler yükleniyor...",

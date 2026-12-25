@@ -196,7 +196,6 @@ describe('KitchenController capability enforcement (#203)', () => {
       OrderController.prototype.changeStatus,
       OrderController.prototype.registerTender,
       OrderController.prototype.refundOrder,
-      OrderController.prototype.initiateOrderPayment,
     ];
 
     // Cancel, payment and every other order move require orders:write, which

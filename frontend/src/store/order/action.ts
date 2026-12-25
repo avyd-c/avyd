@@ -520,14 +520,10 @@ export const getOrdersSummary = createAsyncThunk(
 );
 
 // ---------------------------------------------------------------------------
-// Payment: split tender and the online gateway (#312)
+// Payment: split tender (#312)
 // ---------------------------------------------------------------------------
 
-/**
- * One manual payment on an order. `online` is part of the wire enum but the
- * server refuses it here (`order.tender_online_requires_verification`) - an
- * online payment only exists through initiate/verify.
- */
+/** One manual payment on an order. */
 export interface RegisterTenderBody {
   orderId: string;
   method: TenderMethod;
@@ -537,23 +533,6 @@ export interface RegisterTenderBody {
   idempotencyKey: string;
   /** Optional gateway reference, at most 100 chars. */
   gatewayRef?: string;
-}
-
-export interface InitiateOrderPaymentBody {
-  orderId: string;
-}
-
-/**
- * The gateway's return parameters, sent verbatim from the callback URL.
- * `trackId` identifies the intent (never the order id); `success` is only
- * forwarded when it is exactly `1` / `0`, and the raw `status` / `orderId`
- * are forwarded trimmed when present.
- */
-export interface VerifyOrderPaymentBody {
-  trackId: string;
-  success?: "0" | "1";
-  status?: string;
-  orderId?: string;
 }
 
 export const registerTender = createAsyncThunk(
@@ -568,35 +547,3 @@ export const registerTender = createAsyncThunk(
   }
 );
 
-/**
- * Start an online payment for the unpaid remainder. The amount is the
- * server's (remaining), never the client's: the body carries only the id.
- */
-export const initiateOrderPayment = createAsyncThunk(
-  "order/initiateOrderPayment",
-  async (body: InitiateOrderPaymentBody, ThunkAPI) => {
-    try {
-      const response = await api.post("/order/payment/initiate", body);
-      return response.data;
-    } catch (error) {
-      return handleError(error as ErrorResponse, ThunkAPI);
-    }
-  }
-);
-
-/**
- * Confirm what the gateway did, on the public callback page. PUBLIC on
- * purpose: the returning visitor has no session to lose, so a 401 rejects
- * locally instead of logging anyone out.
- */
-export const verifyOrderPayment = createAsyncThunk(
-  "order/verifyOrderPayment",
-  async (body: VerifyOrderPaymentBody, ThunkAPI) => {
-    try {
-      const response = await api.post("/order/payment/verify", body);
-      return response.data;
-    } catch (error) {
-      return rejectPublic(error, ThunkAPI);
-    }
-  }
-);

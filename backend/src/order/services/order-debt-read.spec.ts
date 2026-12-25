@@ -32,13 +32,6 @@ function setup() {
     { record: jest.fn() } as never,
     // #277: these tests read debts, never create an order.
     { resolveOrderTable: jest.fn() } as never,
-    // #311: these tests never start or verify an online payment.
-    { get: jest.fn() } as never,
-    {
-      startPayUrl: '',
-      requestPayment: jest.fn(),
-      verifyPayment: jest.fn(),
-    } as never,
     // #322: these tests read debts, never complete an order.
     { earnForCompletedOrder: jest.fn() } as never,
   );

@@ -2,8 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  HttpCode,
-  HttpStatus,
   Param,
   Post,
   Query,
@@ -31,8 +29,6 @@ import { SettleDebtDto } from '../dto/settle-debt.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
 import { RegisterTenderDto } from '../dto/register-tender.dto';
-import { InitiateOrderPaymentDto } from '../dto/initiate-order-payment.dto';
-import { VerifyOrderPaymentDto } from '../dto/verify-order-payment.dto';
 
 @Controller('/order')
 export class OrderController {
@@ -282,50 +278,5 @@ export class OrderController {
       requestId: req.id,
     });
     return this.results.message(data, 'order.tender_registered');
-  }
-
-  // Starts one online payment for an order (#311): the amount is
-  // server-derived (the remaining balance), the trackId comes from
-  // Zibal, and the tender is written only by the verified callback.
-  // `ThrottlerGuard` is what applies the limit — `@Throttle` alone enforces
-  // nothing under the global `ThrottlerSkipGuard`.
-  @Post('/payment/initiate')
-  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
-  @Roles('user', 'admin', 'employee')
-  @RequireCapabilities('orders:write')
-  @Throttle({ default: { ttl: 60000, limit: 20 } })
-  async initiateOrderPayment(
-    @Body() dto: InitiateOrderPaymentDto,
-    @User() user: payloadType,
-    @Req() req: FastifyRequest,
-  ) {
-    const ownerId = user.ownerId || user.userId;
-    const employeeId = user.role === 'employee' ? user.userId : undefined;
-    const data = await this.orderService.initiateOrderPayment(ownerId, dto, {
-      employeeId,
-      actorRole: user.role,
-      requestId: req.id,
-    });
-    return this.results.message(data, 'order.payment_initiated');
-  }
-
-  // Public gateway callback (#311): Zibal redirects the customer's browser
-  // back with `trackId`/`success` and no session, so this route has no auth
-  // guard. `trackId` is the capability: the order is resolved from the
-  // unique trackId on the payment intent, never from a client order id.
-  // Generous throttle (60/min) like the other public routes; `ThrottlerGuard`
-  // is what applies it.
-  @Post('/payment/verify')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { ttl: 60000, limit: 60 } })
-  async verifyOrderPayment(@Body() dto: VerifyOrderPaymentDto) {
-    const data = await this.orderService.verifyOrderPayment(dto);
-    return this.results.message(
-      data,
-      data.status === 'paid'
-        ? 'order.payment_verified'
-        : 'order.payment_failed',
-    );
   }
 }

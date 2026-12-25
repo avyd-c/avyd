@@ -50,10 +50,6 @@ export const AUDIT_ACTIONS = [
   // #310: a tender, recorded in the tender transaction (same key as the
   // route's message).
   'order.tender_registered',
-  // #311: a verified online order payment, recorded in the tender
-  // transaction. Its own code (not the route message) because the callback is
-  // public and the audit trail must tell an online capture from a cash one.
-  'order.online_payment_verified',
   // #271: expense ledger writes, recorded in the same transaction as the row
   // (same keys as the route messages).
   'expense.created',

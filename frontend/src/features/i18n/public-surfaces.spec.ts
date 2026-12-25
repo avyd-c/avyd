@@ -68,8 +68,6 @@ const SCOPE_FILES = [
   "components/orders/CartBar.tsx",
   "app/orders/page.tsx",
   "app/order/track/[id]/page.tsx",
-  "app/order/payment/callback/page.tsx",
-  "app/order/payment/result/page.tsx",
 ];
 
 describe("DS v2 §10-C customer surfaces (#172)", () => {
@@ -222,8 +220,6 @@ describe("DS v2 §10-C customer surfaces (#172)", () => {
       "app/menu/[slug]/checkout/CheckoutClient.tsx",
       "app/orders/page.tsx",
       "app/order/track/[id]/page.tsx",
-      "app/order/payment/callback/page.tsx",
-      "app/order/payment/result/page.tsx",
     ];
     for (const rel of hookUsers) {
       expect(read(rel), rel).toContain("usePublicStrings()");

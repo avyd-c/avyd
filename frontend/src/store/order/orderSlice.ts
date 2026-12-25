@@ -8,17 +8,15 @@ import {
   getOrders,
   getOrdersFeed,
   getOrdersSummary,
-  initiateOrderPayment,
   refundOrder,
   registerTender,
   trackPublicOrder,
-  verifyOrderPayment,
 } from "./action";
 
 /** One payment row on an order (`GET /order/:id` → `tenders[]`). */
 export type OrderTenderType = {
   id: string;
-  /** `cash` | `card` | `credit` | `online`. */
+  /** `cash` | `card` | `credit`. */
   method: string;
   /** Whole rials. */
   amount: number;
@@ -120,35 +118,6 @@ export type TenderResultType = {
   status: string;
 };
 
-/** `POST /order/payment/initiate` answer - where the gateway takes the payer. */
-export type PaymentIntentType = {
-  intentId: string;
-  orderId: string;
-  orderNumber: string;
-  trackId: string;
-  paymentUrl: string;
-  amount: number;
-};
-
-/**
- * `POST /order/payment/verify` answer. A managed outcome is always 200, so
- * `status` is the decision: `paid` or `failed`. `redirectUrl` is the frontend
- * result page the server wants the visitor sent to.
- */
-export type PaymentVerifyResultType = {
-  status: "paid" | "failed";
-  orderId: string;
-  orderNumber: string;
-  amount: number;
-  paidAmount: number;
-  remaining: number;
-  isPaid: boolean;
-  orderStatus: string;
-  tenderId?: string;
-  refId?: string;
-  redirectUrl?: string;
-};
-
 export type OrdersSummaryType = {
   byStatus: Record<string, number>;
   today: number;
@@ -242,14 +211,6 @@ export interface OrderState {
   feedError: SerializedError | null;
   /** Last accepted `POST /order/tender` answer. */
   lastTender: TenderResultType | null;
-  /** `POST /order/payment/initiate` answer - the URL to redirect the payer to. */
-  paymentIntent: PaymentIntentType | null;
-  /** `POST /order/payment/verify` answer - the callback page's outcome. */
-  paymentResult: PaymentVerifyResultType | null;
-  // The gateway calls run beside the board's requests, so they keep their own
-  // flags: a payment spinner must not grey the whole POS or the board.
-  paymentPending: boolean;
-  paymentError: SerializedError | null;
   pending: boolean;
   error: SerializedError | null;
 }
@@ -271,10 +232,6 @@ const initialState: OrderState = {
   feedPending: false,
   feedError: null,
   lastTender: null,
-  paymentIntent: null,
-  paymentResult: null,
-  paymentPending: false,
-  paymentError: null,
   pending: false,
   error: null,
 };
@@ -367,13 +324,9 @@ const orderSlice = createSlice({
     clearLastCreated(state) {
       state.lastCreated = null;
     },
-    /** Drop the gateway outcome (leaving the callback page, starting over). */
+    /** Drop the last tender answer (starting a new ticket). */
     clearPayment(state) {
       state.lastTender = null;
-      state.paymentIntent = null;
-      state.paymentResult = null;
-      state.paymentPending = false;
-      state.paymentError = null;
     },
   },
   extraReducers(builder) {
@@ -588,56 +541,6 @@ const orderSlice = createSlice({
       if (state.current?.id === orderId) state.current = patch(state.current);
       state.orders = state.orders.map((order) =>
         order.id === orderId ? patch(order) : order
-      );
-    });
-
-    /*
-      The gateway pair keeps its own flags (like the feed and the trend): the
-      callback page and the POS payment panel run beside the board's requests
-      and must not flip its shared spinner.
-    */
-    builder.addCase(initiateOrderPayment.pending, (state) => {
-      state.paymentPending = true;
-      state.paymentError = null;
-      state.paymentIntent = null;
-    });
-    builder.addCase(initiateOrderPayment.rejected, (state, action) => {
-      state.paymentPending = false;
-      state.paymentError = action.error;
-    });
-    builder.addCase(initiateOrderPayment.fulfilled, (state, action) => {
-      state.paymentPending = false;
-      state.paymentError = null;
-      state.paymentIntent = dataOf<PaymentIntentType>(action.payload) ?? null;
-    });
-
-    builder.addCase(verifyOrderPayment.pending, (state) => {
-      state.paymentPending = true;
-      state.paymentError = null;
-      state.paymentResult = null;
-    });
-    builder.addCase(verifyOrderPayment.rejected, (state, action) => {
-      state.paymentPending = false;
-      state.paymentError = action.error;
-    });
-    builder.addCase(verifyOrderPayment.fulfilled, (state, action) => {
-      state.paymentPending = false;
-      state.paymentError = null;
-      const data = dataOf<PaymentVerifyResultType>(action.payload) ?? null;
-      state.paymentResult = data;
-      if (!data) return;
-      const patch = (order: OrderType): OrderType => ({
-        ...order,
-        paidAmount: data.paidAmount,
-        remaining: data.remaining,
-        isPaid: data.isPaid,
-        status: data.orderStatus,
-      });
-      if (state.current?.id === data.orderId) {
-        state.current = patch(state.current);
-      }
-      state.orders = state.orders.map((order) =>
-        order.id === data.orderId ? patch(order) : order
       );
     });
 

@@ -16,15 +16,10 @@ import {
  *
  * This is a different value set from the order-level `OrderPaymentMethod`
  * (`cash|card|credit`, locked at creation for reporting): one order may be
- * tendered by several methods, and `online` only exists here. The Prisma enum
- * `OrderTenderMethod` mirrors this list in the same order.
+ * tendered by several methods. The Prisma enum `OrderTenderMethod` mirrors
+ * this list in the same order.
  */
-export const ORDER_TENDER_METHODS = [
-  'cash',
-  'card',
-  'credit',
-  'online',
-] as const;
+export const ORDER_TENDER_METHODS = ['cash', 'card', 'credit'] as const;
 
 export type OrderTenderMethod = (typeof ORDER_TENDER_METHODS)[number];
 
@@ -63,11 +58,6 @@ export class RegisterTenderDto {
   /**
    * Optional gateway/terminal reference for this tender (card-terminal
    * receipt number, ...). Trimmed, stored verbatim when given.
-   *
-   * Since #311 an `online` tender is written only by the verified payment
-   * callback (`POST /order/payment/verify`), never by this route: the service
-   * refuses `method: 'online'` with `order.tender_online_requires_verification`
-   * so a gateway trackId cannot be self-declared as paid.
    */
   @IsOptional()
   @IsString()

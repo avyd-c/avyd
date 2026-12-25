@@ -197,13 +197,6 @@ function setupOrderInvalidation() {
         return Promise.resolve(typeof raw === 'string' ? raw.trim() : '');
       }),
     } as never,
-    // #311: these tests never start or verify an online payment.
-    { get: jest.fn() } as never,
-    {
-      startPayUrl: '',
-      requestPayment: jest.fn(),
-      verifyPayment: jest.fn(),
-    } as never,
     // #322: these tests never complete an order through the loyalty path.
     { earnForCompletedOrder: jest.fn() } as never,
     cache as never,

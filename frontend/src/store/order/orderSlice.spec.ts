@@ -2,11 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   createPublicOrder,
   getOrder,
-  initiateOrderPayment,
   registerTender,
-  verifyOrderPayment,
 } from "./action";
-import reducer, { clearCurrent, clearPayment } from "./orderSlice";
+import reducer, { clearCurrent } from "./orderSlice";
 import type { OrderType } from "./orderSlice";
 import { detailForId } from "./detail-state";
 
@@ -208,10 +206,9 @@ describe("order discount fields (#197)", () => {
 });
 
 /**
- * #312 - tender and gateway state. The tender answer is a projection: it
- * patches the payment fields of the open order and appends its row, and never
- * replaces the payload. The gateway pair keeps its own pending/error so the
- * callback page cannot fight the board's spinner.
+ * #312 - tender state. The tender answer is a projection: it patches the
+ * payment fields of the open order and appends its row, and never replaces
+ * the payload.
  */
 describe("order payment state (#312)", () => {
   const tender = { id: "t1", method: "cash", amount: 50000 };
@@ -224,28 +221,6 @@ describe("order payment state (#312)", () => {
     isPaid: false,
     status: "pending",
   };
-  const intent = {
-    intentId: "i1",
-    orderId: "A",
-    orderNumber: A.orderNumber,
-    trackId: "15966442233311",
-    paymentUrl: "https://gateway/1",
-    amount: 50000,
-  };
-  const verifyResult = {
-    status: "paid" as const,
-    orderId: "A",
-    orderNumber: A.orderNumber,
-    amount: 50000,
-    paidAmount: 50000,
-    remaining: 0,
-    isPaid: true,
-    orderStatus: "served",
-    tenderId: "t1",
-    refId: "ref-1",
-    redirectUrl: "/order/payment/result?status=paid&orderId=A",
-  };
-
   const withDetail = () => {
     let state = reducer(undefined, getOrder.pending("req-a", "A"));
     state = reducer(state, getOrder.fulfilled({ data: A }, "req-a", "A"));
@@ -288,56 +263,4 @@ describe("order payment state (#312)", () => {
     expect(state.current?.tenders).toBeUndefined();
   });
 
-  it("keeps the initiated intent and the verified result", () => {
-    let state = withDetail();
-    state = reducer(
-      state,
-      initiateOrderPayment.fulfilled({ data: intent }, "req-i", {
-        orderId: "A",
-      })
-    );
-    expect(state.paymentIntent).toEqual(intent);
-    expect(state.paymentPending).toBe(false);
-
-    state = reducer(
-      state,
-      verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
-        trackId: "15966442233311",
-      })
-    );
-    expect(state.paymentResult).toEqual(verifyResult);
-    expect(state.current?.isPaid).toBe(true);
-    expect(state.current?.remaining).toBe(0);
-  });
-
-  it("owns its pending/error flags instead of the shared ones", () => {
-    let state = reducer(
-      undefined,
-      initiateOrderPayment.pending("req-i", { orderId: "A" })
-    );
-    expect(state.paymentPending).toBe(true);
-    expect(state.pending).toBe(false);
-
-    state = reducer(
-      state,
-      initiateOrderPayment.rejected(new Error("۵۰۳"), "req-i", { orderId: "A" })
-    );
-    expect(state.paymentPending).toBe(false);
-    expect(state.paymentError?.message).toBe("۵۰۳");
-    expect(state.error).toBeNull();
-  });
-
-  it("clears the gateway state between attempts", () => {
-    let state = reducer(
-      undefined,
-      verifyOrderPayment.fulfilled({ data: verifyResult }, "req-v", {
-        trackId: "15966442233311",
-      })
-    );
-    state = reducer(state, clearPayment());
-    expect(state.paymentResult).toBeNull();
-    expect(state.paymentIntent).toBeNull();
-    expect(state.paymentError).toBeNull();
-    expect(state.paymentPending).toBe(false);
-  });
 });

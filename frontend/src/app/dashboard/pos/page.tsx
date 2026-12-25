@@ -17,7 +17,6 @@ import {
   buildManualOrderBody,
   createManualOrder,
   getOrder,
-  initiateOrderPayment,
   registerTender,
   type OrderLineSelection,
 } from "@/store/order/action";
@@ -25,7 +24,6 @@ import {
   clearPayment,
   type OrderCreateResultType,
   type OrderTenderType,
-  type PaymentIntentType,
   type TenderResultType,
 } from "@/store/order/orderSlice";
 import { getOpenShift } from "@/store/shift/action";
@@ -59,10 +57,8 @@ import {
   RECEIPT_TONE_CLASS,
   TENDER_ERROR_MESSAGES,
   TENDER_METHOD_FA,
-  VERIFY_ERROR_MESSAGES,
   allocateTenders,
   classifyTenderError,
-  classifyVerifyError,
   defaultTenderAmount,
   estimateOrderCharges,
   isTenderMethod,
@@ -415,7 +411,7 @@ export default function StaffPosPage() {
     setPaymentError(null);
     tenderKeysRef.current.clear();
     tenderRowSeqRef.current = 1;
-    // The gateway outcome must not leak into the next ticket.
+    // The last tender must not leak into the next ticket.
     dispatch(clearPayment());
   };
 
@@ -648,32 +644,6 @@ export default function StaffPosPage() {
       // The succeeded rows already shrank the balance; default the next row
       // to what is actually left instead of the stale amount.
       setTenderAmount(defaultTenderAmount(paid.remaining));
-    } finally {
-      setPaymentBusy(false);
-    }
-  };
-
-  /** Ask the server for a gateway URL, then hand the browser to it. */
-  const startOnlinePayment = async () => {
-    if (!createdOrder || paymentBusy) return;
-    setPaymentBusy(true);
-    setPaymentError(null);
-    try {
-      const res = await dispatch(
-        initiateOrderPayment({ orderId: createdOrder.id })
-      ).unwrap();
-      const data = (res as { data?: PaymentIntentType })?.data;
-      if (data?.paymentUrl) {
-        // Event handler, never render: `window` is safe here.
-        window.location.assign(data.paymentUrl);
-        return;
-      }
-      setPaymentError("لینک پرداخت دریافت نشد؛ دوباره تلاش کنید.");
-    } catch (err) {
-      // Initiate is the same gateway machine as verify, so it shares its kinds.
-      const kind = classifyVerifyError(orderErrorInput(err));
-      setPaymentError(VERIFY_ERROR_MESSAGES[kind]);
-      notifyError(err, VERIFY_ERROR_MESSAGES[kind]);
     } finally {
       setPaymentBusy(false);
     }
@@ -1186,16 +1156,6 @@ export default function StaffPosPage() {
                     className="w-full"
                   >
                     {paymentBusy ? "لطفا صبر کنید..." : "ثبت پرداخت"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={startOnlinePayment}
-                    disabled={paymentBusy}
-                    className="w-full"
-                  >
-                    <CreditCard size={16} className="me-1" />
-                    پرداخت آنلاین
                   </Button>
                 </>
               )}

@@ -3,10 +3,8 @@ import {
   MAX_TIP,
   allocateTenders,
   classifyTenderError,
-  classifyVerifyError,
   defaultTenderAmount,
   estimateOrderCharges,
-  isRetryableVerifyError,
   isTenderMethod,
   isValidTipInput,
   money,
@@ -46,7 +44,7 @@ describe("money parsing", () => {
 describe("isTenderMethod", () => {
   it("accepts the known methods only", () => {
     expect(isTenderMethod("cash")).toBe(true);
-    expect(isTenderMethod("online")).toBe(true);
+    expect(isTenderMethod("online")).toBe(false);
     expect(isTenderMethod("cheque")).toBe(false);
     expect(isTenderMethod(undefined)).toBe(false);
   });
@@ -151,12 +149,10 @@ describe("allocateTenders", () => {
     ).toBe("مبلغ هر پرداخت باید عدد صحیح مثبت باشد.");
   });
 
-  it("refuses the online method and an unknown one", () => {
+  it("refuses the online method as unknown, and an unknown one", () => {
     expect(
       allocateTenders([{ id: 1, method: "online", amount: 100 }], 100).error
-    ).toBe(
-      "پرداخت آنلاین از این فرم ثبت نمی‌شود؛ از دکمهٔ پرداخت آنلاین استفاده کنید."
-    );
+    ).toBe("روش پرداخت نامعتبر است.");
     expect(
       allocateTenders([{ id: 1, method: "cheque", amount: 100 }], 100).error
     ).toBe("روش پرداخت نامعتبر است.");
@@ -387,101 +383,6 @@ describe("classifyTenderError", () => {
         message: "پرداخت نسیه فقط برای سفارش اعتباری دارای بدهی ثبت می‌شود.",
       })
     ).toBe("credit-unavailable");
-    expect(
-      classifyTenderError({
-        message: "پرداخت آنلاین فقط پس از تأیید درگاه ثبت می‌شود.",
-      })
-    ).toBe("online-requires-verification");
-  });
-});
-
-describe("classifyVerifyError", () => {
-  it("maps the payment state machine codes", () => {
-    expect(
-      classifyVerifyError({ status: 404, code: "order.payment_not_found" })
-    ).toBe("not-found");
-    expect(
-      classifyVerifyError({ status: 409, code: "order.payment_not_pending" })
-    ).toBe("not-pending");
-    expect(
-      classifyVerifyError({ status: 409, code: "order.payment_amount_changed" })
-    ).toBe("amount-changed");
-    expect(
-      classifyVerifyError({ status: 409, code: "order.payment_pending" })
-    ).toBe("payment-pending");
-    expect(
-      classifyVerifyError({ status: 502, code: "order.payment_verify_failed" })
-    ).toBe("gateway-failed");
-    expect(
-      classifyVerifyError({
-        status: 503,
-        code: "order.payment_gateway_not_configured",
-      })
-    ).toBe("gateway-not-configured");
-  });
-
-  it("keeps auth and throttling above any code", () => {
-    expect(classifyVerifyError({ status: 401, code: "order.payment_pending" })).toBe(
-      "auth"
-    );
-    expect(classifyVerifyError({ status: 429 })).toBe("throttled");
-  });
-
-  it("falls back to transient / rejected", () => {
-    expect(classifyVerifyError({})).toBe("transient");
-    expect(classifyVerifyError({ status: 504 })).toBe("transient");
-    expect(classifyVerifyError({ status: 400, message: "درگاه خطا داد" })).toBe(
-      "gateway-failed"
-    );
-    expect(classifyVerifyError({ status: 400, message: "چیز دیگری" })).toBe(
-      "rejected"
-    );
-  });
-
-  // Verbatim from backend/src/i18n/fa/order.json.
-  it("reads the real fa catalog wording", () => {
-    expect(
-      classifyVerifyError({
-        message: "این پرداخت قابل تأیید نیست. لطفاً پرداخت تازه‌ای را آغاز کنید.",
-      })
-    ).toBe("not-pending");
-    expect(
-      classifyVerifyError({
-        message: "امکان تأیید پرداخت وجود ندارد. لطفاً دوباره تلاش کنید.",
-      })
-    ).toBe("gateway-failed");
-    expect(
-      classifyVerifyError({
-        message: "درگاه پرداخت در این محیط پیکربندی نشده است.",
-      })
-    ).toBe("gateway-not-configured");
-    expect(
-      classifyVerifyError({
-        message:
-          "یک درخواست پرداخت برای این سفارش در جریان است. لطفاً دوباره تلاش کنید.",
-      })
-    ).toBe("payment-pending");
-    expect(
-      classifyVerifyError({
-        message:
-          "مبلغ قابل پرداخت سفارش تغییر کرده است و پرداخت آنلاین ثبت نشد. لطفاً وضعیت سفارش را بررسی کنید.",
-      })
-    ).toBe("amount-changed");
-    expect(
-      classifyVerifyError({ message: "پرداخت آنلاین مورد نظر یافت نشد." })
-    ).toBe("not-found");
-  });
-
-  it("decides whether a retry can help", () => {
-    expect(isRetryableVerifyError("gateway-failed")).toBe(true);
-    expect(isRetryableVerifyError("transient")).toBe(true);
-    expect(isRetryableVerifyError("throttled")).toBe(true);
-    expect(isRetryableVerifyError("payment-pending")).toBe(true);
-    expect(isRetryableVerifyError("not-pending")).toBe(false);
-    expect(isRetryableVerifyError("amount-changed")).toBe(false);
-    expect(isRetryableVerifyError("cancelled")).toBe(false);
-    expect(isRetryableVerifyError("not-found")).toBe(false);
-    expect(isRetryableVerifyError("gateway-not-configured")).toBe(false);
   });
 });
 

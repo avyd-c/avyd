@@ -127,8 +127,6 @@
 | `/order/debt/settle` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
 | `/order/refund` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۳۰/دقیقه |
 | `/order/tender` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۳۰/دقیقه |
-| `/order/payment/initiate` | POST | JWT — `user`, `admin`, `employee` (کارمند: `orders:write`) | ۲۰/دقیقه |
-| `/order/payment/verify` | POST | عمومی | ۶۰/دقیقه |
 
 ## `orders` — `/orders` (مجموعه)
 
@@ -195,7 +193,7 @@
 > `POST /kitchen/status` تنها حرکت `preparing → ready` است (`to` فقط `ready` پذیرفته
 > می‌شود) و همان اعلان «سفارش آماده شد» را دقیقاً یک بار می‌فرستد؛ تلاش دوباره رد می‌شود و
 > اعلان دوم نمی‌سازد. توکن آشپزخانه `orders:write` ندارد، پس مسیرهای لغو/پرداخت/صدور
-> (`/order/status`، `/order/tender`، `/order/refund`، `/order/payment/initiate`) برای آن ۴۰۳
+> (`/order/status`، `/order/tender`، `/order/refund`) برای آن ۴۰۳
 > است. مالک و ادمین مانند قبل از `/order/status` همهٔ قدرت‌ها را دارند.
 
 ## `customer` — `/customer`
@@ -600,7 +598,7 @@
 | گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
 | انبار | GETهای `/inventory/*`، `/supplier`، `/purchase-order`، `/inventory-count` | `inventory:read` |
 | انبار | `POST /inventory/proposal/create`، نوشتن‌های `/supplier`، `/purchase-order` و `/inventory-count` | `inventory:write` |
-| سفارش | `/order/create`، `/order/status`، `/order/tender`، `/order/payment/initiate` | `orders:write` |
+| سفارش | `/order/create`، `/order/status`، `/order/tender` | `orders:write` |
 | سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
 | بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
 | بدهی | `POST /order/debt/settle` | `debts:write` |

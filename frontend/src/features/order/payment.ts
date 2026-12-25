@@ -9,8 +9,8 @@ import { normalizeDigits } from "@/libs/price";
  *
  *  - `allocateTenders` splits one remaining balance across several rows
  *    (part cash, part card, …) and refuses what `POST /order/tender` refuses:
- *    a non-positive row, an unknown method, the `online` method (it only
- *    exists through initiate/verify) and a sum above the remaining balance.
+ *    a non-positive row, an unknown method and a sum above the remaining
+ *    balance.
  *  - `estimateOrderCharges` mirrors the server's service-charge / tax / tip
  *    formula (basis points, rounded half up, tax on the net amount only) for
  *    the pre-create preview. It is a preview: the created order's own numbers
@@ -18,8 +18,8 @@ import { normalizeDigits } from "@/libs/price";
  *  - `receiptLines` turns whatever subset of an order payload is present into
  *    an ordered, labelled receipt (dashboard labels live here; public pages
  *    map the keys to their own translated dictionary).
- *  - `classifyTenderError` / `classifyVerifyError` map a rejected thunk onto
- *    one decision, the way `offline-queue.ts` classifies replay failures:
+ *  - `classifyTenderError` maps a rejected thunk onto one decision, the
+ *    way `offline-queue.ts` classifies replay failures:
  *    status first (session, throttle, no answer), then the known error codes,
  *    then the Persian wording the envelope actually delivers today.
  *  - `stableSubmitKey` is the one-key-per-logical-submit rule: retrying the
@@ -104,11 +104,11 @@ export function parseTip(
 // Tender allocation (split payment)
 // ---------------------------------------------------------------------------
 
-export const TENDER_METHODS = ["cash", "card", "credit", "online"] as const;
+export const TENDER_METHODS = ["cash", "card", "credit"] as const;
 
 export type TenderMethod = (typeof TENDER_METHODS)[number];
 
-/** What the manual tender form may submit; `online` goes through the gateway. */
+/** What the manual tender form may submit. */
 export const MANUAL_TENDER_METHODS = ["cash", "card", "credit"] as const;
 
 export type ManualTenderMethod = (typeof MANUAL_TENDER_METHODS)[number];
@@ -117,7 +117,6 @@ export const TENDER_METHOD_FA: Record<TenderMethod, string> = {
   cash: "نقدی",
   card: "کارت",
   credit: "اعتباری",
-  online: "آنلاین",
 };
 
 export function isTenderMethod(value: unknown): value is TenderMethod {
@@ -216,13 +215,6 @@ export function allocateTenders(
     const method = row.method;
     if (!isTenderMethod(method)) {
       return allocation(parsed, left, "روش پرداخت نامعتبر است.");
-    }
-    if (method === "online") {
-      return allocation(
-        parsed,
-        left,
-        "پرداخت آنلاین از این فرم ثبت نمی‌شود؛ از دکمهٔ پرداخت آنلاین استفاده کنید."
-      );
     }
     parsed.push({ id: row.id, method, amount });
   }
@@ -475,7 +467,6 @@ export type TenderErrorKind =
   | "credit-unavailable"
   | "idempotency-conflict"
   | "not-found"
-  | "online-requires-verification"
   | "throttled"
   | "auth"
   | "transient"
@@ -488,7 +479,6 @@ const TENDER_CODE_KINDS: Record<string, TenderErrorKind> = {
   "order.tender_credit_unavailable": "credit-unavailable",
   "order.tender_idempotency_conflict": "idempotency-conflict",
   "order.order_not_found": "not-found",
-  "order.tender_online_requires_verification": "online-requires-verification",
 };
 
 /**
@@ -505,7 +495,6 @@ const TENDER_MARKERS: ReadonlyArray<readonly [TenderErrorKind, string[]]> = [
   // tender_idempotency_conflict - «این کلید پرداخت قبلاً …»
   ["idempotency-conflict", ["کلید پرداخت", "قبلاً ثبت", "idempotency"]],
   ["credit-unavailable", ["اعتباری", "نسیه"]],
-  ["online-requires-verification", ["آنلاین"]],
   ["amount-invalid", ["مانده", "مبلغ پرداخت", "بیشتر از"]],
 ];
 
@@ -544,118 +533,10 @@ export const TENDER_ERROR_MESSAGES: Record<TenderErrorKind, string> = {
   "credit-unavailable": "پرداخت اعتباری برای این سفارش ممکن نیست.",
   "idempotency-conflict": "این پرداخت قبلاً با مبلغ دیگری ثبت شده است.",
   "not-found": "سفارش پیدا نشد.",
-  "online-requires-verification":
-    "پرداخت آنلاین فقط از طریق درگاه ثبت می‌شود.",
   throttled: "درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.",
   auth: "نشست شما منقضی شده است؛ دوباره وارد شوید.",
   transient: "اتصال برقرار نشد؛ دوباره تلاش کنید.",
   rejected: "ثبت پرداخت انجام نشد.",
-};
-
-export type VerifyErrorKind =
-  | "not-found"
-  | "not-pending"
-  | "amount-changed"
-  | "payment-pending"
-  | "cancelled"
-  | "gateway-failed"
-  | "gateway-not-configured"
-  | "throttled"
-  | "auth"
-  | "transient"
-  | "rejected";
-
-const VERIFY_CODE_KINDS: Record<string, VerifyErrorKind> = {
-  "order.payment_not_found": "not-found",
-  "order.payment_not_pending": "not-pending",
-  "order.payment_amount_changed": "amount-changed",
-  "order.payment_pending": "payment-pending",
-  "order.tender_order_cancelled": "cancelled",
-  "order.payment_verify_failed": "gateway-failed",
-  "order.payment_gateway_not_configured": "gateway-not-configured",
-};
-
-/**
- * Verify-side wording, from the same catalog:
- * - `payment_gateway_not_configured` first, so «درگاه … پیکربندی نشده» is not
- *   swallowed by the generic gateway marker;
- * - `payment_not_pending` («قابل تأیید نیست») is a conflict, not a retry;
- * - `payment_verify_failed` («امکان تأیید پرداخت …») is the retryable outage;
- * - `payment_amount_changed` names the amount, `payment_pending` says a request
- *   is in flight, and a cancelled order says لغو.
- */
-const VERIFY_MARKERS: ReadonlyArray<readonly [VerifyErrorKind, string[]]> = [
-  ["gateway-not-configured", ["پیکربندی نشده", "not configured"]],
-  ["not-pending", ["قابل تأیید نیست"]],
-  [
-    "gateway-failed",
-    ["امکان تأیید پرداخت", "verify failed", "درگاه", "gateway"],
-  ],
-  ["payment-pending", ["در جریان"]],
-  ["amount-changed", ["مبلغ"]],
-  ["cancelled", ["لغو"]],
-  ["not-found", ["یافت نشد"]],
-];
-
-export function classifyVerifyError(
-  input: OrderErrorInput = {}
-): VerifyErrorKind {
-  const status = input.status;
-  const early = classifyByStatus(status);
-  if (early) return early;
-
-  const code = (input.code ?? "").trim();
-  const byCode = VERIFY_CODE_KINDS[code];
-  if (byCode) return byCode;
-
-  if (status === 404) return "not-found";
-
-  const text = `${code} ${input.message ?? ""}`.toLowerCase();
-  const byMarker = matchesMarkers(text, VERIFY_MARKERS);
-  if (byMarker) return byMarker;
-
-  if (status === undefined || status === 408 || status >= 500) {
-    return "transient";
-  }
-  return "rejected";
-}
-
-/**
- * May the visitor retry the same verification?
- *
- * Retryable: a gateway outage, a network failure, throttling, a competing
- * payment (it may settle) and an unknown rejection. Not retryable: a payment
- * that can no longer be verified, a changed amount, a cancelled order or a
- * missing gateway config - those need a new payment (or an operator), and a
- * retry button would only mislead.
- */
-export function isRetryableVerifyError(kind: VerifyErrorKind): boolean {
-  switch (kind) {
-    case "not-found":
-    case "not-pending":
-    case "amount-changed":
-    case "cancelled":
-    case "gateway-not-configured":
-      return false;
-    default:
-      return true;
-  }
-}
-
-export const VERIFY_ERROR_MESSAGES: Record<VerifyErrorKind, string> = {
-  "not-found": "اطلاعات این پرداخت پیدا نشد.",
-  "not-pending": "این پرداخت دیگر در انتظار تأیید نیست.",
-  "amount-changed": "مبلغ سفارش تغییر کرده است؛ پرداخت را دوباره شروع کنید.",
-  "payment-pending": "یک پرداخت دیگر برای این سفارش در جریان است.",
-  cancelled: "این سفارش لغو شده است.",
-  "gateway-failed":
-    "تأیید پرداخت از سمت درگاه انجام نشد؛ کمی بعد دوباره تلاش کنید.",
-  "gateway-not-configured":
-    "پرداخت آنلاین روی این سرور فعال نیست.",
-  throttled: "درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.",
-  auth: "نشست شما منقضی شده است؛ دوباره وارد شوید.",
-  transient: "اتصال برقرار نشد؛ دوباره تلاش کنید.",
-  rejected: "تأیید پرداخت انجام نشد.",
 };
 
 // ---------------------------------------------------------------------------

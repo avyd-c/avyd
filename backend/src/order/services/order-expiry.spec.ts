@@ -155,13 +155,6 @@ function setup() {
     auditService as never,
     // #277: expiry never resolves a table.
     { resolveOrderTable: jest.fn() } as never,
-    // #311: expiry never starts or verifies an online payment.
-    { get: jest.fn() } as never,
-    {
-      startPayUrl: '',
-      requestPayment: jest.fn(),
-      verifyPayment: jest.fn(),
-    } as never,
     // #322: expiry cancels, it never completes, so no points are earned.
     { earnForCompletedOrder: jest.fn() } as never,
     cache as never,

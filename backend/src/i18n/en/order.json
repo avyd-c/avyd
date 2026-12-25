@@ -52,17 +52,5 @@
   "redeem_value_zero": "The value of one point is not configured for this business, so points cannot be redeemed.",
   "expired_cancel_reason": "This order was not confirmed in time and was cancelled automatically.",
   "expired_title": "Order expired.",
-  "expired_body": "A pending order was not confirmed in time and was cancelled automatically.",
-  "payment_initiated": "Order online payment request created.",
-  "payment_verified": "Order online payment verified successfully.",
-  "payment_failed": "The online payment was not verified.",
-  "payment_not_found": "Online payment not found.",
-  "payment_not_pending": "This payment can no longer be verified. Please start a new payment.",
-  "payment_pending": "A payment request for this order is already in progress. Please try again.",
-  "payment_amount_changed": "The order's payable amount has changed, so the online payment was not recorded. Please check the order.",
-  "payment_verify_failed": "Could not verify the payment. Please try again.",
-  "payment_gateway_not_configured": "The payment gateway is not configured in this environment.",
-  "zibal_request_failed": "Could not create the payment request. Please try again.",
-  "tender_online_requires_verification": "An online payment is recorded only after gateway verification.",
-  "online_payment_verified": "Order online payment verified and recorded in the tender ledger."
+  "expired_body": "A pending order was not confirmed in time and was cancelled automatically."
 }
