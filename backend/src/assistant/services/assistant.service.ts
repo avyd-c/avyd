@@ -425,7 +425,6 @@ export class AssistantService {
     if (!settings.apiKey) {
       throw new ServiceUnavailableException('assistant.ai_not_configured');
     }
-    await this.planLimits.consumeAiQuota(userId);
     try {
       return await this.answer(userId, dto, settings);
     } catch (error) {
@@ -457,6 +456,9 @@ export class AssistantService {
       userId,
       dto.conversationId,
     );
+    // Charge only after the conversation is proven to belong to this owner
+    // (#579): an invalid/foreign conversationId must not spend quota.
+    await this.planLimits.consumeAiQuota(userId);
     // #265: memory is read before the new turn is appended, so the prompt
     // describes earlier turns only. A failed read degrades to no memory; the
     // question still runs.
