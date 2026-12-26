@@ -437,7 +437,9 @@ export class MelipayamakSmsAdapter implements ChannelAdapter {
   private missing(config: ResolvedConfig): string | null {
     if (!config.username) return 'username';
     if (!config.password) return 'password';
-    if (!config.sender) return 'sender';
+    // `sender` is only required for the otp/plain routes; a pattern-only
+    // deployment (patternId set) uses the shared service line and has no from.
+    if (!config.sender && !config.patternId) return 'sender';
     return null;
   }
 
