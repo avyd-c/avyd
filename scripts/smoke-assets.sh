@@ -29,7 +29,7 @@ PAGE="$2"
 MAX_TIME="${SMOKE_ASSETS_CURL_MAX_TIME:-10}"
 
 page_rc=0
-page_out="$(curl -sS --max-time "$MAX_TIME" -w $'\n%{http_code}' \
+page_out="$(curl -sS --noproxy '*' --max-time "$MAX_TIME" -w $'\n%{http_code}' \
   "${BASE}${PAGE}" 2>&1)" || page_rc=$?
 page_code="${page_out##*$'\n'}"
 page_html="${page_out%$'\n'*}"
@@ -86,7 +86,7 @@ while IFS= read -r asset; do
   [ -n "$asset" ] || continue
   checked=$((checked + 1))
   asset_rc=0
-  out="$(curl -sS --max-time "$MAX_TIME" -o /dev/null \
+  out="$(curl -sS --noproxy '*' --max-time "$MAX_TIME" -o /dev/null \
     -w $'%{http_code}\n%{content_type}\n%{size_download}' \
     "${BASE}${asset}" 2>&1)" || asset_rc=$?
   code="$(printf '%s\n' "$out" | sed -n '1p')"

@@ -676,7 +676,7 @@ smoke_abort() { # <cause> <detail> <service to read next> <row label> <row obser
 # get recorded as the last good deploy (#41). /health/ready answers 200 only
 # when both dependencies answer; 503 (or a non-JSON 502) fails the deploy.
 a_rc=0
-a_out="$(curl -sS --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' "$BASE/api/health/ready" 2>&1)" || a_rc=$?
+a_out="$(curl -sS --noproxy '*' --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' "$BASE/api/health/ready" 2>&1)" || a_rc=$?
 a_code="${a_out##*$'\n'}"
 a_body="${a_out%$'\n'*}"
 a_ok=0
@@ -698,7 +698,7 @@ fi
 # B. The frontend, served by the catch-all location. Anything but 200 means the
 # frontend container is not serving.
 b_rc=0
-b_code="$(curl -sS --max-time "$CURL_MAX_TIME" -o /dev/null -w '%{http_code}' \
+b_code="$(curl -sS --noproxy '*' --max-time "$CURL_MAX_TIME" -o /dev/null -w '%{http_code}' \
   "$BASE/" 2>&1)" || b_rc=$?
 if [ "$b_rc" -eq 0 ] && [ "$b_code" = '200' ]; then
   add_line SMOKE_TABLE "$(printf '  %-30s -> %s' 'GET /' "$b_code")"
@@ -713,7 +713,7 @@ fi
 # a non-80 port nginx emits an absolute URL that omits the published port — that
 # is pre-existing nginx behaviour and must not fail the check.
 c_rc=0
-c_head="$(curl -sS --max-time "$CURL_MAX_TIME" -o /dev/null -D - "$BASE/api" 2>&1)" || c_rc=$?
+c_head="$(curl -sS --noproxy '*' --max-time "$CURL_MAX_TIME" -o /dev/null -D - "$BASE/api" 2>&1)" || c_rc=$?
 c_code="$(printf '%s\n' "$c_head" | awk 'toupper($1) ~ /^HTTP\/[0-9.]+$/ { code = $2 } END { print code }')"
 c_loc="$(printf '%s\n' "$c_head" |
   sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//p' | tr -d '\r' | head -n1)"
@@ -739,7 +739,7 @@ fi
 # is asserted too (#41): AllExceptionsFilter emits the same envelope keys on a
 # 500, so a body-only check passed a stack whose dependencies were dead.
 d_rc=0
-d_out="$(curl -sS --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' \
+d_out="$(curl -sS --noproxy '*' --max-time "$CURL_MAX_TIME" -w $'\n%{http_code}' \
   "$BASE/api/menu/public/__smoke__" 2>&1)" || d_rc=$?
 d_code="${d_out##*$'\n'}"
 d_body="${d_out%$'\n'*}"
