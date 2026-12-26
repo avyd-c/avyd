@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   PayloadTooLargeException,
 } from '@nestjs/common';
@@ -76,6 +77,8 @@ function num(value: unknown, fallback = 0): number {
 
 @Injectable()
 export class MediaService {
+  private readonly logger = new Logger(MediaService.name);
+
   constructor(
     private readonly mediaRepo: MediaRepository,
     private readonly fileService: FileService,
@@ -333,7 +336,7 @@ export class MediaService {
     try {
       await this.fileService.deleteFile(media.path);
     } catch (err) {
-      console.error('delete file error:', err);
+      this.logger.warn(`delete file error: ${String(err)}`);
     }
 
     return media.id;
@@ -394,7 +397,7 @@ export class MediaService {
       try {
         await this.fileService.deleteFile(media.path);
       } catch (err) {
-        console.error('delete file error:', err);
+        this.logger.warn(`delete file error: ${String(err)}`);
       }
     }
 

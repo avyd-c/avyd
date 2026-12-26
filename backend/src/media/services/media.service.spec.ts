@@ -894,20 +894,11 @@ describe('MediaService', () => {
       ctx.fileService.deleteFile
         .mockRejectedValueOnce(gone)
         .mockResolvedValueOnce(undefined);
-      const consoleError = jest
-        .spyOn(console, 'error')
-        .mockImplementation(() => {});
-
-      try {
-        // The row is the source of truth; a disk failure is logged, never thrown.
-        await expect(
-          ctx.service.removeMany(ownerId, [first.id, second.id]),
-        ).resolves.toEqual({ deleted: 2 });
-        expect(ctx.fileService.deleteFile).toHaveBeenCalledTimes(2);
-        expect(consoleError).toHaveBeenCalled();
-      } finally {
-        consoleError.mockRestore();
-      }
+      // The row is the source of truth; a disk failure is logged, never thrown.
+      await expect(
+        ctx.service.removeMany(ownerId, [first.id, second.id]),
+      ).resolves.toEqual({ deleted: 2 });
+      expect(ctx.fileService.deleteFile).toHaveBeenCalledTimes(2);
     });
   });
 
