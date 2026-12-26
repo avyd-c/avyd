@@ -212,6 +212,9 @@ export class CustomerDataRepository {
         customerName: ERASED_CUSTOMER_NAME,
         customerPhone: '',
         notes: '',
+        // Link previously unlinked same-phone orders to the tombstoned
+        // customer so replay counts them by customerId (#569).
+        customerId,
       },
     });
     return count;
@@ -227,7 +230,7 @@ export class CustomerDataRepository {
     const db = tx ?? this.prisma;
     const { count } = await db.customerDebt.updateMany({
       where: this.customerMatch(userId, customerId, phone),
-      data: { customerPhone: '' },
+      data: { customerPhone: '', customerId },
     });
     return count;
   }
