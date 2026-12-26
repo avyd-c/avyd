@@ -2274,8 +2274,14 @@ export class AssistantService {
       return this.executed(audits, verifiedAt, result.before, result.after);
     }
 
+    const createdIngredientIds: string[] = [];
     try {
-      const ingredients = await this.resolveExecuteIngredients(userId, recipe);
+      const ingredients = await this.resolveExecuteIngredients(
+        userId,
+        recipe,
+        audits,
+        createdIngredientIds,
+      );
       const written = await this.recipeService.upsertRecipe(userId, {
         menuItemId,
         ingredients,
@@ -2287,11 +2293,27 @@ export class AssistantService {
         targetType: 'assistant',
         targetId: menuItemId,
       });
+      for (const createdId of createdIngredientIds) {
+        audits.push({
+          action: assistantAuditAction('inventory_create'),
+          targetType: 'inventory',
+          targetId: createdId,
+        });
+      }
       // A recipe call that returns no id wrote nothing we can prove. The item
       // and its recipe step are already committed: keep the claim and audits.
       if (!written?.recipeId) return failedProof();
       return this.executed(audits, verifiedAt, result.before, result.after);
     } catch {
+      // Roll back any pantry items created for this recipe so a failed
+      // execution leaves no orphan ingredients behind (#574).
+      for (const createdId of createdIngredientIds) {
+        try {
+          await this.inventoryService.deleteItem(userId, createdId);
+        } catch {
+          // Best-effort rollback; the audit trail still records the attempt.
+        }
+      }
       // Everything after the item create is a partial: the item stands, is
       // audited once, and the proposal stays claimed. A repeat of this actionId
       // replays the applied change; the recipe is finished from the stored item
@@ -2343,6 +2365,8 @@ export class AssistantService {
   private async resolveExecuteIngredients(
     userId: string,
     recipe: ExecuteRecipe,
+    audits?: WriteAudit[],
+    createdIngredientIds?: string[],
   ): Promise<{ inventoryItemId: string; qty: number; unit: string }[]> {
     const resolved: {
       inventoryItemId: string;
@@ -2364,8 +2388,12 @@ export class AssistantService {
           name: entry.name.trim(),
           unit: entry.unit,
         });
+        const createdId = asId(created?._id) || asId(created?.id);
+        if (createdId) {
+          createdIngredientIds?.push(createdId);
+        }
         resolved.push({
-          inventoryItemId: asId(created._id),
+          inventoryItemId: createdId,
           qty: entry.qty,
           unit: entry.unit,
         });
