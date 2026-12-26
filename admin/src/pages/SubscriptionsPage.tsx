@@ -95,6 +95,7 @@ export default function SubscriptionsPage() {
         onClose={() => setEditing(null)}
         title="ویرایش اشتراک"
         maxWidth="max-w-2xl"
+        canClose={!pending}
       >
         {editing && (
           <EditSubscriptionForm

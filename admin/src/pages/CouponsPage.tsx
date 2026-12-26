@@ -95,6 +95,7 @@ export default function CouponsPage() {
         isOpen={creating}
         onClose={() => setCreating(false)}
         title="کد تخفیف جدید"
+        canClose={!pending}
       >
         <CreateCouponForm
           onClose={() => {
