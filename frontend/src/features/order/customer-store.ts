@@ -31,7 +31,9 @@ function toStoredCustomer(value: unknown): StoredCustomer | null {
     return null;
   }
   const raw = value as Record<string, unknown>;
-  return { name: asString(raw.name), phone: asString(raw.phone) };
+  // Phone is deliberately not persisted (#582): storing it in plaintext
+  // localStorage leaks it to any script on the origin or device holder.
+  return { name: asString(raw.name), phone: "" };
 }
 
 /** The remembered customer, or an empty one (SSR, first visit, blocked storage). */
@@ -54,7 +56,7 @@ export function saveCustomer(customer: {
   if (typeof window === "undefined") return;
   const next = toStoredCustomer({
     name: asString(customer.name).trim(),
-    phone: asString(customer.phone).trim(),
+    phone: "",
   });
   // Nothing typed yet — keep whatever was there rather than erasing it.
   if (!next || (!next.name && !next.phone)) return;

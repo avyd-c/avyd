@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -24,6 +24,7 @@ export function ComplaintForm({ slug }: { slug: string }) {
   const pending = useAppSelector((state) => state.complaint.pending);
   const { strings: s, lang } = usePublicStrings();
   const [sent, setSent] = useState(false);
+  const submittingRef = useRef(false);
   // Returned exactly once by POST /complaint/public/create (#296): there is no
   // recovery, so it is kept in local state only until the visitor starts over.
   const [lookupToken, setLookupToken] = useState<string | null>(null);
@@ -51,6 +52,8 @@ export function ComplaintForm({ slug }: { slug: string }) {
   const submitting = pending || form.formState.isSubmitting;
 
   const onSubmit = async (data: CreatePublicComplaintValues) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     try {
       const res = await dispatch(
         createPublicComplaint({
@@ -68,6 +71,8 @@ export function ComplaintForm({ slug }: { slug: string }) {
     } catch (err) {
       applyFieldErrors(err, form);
       notifyError(err);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
