@@ -355,10 +355,13 @@ export class InventoryService {
   private async lockItemStock(
     tx: Prisma.TransactionClient,
     itemId: string,
+    userId: string,
   ): Promise<number> {
     const rows = await tx.$queryRaw<{ currentStock: number }[]>`
       SELECT "currentStock" FROM inventory_items
       WHERE id = ${itemId}::uuid
+        AND "userId" = ${userId}::uuid
+        AND "isDeleted" = false
       FOR UPDATE
     `;
     if (rows.length === 0) {
@@ -644,7 +647,7 @@ export class InventoryService {
     const totalCost = qtyBase * unitCost;
 
     const run = async (tx: Prisma.TransactionClient) => {
-      const startStock = await this.lockItemStock(tx, item.id);
+      const startStock = await this.lockItemStock(tx, item.id, userId);
       const balanceAfter = startStock + qtyBase;
       const batch = await tx.stockBatch.create({
         data: {
@@ -881,7 +884,7 @@ export class InventoryService {
     let before = item.currentStock;
 
     const run = async (tx: Prisma.TransactionClient) => {
-      const startStock = await this.lockItemStock(tx, item.id);
+      const startStock = await this.lockItemStock(tx, item.id, userId);
       before = startStock;
       const batches = await tx.stockBatch.findMany({
         where: { itemId: item.id, remainingQty: { gt: 0 } },
@@ -1101,7 +1104,7 @@ export class InventoryService {
     }
 
     const run = async (tx: Prisma.TransactionClient) => {
-      const startStock = await this.lockItemStock(tx, item.id);
+      const startStock = await this.lockItemStock(tx, item.id, userId);
       const groupId = randomUUID();
       const totalQtyBase = usable.reduce(
         (sum, allocation) => sum + allocation.qtyBase,
@@ -1199,7 +1202,7 @@ export class InventoryService {
       const unitCost = (Math.abs(delta) * unitCostPerUnit) / qtyBase;
       const totalCost = qtyBase * unitCost;
       const run = async (tx: Prisma.TransactionClient) => {
-        const startStock = await this.lockItemStock(tx, item.id);
+        const startStock = await this.lockItemStock(tx, item.id, userId);
         const balanceAfter = startStock + qtyBase;
         const batch = await tx.stockBatch.create({
           data: {
@@ -1366,7 +1369,7 @@ export class InventoryService {
     });
     if (!item) throw new NotFoundException('inventory.item_not_found');
 
-    const startStock = await this.lockItemStock(tx, item.id);
+    const startStock = await this.lockItemStock(tx, item.id, input.ownerId);
     const qtyBase = Math.abs(input.deltaBase);
     const notes = input.notes ?? '';
 
