@@ -10,22 +10,13 @@ import { clearRegisterReport } from "@/store/cashRegister/cashRegisterSlice";
 import { getApiMessage } from "@/libs/api-errors";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { cashDifference } from "@/features/shift/summary";
-import { toDateInput, toPickerValue } from "@/features/cash-register/report-date";
+import { toDateInput, toIsoStart, toIsoEnd, toPickerValue } from "@/features/cash-register/report-date";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { JalaliDateInput } from "@/components/forms/fields/JalaliDateInput";
 import StatCard from "@/components/dashboard/StatCard";
 
 type PageState = "loading" | "ready" | "not-found" | "error";
-
-const toIsoStart = (date: string): string =>
-  // Full datetimes on purpose: the backend compares `new Date(from/to)`
-  // against UTC `createdAt`/`clockInAt` instants, so calendar days must be
-  // expanded to day bounds (not sent verbatim like /reports/overview dates).
-  new Date(`${date}T00:00:00`).toISOString();
-
-const toIsoEnd = (date: string): string =>
-  new Date(`${date}T23:59:59.999`).toISOString();
 
 const BACK_LINK_CLASS =
   "inline-flex items-center gap-2 px-4 py-2 text-sm rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-stone-700 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none";

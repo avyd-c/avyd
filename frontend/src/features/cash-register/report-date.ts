@@ -19,3 +19,19 @@ export const toPickerValue = (dateInput: string): string => {
   const d = new Date(`${dateInput}T12:00:00`);
   return Number.isNaN(d.getTime()) ? "" : d.toISOString();
 };
+
+
+/**
+ * UTC day bounds for a `YYYY-MM-DD` date. The backend compares these ISO
+ * instants against UTC `createdAt`/`clockInAt`, so the bounds must be built in
+ * UTC rather than in the browser timezone.
+ */
+export const toIsoStart = (date: string): string => {
+  const d = new Date(`${date}T00:00:00.000Z`);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+};
+
+export const toIsoEnd = (date: string): string => {
+  const d = new Date(`${date}T23:59:59.999Z`);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+};
