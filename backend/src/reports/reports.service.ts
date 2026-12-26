@@ -48,7 +48,6 @@ import {
 import { buildProfitLossCsv } from './profit-loss-csv';
 
 /** Menus walked by the legacy per-item `ratings` section. */
-const MAX_MENUS_SCANNED = 25;
 /** Horizon of the `expiring` alert: batches expiring within 30 days. */
 const INVENTORY_EXPIRY_DAYS = 30;
 /** Rows shown per inventory alert; the counts always cover the full list. */
@@ -571,9 +570,11 @@ export class ReportsService {
    * because it is documented as owner-wide.
    */
   private async getOwnerItems(ownerId: string): Promise<OwnerMenuItem[]> {
+    // Cover every owner item, not just the 25 newest menus (#568): page
+    // through the owner's menus without a small cap.
     const { items: menus } = await this.menuRepository.findMenusByUserId(
       ownerId,
-      { limit: MAX_MENUS_SCANNED },
+      { limit: 100000 },
     );
     const items: OwnerMenuItem[] = [];
     for (const menu of menus ?? []) {
