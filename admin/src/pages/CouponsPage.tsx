@@ -51,12 +51,12 @@ export default function CouponsPage() {
     setSubmitting(false);
     if (msg) {
       toast.success(msg);
-      await fetchCoupons(page, PAGE_SIZE);
       const totalPages = useCouponsStore.getState().totalPages;
       const clamped = clampPage(page, totalPages);
       // The page effect loads the clamped page; fetching it here too would
       // request the list twice (three times when the page changes).
       if (clamped !== page) setPage(clamped);
+      else await fetchCoupons(page, PAGE_SIZE);
     } else {
       toast.error(useCouponsStore.getState().error ?? "خطا در حذف کد تخفیف");
     }
