@@ -295,7 +295,6 @@ export class SubscriptionService {
     // activates what purchase already reserved.
     let discountDoc: DiscountCode | null = null;
     let discountAmount = 0;
-    let reservedCode: string | null = null;
     if (dto.discountCode) {
       const code = dto.discountCode.trim().toUpperCase();
       discountDoc = await this.prisma.discountCode.findUnique({
@@ -314,25 +313,6 @@ export class SubscriptionService {
         );
       }
       discountAmount = validation.discountAmount;
-      const where: Prisma.DiscountCodeWhereInput = {
-        code,
-        isActive: true,
-        ...(discountDoc.maxUses !== null
-          ? { usedCount: { lt: discountDoc.maxUses } }
-          : {}),
-      };
-      const reserved = await this.prisma.discountCode.updateMany({
-        where,
-        data: { usedCount: { increment: 1 } },
-      });
-      if (reserved.count === 0) {
-        // Another purchase took the last use between the validation read and
-        // this write. Reject before creating a row or calling the gateway.
-        throw new BadRequestException(
-          this.i18n.t('subscription.discount_used_up'),
-        );
-      }
-      reservedCode = code;
     }
 
     const callbackBase =
@@ -346,9 +326,8 @@ export class SubscriptionService {
     // row before deciding its own credit, or both would spend the same
     // remaining days of the old term. The row keeps the full base price next
     // to what was actually charged, so credit and coupon stay auditable.
-    let purchase: { sub: UserSubscription; payable: number };
-    try {
-      purchase = await this.prisma.$transaction(async (tx) => {
+    const purchase: { sub: UserSubscription; payable: number } =
+      await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`
           SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
         `;
@@ -406,6 +385,26 @@ export class SubscriptionService {
           }
         }
 
+        if (discountDoc) {
+          const code = discountDoc.code;
+          const where: Prisma.DiscountCodeWhereInput = {
+            code,
+            isActive: true,
+            ...(discountDoc.maxUses !== null
+              ? { usedCount: { lt: discountDoc.maxUses } }
+              : {}),
+          };
+          const reserved = await tx.discountCode.updateMany({
+            where,
+            data: { usedCount: { increment: 1 } },
+          });
+          if (reserved.count === 0) {
+            throw new BadRequestException(
+              this.i18n.t('subscription.discount_used_up'),
+            );
+          }
+        }
+
         const payable = Math.max(0, baseAmount - discountAmount - credit);
         const row = await tx.userSubscription.create({
           data: {
@@ -423,12 +422,6 @@ export class SubscriptionService {
         });
         return { sub: row, payable };
       });
-    } catch (err) {
-      // No pending row means no payment and no future verify: give the
-      // reserved use straight back instead of leaking the cap.
-      await this.releaseDiscount(reservedCode);
-      throw err;
-    }
     const { sub, payable } = purchase;
 
     if (payable === 0) {
