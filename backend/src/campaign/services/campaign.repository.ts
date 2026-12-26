@@ -125,7 +125,7 @@ export class CampaignRepository {
       },
     });
     if (count === 0) return null;
-    return this.prisma.campaign.findUnique({ where: { id: cid } });
+    return this.prisma.campaign.findFirst({ where: { id: cid, userId: uid } });
   }
 
   /** Deletes one campaign (dispatches cascade). Only a disposable one goes. */
@@ -218,7 +218,7 @@ export class CampaignRepository {
       },
     });
     if (count === 0) return null;
-    return this.prisma.campaign.findUnique({ where: { id: cid } });
+    return this.prisma.campaign.findFirst({ where: { id: cid, userId: uid } });
   }
 
   /** The scheduled campaigns that are due, oldest first, bounded per tick. */
