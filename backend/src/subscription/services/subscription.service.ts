@@ -603,10 +603,13 @@ export class SubscriptionService {
       );
     }
 
-    // Fail closed when the gateway does not report the captured amount: there
-    // is no server-side proof of what was charged, so never activate a plan.
-    // Leave the row pending (retryable) and keep the discount reservation.
-    if (verifyRes.amount == null) {
+    const successCode =
+      verifyRes.code === 100 || verifyRes.code === 201;
+    // Fail closed when the gateway reports success but omits the captured
+    // amount: there is no server-side proof of what was charged, so never
+    // activate a plan. Leave the row pending (retryable) and keep the
+    // discount reservation.
+    if (successCode && verifyRes.amount == null) {
       throw new BadRequestException(
         this.i18n.t('subscription.zibal_verify_failed'),
       );
@@ -616,8 +619,7 @@ export class SubscriptionService {
     // froze in Toman. A mismatch is a decline: never activate a plan for a
     // different sum than was charged.
     const paid =
-      (verifyRes.code === 100 || verifyRes.code === 201) &&
-      verifyRes.amount === sub.pricePaid * 10;
+      successCode && verifyRes.amount === sub.pricePaid * 10;
     if (!paid) {
       const closed = await this.prisma.userSubscription.updateMany({
         where: { id: sub.id, status: 'pending' },
