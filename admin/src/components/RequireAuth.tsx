@@ -47,8 +47,8 @@ export default function RequireAuth({ children }: { children: ReactElement }) {
 
   if (view === "checking") {
     return (
-      <div className="min-h-dvh grid place-items-center bg-gradient-to-br from-[#f9fafb] via-[#f1f5f9] to-white dark:from-neutral-900 dark:via-neutral-950 dark:to-black">
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+      <div className="min-h-dvh grid place-items-center bg-stone-50 dark:bg-night-950">
+        <p className="text-sm text-stone-500 dark:text-stone-400">
           در حال بررسی...
         </p>
       </div>
@@ -61,12 +61,12 @@ export default function RequireAuth({ children }: { children: ReactElement }) {
 
   if (view === "denied") {
     return (
-      <div className="min-h-dvh grid place-items-center bg-gradient-to-br from-[#f9fafb] via-[#f1f5f9] to-white dark:from-neutral-900 dark:via-neutral-950 dark:to-black">
-        <div className="rounded-2xl bg-white/60 dark:bg-neutral-900/50 backdrop-blur-lg border border-gray-200 dark:border-neutral-800 shadow-lg p-6 max-w-md text-center">
-          <h2 className="text-lg font-bold text-gray-800 dark:text-white mb-2">
+      <div className="min-h-dvh grid place-items-center bg-stone-50 dark:bg-night-950">
+        <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 max-w-md text-center">
+          <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100 mb-2">
             دسترسی ندارید
           </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-sm text-stone-500 dark:text-stone-400">
             این پنل فقط برای مدیران سیستم در دسترس است.
           </p>
           <button
