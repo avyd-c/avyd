@@ -2872,7 +2872,15 @@ export class OrderService {
       const debt = await this.orderRepo.findDebtByOrderId(order.id, tx);
       return debt ? num(debt.paid) : 0;
     }
-    return num(order.total);
+    // Non-credit orders may be partially tendered (#310); the refundable
+    // base is the gross amount actually collected, capped at the order total.
+    // Orders with no tender ledger rows are treated as settled at creation
+    // (the legacy behaviour), so they keep `total` as their base.
+    const tendered = await this.orderRepo.sumTenderAmount(order.id, tx);
+    if (!tendered || tendered <= 0) {
+      return num(order.total);
+    }
+    return Math.min(num(order.total), num(tendered));
   }
 
   /**
