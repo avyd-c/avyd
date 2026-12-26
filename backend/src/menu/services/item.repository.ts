@@ -244,7 +244,8 @@ export class ItemRepository {
 
   async updateItem(userId: string, dto: UpdateItemDto) {
     const iid = toUuidOrNull(dto.itemId);
-    if (!iid) return null;
+    const uid = toUuidOrNull(userId);
+    if (!iid || !uid) return null;
 
     // Ownership first: a foreign id reports as absent, never as forbidden,
     // and a rejected write must never reach the update.
@@ -256,7 +257,7 @@ export class ItemRepository {
     // DELETE /media/:id.
     try {
       const updated = await this.prisma.item.update({
-        where: { id: iid },
+        where: { id: iid, category: { menu: { userId: uid } } },
         data: {
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(dto.description !== undefined
@@ -345,13 +346,15 @@ export class ItemRepository {
   }
 
   async deleteItem(userId: string, itemId: string) {
+    const uid = toUuidOrNull(userId);
+    if (!uid) return null;
     // Ownership first: a foreign id reports as absent, and a rejected delete
     // must never reach the write.
     const owned = await this.findOwnedItemById(userId, itemId);
     if (!owned) return null;
 
     const removed = await this.prisma.item.deleteMany({
-      where: { id: owned.id },
+      where: { id: owned.id, category: { menu: { userId: uid } } },
     });
     if (removed.count === 0) return null;
 

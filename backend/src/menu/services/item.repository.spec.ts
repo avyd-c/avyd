@@ -524,7 +524,7 @@ describe('ItemRepository', () => {
 
       expect(result).toMatchObject({ _id: itemId });
       expect(ctx.prisma.item.deleteMany).toHaveBeenCalledWith({
-        where: { id: itemId },
+        where: { id: itemId, category: { menu: { userId: ownerId } } },
       });
       // #137: the Media row (and its file) survives; owner deletes via media.
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();
