@@ -392,10 +392,10 @@ export class RecipeService {
    * line is booked as SALE_CONSUMPTION; all lines share one sale reference
    * that also pins the recipe version used.
    */
-  async consumeSale(
+  private async consumeSaleTx(
     userId: string,
     dto: ConsumeSaleDto,
-    outerTx?: Prisma.TransactionClient,
+    tx: Prisma.TransactionClient,
   ) {
     const quantity = dto.quantity === undefined ? 1 : Number(dto.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -424,13 +424,6 @@ export class RecipeService {
       inventoryItemId: string;
       qtyBase: number;
       totalCost: number;
-      /**
-       * The exact batches this line was taken from, with the price each was
-       * charged at. A reversal MUST credit these rows rather than re-running
-       * FIFO: by the time it happens the oldest batches are usually the
-       * depleted ones, and re-deriving would credit the wrong stock at the
-       * wrong price.
-       */
       allocations: {
         batchId: string | null;
         qtyBase: number;
@@ -452,7 +445,7 @@ export class RecipeService {
           notes: '',
           createdBy: userId,
         },
-        outerTx,
+        tx,
       );
       totalCost += res.totalCost;
       lines.push({
@@ -474,5 +467,24 @@ export class RecipeService {
       lines,
       totalCost: Math.round(totalCost * 100) / 100,
     };
+  }
+
+  async consumeSale(
+    userId: string,
+    dto: ConsumeSaleDto,
+    outerTx?: Prisma.TransactionClient,
+  ) {
+    const quantity = dto.quantity === undefined ? 1 : Number(dto.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new BadRequestException('inventory.invalid_quantity');
+    }
+    await this.requireOwnedMenuItem(userId, dto.menuItemId);
+
+    if (outerTx) {
+      return this.consumeSaleTx(userId, dto, outerTx);
+    }
+    return this.prisma.$transaction((tx) =>
+      this.consumeSaleTx(userId, dto, tx),
+    );
   }
 }
