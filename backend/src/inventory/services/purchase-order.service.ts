@@ -395,10 +395,20 @@ export class PurchaseOrderService {
           throw err;
         }
 
+        // Deduplicate and sum quantities per PO line before any stock write
+        // (#563): one stock-in and one increment per distinct line.
+        const firstDtoByLine = new Map<string, (typeof dto.items)[number]>();
+        for (const entry of dto.items) {
+          if (!firstDtoByLine.has(entry.purchaseOrderItemId)) {
+            firstDtoByLine.set(entry.purchaseOrderItemId, entry);
+          }
+        }
+
         const applied: PurchaseOrderReceiptLineResponse[] = [];
-        for (const lineDto of dto.items) {
+        for (const [lineId, qty] of requested) {
+          const lineDto = firstDtoByLine.get(lineId)!;
           const line = locked.items.find(
-            (candidate) => candidate.id === lineDto.purchaseOrderItemId,
+            (candidate) => candidate.id === lineId,
           );
           if (!line) {
             throw new NotFoundException(
@@ -412,7 +422,7 @@ export class PurchaseOrderService {
             ownerId,
             {
               itemId: line.itemId,
-              qty: lineDto.qty,
+              qty,
               unit: line.unit,
               unitPrice: line.unitPrice,
               ...(lineDto.batchNumber
@@ -431,7 +441,7 @@ export class PurchaseOrderService {
           );
           const incremented = await this.purchaseOrderRepo.incrementReceived(
             line.id,
-            lineDto.qty,
+            qty,
             tx,
           );
           if (incremented === 0) {
@@ -442,7 +452,7 @@ export class PurchaseOrderService {
           applied.push({
             purchaseOrderItemId: line.id,
             itemId: line.itemId,
-            qty: lineDto.qty,
+            qty,
             batchId: stock.batch.id,
             transactionId: stock.transaction.id,
           });
