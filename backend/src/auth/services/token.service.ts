@@ -110,7 +110,22 @@ export class TokenService {
     // whatever order the two modules happen to evaluate in.
     @Inject(forwardRef(() => SessionService))
     private readonly sessionService: SessionService,
-  ) {}
+  ) {
+    // Fail fast in production: a missing or shared refresh secret silently
+    // collapses key separation between access and refresh tokens.
+    if (process.env.NODE_ENV === 'production') {
+      const access = this.config.get<string>('JWT_ACCESS_SECRET');
+      const refresh = this.config.get<string>('JWT_REFRESH_SECRET');
+      if (!refresh) {
+        throw new Error('JWT_REFRESH_SECRET is required in production');
+      }
+      if (refresh === access) {
+        throw new Error(
+          'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET in production',
+        );
+      }
+    }
+  }
 
   /**
    * Issues an access + refresh pair. `sessionId` is the device session the
