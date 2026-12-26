@@ -137,7 +137,7 @@ export class CampaignSegmentService {
         where: { ...where, ...addressWhere, marketingOptOut: false },
       }),
       this.prisma.customer.count({
-        where: { ...where, marketingOptOut: true },
+        where: { ...where, ...addressWhere, marketingOptOut: true },
       }),
       this.prisma.customer.findMany({
         where: { ...where, ...addressWhere, marketingOptOut: false },
