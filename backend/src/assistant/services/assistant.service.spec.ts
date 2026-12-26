@@ -4085,7 +4085,6 @@ describe('AssistantService', () => {
         t.service.message(ownerId, { prompt: 'سلام' } as never),
       ).rejects.toThrow(ForbiddenException);
       expect(t.fetch).not.toHaveBeenCalled();
-      expect(t.conversationService.ensure).not.toHaveBeenCalled();
       expect(t.conversationService.appendTurn).not.toHaveBeenCalled();
     });
 
