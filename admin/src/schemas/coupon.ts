@@ -15,6 +15,8 @@ export interface Coupon {
   expiresAt: string | null;
   /** Empty = applies to every plan. Values are exactly the backend PLAN_KEYS. */
   applicablePlans: PlanKey[];
+  /** When true, the code applies to order purchases (not subscriptions). */
+  applicableToOrders: boolean;
   isActive: boolean;
 }
 
@@ -43,6 +45,7 @@ const couponFields = {
     .optional()
     .nullable(),
   applicablePlans: z.array(planKeySchema).optional().default([]),
+  applicableToOrders: z.boolean().optional().default(false),
   isActive: z.boolean().optional().default(true),
 };
 
@@ -98,6 +101,7 @@ export const updateCouponSchema = z.object({
     .optional(),
   expiresAt: z.string().nullable().optional(),
   applicablePlans: z.array(planKeySchema).optional(),
+  applicableToOrders: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
 

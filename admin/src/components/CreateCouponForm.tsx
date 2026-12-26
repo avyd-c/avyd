@@ -62,6 +62,7 @@ export function CreateCouponForm({ onClose, coupon }: CreateCouponFormProps) {
           type: "percent",
           value: 0,
           applicablePlans: [],
+          applicableToOrders: false,
           isActive: true,
         },
     mode: "onChange",
@@ -146,6 +147,15 @@ export function CreateCouponForm({ onClose, coupon }: CreateCouponFormProps) {
       <p className="-mt-3 text-xs text-stone-500 dark:text-stone-400">
         اگر هیچ پلنی انتخاب نشود، کد تخفیف برای همه پلن‌ها اعمال می‌شود.
       </p>
+
+      <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-200 cursor-pointer">
+        <input
+          type="checkbox"
+          className="h-4 w-4 rounded border-stone-300 dark:border-white/10 text-ember-500 focus:ring-ember-500"
+          {...form.register("applicableToOrders")}
+        />
+        اعمال روی سفارش‌ها (نه اشتراک)
+      </label>
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">

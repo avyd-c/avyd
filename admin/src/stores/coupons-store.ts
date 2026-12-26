@@ -61,6 +61,7 @@ export const useCouponsStore = create<CouponsState>((set, get) => ({
         type: values.type,
         value: values.value,
         applicablePlans: values.applicablePlans ?? [],
+        applicableToOrders: values.applicableToOrders ?? false,
         isActive: values.isActive ?? true,
       };
       if (values.maxUses != null) payload.maxUses = values.maxUses;
