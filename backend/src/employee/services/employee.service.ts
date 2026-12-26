@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
@@ -38,6 +39,8 @@ const WITH_REGISTERS = {
  */
 @Injectable()
 export class EmployeeService {
+  private readonly logger = new Logger(EmployeeService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
@@ -253,6 +256,14 @@ export class EmployeeService {
         tx,
       );
     });
+    // Best-effort revocation: keep history usable even if token store is down.
+    try {
+      await this.tokenService.revokeAllSessions(emp.id);
+    } catch (err) {
+      this.logger.warn(
+        `revokeAllSessions failed for employee ${emp.id}: ${(err as Error)?.message}`,
+      );
+    }
     return { message: 'employee.deleted' };
   }
 
