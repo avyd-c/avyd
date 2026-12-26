@@ -38,6 +38,7 @@ export default function MenuList() {
   const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 400);
@@ -105,7 +106,8 @@ export default function MenuList() {
   }, [safePage, currentPage]);
 
   const confirmDelete = () => {
-    if (selectedMenuId)
+    if (selectedMenuId) {
+      setDeleting(true);
       dispatch(deleteMenu(selectedMenuId))
         .unwrap()
         .then((res) => {
@@ -116,8 +118,10 @@ export default function MenuList() {
           notifyError(err);
         })
         .finally(() => {
+          setDeleting(false);
           setSelectedMenuId(null);
         });
+    }
   };
 
   return (
@@ -128,7 +132,7 @@ export default function MenuList() {
         description="آیا مطمئن هستید که می‌خواهید این منو را حذف کنید؟"
         confirmText="بله، حذف کن"
         cancelText="لغو"
-        pending={pending}
+        pending={deleting}
         onConfirm={confirmDelete}
         onCancel={() => setSelectedMenuId(null)}
       />
