@@ -110,6 +110,7 @@ export default function MenuList() {
         .unwrap()
         .then((res) => {
           notifySuccess(res.message, "منو حذف شد");
+          reloadMenus();
         })
         .catch((err) => {
           notifyError(err);
