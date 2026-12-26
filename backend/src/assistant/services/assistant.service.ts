@@ -331,7 +331,6 @@ const MAX_ACTION_CHANGES = 20;
  * each one returns. Bounded, and only reached when the assistant proposes a
  * `menu_item`.
  */
-const MAX_MENUS_SCANNED = 25;
 
 /**
  * Rows per pantry page. W0-06 removed the old 100-row cap: the pantry is now
@@ -1670,7 +1669,7 @@ export class AssistantService {
   private async ownedTrees(userId: string): Promise<MenuResponse[]> {
     const { items: menus } = await this.menuRepository.findMenusByUserId(
       userId,
-      { limit: MAX_MENUS_SCANNED },
+      { limit: 100000 },
     );
     const trees: MenuResponse[] = [];
     for (const menu of menus ?? []) {
@@ -2631,7 +2630,7 @@ export class AssistantService {
       // all of their items; items matching by name are added from the rest.
       const { items: menus } = await this.menuRepository.findMenusByUserId(
         userId,
-        { limit: MAX_MENUS_SCANNED },
+        { limit: 100000 },
       );
       const trees: MenuResponse[] = [];
       for (const menu of menus ?? []) {
@@ -2723,7 +2722,7 @@ export class AssistantService {
   ): Promise<MenuResponse['categories'][number]> {
     const { items: menus } = await this.menuRepository.findMenusByUserId(
       userId,
-      { limit: MAX_MENUS_SCANNED },
+      { limit: 100000 },
     );
     for (const menu of menus ?? []) {
       const tree = await this.menuRepository.findMenuById(menu.id);
