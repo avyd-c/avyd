@@ -171,7 +171,10 @@ export default function StockProposalsPage() {
         notifySuccess(res.message, "پیشنهاد تأیید شد");
         load();
       })
-      .catch((err) => notifyError(err, "تأیید پیشنهاد انجام نشد"))
+      .catch((err) => {
+        notifyError(err, "تأیید پیشنهاد انجام نشد");
+        void load();
+      })
       .finally(() => setDeciding(null));
   };
 
@@ -184,7 +187,10 @@ export default function StockProposalsPage() {
         notifySuccess(res.message, "پیشنهاد رد شد");
         load();
       })
-      .catch((err) => notifyError(err, "رد پیشنهاد انجام نشد"))
+      .catch((err) => {
+        notifyError(err, "رد پیشنهاد انجام نشد");
+        void load();
+      })
       .finally(() => {
         setDeciding(null);
         setRejectId(null);
