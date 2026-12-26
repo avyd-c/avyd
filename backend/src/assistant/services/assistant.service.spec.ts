@@ -134,12 +134,18 @@ function posted(fetchMock: jest.Mock, call = 0): PostedUpstream {
   return { url, ...body };
 }
 
-function menuItem(id: string, name: string, price: number) {
+function menuItem(
+  id: string,
+  name: string,
+  price: number,
+  categoryId?: string,
+) {
   return {
     _id: id,
     id,
     name,
     price,
+    categoryId: categoryId ?? '',
     available: true,
     description: '',
     image: `./uploads/${id}.jpg`,
@@ -349,12 +355,19 @@ function setup(env: Record<string, string> = ENV) {
   inventoryService.getItemDetail.mockResolvedValue({});
   // The post-write read-back always echoes the item the core was asked to
   // create, so a test about the recipe step never fails on the verification.
-  let createdItem: { name: string; price: number } | undefined;
+  let createdItem:
+    | { name: string; price: number; categoryId: string; available: boolean }
+    | undefined;
   itemRepository.findOwnedItemById.mockImplementation(
     (_userId: string, id: string) =>
       Promise.resolve(
         id === createdMenuItemId && createdItem
-          ? menuItem(id, createdItem.name, createdItem.price)
+          ? menuItem(
+              id,
+              createdItem.name,
+              createdItem.price,
+              createdItem.categoryId,
+            )
           : null,
       ),
   );
@@ -378,8 +391,21 @@ function setup(env: Record<string, string> = ENV) {
       ),
   );
   menuService.createItemCore.mockImplementation(
-    (_userId: string, dto: { name: string; price: number }) => {
-      createdItem = { name: dto.name, price: dto.price };
+    (
+      _userId: string,
+      dto: {
+        name: string;
+        price: number;
+        categoryId: string;
+        available?: boolean;
+      },
+    ) => {
+      createdItem = {
+        name: dto.name,
+        price: dto.price,
+        categoryId: dto.categoryId,
+        available: dto.available ?? true,
+      };
       return Promise.resolve({ id: createdMenuItemId, slug: 'cafe' });
     },
   );
