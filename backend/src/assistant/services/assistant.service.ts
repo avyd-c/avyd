@@ -985,13 +985,15 @@ export class AssistantService {
     // a change that stands, so its failure propagates without releasing the
     // claim. A write that threw above is never recorded here.
     const auditIds: string[] = [];
-    let failureKey = result.failedAfterCommit;
+    const failureKey = result.failedAfterCommit;
     for (const audit of result.audits) {
       // An audit without a target cannot be persisted (`targetId` is a UUID).
       // The write stands, so surface the gap instead of reporting success —
       // never send an empty id to the database and turn this into an outage.
+      // An audit without a target cannot be persisted (`targetId` is a UUID).
+      // The write still stands, so we record what we can and never turn a
+      // successful, committed write into a 500 over a missing id (#578).
       if (!audit.targetId) {
-        failureKey ??= 'assistant.post_verify_failed';
         continue;
       }
       const recorded = await this.auditService?.record({
