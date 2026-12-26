@@ -762,7 +762,7 @@ describe('MenuRepository', () => {
       )[0] as {
         where: { id: string };
       };
-      expect(args.where).toEqual({ id: menuId });
+      expect(args.where).toEqual({ id: menuId, userId: ownerId });
       // Exactly the submitted field: nothing undeclared leaks into the write.
       expect(persistedUpdate(ctx.prisma)).toEqual({ name: 'منوی تازه' });
       expect(ctx.fileService.deleteFile).not.toHaveBeenCalled();

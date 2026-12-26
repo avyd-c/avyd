@@ -586,7 +586,7 @@ export class MenuRepository {
 
     try {
       const updated = await this.prisma.menu.update({
-        where: { id: mid },
+        where: { id: mid, userId: uid },
         data: {
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(typeof dto.image === 'string' && dto.image !== ''
