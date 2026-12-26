@@ -2330,7 +2330,7 @@ export class OrderService {
         if (!cashRegisterId) {
           throw new BadRequestException('shift.no_open_shift');
         }
-        if (order.cashRegisterId && order.cashRegisterId !== cashRegisterId) {
+        if (order.cashRegisterId !== cashRegisterId) {
           throw new NotFoundException('order.order_not_found');
         }
       }
