@@ -89,6 +89,7 @@ export function normalizeCustomer(raw: unknown): CustomerType | null {
         : null,
     createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
     updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
+    marketingOptOut: row.marketingOptOut === true,
   };
 }
 

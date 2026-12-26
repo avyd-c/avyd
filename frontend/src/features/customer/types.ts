@@ -13,6 +13,8 @@ export interface CustomerType {
   notes: string;
   /** Free-form CRM JSON; `null` means no preferences stored. */
   preferences: Record<string, unknown> | null;
+  /** When true, the customer is excluded from campaign sends. */
+  marketingOptOut: boolean;
   createdAt: string;
   updatedAt: string;
 }
