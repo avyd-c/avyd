@@ -2644,7 +2644,7 @@ export class AssistantService {
             category.name,
             ...(category.translations ?? []).map((t) => t.name ?? ''),
           ];
-          if (names.some((name) => name.toLowerCase().includes(query))) {
+          if (names.some((name) => name.toLowerCase() === query)) {
             matchingCategories.add(category.id);
           }
         }
@@ -2659,7 +2659,7 @@ export class AssistantService {
                 item.name,
                 ...(item.translations ?? []).map((t) => t.name ?? ''),
               ];
-              if (names.some((name) => name.toLowerCase().includes(query))) {
+              if (names.some((name) => name.toLowerCase() === query)) {
                 ids.add(item.id);
               }
             }
