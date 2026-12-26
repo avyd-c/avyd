@@ -162,7 +162,8 @@ export class AuthController {
   }
 
   @Post('/set-password')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, ThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
   async setPassword(
     @Req() req: CustomFastifyRequest,
     @Body() dto: SetPasswordDto,
