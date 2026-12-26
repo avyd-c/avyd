@@ -211,7 +211,7 @@ describe('CampaignRepository', () => {
       const { repo, prisma } = setup();
       const when = new Date('2026-12-20T00:00:00.000Z');
       prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
-      prisma.campaign.findUnique.mockResolvedValue({ id: CAMPAIGN });
+      prisma.campaign.findFirst.mockResolvedValue({ id: CAMPAIGN });
 
       await expect(repo.setSchedule(OWNER, CAMPAIGN, when)).resolves.toEqual({
         id: CAMPAIGN,
@@ -230,7 +230,7 @@ describe('CampaignRepository', () => {
     it('cancels a schedule back to draft', async () => {
       const { repo, prisma } = setup();
       prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
-      prisma.campaign.findUnique.mockResolvedValue({ id: CAMPAIGN });
+      prisma.campaign.findFirst.mockResolvedValue({ id: CAMPAIGN });
 
       await repo.setSchedule(OWNER, CAMPAIGN, null);
 
