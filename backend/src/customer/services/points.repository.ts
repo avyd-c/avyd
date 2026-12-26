@@ -150,6 +150,35 @@ export class PointsRepository {
     return rows.length > 0;
   }
 
+  /**
+   * Inserts a compensating restore row for a cancelled order's redemption, or
+   * nothing when the order never redeemed (or already restored).
+   *
+   * The redeem row is the source of truth for how many points to credit back:
+   * its (negative) delta is flipped. Idempotency is the unique `reference`
+   * (`restore:<orderId>`), so re-running a cancellation inserts nothing.
+   */
+  async createRestoreOnce(
+    orderId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<number> {
+    const oid = toUuidOrNull(orderId);
+    if (!oid) return 0;
+    const reference = `restore:${orderId}`;
+    const redeemReference = `redeem:${orderId}`;
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      INSERT INTO points_ledger
+        ("id", "userId", "customerId", "orderId", "delta", "reason", "reference")
+      SELECT ${randomUUID()}::uuid, pl."userId", pl."customerId", pl."orderId",
+             -pl.delta, 'adjust', ${reference}
+      FROM points_ledger pl
+      WHERE pl.reference = ${redeemReference}
+      ON CONFLICT ("reference") DO NOTHING
+      RETURNING id
+    `;
+    return rows.length;
+  }
+
   /** SUM(delta) of one customer's ledger; zero when it has no rows. */
   async balance(
     userId: string,

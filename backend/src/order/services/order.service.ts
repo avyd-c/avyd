@@ -2169,6 +2169,7 @@ export class OrderService {
       // #197: the reservation is given back only after the cancellation's
       // status write matched; `cancelled` is terminal, so this runs once.
       await this.releaseOrderDiscount(tx, order.discountCodeId);
+      await this.loyaltyService.restoreRedemption(tx, order.id);
       return changed;
     });
     await this.invalidateOrderCaches(idStr(updated.userId));
@@ -2399,6 +2400,7 @@ export class OrderService {
       // it (a completed order keeps the use for good).
       if (target === 'cancelled') {
         await this.releaseOrderDiscount(tx, order.discountCodeId);
+        await this.loyaltyService.restoreRedemption(tx, order.id);
       }
       // #206: the status move and its audit row share the transaction, so a
       // rolled-back move writes no row and a failed row rolls the move back.
@@ -2585,6 +2587,7 @@ export class OrderService {
         // #197: a cancellation gives the promo use back, exactly as the manual
         // paths do; `cancelled` is terminal, so this runs once.
         await this.releaseOrderDiscount(tx, order.discountCodeId);
+        await this.loyaltyService.restoreRedemption(tx, order.id);
         await this.auditService.record(
           {
             // The automatic actor is the tenant itself (the actor FK points at

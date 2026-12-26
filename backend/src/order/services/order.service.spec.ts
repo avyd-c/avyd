@@ -318,6 +318,7 @@ function setup(cache?: unknown) {
     // nothing); every redemption case overrides it and asserts the exact call.
     quoteRedemption: jest.fn().mockResolvedValue(null),
     recordRedemption: jest.fn().mockResolvedValue(undefined),
+    restoreRedemption: jest.fn().mockResolvedValue(undefined),
   };
   const prisma = {
     $transaction: jest.fn(),
