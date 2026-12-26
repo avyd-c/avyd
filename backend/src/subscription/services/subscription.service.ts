@@ -603,8 +603,7 @@ export class SubscriptionService {
       );
     }
 
-    const successCode =
-      verifyRes.code === 100 || verifyRes.code === 201;
+    const successCode = verifyRes.code === 100 || verifyRes.code === 201;
     // Fail closed when the gateway reports success but omits the captured
     // amount: there is no server-side proof of what was charged, so never
     // activate a plan. Leave the row pending (retryable) and keep the
@@ -618,8 +617,7 @@ export class SubscriptionService {
     // replay (201), and the captured amount in Rials matches what the row
     // froze in Toman. A mismatch is a decline: never activate a plan for a
     // different sum than was charged.
-    const paid =
-      successCode && verifyRes.amount === sub.pricePaid * 10;
+    const paid = successCode && verifyRes.amount === sub.pricePaid * 10;
     if (!paid) {
       const closed = await this.prisma.userSubscription.updateMany({
         where: { id: sub.id, status: 'pending' },
