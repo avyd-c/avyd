@@ -223,6 +223,11 @@ jobs:
       - name: Validate the dev compose file
         run: docker compose -f docker-compose.dev.yml --env-file docker-compose.dev.env config --quiet
 
+      # The TLS overlay is opt-in; validate the combined render so a bad edit
+      # surfaces in CI instead of during a TLS deploy.
+      - name: Validate the TLS overlay compose file
+        run: docker compose -f docker-compose.yml -f docker-compose.tls.yml config --quiet
+
       # #6: the public track token lives in the query string; Nginx must not
       # write it to access logs. Pure config parsing, no stack is started.
       - name: Nginx access-log privacy regression (#6)
