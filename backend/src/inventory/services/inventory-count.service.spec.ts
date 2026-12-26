@@ -56,7 +56,7 @@ function setup() {
     flushLowStockInbox: jest.fn(),
   };
   const planLimits = { assertFeatureAllowed: jest.fn() };
-  const tx = {};
+  const tx = { inventoryItem: { findFirst: jest.fn() } };
   const prisma = {
     $transaction: jest.fn(async (arg: unknown): Promise<unknown> => {
       if (typeof arg === 'function') {
@@ -247,7 +247,7 @@ describe('InventoryCountService', () => {
     });
 
     it('stores the counted quantity in base units and the derived variance', async () => {
-      const { service, repo } = setup();
+      const { service, repo, tx } = setup();
       const line = lineRow({ systemQty: 100 });
       const count = countRow({ lines: [line] });
       repo.findOwnedById.mockResolvedValue(count);
@@ -264,7 +264,7 @@ describe('InventoryCountService', () => {
         count.id,
         line.id,
         { countedQty: 2000, variance: 1900 },
-        {},
+        tx,
       );
       // A lines-only edit never rewrites the header (it could clobber a
       // concurrent notes edit with the stale pre-read value).

@@ -301,17 +301,27 @@ export class InventoryCountService {
       const locked = await this.countRepo.findOwnedById(ownerId, count.id, tx);
       if (!locked) throw new NotFoundException('inventory.count_not_found');
       for (const line of locked.lines) {
-        if (line.variance === null) continue;
-        // Legacy/overflowed rows must never flip the count to approved with
-        // no adjustment posted; the transaction rolls the claim back.
-        if (!Number.isFinite(line.variance)) {
+        if (line.countedQty === null) continue;
+        // Recompute the adjustment against the LIVE stock under the transaction
+        // lock, so a movement between creation and approval lands on the
+        // counted quantity instead of the frozen baseline (#554). `systemQty`
+        // stays for audit/display only.
+        const item = await tx.inventoryItem.findFirst({
+          where: { id: line.itemId, userId: ownerId, isDeleted: false },
+        });
+        const liveStock = item ? item.currentStock : line.systemQty;
+        const deltaBase = line.countedQty - liveStock;
+        if (
+          !Number.isFinite(deltaBase) ||
+          (line.variance !== null && !Number.isFinite(line.variance))
+        ) {
           throw new BadRequestException('inventory.invalid_quantity');
         }
-        if (Math.abs(line.variance) <= EPS) continue;
+        if (Math.abs(deltaBase) <= EPS) continue;
         await this.inventoryService.applyCountAdjustment(tx, {
           ownerId,
           itemId: line.itemId,
-          deltaBase: line.variance,
+          deltaBase,
           countId: locked.id,
           groupId,
           notes: `stock count ${locked.id}`,
