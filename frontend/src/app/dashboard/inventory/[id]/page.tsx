@@ -153,16 +153,19 @@ export default function InventoryDetailPage() {
 
   const closeModal = useCallback(() => {
     setModal(null);
-    // A recorded movement changes the ledger; refresh the visible page so the
-    // audit trail never lags behind the header balance.
-    if (tab === "ledger" && id) {
-      dispatch(
-        getInventoryTransactions({
-          itemId: id,
-          page: ledgerPage,
-          limit: LEDGER_PAGE_SIZE,
-        }),
-      );
+    // A recorded movement changes stock; refresh the item so the header
+    // balance and batches never lag behind.
+    if (id) {
+      dispatch(getInventoryItem(id));
+      if (tab === "ledger") {
+        dispatch(
+          getInventoryTransactions({
+            itemId: id,
+            page: ledgerPage,
+            limit: LEDGER_PAGE_SIZE,
+          }),
+        );
+      }
     }
   }, [dispatch, id, tab, ledgerPage]);
 
