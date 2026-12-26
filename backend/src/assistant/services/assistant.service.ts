@@ -2217,6 +2217,8 @@ export class AssistantService {
     const categoryId = asText(args.categoryId);
     const name = asText(args.name).trim();
     const price = asNumber(args.price);
+    const available =
+      args.available === undefined ? true : args.available === true;
     // The item write goes through the module that owns the plan gate, the slug
     // and the image rules. No recipe here: createItemCore never applies one.
     const created = await this.menuService.createItemCore(userId, {
@@ -2224,7 +2226,7 @@ export class AssistantService {
       name,
       description: asText(args.description).trim(),
       price,
-      available: args.available === undefined ? true : args.available === true,
+      available,
       image: asText(args.image).trim(),
     } as never);
 
@@ -2264,7 +2266,9 @@ export class AssistantService {
     if (
       !verified ||
       asText(verified.name) !== name ||
-      asNumber(verified.price) !== price
+      asNumber(verified.price) !== price ||
+      asText(verified.categoryId) !== categoryId ||
+      verified.available !== available
     ) {
       return failedProof();
     }
