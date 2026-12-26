@@ -321,6 +321,20 @@ export class LoyaltyService {
   }
 
   /**
+   * Credits back the points a cancelled order redeemed, idempotently.
+   *
+   * A no-op when the order never redeemed (no `redeem:<orderId>` row) or was
+   * already restored (`restore:<orderId>` present). Runs in the caller's
+   * transaction so the credit and the cancellation commit or roll back together.
+   */
+  async restoreRedemption(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<void> {
+    await this.pointsRepo.createRestoreOnce(orderId, tx);
+  }
+
+  /**
    * The owner-scoped balance and ledger page of one live customer.
    *
    * Read-only: the balance is the ledger sum and nothing here writes an expiry
