@@ -21,6 +21,7 @@ const coupon: Coupon = {
   usedCount: 3,
   expiresAt: "2027-01-01T08:30:00.000Z",
   applicablePlans: ["plus"],
+  applicableToOrders: false,
   isActive: true,
 };
 
@@ -31,6 +32,7 @@ const formValues: CreateCouponValues = {
   maxUses: 100,
   expiresAt: "2027-01-01T08:30:00.000Z",
   applicablePlans: ["plus"],
+  applicableToOrders: false,
   isActive: true,
 };
 
@@ -71,6 +73,7 @@ describe("couponToFormValues", () => {
       maxUses: 100,
       expiresAt: "2027-01-01T08:30:00.000Z",
       applicablePlans: ["plus"],
+      applicableToOrders: false,
       isActive: true,
     });
     expect("usedCount" in values).toBe(false);
@@ -117,6 +120,7 @@ describe("buildCouponUpdatePayload", () => {
     const payload = buildCouponUpdatePayload("c1", formValues);
     expect(Object.keys(payload).sort()).toEqual([
       "applicablePlans",
+      "applicableToOrders",
       "code",
       "expiresAt",
       "id",

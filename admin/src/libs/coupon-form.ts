@@ -58,6 +58,7 @@ export function couponToFormValues(coupon: Coupon): CreateCouponValues {
     maxUses: coupon.maxUses ?? undefined,
     expiresAt: coupon.expiresAt ?? undefined,
     applicablePlans: parseApplicablePlans(coupon.applicablePlans),
+    applicableToOrders: coupon.applicableToOrders ?? false,
     isActive: coupon.isActive,
   };
 }
@@ -79,6 +80,7 @@ export function buildCouponUpdatePayload(
     maxUses: values.maxUses ?? null,
     expiresAt: values.expiresAt ?? null,
     applicablePlans: parseApplicablePlans(values.applicablePlans),
+    applicableToOrders: values.applicableToOrders ?? false,
     isActive: values.isActive ?? true,
   };
 }
@@ -100,6 +102,9 @@ export function toUpdatePayload(
   if (values.expiresAt !== undefined) payload.expiresAt = values.expiresAt;
   if (values.applicablePlans !== undefined) {
     payload.applicablePlans = parseApplicablePlans(values.applicablePlans);
+  }
+  if (values.applicableToOrders !== undefined) {
+    payload.applicableToOrders = values.applicableToOrders;
   }
   if (values.isActive !== undefined) payload.isActive = values.isActive;
   return updateCouponSchema.parse(payload);

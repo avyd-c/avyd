@@ -29,6 +29,7 @@ const coupon: Coupon = {
   usedCount: 3,
   expiresAt: null,
   applicablePlans: [],
+  applicableToOrders: false,
   isActive: true,
 };
 
@@ -111,6 +112,7 @@ describe("coupons-store", () => {
       type: "percent",
       value: 20,
       applicablePlans: [],
+      applicableToOrders: false,
       isActive: true,
     });
     expect(msg).toBe("ایجاد شد");
@@ -127,6 +129,7 @@ describe("coupons-store", () => {
       type: "percent",
       value: 20,
       applicablePlans: [],
+      applicableToOrders: false,
       isActive: true,
     });
     expect(msg).toBeNull();
