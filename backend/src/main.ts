@@ -34,8 +34,12 @@ async function bootstrap() {
   // Shared with the e2e suite — see `apply-http-globals.ts`.
   applyHttpGlobals(app);
 
+  const cookieSecret = process.env.COOKIE_SECRET;
+  if (!cookieSecret || cookieSecret === 'default-secret') {
+    throw new Error('COOKIE_SECRET is not defined in environment variables');
+  }
   await app.register(fastifyCookie, {
-    secret: process.env.COOKIE_SECRET || 'default-secret',
+    secret: cookieSecret,
   });
 
   // Uploaded bytes are served read-only at /uploads/ (Nginx strips /api from
