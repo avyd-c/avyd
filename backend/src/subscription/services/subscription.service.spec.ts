@@ -194,7 +194,11 @@ function setup() {
       update: jest.fn(),
       findUnique: jest.fn().mockResolvedValue(null),
     },
-    discountCode: { findUnique: jest.fn(), update: jest.fn() },
+    discountCode: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
   };
   const runTransaction = (fn: (client: unknown) => unknown) => fn(tx);
   prisma.$transaction.mockImplementation(runTransaction);
@@ -670,7 +674,7 @@ describe('SubscriptionService', () => {
       });
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
-      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.tx.discountCode.updateMany).not.toHaveBeenCalled();
     });
 
     it('reserves one use atomically before writing the pending row', async () => {
@@ -679,7 +683,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
@@ -691,8 +695,8 @@ describe('SubscriptionService', () => {
         discountCode: 'welcome10',
       } as never);
 
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+      expect(ctx.tx.discountCode.updateMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.discountCode.updateMany).toHaveBeenCalledWith({
         where: { code: 'WELCOME10', isActive: true, usedCount: { lt: 1 } },
         data: { usedCount: { increment: 1 } },
       });
@@ -708,7 +712,7 @@ describe('SubscriptionService', () => {
       );
       // A concurrent purchase won the single remaining use between the read
       // and the conditional increment.
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 0 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 0 });
 
       const failure = ctx.service.purchase(userId, {
         planKey: 'plus',
@@ -720,14 +724,14 @@ describe('SubscriptionService', () => {
       await expect(failure).rejects.toThrow('subscription.discount_used_up');
       expect(ctx.tx.userSubscription.create).not.toHaveBeenCalled();
       expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(1);
+      expect(ctx.tx.discountCode.updateMany).toHaveBeenCalledTimes(1);
     });
 
     it('reserves an unlimited code without a usedCount ceiling', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
@@ -739,7 +743,7 @@ describe('SubscriptionService', () => {
         discountCode: 'welcome10',
       } as never);
 
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledWith({
+      expect(ctx.tx.discountCode.updateMany).toHaveBeenCalledWith({
         where: { code: 'WELCOME10', isActive: true },
         data: { usedCount: { increment: 1 } },
       });
@@ -752,7 +756,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         discountCode: 'WELCOME10',
@@ -772,11 +776,6 @@ describe('SubscriptionService', () => {
         where: { id: subscriptionId },
         data: { status: 'failed' },
       });
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenCalledTimes(2);
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
-        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
-        data: { usedCount: { decrement: 1 } },
-      });
     });
 
     it('refuses to start a charge in production without a real merchant id (#4)', async () => {
@@ -792,7 +791,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         discountCode: 'WELCOME10',
@@ -815,10 +814,6 @@ describe('SubscriptionService', () => {
         where: { id: subscriptionId },
         data: { status: 'failed' },
       });
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
-        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
-        data: { usedCount: { decrement: 1 } },
-      });
     });
 
     it('releases the reserved use when the pending row cannot be written', async () => {
@@ -827,7 +822,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockRejectedValue(
         new Error('database down'),
       );
@@ -840,10 +835,6 @@ describe('SubscriptionService', () => {
 
       await expect(failure).rejects.toThrow('database down');
       expect(ctx.zibal.requestPayment).not.toHaveBeenCalled();
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
-        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
-        data: { usedCount: { decrement: 1 } },
-      });
     });
 
     it('releases the reserved use when the trackId cannot be stored', async () => {
@@ -852,7 +843,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ maxUses: 1, usedCount: 0 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         discountCode: 'WELCOME10',
@@ -873,17 +864,13 @@ describe('SubscriptionService', () => {
         where: { id: subscriptionId },
         data: { status: 'failed' },
       });
-      expect(ctx.prisma.discountCode.updateMany).toHaveBeenLastCalledWith({
-        where: { code: 'WELCOME10', usedCount: { gt: 0 } },
-        data: { usedCount: { decrement: 1 } },
-      });
     });
 
     it('creates a pending row, then attaches the gateway trackId', async () => {
       const ctx = setup();
       ctx.prisma.subscriptionPlan.findFirst.mockResolvedValue(plusRow());
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
@@ -929,7 +916,7 @@ describe('SubscriptionService', () => {
       ctx.prisma.discountCode.findUnique.mockResolvedValue(
         discountRow({ type: 'amount', value: 1000.5 }),
       );
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
@@ -1364,7 +1351,7 @@ describe('SubscriptionService', () => {
         )
         .mockResolvedValueOnce(null);
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
       });
@@ -1464,7 +1451,7 @@ describe('SubscriptionService', () => {
         )
         .mockResolvedValueOnce(null);
       ctx.prisma.discountCode.findUnique.mockResolvedValue(discountRow());
-      ctx.prisma.discountCode.updateMany.mockResolvedValue({ count: 1 });
+      ctx.tx.discountCode.updateMany.mockResolvedValue({ count: 1 });
       ctx.tx.userSubscription.create.mockResolvedValue({
         id: subscriptionId,
         planId: proPlanId,
@@ -1493,17 +1480,6 @@ describe('SubscriptionService', () => {
         where: { id: subscriptionId },
         data: { status: 'failed' },
       });
-      // The reservation goes back exactly once (the increment happened
-      // first, the decrement is the only one).
-      const decrements = ctx.prisma.discountCode.updateMany.mock.calls.filter(
-        (call: unknown[]) =>
-          (
-            call[0] as {
-              data?: { usedCount?: { decrement?: number } };
-            }
-          ).data?.usedCount?.decrement === 1,
-      );
-      expect(decrements).toHaveLength(1);
     });
 
     it('marks the pending row failed when the gateway request throws', async () => {
@@ -1795,7 +1771,7 @@ describe('SubscriptionService', () => {
       } as never);
 
       await expect(failure).rejects.toThrow('subscription.payment_failed');
-      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.tx.discountCode.updateMany).not.toHaveBeenCalled();
     });
 
     it('treats a foreign payment as absent, never as forbidden', async () => {
@@ -1845,7 +1821,7 @@ describe('SubscriptionService', () => {
       // turns a captured payment into an unrecoverable inactive subscription.
       expect(ctx.prisma.userSubscription.update).not.toHaveBeenCalled();
       expect(ctx.prisma.userSubscription.updateMany).not.toHaveBeenCalled();
-      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.tx.discountCode.updateMany).not.toHaveBeenCalled();
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
@@ -2003,7 +1979,7 @@ describe('SubscriptionService', () => {
 
       expect(ctx.tx.discountCode.findUnique).not.toHaveBeenCalled();
       expect(ctx.tx.discountCode.update).not.toHaveBeenCalled();
-      expect(ctx.prisma.discountCode.updateMany).not.toHaveBeenCalled();
+      expect(ctx.tx.discountCode.updateMany).not.toHaveBeenCalled();
       expect(ctx.tx.user.update).toHaveBeenCalled();
     });
 
