@@ -1087,23 +1087,31 @@ export class InventoryService {
           .filter((id): id is string => id !== null),
       ),
     ];
-    let owned: { id: string }[] = [];
-    if (ownedIds.length > 0) {
-      owned = await this.prisma.stockBatch.findMany({
-        where: { id: { in: ownedIds }, itemId: item.id },
-        select: { id: true },
-      });
-    }
-    const ownedSet = new Set(owned.map((batch) => batch.id));
-    const usable = allocations.filter(
-      (allocation) =>
-        allocation.batchId === null || ownedSet.has(allocation.batchId),
-    );
-    if (usable.length === 0) {
-      throw new NotFoundException('inventory.item_not_found');
-    }
 
     const run = async (tx: Prisma.TransactionClient) => {
+      // Re-read batch ownership inside the transaction (#565) instead of
+      // trusting a pre-read that could go stale.
+      let ownedSet = new Set<string>();
+      const remainingByBatch = new Map<string, number>();
+      if (ownedIds.length > 0) {
+        const owned =
+          (await tx.stockBatch.findMany({
+            where: { id: { in: ownedIds }, itemId: item.id },
+            select: { id: true, remainingQty: true },
+          })) ?? [];
+        ownedSet = new Set(owned.map((batch) => batch.id));
+        for (const batch of owned) {
+          remainingByBatch.set(batch.id, batch.remainingQty);
+        }
+      }
+      const usable = allocations.filter(
+        (allocation) =>
+          allocation.batchId === null || ownedSet.has(allocation.batchId),
+      );
+      if (usable.length === 0) {
+        throw new NotFoundException('inventory.item_not_found');
+      }
+
       const startStock = await this.lockItemStock(tx, item.id, userId);
       const groupId = randomUUID();
       const totalQtyBase = usable.reduce(
@@ -1145,12 +1153,14 @@ export class InventoryService {
         // An oversell deficit never touched a batch, so there is nothing to
         // credit there — `currentStock` below restores it instead.
         if (!allocation.batchId) continue;
-        // Additive: the batch is usually depleted, so this revives it.
+        // Credit the batch and mark depleted only when nothing remains.
+        const current = remainingByBatch.get(allocation.batchId) ?? 0;
+        const newRemaining = current + allocation.qtyBase;
         await tx.stockBatch.update({
           where: { id: allocation.batchId },
           data: {
             remainingQty: { increment: allocation.qtyBase },
-            isDepleted: false,
+            isDepleted: newRemaining <= EPS,
           },
         });
       }

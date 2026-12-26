@@ -848,6 +848,10 @@ describe('InventoryService', () => {
         { id: a.id },
         { id: b.id },
       ]);
+      ctx.tx.stockBatch.findMany.mockResolvedValue([
+        { id: a.id, remainingQty: a.remainingQty },
+        { id: b.id, remainingQty: b.remainingQty },
+      ]);
       ctx.tx.$queryRaw.mockResolvedValue([{ currentStock: 15000 }]);
       ctx.tx.inventoryTransaction.createMany.mockResolvedValue({ count: 2 });
       // Default reversal: exactly what the 15kg sale took — 10kg from the now
@@ -986,22 +990,21 @@ describe('InventoryService', () => {
     });
 
     it('refuses a batch that does not belong to the item', async () => {
-      const { service, prisma, tx, returnInput } = returnSetup();
+      const { service, tx, returnInput } = returnSetup();
       // The ownership check finds no batch for this item: the allocation points
       // at foreign or deleted stock and must not be credited.
-      prisma.stockBatch.findMany.mockResolvedValue([]);
+      tx.stockBatch.findMany.mockResolvedValue([]);
 
       await expect(
         service.returnAllocations(userId, returnInput()),
       ).rejects.toThrow('inventory.item_not_found');
-      expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.inventoryTransaction.createMany).not.toHaveBeenCalled();
       expect(tx.stockBatch.update).not.toHaveBeenCalled();
       expect(tx.inventoryItem.update).not.toHaveBeenCalled();
     });
 
     it('reports a malformed batch id as absent, never as a crash', async () => {
-      const { service, prisma, tx } = returnSetup();
+      const { service, tx } = returnSetup();
 
       await expect(
         service.returnAllocations(userId, {
@@ -1010,7 +1013,6 @@ describe('InventoryService', () => {
           createdBy: userId,
         } as never),
       ).rejects.toThrow('inventory.item_not_found');
-      expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.inventoryTransaction.createMany).not.toHaveBeenCalled();
     });
 
@@ -1038,7 +1040,6 @@ describe('InventoryService', () => {
       await expect(
         service.returnAllocations(userId, returnInput()),
       ).rejects.toThrow('inventory.item_not_found');
-      expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.inventoryTransaction.createMany).not.toHaveBeenCalled();
       expect(tx.stockBatch.update).not.toHaveBeenCalled();
     });
@@ -2046,6 +2047,9 @@ describe('InventoryService', () => {
       const batch = batchRow({ remainingQty: 0, itemId: item.id });
       ctx.prisma.inventoryItem.findFirst.mockResolvedValue(item);
       ctx.prisma.stockBatch.findMany.mockResolvedValue([{ id: batch.id }]);
+      ctx.tx.stockBatch.findMany.mockResolvedValue([
+        { id: batch.id, remainingQty: batch.remainingQty },
+      ]);
       ctx.tx.$queryRaw.mockResolvedValue([{ currentStock: 15000 }]);
       ctx.tx.inventoryTransaction.createMany.mockResolvedValue({ count: 1 });
       planRefuses(ctx);
