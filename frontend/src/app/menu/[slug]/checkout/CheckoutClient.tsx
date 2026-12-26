@@ -100,6 +100,7 @@ export default function CheckoutClient({
   const dispatch = useAppDispatch();
   const { lang, dir, strings: s } = usePublicStrings();
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [result, setResult] = useState<{
     id: string;
     orderNumber: string;
@@ -182,6 +183,8 @@ export default function CheckoutClient({
       notifyError(s.cart_empty_toast);
       return;
     }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const res = await dispatch(
@@ -278,6 +281,7 @@ export default function CheckoutClient({
         notifyError(err, s.checkout_failed_toast);
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   });
