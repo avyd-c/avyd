@@ -56,6 +56,7 @@ export class UploadService {
 
     const rawBuffer = await part.toBuffer();
     this.validateFileSize(rawBuffer);
+    await this.validateImageBuffer(rawBuffer, part.mimetype);
 
     const { buffer, width, height } = await this.optimizeImage(
       rawBuffer,
@@ -99,6 +100,7 @@ export class UploadService {
 
         const rawBuffer = Buffer.concat(buffers);
         this.validateFileSize(rawBuffer);
+        await this.validateImageBuffer(rawBuffer, part.mimetype);
 
         const { buffer, width, height } = await this.optimizeImage(
           rawBuffer,
@@ -252,6 +254,29 @@ export class UploadService {
     }
     if (truncated) {
       throw new BadRequestException('upload.upload_aborted');
+    }
+  }
+
+  private async validateImageBuffer(
+    buffer: Buffer,
+    mimetype: string,
+  ): Promise<void> {
+    const expectedFormat =
+      mimetype === 'image/jpeg'
+        ? 'jpeg'
+        : mimetype === 'image/png'
+          ? 'png'
+          : mimetype === 'image/webp'
+            ? 'webp'
+            : null;
+    let metadata: { format?: string };
+    try {
+      metadata = await sharp(buffer).metadata();
+    } catch {
+      throw new BadRequestException('upload.invalid_type');
+    }
+    if (!metadata.format || metadata.format !== expectedFormat) {
+      throw new BadRequestException('upload.invalid_type');
     }
   }
 
