@@ -137,7 +137,11 @@ export class StorageService {
   /** Deletes by key or any recorded path spelling. Missing objects are a no-op. */
   async delete(pathOrKey: string): Promise<void> {
     const clean = toStorageKey(pathOrKey);
-    if (!clean) return;
+    if (!clean || clean.includes('..')) {
+      throw new Error(
+        `storage.delete: refusing unsafe key ${JSON.stringify(pathOrKey)}`,
+      );
+    }
     if (this.s3) {
       try {
         await this.s3.send(
@@ -156,8 +160,15 @@ export class StorageService {
       }
       return;
     }
+    const dest = path.resolve(this.config.localRoot, clean);
+    const root = path.resolve(this.config.localRoot);
+    if (dest !== root && !dest.startsWith(root + path.sep)) {
+      throw new Error(
+        `storage.delete: key escapes root ${JSON.stringify(pathOrKey)}`,
+      );
+    }
     try {
-      await fsp.unlink(path.resolve(this.config.localRoot, clean));
+      await fsp.unlink(dest);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
       throw err;
@@ -167,7 +178,7 @@ export class StorageService {
   /** True when the object exists on the active driver. */
   async exists(pathOrKey: string): Promise<boolean> {
     const clean = toStorageKey(pathOrKey);
-    if (!clean) return false;
+    if (!clean || clean.includes('..')) return false;
     if (this.s3) {
       try {
         await this.s3.send(
@@ -178,8 +189,13 @@ export class StorageService {
         return false;
       }
     }
+    const dest = path.resolve(this.config.localRoot, clean);
+    const root = path.resolve(this.config.localRoot);
+    if (dest !== root && !dest.startsWith(root + path.sep)) {
+      return false;
+    }
     try {
-      await fsp.access(path.resolve(this.config.localRoot, clean));
+      await fsp.access(dest);
       return true;
     } catch {
       return false;
@@ -189,6 +205,11 @@ export class StorageService {
   /** Reads the full object into memory (images only — never large blobs). */
   async read(pathOrKey: string): Promise<Buffer> {
     const clean = toStorageKey(pathOrKey);
+    if (!clean || clean.includes('..')) {
+      throw new Error(
+        `storage.read: refusing unsafe key ${JSON.stringify(pathOrKey)}`,
+      );
+    }
     if (this.s3) {
       const out = await this.s3.send(
         new GetObjectCommand({ Bucket: this.config.bucket, Key: clean }),
@@ -199,6 +220,13 @@ export class StorageService {
       for await (const chunk of body) chunks.push(Buffer.from(chunk));
       return Buffer.concat(chunks);
     }
-    return fsp.readFile(path.resolve(this.config.localRoot, clean));
+    const dest = path.resolve(this.config.localRoot, clean);
+    const root = path.resolve(this.config.localRoot);
+    if (dest !== root && !dest.startsWith(root + path.sep)) {
+      throw new Error(
+        `storage.read: key escapes root ${JSON.stringify(pathOrKey)}`,
+      );
+    }
+    return fsp.readFile(dest);
   }
 }
