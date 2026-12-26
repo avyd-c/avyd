@@ -3609,7 +3609,7 @@ describe('AssistantService', () => {
 
       // A recipe has no `menuItemId` to hang off before the item exists.
       expect(order[0]).toBeLessThan(order[1]);
-      expect(t.auditService.record).toHaveBeenCalledTimes(2);
+      expect(t.auditService.record).toHaveBeenCalledTimes(3);
       expect(t.auditService.record).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({
