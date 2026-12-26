@@ -270,14 +270,15 @@ export default function ReportsPage() {
     };
   }, [dispatch, currentPlan, planChecked, planPending]);
 
-  const planReady = currentPlan !== null || planChecked;
+  // A known plan is required before any locked section is requested: an
+  // unknown (failed) plan must never be treated as "allowed" (#534).
+  const planReady = currentPlan !== null;
   const ordersAllowed =
-    planReady &&
-    (currentPlan === null || hasFeature(currentPlan.plan.limits, "orders"));
+    currentPlan !== null &&
+    hasFeature(currentPlan.plan.limits, "orders");
   const inventoryAllowed =
-    planReady &&
-    (currentPlan === null ||
-      hasFeature(currentPlan.plan.limits, "inventory"));
+    currentPlan !== null &&
+    hasFeature(currentPlan.plan.limits, "inventory");
 
   const presetWindow = preset === "custom" ? null : presetRange(preset);
   const from = preset === "custom" ? customFrom : presetWindow?.from ?? "";
