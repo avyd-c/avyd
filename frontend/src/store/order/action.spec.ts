@@ -17,6 +17,7 @@ describe("buildManualOrderBody", () => {
       menuId: "menu-1",
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       paymentMethod: "cash",
       cashRegisterId: "reg-ignored",
@@ -25,6 +26,7 @@ describe("buildManualOrderBody", () => {
     expect(res.body).toMatchObject({
       menuId: "menu-1",
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       paymentMethod: "cash",
     });
@@ -37,6 +39,7 @@ describe("buildManualOrderBody", () => {
       menuId: "menu-1",
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(res.body).toBeUndefined();
@@ -49,6 +52,7 @@ describe("buildManualOrderBody", () => {
       menuId: "menu-1",
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       paymentMethod: "credit",
     });
@@ -59,6 +63,7 @@ describe("buildManualOrderBody", () => {
       menuId: "menu-1",
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       paymentMethod: "credit",
       customerPhone: "   ",
@@ -89,6 +94,7 @@ describe("buildManualOrderBody", () => {
       isEmployee: false,
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "مشتری حضوری",
     });
     expect(bare.error).toBeUndefined();
@@ -102,6 +108,7 @@ describe("buildManualOrderBody", () => {
         isEmployee: false,
         items: [],
         type: "dine_in",
+      table: "T1",
         customerName: "علی",
       }).error
     ).toBe("سبد خالی است — حداقل یک آیتم اضافه کن.");
@@ -110,6 +117,7 @@ describe("buildManualOrderBody", () => {
         isEmployee: false,
         items: LINES,
         type: "dine_in",
+      table: "T1",
         customerName: "   ",
       }).error
     ).toBe("نام مشتری الزامی است.");
@@ -119,9 +127,9 @@ describe("buildManualOrderBody", () => {
     const res = buildManualOrderBody({
       isEmployee: false,
       items: LINES,
-      type: "dine_in",
-      customerName: "علی",
+      type: "takeaway",
       table: "   ",
+      customerName: "علی",
       notes: "",
       cashRegisterId: "  ",
     });
@@ -141,6 +149,7 @@ describe("buildManualOrderBody", () => {
       isEmployee: false,
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       discountCode: "  AVID10  ",
     });
@@ -152,6 +161,7 @@ describe("buildManualOrderBody", () => {
         isEmployee: false,
         items: LINES,
         type: "dine_in",
+      table: "T1",
         customerName: "علی",
         discountCode: blank,
       });
@@ -167,6 +177,7 @@ describe("buildManualOrderBody", () => {
       menuId: "menu-1",
       items: LINES,
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
       paymentMethod: "cash",
       discountCode: "  AVID10  ",
@@ -207,6 +218,7 @@ describe("buildManualOrderBody", () => {
         { menuItemId: "item-2", qty: 1 },
       ],
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(res.error).toBeUndefined();
@@ -238,6 +250,7 @@ describe("buildManualOrderBody", () => {
         },
       ],
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(res.body).toBeUndefined();
@@ -261,6 +274,7 @@ describe("buildManualOrderBody", () => {
         },
       ],
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(optional.error).toBeUndefined();
@@ -278,6 +292,7 @@ describe("buildManualOrderBody", () => {
         },
       ],
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(unknown.body).toBeUndefined();
@@ -297,6 +312,7 @@ describe("buildManualOrderBody", () => {
         },
       ],
       type: "dine_in",
+      table: "T1",
       customerName: "علی",
     });
     expect(tooMany.body).toBeUndefined();
@@ -460,6 +476,7 @@ describe("buildManualOrderBody tip (#309)", () => {
     isEmployee: false,
     items: LINES,
     type: "dine_in",
+      table: "T1",
     customerName: "علی",
   };
 
@@ -494,6 +511,7 @@ describe("buildManualOrderBody pointsToRedeem (#323)", () => {
     isEmployee: false,
     items: LINES,
     type: "dine_in",
+      table: "T1",
     customerName: "علی",
   };
 
