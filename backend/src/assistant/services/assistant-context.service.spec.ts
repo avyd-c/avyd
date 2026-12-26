@@ -198,7 +198,7 @@ function setupOrderInvalidation() {
       }),
     } as never,
     // #322: these tests never complete an order through the loyalty path.
-    { earnForCompletedOrder: jest.fn() } as never,
+    { earnForCompletedOrder: jest.fn(), restoreRedemption: jest.fn() } as never,
     cache as never,
   );
   return {

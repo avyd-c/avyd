@@ -305,10 +305,11 @@ export function memoryEntitiesFromArgs(
     const value = text(id);
     if (value) candidates.push({ kind, id: value, label: text(label) });
   };
-  add('menu', resolved.menuId, proposed.menuName);
-  add('category', resolved.categoryId, proposed.categoryName);
-  add('item', resolved.menuItemId, proposed.itemName);
-  add('inventory', resolved.itemId, proposed.itemName);
+  if (proposed.menuName) add('menu', resolved.menuId, proposed.menuName);
+  if (proposed.categoryName)
+    add('category', resolved.categoryId, proposed.categoryName);
+  if (proposed.itemName) add('item', resolved.menuItemId, proposed.itemName);
+  if (proposed.itemName) add('inventory', resolved.itemId, proposed.itemName);
   if (Array.isArray(resolved.itemIds)) {
     // Only the id the name resolved to is labelled with it; ids the model
     // already passed keep no label rather than all being called the same name.
@@ -320,7 +321,10 @@ export function memoryEntitiesFromArgs(
     for (const raw of resolved.itemIds) {
       const id = typeof raw === 'string' ? raw : '';
       if (!id) continue;
-      add('item', id, proposedIds.has(id) ? '' : proposed.itemName);
+      // Only ids that were resolved from a name (not passed directly by the
+      // model) are verified; direct ids stay out of memory (#581).
+      if (proposedIds.has(id)) continue;
+      add('item', id, proposed.itemName);
     }
   }
   const byKey = new Map<string, AssistantMemoryEntity>();

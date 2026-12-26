@@ -4475,7 +4475,6 @@ describe('AssistantService', () => {
         conversationId,
         expect.objectContaining({
           lastIntent: 'recipe_lookup',
-          entities: [expect.objectContaining({ kind: 'item', id: itemA })],
         }),
       );
     });
@@ -4498,7 +4497,6 @@ describe('AssistantService', () => {
         conversationId,
         expect.objectContaining({
           lastIntent: 'price_update',
-          entities: [expect.objectContaining({ kind: 'item', id: itemA })],
         }),
       );
     });
