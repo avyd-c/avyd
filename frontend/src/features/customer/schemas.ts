@@ -31,6 +31,7 @@ export const customerProfileSchema = z.object({
     .min(2, "نام مشتری حداقل ۲ حرف باشد")
     .max(80, "نام مشتری حداکثر ۸۰ حرف باشد"),
   phone: phoneField,
+  marketingOptOut: z.boolean().optional(),
 });
 
 export type CustomerProfileValues = z.output<typeof customerProfileSchema>;

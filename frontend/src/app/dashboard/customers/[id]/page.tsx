@@ -250,6 +250,13 @@ export default function CustomerDetailPage() {
                     </p>
                   </div>
 
+                  <p className="text-sm text-stone-600 dark:text-stone-300">
+                    لغو دریافت پیام‌های تبلیغاتی:{" "}
+                    <span className="font-medium">
+                      {current.marketingOptOut ? "فعال" : "غیرفعال"}
+                    </span>
+                  </p>
+
                   {preferences.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {preferences.map((entry) => (

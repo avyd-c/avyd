@@ -37,6 +37,7 @@ export function CustomerForm({
       id: customer?._id ?? "",
       name: customer?.name ?? "",
       phone: customer?.phone ?? "",
+      marketingOptOut: customer?.marketingOptOut ?? false,
     },
     mode: "onChange",
   });
@@ -51,6 +52,7 @@ export function CustomerForm({
                 id: target.id,
                 name: values.name,
                 phone: values.phone,
+                marketingOptOut: values.marketingOptOut,
               }),
             ).unwrap()
           : await dispatch(
@@ -86,6 +88,15 @@ export function CustomerForm({
           dir="ltr"
           inputMode="tel"
         />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-200 cursor-pointer">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded border-stone-300 dark:border-white/10 text-ember-500 focus:ring-ember-500"
+            {...form.register("marketingOptOut")}
+          />
+          لغو دریافت پیام‌های تبلیغاتی (کمپین)
+        </label>
+
         <p className="text-xs text-stone-500 dark:text-stone-400">
           شماره با پیش‌شماره +98 یا 0098 و با ارقام فارسی هم پذیرفته می‌شود و
           نهایتاً به شکل{" "}
