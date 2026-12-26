@@ -22,6 +22,8 @@ export interface SmtpConfig {
   // The name announced with EHLO/HELO. Left unset unless an operator names it:
   // see the impersonation note in `transportOptions()` before changing that.
   heloName?: string;
+  // Bounded send: connection/greeting/socket timeouts (ms).
+  timeoutMs?: number;
 }
 
 // Submission (STARTTLS) is the default port; 465 is what `SMTP_SECURE=true`
@@ -50,6 +52,13 @@ function toPort(raw: string | undefined): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PORT;
 }
 
+const DEFAULT_SMTP_TIMEOUT_MS = 10000;
+
+function toTimeout(raw: string | undefined): number | undefined {
+  const parsed = Number.parseInt(blank(raw), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 // `process.env` is read here and never at import time, because
 // `MessagingModule.register()` builds its adapters while `app.module.ts` is
 // being required, which happens before `dotenv.config()` in `main.ts`.
@@ -64,6 +73,7 @@ function fromEnv(): SmtpConfig {
     from: blank(process.env.SMTP_FROM),
     fromName: blank(process.env.SMTP_FROM_NAME) || undefined,
     heloName: blank(process.env.SMTP_HELO_NAME) || undefined,
+    timeoutMs: toTimeout(process.env.SMTP_TIMEOUT_MS),
   };
 }
 
@@ -212,6 +222,11 @@ export class SmtpEmailAdapter implements ChannelAdapter {
     if (config.heloName) {
       options.name = config.heloName;
     }
+
+    const timeout = config.timeoutMs ?? DEFAULT_SMTP_TIMEOUT_MS;
+    options.connectionTimeout = timeout;
+    options.greetingTimeout = timeout;
+    options.socketTimeout = timeout;
 
     return options;
   }
