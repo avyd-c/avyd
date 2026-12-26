@@ -1275,8 +1275,13 @@ export class AssistantService {
     if (raw.length <= ASSISTANT_TOOL_RESULT_MAX_CHARS) {
       return { content: raw, truncated: false };
     }
+    // Keep the upstream payload valid JSON: a bare slice plus an ellipsis is
+    // not parseable by the model. Wrap the prefix in an envelope instead (#580).
     return {
-      content: `${raw.slice(0, ASSISTANT_TOOL_RESULT_MAX_CHARS)} …`,
+      content: JSON.stringify({
+        truncated: true,
+        partial: raw.slice(0, ASSISTANT_TOOL_RESULT_MAX_CHARS),
+      }),
       truncated: true,
     };
   }
