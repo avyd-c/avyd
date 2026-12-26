@@ -328,7 +328,10 @@ export class UserService {
     // #137: logos store Media ids; the file survives replacement (DELETE
     // /media/:id owns it now). Resolve the incoming value pre-write.
     let freshMediaId: string | undefined;
-    if (typeof dto.logo === 'string' && dto.logo !== '') {
+    if (dto.logo === '') {
+      // Explicit clear (#597): an empty logo means "remove it", not "leave it".
+      updates.logo = null as never;
+    } else if (typeof dto.logo === 'string' && dto.logo !== '') {
       const resolved = await this.resolveLogoForRead(user.logo);
       const out = await this.resolveLogoToStore(userId, dto.logo, {
         raw: user.logo,
@@ -336,7 +339,7 @@ export class UserService {
       });
       updates.logo = out.stored;
       freshMediaId = out.freshMediaId;
-    } else if (!dto.logo && user.logo) {
+    } else if (dto.logo === undefined && user.logo) {
       updates.logo = user.logo;
     }
 
@@ -428,7 +431,10 @@ export class UserService {
 
     // #137: same Media-id write path as updateUserInfo; no file deletes.
     let freshMediaId: string | undefined;
-    if (typeof dto.logo === 'string' && dto.logo !== '') {
+    if (dto.logo === '') {
+      // Explicit clear (#597): an empty logo means "remove it", not "leave it".
+      updates.logo = null as never;
+    } else if (typeof dto.logo === 'string' && dto.logo !== '') {
       const resolved = await this.resolveLogoForRead(user.logo);
       const out = await this.resolveLogoToStore(userId, dto.logo, {
         raw: user.logo,
@@ -436,7 +442,7 @@ export class UserService {
       });
       updates.logo = out.stored;
       freshMediaId = out.freshMediaId;
-    } else if (!dto.logo && user.logo) {
+    } else if (dto.logo === undefined && user.logo) {
       updates.logo = user.logo;
     }
 
