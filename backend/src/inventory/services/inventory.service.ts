@@ -575,7 +575,7 @@ export class InventoryService {
     const item = await this.findOwnedItem(userId, itemId);
     const [batches, transactions] = await Promise.all([
       this.prisma.stockBatch.findMany({
-        where: { itemId: item.id },
+        where: { itemId: item.id, userId },
         orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.inventoryTransaction.findMany({
@@ -1754,7 +1754,7 @@ export class InventoryService {
     await this.assertInventoryAllowed(userId);
     const item = await this.findOwnedItem(userId, itemId);
     const batches = await this.prisma.stockBatch.findMany({
-      where: { itemId: item.id, remainingQty: { gt: 0 } },
+      where: { itemId: item.id, userId, remainingQty: { gt: 0 } },
       orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
     });
     const availableQty = batches.reduce(
