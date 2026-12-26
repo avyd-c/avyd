@@ -2632,8 +2632,11 @@ export class AssistantService {
       throw new BadRequestException('assistant.invalid_tool_args');
     }
 
+    // Ownership is checked for every proposed id, not just the first
+    // MAX_ACTION_CHANGES: a foreign id smuggled past the cap must still be
+    // rejected (menu.item_not_found) instead of silently ignored.
     const owned: PopulatedItem[] = [];
-    for (const id of [...ids].slice(0, MAX_ACTION_CHANGES)) {
+    for (const id of [...ids]) {
       const item = await this.itemRepository.findOwnedItemById(userId, id);
       // A foreign item is reported as absent, never as forbidden: telling a
       // model or an owner that an id exists elsewhere is a leak, and telling
@@ -2641,7 +2644,7 @@ export class AssistantService {
       if (!item) throw new NotFoundException('menu.item_not_found');
       owned.push(item);
     }
-    return owned;
+    return owned.slice(0, MAX_ACTION_CHANGES);
   }
 
   /**

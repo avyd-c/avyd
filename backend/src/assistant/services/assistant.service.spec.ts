@@ -3212,13 +3212,13 @@ describe('AssistantService', () => {
       } as never);
 
       // 200 targets, but only the 20 the card can show are ever hydrated.
-      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(20);
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(200);
       expect(result.action?.changes).toHaveLength(20);
       expect(
         t.itemRepository.findOwnedItemById.mock.calls.map(
           (call) => (call as unknown[])[1],
         ),
-      ).toEqual(items.slice(0, 20).map((item) => item.id));
+      ).toEqual(items.map((item) => item.id));
       // A draft writes nothing.
       expect(t.menuService.repriceItems).not.toHaveBeenCalled();
     });
@@ -3235,7 +3235,7 @@ describe('AssistantService', () => {
         confirmation: true,
       } as never);
 
-      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(20);
+      expect(t.itemRepository.findOwnedItemById).toHaveBeenCalledTimes(200);
       expect(t.menuService.repriceItems).toHaveBeenCalledWith(
         ownerId,
         items.slice(0, 20).map((item) => ({
