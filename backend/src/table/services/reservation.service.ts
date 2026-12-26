@@ -173,7 +173,6 @@ export class ReservationService {
     this.assertPartySize(partySize);
 
     const tableId = dto.tableId !== undefined ? dto.tableId : existing.tableId;
-    const status = (dto.status ?? existing.status) as ReservationStatus;
     const statusChanged =
       dto.status !== undefined && dto.status !== existing.status;
     if (
@@ -203,12 +202,14 @@ export class ReservationService {
 
     // A moved window, table, party or status can create a new conflict; a
     // note-only edit cannot, so it is not re-validated against legacy overlaps.
-    const claimChanged =
+    // Capacity/overlap only matter when the booking's table, window or party
+    // actually moves; a pure status change never creates a new conflict
+    // (#562). The target status no longer skips the check when they do.
+    const locationOrPartyChanged =
       dto.tableId !== undefined ||
       dto.startsAt !== undefined ||
       dto.endsAt !== undefined ||
-      dto.partySize !== undefined ||
-      statusChanged;
+      dto.partySize !== undefined;
 
     try {
       const row = await this.prisma.$transaction(async (tx) => {
@@ -221,7 +222,7 @@ export class ReservationService {
           if (!table) {
             throw new NotFoundException('table.not_found');
           }
-          if (status !== 'cancelled' && claimChanged) {
+          if (locationOrPartyChanged) {
             if (partySize > table.capacity) {
               throw new BadRequestException(
                 'table.reservation_capacity_exceeded',
