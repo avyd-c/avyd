@@ -104,6 +104,7 @@ export default function PlansPage() {
         onClose={() => setEditing(null)}
         title="ویرایش پلن"
         maxWidth="max-w-lg"
+        canClose={!pending}
       >
         {editing && (
           <EditPlanForm plan={editing} onClose={() => setEditing(null)} />
