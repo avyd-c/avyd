@@ -248,6 +248,9 @@ export function buildManualOrderBody(
   // well-formed positive integer and rejects the rest.
   const points = parsePointsToRedeem(input.pointsToRedeem);
   if (points.error) return { error: points.error };
+  if (type === "dine_in" && !table) {
+    return { error: "برای سفارش حضوری شماره میز الزامی است." };
+  }
   // Employee calls never carry a register: the server resolves it from the
   // caller's own open shift. An owner call carries it only when picked.
   const cashRegisterId = input.isEmployee
