@@ -181,7 +181,7 @@ export default function MainFooter() {
               aria-label="نماد اعتماد الکترونیکی"
               dangerouslySetInnerHTML={{
                 __html:
-                  "<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9366148&Code=wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ' alt='' style='cursor:pointer' code='wGtONAon2xY4AHxZLYeGHtd6oNOGpweJ'></a>",
+                  "<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9512093&Code=MSvf5fqThPpIBXp1qwAEKE4agzldtGeN'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9512093&Code=MSvf5fqThPpIBXp1qwAEKE4agzldtGeN' alt='' style='cursor:pointer' code='MSvf5fqThPpIBXp1qwAEKE4agzldtGeN'></a>",
               }}
             />
           </div>
