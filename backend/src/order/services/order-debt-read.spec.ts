@@ -32,8 +32,12 @@ function setup() {
     { record: jest.fn() } as never,
     // #277: these tests read debts, never create an order.
     { resolveOrderTable: jest.fn() } as never,
-    // #322: these tests read debts, never complete an order.
-    { earnForCompletedOrder: jest.fn() } as never,
+    // #322: these tests read debts, never complete an order; #549: they
+    // never cancel one either, so no redemption is restored.
+    {
+      earnForCompletedOrder: jest.fn(),
+      restoreRedemption: jest.fn(),
+    } as never,
   );
   return { service, orderRepository };
 }

@@ -234,10 +234,13 @@ describe('CustomerDataRepository', () => {
         customerName: ERASED_CUSTOMER_NAME,
         customerPhone: '',
         notes: '',
+        // #569: previously unlinked same-phone orders are linked to the
+        // tombstoned customer so a replay still counts them by customerId.
+        customerId,
       });
     });
 
-    it('clears only the phone on the matching debts', async () => {
+    it('clears the phone and links the matching debts to the erased customer (#569)', async () => {
       const ctx = setup();
       const phone = '09123456789';
 
@@ -248,7 +251,9 @@ describe('CustomerDataRepository', () => {
         userId: ownerId,
         OR: [{ customerId }, { customerId: null, customerPhone: phone }],
       });
-      expect(args.data).toEqual({ customerPhone: '' });
+      // #569: linked by customerId as well as phone-cleared, so the retained
+      // count survives a replay after the phone half of the match is gone.
+      expect(args.data).toEqual({ customerPhone: '', customerId });
     });
 
     it('counts the financial rows that stay, scoped to the tenant', async () => {

@@ -220,7 +220,11 @@ export class CustomerDataRepository {
     return count;
   }
 
-  /** Clears the stored phone on the debts of the erased customer. */
+  /**
+   * Clears the stored phone on the debts of the erased customer and links
+   * previously unlinked same-phone debts to it (#569), exactly as the order
+   * anonymizer above, so replay counts stay stable.
+   */
   async anonymizeDebtsOfCustomer(
     userId: string,
     customerId: string,

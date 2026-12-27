@@ -127,6 +127,12 @@ function setup() {
     fn(prisma),
   );
   const cache = { del: jest.fn().mockResolvedValue(undefined) };
+  const loyaltyService = {
+    // #322: expiry cancels, it never completes, so no points are earned.
+    earnForCompletedOrder: jest.fn().mockResolvedValue(undefined),
+    // #549: cancelling an expired order restores any redeemed points.
+    restoreRedemption: jest.fn().mockResolvedValue(undefined),
+  };
   const pushService = {
     notifyOrderCreated: jest.fn().mockResolvedValue(undefined),
     notifyOrderStatusChanged: jest.fn().mockResolvedValue(undefined),
@@ -155,8 +161,7 @@ function setup() {
     auditService as never,
     // #277: expiry never resolves a table.
     { resolveOrderTable: jest.fn() } as never,
-    // #322: expiry cancels, it never completes, so no points are earned.
-    { earnForCompletedOrder: jest.fn() } as never,
+    loyaltyService as never,
     cache as never,
   );
   return {
@@ -166,6 +171,7 @@ function setup() {
     auditService,
     prisma,
     pushService,
+    loyaltyService,
   };
 }
 
@@ -232,6 +238,13 @@ describe('OrderService.expirePendingOrder', () => {
         }),
       }),
       expect.anything(),
+    );
+    // #549: the expiry cancellation restores any points the order redeemed,
+    // inside the same transaction as the status move.
+    expect(ctx.loyaltyService.restoreRedemption).toHaveBeenCalledTimes(1);
+    expect(ctx.loyaltyService.restoreRedemption).toHaveBeenCalledWith(
+      expect.anything(),
+      orderId,
     );
     // #223: one push for the committed automatic cancellation, after the
     // transaction that moved the order.
@@ -316,6 +329,8 @@ describe('OrderService.expirePendingOrder', () => {
     );
     await ctx.service.expirePendingOrder(ownerId, orderId, REASON);
     expect(ctx.inventoryService.returnAllocations).toHaveBeenCalledTimes(1);
+    // #549: the points restore is likewise exactly once.
+    expect(ctx.loyaltyService.restoreRedemption).toHaveBeenCalledTimes(1);
     // A second sweep is a no-op, so the owner is not notified twice.
     expect(ctx.pushService.notifyOrderStatusChanged).toHaveBeenCalledTimes(1);
   });
@@ -353,6 +368,8 @@ describe('OrderService.expirePendingOrder', () => {
     // No audit row (and the inbox message is the sweep's post-commit job,
     // covered in its own spec).
     expect(ctx.auditService.record).not.toHaveBeenCalled();
+    // #549: the lost race throws before the restore, so the winner owns it.
+    expect(ctx.loyaltyService.restoreRedemption).not.toHaveBeenCalled();
     // The losing runner never announces the cancellation the winner owns.
     expect(ctx.pushService.notifyOrderStatusChanged).not.toHaveBeenCalled();
   });
@@ -392,5 +409,6 @@ describe('OrderService.expirePendingOrder', () => {
     // no audit row when the credit failed.
     expect(ctx.orderRepository.applyStatusChange).not.toHaveBeenCalled();
     expect(ctx.auditService.record).not.toHaveBeenCalled();
+    expect(ctx.loyaltyService.restoreRedemption).not.toHaveBeenCalled();
   });
 });
