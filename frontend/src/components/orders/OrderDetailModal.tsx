@@ -21,13 +21,18 @@ import {
   formatFaDateTime,
   orderStatusLabel,
   orderTypeLabel,
-  ownerAllowedNext,
   STATUS_ACTION_LABEL,
 } from "@/features/order/constants";
+import {
+  ownerAdvanceLabel,
+  ownerCanCancel,
+  ownerFlowSteps,
+} from "@/features/order/flow";
 import {
   changeOrderStatus,
   getOrder,
   refundOrder,
+  type ChangeOrderStatusBody,
 } from "@/store/order/action";
 import { clearCurrent } from "@/store/order/orderSlice";
 import { detailForId } from "@/store/order/detail-state";
@@ -197,6 +202,53 @@ export default function OrderDetailModal({
       });
   };
 
+  /**
+   * One primary action for the simplified owner flow: dispatch the server-valid
+   * chain step by step (each call is a real transition the server re-validates),
+   * carrying the prep estimate on the first step only. If a later step fails
+   * after earlier ones landed, show the error and reload the detail + board so
+   * the partially advanced state is shown honestly instead of claiming the
+   * final status.
+   */
+  const advance = async () => {
+    if (!detail || pendingAction !== null || etaInvalid) return;
+    const orderId = detail.id;
+    const steps = ownerFlowSteps(detail.status);
+    if (steps.length === 0) return;
+    setPendingAction(steps[0]);
+    let completedSteps = 0;
+    let lastResponse: unknown;
+    try {
+      for (let index = 0; index < steps.length; index += 1) {
+        const body: ChangeOrderStatusBody = {
+          orderId,
+          to: steps[index],
+          ...(index === 0 && etaToSend !== undefined
+            ? { etaMinutes: etaToSend }
+            : {}),
+        };
+        try {
+          lastResponse = await dispatch(changeOrderStatus(body)).unwrap();
+        } catch (err) {
+          notifyError(err, "تغییر وضعیت انجام نشد");
+          if (completedSteps > 0) {
+            dispatch(getOrder(orderId));
+            onChanged();
+          }
+          return;
+        }
+        completedSteps += 1;
+      }
+      notifySuccess(
+        (lastResponse as { message?: string })?.message,
+        "وضعیت سفارش به‌روزرسانی شد"
+      );
+      onChanged();
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
   const confirmCancellation = () => {
     run("cancelled", cancelReason.trim());
   };
@@ -250,7 +302,9 @@ export default function OrderDetailModal({
       });
   };
 
-  const next = detail ? ownerAllowedNext(detail.status) : [];
+  const advanceSteps = detail ? ownerFlowSteps(detail.status) : [];
+  const advanceLabel = detail ? ownerAdvanceLabel(detail.status) : null;
+  const canCancel = detail ? ownerCanCancel(detail.status) : false;
   const busy = pendingAction !== null || etaInvalid;
 
   return (
@@ -530,7 +584,9 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            {(next.length > 0 || (detail.refundable ?? 0) > 0) && (
+            {(advanceSteps.length > 0 ||
+              canCancel ||
+              (detail.refundable ?? 0) > 0) && (
               <div className="flex flex-wrap gap-2 justify-end">
                 {(detail.refundable ?? 0) > 0 && (
                   <Button
@@ -543,32 +599,29 @@ export default function OrderDetailModal({
                     بازپرداخت
                   </Button>
                 )}
-                {next.map((to) =>
-                  to === "cancelled" ? (
-                    <Button
-                      key={to}
-                      variant="destructive"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setConfirmCancel(true)}
-                    >
-                      {STATUS_ACTION_LABEL[to]}
-                    </Button>
-                  ) : (
-                    <Button
-                      key={to}
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => run(to)}
-                    >
-                      {to === "confirmed" ? (
-                        <CheckCircle2 size={16} className="ms-1" />
-                      ) : (
-                        <Loader2 size={16} className="ms-1" />
-                      )}
-                      {STATUS_ACTION_LABEL[to]}
-                    </Button>
-                  )
+                {advanceLabel && advanceSteps.length > 0 && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void advance()}
+                  >
+                    {detail.status === "pending" ? (
+                      <CheckCircle2 size={16} className="ms-1" />
+                    ) : (
+                      <Loader2 size={16} className="ms-1" />
+                    )}
+                    {advanceLabel}
+                  </Button>
+                )}
+                {canCancel && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setConfirmCancel(true)}
+                  >
+                    {STATUS_ACTION_LABEL.cancelled}
+                  </Button>
                 )}
               </div>
             )}
