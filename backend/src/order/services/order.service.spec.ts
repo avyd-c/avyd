@@ -295,6 +295,7 @@ function setup(cache?: unknown) {
     requireOwned: jest.fn(),
     resolveOrCreateByPhone: jest.fn().mockResolvedValue(randomUUID()),
     linkDebtsByPhone: jest.fn().mockResolvedValue(0),
+    list: jest.fn().mockResolvedValue({ items: [], total: 0 }),
   };
   // #201: the settlement audit trail. A resolved id keeps the transaction
   // callback shape identical to production.
@@ -7965,6 +7966,90 @@ describe('OrderService', () => {
           expect.anything(),
         );
       });
+    });
+  });
+
+  describe('lookupCustomer', () => {
+    it('asserts the orders plan feature and forwards the tenant and search', async () => {
+      const ctx = setup();
+      const customerId = randomUUID();
+      ctx.customerService.list.mockResolvedValue({
+        items: [
+          {
+            id: customerId,
+            _id: customerId,
+            name: 'سارا',
+            phone: '09123456789',
+            notes: 'یادداشت داخلی',
+            preferences: { allergies: ['nuts'] },
+          },
+        ],
+        total: 1,
+      });
+
+      const result = await ctx.service.lookupCustomer(ownerId, ' 0912 ');
+
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+      expect(ctx.customerService.list).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({ search: '0912', page: 1, limit: 10 }),
+      );
+      // Only the minimal selection fields cross the orders surface.
+      expect(result).toEqual([
+        { id: customerId, name: 'سارا', phone: '09123456789' },
+      ]);
+      expect(result[0]).not.toHaveProperty('notes');
+      expect(result[0]).not.toHaveProperty('preferences');
+      expect(result[0]).not.toHaveProperty('_id');
+    });
+
+    it('coerces malformed row fields without throwing', async () => {
+      const ctx = setup();
+      const sparseId = randomUUID();
+      ctx.customerService.list.mockResolvedValue({
+        items: [
+          {
+            id: sparseId,
+            name: null,
+            phone: 9123456789,
+            notes: 'ignored',
+          },
+        ],
+        total: 1,
+      });
+
+      const result = await ctx.service.lookupCustomer(ownerId, '0912');
+
+      expect(result).toEqual([{ id: sparseId, name: '', phone: '9123456789' }]);
+    });
+
+    it('returns an empty list for a blank term without reading customers', async () => {
+      const ctx = setup();
+
+      const result = await ctx.service.lookupCustomer(ownerId, '   ');
+
+      expect(result).toEqual([]);
+      expect(ctx.customerService.list).not.toHaveBeenCalled();
+      // The plan gate still runs before the blank shortcut.
+      expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+        ownerId,
+        'orders',
+      );
+    });
+
+    it('propagates the plan gate before reading any customer', async () => {
+      const ctx = setup();
+      ctx.planLimits.assertFeatureAllowed.mockRejectedValue(
+        new ForbiddenException('subscription.feature_not_available'),
+      );
+
+      const failure = ctx.service.lookupCustomer(ownerId, '0912');
+
+      await expect(failure).rejects.toBeInstanceOf(ForbiddenException);
+      expect(ctx.customerService.list).not.toHaveBeenCalled();
     });
   });
 });

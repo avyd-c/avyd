@@ -9,6 +9,7 @@ import {
   type LineSelection,
 } from "@/features/order/line-options";
 import { parseTip, type TenderMethod } from "@/features/order/payment";
+import { buildCustomerLookupQuery } from "@/features/order/customer-lookup";
 
 /**
  * One single-select pick on an order line. Must exactly match a group and an
@@ -466,6 +467,29 @@ export const getOrder = createAsyncThunk(
   async (id: string, ThunkAPI) => {
     try {
       const response = await api.get(`/order/${encodeURIComponent(id)}`);
+      return response.data;
+    } catch (error) {
+      return handleError(error as ErrorResponse, ThunkAPI);
+    }
+  }
+);
+
+/**
+ * POS credit-payment prior-customer lookup (`GET /order/customer-lookup`).
+ * Deliberately has no slice/reducer cases: the POS keeps its own local
+ * searching/suggestions state and must not flip the shared `order.pending`
+ * flag that other order views use. The query comes from the pure helper, so
+ * callers cannot send undeclared params or a term below the minimum.
+ */
+export const lookupOrderCustomers = createAsyncThunk(
+  "order/lookupOrderCustomers",
+  async (search: string, ThunkAPI) => {
+    const query = buildCustomerLookupQuery(search);
+    if (!query) return { data: [] };
+    try {
+      const response = await api.get("/order/customer-lookup", {
+        params: query,
+      });
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

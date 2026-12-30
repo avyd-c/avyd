@@ -18,9 +18,16 @@ import {
   buildManualOrderBody,
   createManualOrder,
   getOrder,
+  lookupOrderCustomers,
   registerTender,
   type OrderLineSelection,
 } from "@/store/order/action";
+import {
+  CUSTOMER_LOOKUP_DEBOUNCE_MS,
+  buildCustomerLookupQuery,
+  parseCustomerLookupResponse,
+  type CustomerLookupRow,
+} from "@/features/order/customer-lookup";
 import {
   clearPayment,
   type OrderCreateResultType,
@@ -153,6 +160,18 @@ export default function StaffPosPage() {
   } | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  // Credit-payment prior-customer lookup runs on local state only: suggestions
+  // must not disturb the shared `order.pending` used by the order board.
+  const [customerSuggestions, setCustomerSuggestions] = useState<
+    CustomerLookupRow[]
+  >([]);
+  const [customerLookupStatus, setCustomerLookupStatus] = useState<
+    "idle" | "searching" | "ready" | "error"
+  >("idle");
+  const customerLookupRequestRef = useRef(0);
+  // Holds the just-selected phone so its own state update does not reopen the
+  // suggestions list; editing the field clears it again.
+  const skipCustomerLookupRef = useRef<string | null>(null);
   const [notes, setNotes] = useState("");
   // Optional fields (name/phone/discount/tip/notes) and the charge estimate
   // live in one on-demand panel so the default sale surface stays lean.
@@ -326,6 +345,66 @@ export default function StaffPosPage() {
     tip: tipParsed.tip ?? 0,
   });
   const creditSelected = paymentMethod === "credit";
+
+  // POS credit lookup: debounce the typed phone (or name) while the credit
+  // method is active and the extras panel is open. Only the latest request may
+  // update the list — an out-of-order answer is dropped by request id/active.
+  // Clearing suggestions lives in the event handlers (phone edit, method
+  // change, panel toggle, form reset), not in this effect body.
+  useEffect(() => {
+    if (!creditSelected || !extrasOpen) return;
+    const query = buildCustomerLookupQuery(customerPhone);
+    if (!query) return;
+    if (skipCustomerLookupRef.current === query.search) return;
+    const requestId = ++customerLookupRequestRef.current;
+    let active = true;
+    const timer = setTimeout(() => {
+      setCustomerLookupStatus("searching");
+      dispatch(lookupOrderCustomers(query.search))
+        .unwrap()
+        .then((payload) => {
+          if (!active || customerLookupRequestRef.current !== requestId) {
+            return;
+          }
+          setCustomerSuggestions(parseCustomerLookupResponse(payload));
+          setCustomerLookupStatus("ready");
+        })
+        .catch(() => {
+          if (!active || customerLookupRequestRef.current !== requestId) {
+            return;
+          }
+          setCustomerSuggestions([]);
+          setCustomerLookupStatus("error");
+        });
+    }, CUSTOMER_LOOKUP_DEBOUNCE_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [creditSelected, extrasOpen, customerPhone, dispatch]);
+
+  const resetCustomerLookup = () => {
+    customerLookupRequestRef.current += 1;
+    skipCustomerLookupRef.current = null;
+    setCustomerSuggestions([]);
+    setCustomerLookupStatus("idle");
+  };
+
+  /**
+   * An explicit suggestion click is the cashier choosing this customer, so
+   * both fields are replaced from the record rather than merged with a stale
+   * typed name. The chosen phone is skipped by the effect so the list closes
+   * and does not immediately re-open for the same value.
+   */
+  const selectCustomerSuggestion = (suggestion: CustomerLookupRow) => {
+    customerLookupRequestRef.current += 1;
+    skipCustomerLookupRef.current = suggestion.phone.trim();
+    setCustomerPhone(suggestion.phone);
+    setCustomerName(suggestion.name);
+    setCustomerSuggestions([]);
+    setCustomerLookupStatus("idle");
+  };
+
   const extraOptionLabels = [
     customerName.trim() ? "نام مشتری" : null,
     customerPhone.trim() ? "تلفن مشتری" : null,
@@ -423,6 +502,7 @@ export default function StaffPosPage() {
     setPickerNotice(null);
     setCustomerName("");
     setCustomerPhone("");
+    resetCustomerLookup();
     setNotes("");
     setExtrasOpen(false);
     setPaymentMethod("");
@@ -1328,6 +1408,7 @@ export default function StaffPosPage() {
                 onClick={() => {
                   const next =
                     paymentMethod === m.value && !isEmployee ? "" : m.value;
+                  if (next !== paymentMethod) resetCustomerLookup();
                   setPaymentMethod(next);
                   // Credit sales require the customer phone, so open the
                   // optional panel right where the phone field lives.
@@ -1362,7 +1443,10 @@ export default function StaffPosPage() {
               id="pos-extras-toggle"
               aria-expanded={extrasOpen}
               aria-controls="pos-extras-panel"
-              onClick={() => setExtrasOpen((open) => !open)}
+              onClick={() => {
+                if (extrasOpen) resetCustomerLookup();
+                setExtrasOpen((open) => !open);
+              }}
               className="w-full flex items-start justify-between gap-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-2.5 text-start transition-colors motion-reduce:transition-none hover:border-ember-500 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
             >
               <span className="min-w-0 flex-1">
@@ -1438,7 +1522,10 @@ export default function StaffPosPage() {
                 <input
                   id="pos-customer-phone"
                   value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  onChange={(e) => {
+                    resetCustomerLookup();
+                    setCustomerPhone(e.target.value);
+                  }}
                   placeholder="تلفن مشتری"
                   aria-label="تلفن مشتری"
                   aria-required={creditSelected}
@@ -1455,6 +1542,59 @@ export default function StaffPosPage() {
                   >
                     برای فروش اعتباری، شماره تلفن مشتری الزامی است.
                   </p>
+                )}
+                {creditSelected && (
+                  <div className="mt-2 space-y-1" aria-live="polite">
+                    {customerLookupStatus === "searching" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        در حال جست‌وجوی مشتری قبلی...
+                      </p>
+                    )}
+                    {customerLookupStatus === "error" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        جست‌وجوی مشتری انجام نشد؛ شماره را دستی وارد کنید.
+                      </p>
+                    )}
+                    {customerLookupStatus === "ready" &&
+                      customerSuggestions.length === 0 && (
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          مشتری قبلی با این شماره پیدا نشد.
+                        </p>
+                      )}
+                    {customerSuggestions.length > 0 && (
+                      <ul
+                        aria-label="مشتریان قبلی"
+                        className="max-h-44 overflow-y-auto rounded-lg border border-stone-200 dark:border-white/10 bg-sand-50 dark:bg-night-900/40 divide-y divide-stone-200 dark:divide-white/10"
+                      >
+                        {customerSuggestions.map((suggestion) => (
+                          <li key={suggestion.id}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                selectCustomerSuggestion(suggestion)
+                              }
+                              className="w-full min-h-9 flex items-center justify-between gap-2 px-2.5 py-2 text-start transition-colors motion-reduce:transition-none hover:bg-ember-500/10 dark:hover:bg-ember-500/15 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm text-stone-800 dark:text-stone-100">
+                                  {suggestion.name || "بدون نام"}
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="block text-xs text-stone-500 dark:text-stone-400"
+                                >
+                                  {suggestion.phone}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-xs font-medium text-ember-700 dark:text-ember-200">
+                                انتخاب
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </div>
 

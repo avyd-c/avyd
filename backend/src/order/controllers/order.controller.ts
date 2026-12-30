@@ -29,6 +29,7 @@ import { SettleDebtDto } from '../dto/settle-debt.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
 import { RegisterTenderDto } from '../dto/register-tender.dto';
+import { LookupOrderCustomerDto } from '../dto/lookup-order-customer.dto';
 
 @Controller('/order')
 export class OrderController {
@@ -137,6 +138,24 @@ export class OrderController {
       employeeId,
     );
     return this.results.message(data, 'order.debt_fetched');
+  }
+
+  // POS credit-payment customer lookup. Declared before `/:id` so
+  // `customer-lookup` is not captured as an order id. Gated on `orders:write`
+  // (not `customers:read`): a cashier taking a credit sale may search prior
+  // customers of their tenant without being granted access to the CRM. The
+  // service keeps tenant scoping and the orders plan gate.
+  @Get('/customer-lookup')
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @RequireCapabilities('orders:write')
+  async lookupCustomer(
+    @Query() query: LookupOrderCustomerDto,
+    @User() user: payloadType,
+  ) {
+    const ownerId = user.ownerId || user.userId;
+    return this.results.data(
+      await this.orderService.lookupCustomer(ownerId, query.search),
+    );
   }
 
   @Get('/:id')

@@ -3,13 +3,13 @@
 <div dir="rtl">
 
 جدول کامل مسیرها، استخراج‌شده از **۳۹ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۱۷** — **۲۲۹ مسیر**.
+آخرین بازبینی: **۲۰۲۶-۱۲-۳۰** — **۲۳۰ مسیر**.
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۲۲۹).
+> (خروجی امروز: ۲۳۰).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -121,6 +121,7 @@
 | `/order/create` | POST | JWT — `user`, `admin`, `employee` | ۳۰/دقیقه |
 | `/order/debt` | GET | JWT | — |
 | `/order/debt/:orderId` | GET | JWT | — |
+| `/order/customer-lookup` | GET | JWT (کارمند: `orders:write`) | — |
 | `/order/:id` | GET | JWT | — |
 | `/order/:id/token` | GET | JWT | ۳۰/دقیقه |
 | `/order/status` | POST | JWT | ۳۰/دقیقه |
@@ -598,7 +599,7 @@
 | گزارش‌ها | `/reports/overview`، `/shift/performance`، `/shift/report` | `reports:read` |
 | انبار | GETهای `/inventory/*`، `/supplier`، `/purchase-order`، `/inventory-count` | `inventory:read` |
 | انبار | `POST /inventory/proposal/create`، نوشتن‌های `/supplier`، `/purchase-order` و `/inventory-count` | `inventory:write` |
-| سفارش | `/order/create`، `/order/status`، `/order/tender` | `orders:write` |
+| سفارش | `/order/create`، `/order/status`، `/order/tender`، `/order/customer-lookup` | `orders:write` |
 | سفارش | `/order/:id`، `/order/:id/token`، `/orders`، `/orders/summary`، `/orders/trend`، `/orders/feed` | `orders:read` |
 | بدهی | `/order/debt`، `/order/debt/:orderId` | `debts:read` |
 | بدهی | `POST /order/debt/settle` | `debts:write` |
@@ -618,7 +619,7 @@
 | `auth` | ۱۲ |
 | `user` | ۵ |
 | `menu` + `category` + `item` | ۱۴ |
-| `order` + `orders` | ۱۸ |
+| `order` + `orders` | ۱۹ |
 | `customer` | ۱۰ |
 | `inventory` + `recipe` | ۲۵ |
 | `supplier` | ۵ |
@@ -644,7 +645,7 @@
 | `campaign` | ۱۱ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۲۲۹** |
+| **جمع** | **۲۳۰** |
 
 ## به‌روزرسانی
 
