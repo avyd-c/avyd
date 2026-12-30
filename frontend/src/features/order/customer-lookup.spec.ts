@@ -16,10 +16,24 @@ describe("normalizeCustomerLookupSearch", () => {
     expect(normalizeCustomerLookupSearch("  سارا  ")).toBe("سارا");
   });
 
-  it("keeps non-digit characters for a name search", () => {
-    expect(normalizeCustomerLookupSearch("  +98 912 345 ")).toBe(
-      "+98 912 345",
+  it.each([
+    ["+98 912 345 6789", "09123456789"],
+    ["0098 912 345 6789", "09123456789"],
+    ["989123456789", "09123456789"],
+    ["9123456789", "09123456789"],
+    ["0912-345-6789", "09123456789"],
+    ["(0912) 345 6789", "09123456789"],
+    ["۰۹۱۲ ۳۴۵ ۶۷۸۹", "09123456789"],
+  ])("folds phone-like search %s to %s", (raw, expected) => {
+    expect(normalizeCustomerLookupSearch(raw)).toBe(expected);
+  });
+
+  it("preserves name searches and partial numeric typing", () => {
+    expect(normalizeCustomerLookupSearch("  سارا محمدی  ")).toBe(
+      "سارا محمدی",
     );
+    expect(normalizeCustomerLookupSearch("۰۹۱۲")).toBe("0912");
+    expect(normalizeCustomerLookupSearch("091")).toBe("091");
   });
 
   it("returns an empty string for non-string input", () => {
@@ -42,6 +56,12 @@ describe("buildCustomerLookupQuery", () => {
     expect(buildCustomerLookupQuery("۰۹")).toBeNull();
     expect(buildCustomerLookupQuery("علی")).toEqual({ search: "علی" });
     expect(buildCustomerLookupQuery("091")).toEqual({ search: "091" });
+  });
+
+  it("sends a canonical phone number for a formatted phone search", () => {
+    expect(buildCustomerLookupQuery("+98 912 345 6789")).toEqual({
+      search: "09123456789",
+    });
   });
 
   it("clips a pasted term to the backend's 80-character limit", () => {

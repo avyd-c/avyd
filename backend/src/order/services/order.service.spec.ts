@@ -8040,6 +8040,22 @@ describe('OrderService', () => {
       );
     });
 
+    it.each(['a', 'ab', '  ab  '])(
+      'returns an empty list for a too-short term (%p) without reading customers',
+      async (search) => {
+        const ctx = setup();
+
+        const result = await ctx.service.lookupCustomer(ownerId, search);
+
+        expect(result).toEqual([]);
+        expect(ctx.customerService.list).not.toHaveBeenCalled();
+        expect(ctx.planLimits.assertFeatureAllowed).toHaveBeenCalledWith(
+          ownerId,
+          'orders',
+        );
+      },
+    );
+
     it('propagates the plan gate before reading any customer', async () => {
       const ctx = setup();
       ctx.planLimits.assertFeatureAllowed.mockRejectedValue(

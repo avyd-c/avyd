@@ -392,32 +392,36 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            {canWriteOrders && (
+            {(canWriteOrders || detail.etaMinutes != null) && (
               <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="order-eta-minutes"
-                  className="text-sm font-medium text-stone-700 dark:text-stone-300"
-                >
-                  زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
-                </label>
-                <input
-                  id="order-eta-minutes"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={480}
-                  step={1}
-                  dir="ltr"
-                  value={etaInput}
-                  onChange={(e) => setEtaInput(e.target.value)}
-                  placeholder={
-                    detail.etaMinutes != null
-                      ? String(detail.etaMinutes)
-                      : "مثلاً ۲۵"
-                  }
-                  className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
-                />
-                {etaInvalid ? (
+                {canWriteOrders && (
+                  <>
+                    <label
+                      htmlFor="order-eta-minutes"
+                      className="text-sm font-medium text-stone-700 dark:text-stone-300"
+                    >
+                      زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
+                    </label>
+                    <input
+                      id="order-eta-minutes"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={480}
+                      step={1}
+                      dir="ltr"
+                      value={etaInput}
+                      onChange={(e) => setEtaInput(e.target.value)}
+                      placeholder={
+                        detail.etaMinutes != null
+                          ? String(detail.etaMinutes)
+                          : "مثلاً ۲۵"
+                      }
+                      className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
+                    />
+                  </>
+                )}
+                {canWriteOrders && etaInvalid ? (
                   <p className="text-red-500 dark:text-red-400 text-sm">
                     عدد صحیح ۱ تا ۴۸۰ وارد کنید
                   </p>

@@ -18,6 +18,7 @@ import {
   upgradeTargetForFeature,
 } from "@/store/subscription/format";
 import { isEmployeeRole } from "@/store/user/role";
+import { canUseCapability } from "@/features/employee/capabilities";
 import {
   PROPOSAL_KIND_OPTIONS,
   PROPOSAL_STATUS_OPTIONS,
@@ -60,9 +61,12 @@ type PageState = "loading" | "ready" | "error";
 export default function StockProposalsPage() {
   const dispatch = useAppDispatch();
   const { items, total, pending, error } = useAppSelector((s) => s.stockProposal);
-  const role = useAppSelector((s) => s.user.user?.role);
+  const user = useAppSelector((s) => s.user.user);
+  const role = user?.role;
   const inventoryItems = useAppSelector((s) => s.inventory.items);
   const isEmployee = isEmployeeRole(role);
+  const canWrite = canUseCapability(user, "inventory:write");
+  const canDecide = !isEmployee && canWrite;
   // `/subscription/me` resolves the caller's own row; for an employee that is
   // their (plan-less) staff identity, not the tenant's plan the backend
   // enforces. Staff pages skip the client gate instead of guessing «free».
@@ -146,10 +150,10 @@ export default function StockProposalsPage() {
   }, [status]);
 
   useEffect(() => {
-    if (!inventoryAllowed) return;
+    if (!inventoryAllowed || !canWrite) return;
     // Item dropdown for the employee propose form.
     dispatch(getInventoryItems({ includeInactive: false, page: 1, limit: 100 }));
-  }, [dispatch, inventoryAllowed]);
+  }, [dispatch, inventoryAllowed, canWrite]);
 
   const submitProposal = (values: CreateProposalValues) => {
     dispatch(createProposal(values))
@@ -244,7 +248,7 @@ export default function StockProposalsPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={!!rejectId}
+        isOpen={canDecide && !!rejectId}
         title="رد پیشنهاد"
         description="این پیشنهاد رد شود؟ هیچ سندی در دفتر انبار نوشته نمی‌شود."
         confirmText="بله، رد کن"
@@ -260,7 +264,7 @@ export default function StockProposalsPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             {pageTitle}
             <div className="flex items-center gap-2 flex-wrap">
-              {isEmployee && (
+              {isEmployee && canWrite && (
                 <Button
                   type="button"
                   size="sm"
@@ -281,8 +285,8 @@ export default function StockProposalsPage() {
             </div>
           </div>
 
-          {/* Employee-only propose form — owners never see it. */}
-          {isEmployee && showForm && (
+          {/* Employee-only propose form — requires inventory:write. */}
+          {isEmployee && canWrite && showForm && (
             <form
               onSubmit={form.handleSubmit(submitProposal)}
               className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 p-4"
@@ -445,13 +449,13 @@ export default function StockProposalsPage() {
                     <th className="px-4 py-3 text-center">وضعیت</th>
                     <th className="px-4 py-3 text-center">زمان</th>
                     {/* Owner-only decision column — never rendered for employees. */}
-                    {!isEmployee && <th className="px-4 py-3 text-center">اکشن</th>}
+                    {canDecide && <th className="px-4 py-3 text-center">اکشن</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={isEmployee ? 5 : 6} className="text-center py-6 text-stone-500 dark:text-stone-400">
+                      <td colSpan={canDecide ? 6 : 5} className="text-center py-6 text-stone-500 dark:text-stone-400">
                         پیشنهادی پیدا نشد
                       </td>
                     </tr>
@@ -485,7 +489,7 @@ export default function StockProposalsPage() {
                         <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
                           {formatFaDateTime(p.createdAt, { monthName: true })}
                         </td>
-                        {!isEmployee && (
+                        {canDecide && (
                           <td className="px-4 py-3 text-center">
                             {p.status === "pending" ? (
                               <div className="inline-flex items-center gap-1">

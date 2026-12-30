@@ -101,7 +101,6 @@ export default function DashboardPage() {
   const permissions = user?.permissions;
   const canReadOrders = canUseCapability(user, "orders:read");
   const canReadReports = canUseCapability(user, "reports:read");
-  const canReadInventory = canUseCapability(user, "inventory:read");
   const {
     orders,
     pending: orderPending,
@@ -148,11 +147,11 @@ export default function DashboardPage() {
     (currentPlan === null ||
       hasFeature(currentPlan.plan.limits, "inventory"));
   const ordersAllowed = planOrdersAllowed && canReadOrders;
-  const inventoryAllowed = planInventoryAllowed && canReadInventory;
-  // `/reports/overview` is gated on `reports:read` for the whole payload, so
-  // the report sections need both the plan feature and that grant.
-  const reportsOrdersAllowed = ordersAllowed && canReadReports;
-  const reportsInventoryAllowed = inventoryAllowed && canReadReports;
+  // `/reports/overview` is gated on `reports:read` for the whole payload (not
+  // `orders:read`/`inventory:read`), so a reports-only employee still sees
+  // the report sections the plan allows.
+  const reportsOrdersAllowed = planOrdersAllowed && canReadReports;
+  const reportsInventoryAllowed = planInventoryAllowed && canReadReports;
 
   /*
     `shifts`, `ratings` and `ratingsSummary` are deliberately absent: the home
@@ -641,7 +640,7 @@ export default function DashboardPage() {
             />
           )}
 
-          {!planInventoryAllowed && ordersAllowed && (
+          {!planInventoryAllowed && reportsOrdersAllowed && (
             <PlanUpgradePrompt
               title="انبارداری در پلن فعلی شما فعال نیست"
               description="برای دیدن ارزش موجودی، اقلام کم‌موجودی و بچ‌های نزدیک به انقضا پلن اشتراک خود را ارتقا دهید."

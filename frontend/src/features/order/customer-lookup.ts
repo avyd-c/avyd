@@ -1,4 +1,4 @@
-import { latinDigits } from "@/libs/phone";
+import { latinDigits, normalizeIranPhone } from "@/libs/phone";
 
 /**
  * POS credit-payment customer lookup (`GET /order/customer-lookup`).
@@ -29,14 +29,22 @@ export interface CustomerLookupQuery {
   search: string;
 }
 
+/** Digits plus common phone punctuation only; names keep their own characters. */
+const PHONE_LIKE = /^[0-9+()\s-]+$/;
+
 /**
  * Trim the typed term and fold Persian/Arabic-Indic digits to Latin, so
- * `۰۹۱۲...` and `0912...` search the same canonical customer phone. Other
- * characters (names, `+`, spaces) are left for the server's contains search.
+ * `۰۹۱۲...` and `0912...` search the same canonical customer phone. A
+ * phone-like term (`+98 …`, `0098…`, `98912…`, `912…`, separators and
+ * parentheses) is folded to canonical `09xxxxxxxxx`; partial numeric typing
+ * keeps its digits, and names are left for the server's contains search.
  */
 export function normalizeCustomerLookupSearch(raw: string): string {
   if (typeof raw !== "string") return "";
-  return latinDigits(raw).trim();
+  const normalized = latinDigits(raw).trim();
+  if (!normalized) return "";
+  if (PHONE_LIKE.test(normalized)) return normalizeIranPhone(normalized);
+  return normalized;
 }
 
 /**

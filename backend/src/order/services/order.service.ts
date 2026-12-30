@@ -1657,7 +1657,9 @@ export class OrderService {
   ): Promise<OrderCustomerLookupItem[]> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     const term = typeof search === 'string' ? search.trim() : '';
-    if (!term) return [];
+    // Mirrors the DTO's `@MinLength(3)`; keep the service safe when called
+    // directly with a blank or too-short term.
+    if (term.length < 3) return [];
     const query = Object.assign(new ListCustomersDto(), {
       search: term,
       page: 1,

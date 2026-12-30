@@ -63,6 +63,7 @@ import {
   loadErrorMessage,
   type LoadState,
 } from "@/features/dashboard/load-state";
+import OwnerOnlySettings from "@/components/settings/OwnerOnlySettings";
 
 /**
  * The three counters the server reports a live usage number for. Every other
@@ -738,51 +739,53 @@ export default function BillingPage() {
   });
 
   return (
-    <div className="space-y-6">
-      {/* هدر */}
-      <div>
-        <h1 className="text-2xl font-bold text-stone-900 dark:text-white">
-          صورت‌حساب
-        </h1>
-        <p className="text-stone-500 dark:text-stone-400">
-          اشتراک فعلی، محدودیت‌ها و مصرف ماه جاری.
-        </p>
-      </div>
-
-      {current && <ExpiryNotice snapshot={current} />}
-      {current ? (
-        <CurrentPlan snapshot={current} plans={plans} />
-      ) : (
-        <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 text-center">
-          <p
-            className={
-              error
-                ? "text-sm text-red-600 dark:text-red-400"
-                : "text-stone-500 dark:text-stone-400"
-            }
-          >
-            {error
-              ? error
-              : pending
-                ? "در حال دریافت اطلاعات اشتراک..."
-                : "اطلاعاتی برای نمایش وجود ندارد"}
+    <OwnerOnlySettings>
+      <div className="space-y-6">
+        {/* هدر */}
+        <div>
+          <h1 className="text-2xl font-bold text-stone-900 dark:text-white">
+            صورت‌حساب
+          </h1>
+          <p className="text-stone-500 dark:text-stone-400">
+            اشتراک فعلی، محدودیت‌ها و مصرف ماه جاری.
           </p>
         </div>
-      )}
 
-      <HistoryLedger
-        history={history}
-        plans={plans}
-        loadState={historyState}
-        error={historyError}
-        errorText={loadErrorMessage(
-          historyError,
-          "دریافت تاریخچه پرداخت‌ها انجام نشد"
+        {current && <ExpiryNotice snapshot={current} />}
+        {current ? (
+          <CurrentPlan snapshot={current} plans={plans} />
+        ) : (
+          <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 text-center">
+            <p
+              className={
+                error
+                  ? "text-sm text-red-600 dark:text-red-400"
+                  : "text-stone-500 dark:text-stone-400"
+              }
+            >
+              {error
+                ? error
+                : pending
+                  ? "در حال دریافت اطلاعات اشتراک..."
+                  : "اطلاعاتی برای نمایش وجود ندارد"}
+            </p>
+          </div>
         )}
-        page={historyPage}
-        onPageChange={setHistoryPage}
-        onRetry={loadHistory}
-      />
-    </div>
+
+        <HistoryLedger
+          history={history}
+          plans={plans}
+          loadState={historyState}
+          error={historyError}
+          errorText={loadErrorMessage(
+            historyError,
+            "دریافت تاریخچه پرداخت‌ها انجام نشد"
+          )}
+          page={historyPage}
+          onPageChange={setHistoryPage}
+          onRetry={loadHistory}
+        />
+      </div>
+    </OwnerOnlySettings>
   );
 }

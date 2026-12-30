@@ -790,12 +790,17 @@ describe('OrderController capability enforcement (#258)', () => {
     );
   });
 
-  it('gates the POS customer lookup on orders:write without throttling', () => {
+  it('gates the POS customer lookup on orders:write and throttles it', () => {
     const handler = OrderController.prototype.lookupCustomer;
     const guards = guardsOf(handler);
 
     expect(requiredOf(handler)).toEqual(['orders:write']);
-    expect(guards).toEqual([JwtAuthGuard, RolesGuard, CapabilitiesGuard]);
+    expect(guards).toEqual([
+      JwtAuthGuard,
+      RolesGuard,
+      CapabilitiesGuard,
+      ThrottlerGuard,
+    ]);
   });
 
   it('denies an employee without debts:read', async () => {

@@ -371,14 +371,16 @@ export default function InventoryListPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex justify-center gap-1">
-                        <Link
-                          href={`/dashboard/inventory/${item._id}`}
-                          className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none"
-                          aria-label="مدیریت آیتم"
-                          title="مدیریت"
-                        >
-                          <Edit size={18} />
-                        </Link>
+                        {canWrite && (
+                          <Link
+                            href={`/dashboard/inventory/${item._id}`}
+                            className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none"
+                            aria-label="مدیریت آیتم"
+                            title="مدیریت"
+                          >
+                            <Edit size={18} />
+                          </Link>
+                        )}
                         {canWrite && (
                           <button
                             type="button"

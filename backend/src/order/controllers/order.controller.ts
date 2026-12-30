@@ -146,8 +146,9 @@ export class OrderController {
   // customers of their tenant without being granted access to the CRM. The
   // service keeps tenant scoping and the orders plan gate.
   @Get('/customer-lookup')
-  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CapabilitiesGuard, ThrottlerGuard)
   @RequireCapabilities('orders:write')
+  @Throttle({ default: { ttl: 60000, limit: 60 } })
   async lookupCustomer(
     @Query() query: LookupOrderCustomerDto,
     @User() user: payloadType,

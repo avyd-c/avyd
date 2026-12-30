@@ -29,6 +29,7 @@ import {
   loadErrorMessage,
 } from "@/features/dashboard/load-state";
 import { SupplierForm } from "@/features/inventory/forms/SupplierForm";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
@@ -41,6 +42,8 @@ export default function SuppliersPage() {
     (state) => state.supplier
   );
   const currentPlan = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     currentPlan === null || isFeatureAllowed(currentPlan.plan.limits, "inventory");
 
@@ -125,7 +128,7 @@ export default function SuppliersPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={!!deleteTarget}
+        isOpen={canWrite && !!deleteTarget}
         title="حذف تأمین‌کننده"
         description={`«${deleteTarget?.name ?? ""}» حذف می‌شود. سفارش‌های خرید ثبت‌شده با نام این تأمین‌کننده باقی می‌مانند. ادامه می‌دهید؟`}
         confirmText="بله، حذف کن"
@@ -135,7 +138,7 @@ export default function SuppliersPage() {
         onCancel={() => setDeleteTarget(null)}
       />
       <Modal
-        isOpen={formTarget !== null}
+        isOpen={canWrite && formTarget !== null}
         onClose={() => setFormTarget(null)}
         title={formTarget === "new" ? "تأمین‌کننده جدید" : "ویرایش تأمین‌کننده"}
         maxWidth="max-w-lg"
@@ -152,15 +155,17 @@ export default function SuppliersPage() {
       <Card>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           {pageTitle}
-          <Button
-            type="button"
-            size="sm"
-            className="gap-2"
-            onClick={() => setFormTarget("new")}
-          >
-            <Plus size={18} />
-            تأمین‌کننده جدید
-          </Button>
+          {canWrite && (
+            <Button
+              type="button"
+              size="sm"
+              className="gap-2"
+              onClick={() => setFormTarget("new")}
+            >
+              <Plus size={18} />
+              تأمین‌کننده جدید
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2 mb-4">
@@ -235,26 +240,28 @@ export default function SuppliersPage() {
                     </Badge>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex justify-center gap-1">
-                      <button
-                        type="button"
-                        className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                        onClick={() => setFormTarget(supplier)}
-                        aria-label={`ویرایش ${supplier.name}`}
-                        title="ویرایش"
-                      >
-                        <Edit size={18} />
-                      </button>
-                      <button
-                        type="button"
-                        className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                        onClick={() => setDeleteTarget(supplier)}
-                        aria-label={`حذف ${supplier.name}`}
-                        title="حذف"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    </div>
+                    {canWrite && (
+                      <div className="flex justify-center gap-1">
+                        <button
+                          type="button"
+                          className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                          onClick={() => setFormTarget(supplier)}
+                          aria-label={`ویرایش ${supplier.name}`}
+                          title="ویرایش"
+                        >
+                          <Edit size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                          onClick={() => setDeleteTarget(supplier)}
+                          aria-label={`حذف ${supplier.name}`}
+                          title="حذف"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -315,26 +322,28 @@ export default function SuppliersPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                    onClick={() => setFormTarget(supplier)}
-                    aria-label={`ویرایش ${supplier.name}`}
-                    title="ویرایش"
-                  >
-                    <Edit size={18} />
-                  </button>
-                  <button
-                    type="button"
-                    className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                    onClick={() => setDeleteTarget(supplier)}
-                    aria-label={`حذف ${supplier.name}`}
-                    title="حذف"
-                  >
-                    <Trash2 size={18} />
-                  </button>
-                </div>
+                {canWrite && (
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                      onClick={() => setFormTarget(supplier)}
+                      aria-label={`ویرایش ${supplier.name}`}
+                      title="ویرایش"
+                    >
+                      <Edit size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                      onClick={() => setDeleteTarget(supplier)}
+                      aria-label={`حذف ${supplier.name}`}
+                      title="حذف"
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ))}
