@@ -2,14 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Bell,
-  BellOff,
-  Mail,
-  MessageSquare,
-  RefreshCw,
-  Smartphone,
-} from "lucide-react";
+import { Bell, BellOff, RefreshCw } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
@@ -27,14 +20,6 @@ import { urlBase64ToUint8Array } from "@/features/push/vapid";
 import { getApiMessage } from "@/libs/api-errors";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getVapidKey, subscribePush, unsubscribePush } from "@/store/push/action";
-
-const comingSoonItems = [
-  "ایمیل",
-  "پیامک",
-  "سفارش جدید",
-  "پیام جدید از مشتری",
-  "به‌روزرسانی سیستم",
-];
 
 type FailedAction = "subscribe" | "unsubscribe";
 
@@ -215,7 +200,7 @@ export default function NotificationsPage() {
           اعلان‌ها
         </h1>
         <p className="text-stone-500 dark:text-stone-400">
-          تنظیم کنید که چه اعلان‌هایی و از چه طریقی دریافت کنید.
+          اعلان‌های مرورگر را برای دریافت سفارش‌های جدید مدیریت کنید.
         </p>
       </div>
 
@@ -342,38 +327,6 @@ export default function NotificationsPage() {
         )}
       </div>
 
-      {/* کانال‌ها و انواع اعلان — به‌زودی */}
-      <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-4 md:p-6 space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
-          <Smartphone className="w-5 h-5 text-stone-500 dark:text-stone-400" />{" "}
-          روش‌ها و انواع اعلان
-          <span className="text-xs font-medium px-2 py-1 rounded-full bg-stone-100 dark:bg-white/10 text-stone-500 dark:text-stone-400">
-            به‌زودی
-          </span>
-        </h2>
-        <ul className="space-y-3">
-          {comingSoonItems.map((item) => (
-            <li
-              key={item}
-              className="flex items-center justify-between gap-3 flex-wrap text-stone-700 dark:text-stone-200"
-            >
-              <span className="flex items-center gap-2">
-                {item === "ایمیل" ? (
-                  <Mail className="w-5 h-5 text-stone-500 dark:text-stone-400" />
-                ) : item === "پیامک" ? (
-                  <MessageSquare className="w-5 h-5 text-stone-500 dark:text-stone-400" />
-                ) : (
-                  <Bell className="w-4 h-4 text-stone-500 dark:text-stone-400" />
-                )}
-                {item}
-              </span>
-              <span className="text-xs font-medium px-2 py-1 rounded-full bg-stone-100 dark:bg-white/10 text-stone-500 dark:text-stone-400">
-                به‌زودی
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
     </div>
   );
 }

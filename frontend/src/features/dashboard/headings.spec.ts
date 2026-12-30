@@ -20,6 +20,7 @@ const DASHBOARD_APP = path.join(SRC_ROOT, "app", "dashboard");
 const REDIRECT_STUBS = [
   "analytics/page.tsx",
   "campaigns/page.tsx",
+  "settings/language/page.tsx",
   "settings/page.tsx",
 ];
 

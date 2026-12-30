@@ -3,28 +3,12 @@
 
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-import { Palette, Sun, Moon, Monitor } from "lucide-react";
-import { Badge } from "@/components/Badge";
+import { Sun, Moon, Monitor } from "lucide-react";
 import {
   isThemeChoiceSelected,
   themeChoiceLabel,
   type ThemeChoice,
 } from "./theme-choice";
-
-type AccentSwatch = {
-  label: string;
-  value: string;
-  foreground: string;
-};
-
-// پالت کافه: اسپرسو به‌عنوان رنگ برند، کارامل/لاته و تراکوتا به‌عنوان رنگ‌های مکمل.
-const ACCENT_SWATCHES: AccentSwatch[] = [
-  { label: "اسپرسو", value: "#6f4a32", foreground: "#ffffff" },
-  { label: "کارامل", value: "#b98045", foreground: "#2b1b13" },
-  { label: "لاته", value: "#d8c4ac", foreground: "#2b1b13" },
-  { label: "تراکوتا", value: "#a85a3c", foreground: "#ffffff" },
-];
-const DEFAULT_ACCENT = ACCENT_SWATCHES[0];
 
 const THEME_OPTIONS: { value: ThemeChoice; icon: typeof Sun }[] = [
   { value: "light", icon: Sun },
@@ -53,7 +37,7 @@ export default function AppearancePage() {
           ظاهر
         </h1>
         <p className="text-stone-500 dark:text-stone-400">
-          حالت نمایش و رنگ اصلی برنامه را به دلخواه تنظیم کنید.
+          حالت نمایش برنامه را به دلخواه تنظیم کنید.
         </p>
       </div>
 
@@ -83,50 +67,6 @@ export default function AppearancePage() {
             );
           })}
         </div>
-      </div>
-
-      {/* انتخاب رنگ اصلی */}
-      <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-4 md:p-6 space-y-4">
-        <h2 className="text-lg font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
-          <Palette className="w-5 h-5 text-ember-600 dark:text-ember-200" /> رنگ اصلی
-          <Badge tone="neutral">به‌زودی</Badge>
-        </h2>
-        <div className="flex gap-3 flex-wrap">
-          {ACCENT_SWATCHES.map((swatch) => (
-            <button
-              key={swatch.value}
-              type="button"
-              disabled
-              aria-label={`انتخاب رنگ ${swatch.label} — به‌زودی`}
-              title={`${swatch.label} — به‌زودی`}
-              className="w-10 h-10 rounded-full border-2 border-transparent transition motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ backgroundColor: swatch.value }}
-            />
-          ))}
-        </div>
-        <p className="text-xs text-stone-500 dark:text-stone-400">
-          انتخاب رنگ اصلی به‌زودی فعال می‌شود.
-        </p>
-      </div>
-
-      {/* پیش‌نمایش */}
-      <div className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-4 md:p-6">
-        <h3 className="text-sm text-stone-500 dark:text-stone-400 mb-3">
-          پیش‌نمایش
-        </h3>
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: DEFAULT_ACCENT.value,
-            color: DEFAULT_ACCENT.foreground,
-          }}
-        >
-          این متن نمونه‌ای از رنگ اصلی برنامه است.
-        </div>
-        <p className="mt-3 text-xs text-stone-500 dark:text-stone-400">
-          تم انتخاب‌شده به‌صورت خودکار اعمال و ذخیره می‌شود؛ ذخیره‌سازی رنگ
-          اصلی به‌زودی فعال می‌شود.
-        </p>
       </div>
     </div>
   );
