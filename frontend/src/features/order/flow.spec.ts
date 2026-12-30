@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  completionSteps,
   ownerAdvanceLabel,
   ownerCanCancel,
   ownerFlowSteps,
@@ -36,6 +37,40 @@ describe("ownerFlowSteps", () => {
     const steps = ownerFlowSteps("pending");
     steps.push("completed");
     expect(ownerFlowSteps("pending")).toEqual(["confirmed", "preparing"]);
+  });
+});
+
+describe("completionSteps", () => {
+  it.each([
+    ["pending", ["confirmed", "preparing", "ready", "served", "completed"]],
+    ["confirmed", ["preparing", "ready", "served", "completed"]],
+    ["preparing", ["ready", "served", "completed"]],
+    ["ready", ["served", "completed"]],
+    ["served", ["completed"]],
+    ["completed", []],
+    ["cancelled", []],
+  ] as const)("returns the full chain for %s", (status, steps) => {
+    expect(completionSteps(status)).toEqual(steps);
+  });
+
+  it("returns an empty list for unknown statuses", () => {
+    expect(completionSteps("shipped")).toEqual([]);
+    expect(completionSteps("")).toEqual([]);
+    expect(completionSteps("toString")).toEqual([]);
+    expect(completionSteps("constructor")).toEqual([]);
+  });
+
+  it("returns a fresh copy so callers cannot corrupt the table", () => {
+    const steps = completionSteps("pending");
+    steps.push("completed");
+    steps.splice(0, 1);
+    expect(completionSteps("pending")).toEqual([
+      "confirmed",
+      "preparing",
+      "ready",
+      "served",
+      "completed",
+    ]);
   });
 });
 

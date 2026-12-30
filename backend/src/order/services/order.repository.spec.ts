@@ -65,6 +65,7 @@ function setup() {
     findUnique: jest.fn(),
     findMany: jest.fn().mockResolvedValue([]),
     aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+    groupBy: jest.fn().mockResolvedValue([]),
     create: jest.fn(),
   };
   const prisma: Record<string, unknown> = {
@@ -1730,6 +1731,43 @@ describe('OrderRepository', () => {
       await expect(ctx.repository.sumTenderAmount(orderId)).resolves.toBe(0);
       await expect(ctx.repository.sumTenderAmount('nope')).resolves.toBe(0);
       expect(ctx.orderTender.aggregate).toHaveBeenCalledTimes(1);
+    });
+
+    it('sums many orders tenders in one groupBy keyed by orderId', async () => {
+      const ctx = setup();
+      const otherOrderId = randomUUID();
+      ctx.orderTender.groupBy.mockResolvedValue([
+        { orderId, _sum: { amount: 120000 } },
+        { orderId: otherOrderId, _sum: { amount: null } },
+      ]);
+
+      await expect(
+        ctx.repository.sumTenderAmounts([orderId, 'nope', otherOrderId]),
+      ).resolves.toEqual(
+        new Map([
+          [orderId, 120000],
+          [otherOrderId, 0],
+        ]),
+      );
+
+      expect(ctx.orderTender.groupBy).toHaveBeenCalledTimes(1);
+      expect(ctx.orderTender.groupBy).toHaveBeenCalledWith({
+        by: ['orderId'],
+        where: { orderId: { in: [orderId, otherOrderId] } },
+        _sum: { amount: true },
+      });
+    });
+
+    it('returns an empty map without querying for empty or all-invalid ids', async () => {
+      const ctx = setup();
+
+      await expect(ctx.repository.sumTenderAmounts([])).resolves.toEqual(
+        new Map(),
+      );
+      await expect(
+        ctx.repository.sumTenderAmounts(['nope', 'also-not-a-uuid']),
+      ).resolves.toEqual(new Map());
+      expect(ctx.orderTender.groupBy).not.toHaveBeenCalled();
     });
 
     it('lists one order tenders oldest first for the receipt', async () => {

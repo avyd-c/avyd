@@ -20,12 +20,27 @@ import {
   orderStatusLabel,
   orderTypeLabel,
 } from "@/features/order/constants";
-import { ownerAdvanceLabel, ownerFlowSteps } from "@/features/order/flow";
+import {
+  completionSteps,
+  ownerAdvanceLabel,
+  ownerFlowSteps,
+} from "@/features/order/flow";
+import { newIdempotencyKey } from "@/features/order/offline-queue";
+import {
+  classifyTenderError,
+  orderErrorInput,
+  resolveFullTenderMethod,
+  stableSubmitKey,
+  TENDER_ERROR_MESSAGES,
+  type SubmitKey,
+} from "@/features/order/payment";
 import { useOrdersLive } from "@/features/order/use-orders-live";
 import {
   changeOrderStatus,
+  getOrder,
   getOrders,
   getOrdersSummary,
+  registerTender,
   type ChangeOrderStatusBody,
 } from "@/store/order/action";
 import type { OrderType } from "@/store/order/orderSlice";
@@ -80,9 +95,13 @@ export default function PosOrdersPanel({
   // including the POS create and the detail modal, and must not drive the panel.
   const [loadError, setLoadError] = useState<unknown>(undefined);
   const [advancingId, setAdvancingId] = useState<string | null>(null);
+  const [settlingId, setSettlingId] = useState<string | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
+  // One replay key per order's one-click tender: a retry after a lost
+  // response replays the same attempt instead of writing a second tender.
+  const settleSubmitKeysRef = useRef<Map<string, SubmitKey>>(new Map());
 
   useEffect(() => {
     if (search === debouncedSearch) return;
@@ -196,7 +215,125 @@ export default function PosOrdersPanel({
     }
   };
 
-  const busy = advancingId !== null;
+  /**
+   * One-click settle from the list: re-read the order first (the row may be
+   * stale), tender the full fresh remaining when there is one, and — for
+   * `payComplete` — walk the whole server-valid completion chain. A tender
+   * failure never proceeds to status steps; a status failure after the money
+   * landed says so honestly and refreshes instead of claiming success.
+   */
+  const settleOrder = async (
+    order: OrderType,
+    mode: "pay" | "payComplete"
+  ) => {
+    if (!canWriteOrders || settlingId !== null || advancingId !== null) return;
+    setSettlingId(order.id);
+    let tenderLanded = false;
+    try {
+      let freshStatus = order.status;
+      let freshRemaining: number | undefined = order.remaining;
+      let freshPaymentMethod = order.paymentMethod;
+      try {
+        const res = await dispatch(getOrder(order.id)).unwrap();
+        const data = (res as { data?: OrderType })?.data;
+        if (data) {
+          if (typeof data.status === "string" && data.status.trim()) {
+            freshStatus = data.status;
+          }
+          if (typeof data.remaining === "number") {
+            freshRemaining = data.remaining;
+          } else if (typeof data.isPaid === "boolean") {
+            freshRemaining = data.isPaid ? 0 : freshRemaining;
+          }
+          if (typeof data.paymentMethod === "string" && data.paymentMethod) {
+            freshPaymentMethod = data.paymentMethod;
+          }
+        }
+      } catch (err) {
+        notifyError(err, "دریافت سفارش انجام نشد");
+        return;
+      }
+
+      if (freshStatus === "cancelled") {
+        notifyError(undefined, TENDER_ERROR_MESSAGES.cancelled);
+        refresh();
+        return;
+      }
+
+      const amount =
+        typeof freshRemaining === "number" && freshRemaining > 0
+          ? freshRemaining
+          : 0;
+      if (amount > 0) {
+        const method = resolveFullTenderMethod(
+          freshPaymentMethod ?? order.paymentMethod
+        );
+        const fingerprint = `${order.id}|${method}|${amount}`;
+        const nextKey = stableSubmitKey(
+          settleSubmitKeysRef.current.get(order.id) ?? null,
+          fingerprint,
+          newIdempotencyKey
+        );
+        settleSubmitKeysRef.current.set(order.id, nextKey);
+        try {
+          await dispatch(
+            registerTender({
+              orderId: order.id,
+              method,
+              amount,
+              idempotencyKey: nextKey.key,
+            })
+          ).unwrap();
+          settleSubmitKeysRef.current.delete(order.id);
+          tenderLanded = true;
+        } catch (err) {
+          const kind = classifyTenderError(orderErrorInput(err));
+          notifyError(err, TENDER_ERROR_MESSAGES[kind]);
+          return;
+        }
+      }
+
+      if (mode === "payComplete") {
+        const steps = completionSteps(freshStatus);
+        for (const step of steps) {
+          try {
+            await dispatch(
+              changeOrderStatus({ orderId: order.id, to: step })
+            ).unwrap();
+          } catch (err) {
+            notifyError(
+              err,
+              tenderLanded
+                ? "پرداخت ثبت شد اما تکمیل سفارش انجام نشد؛ دوباره تلاش کنید"
+                : "تغییر وضعیت انجام نشد"
+            );
+            refresh();
+            return;
+          }
+        }
+        if (!tenderLanded && steps.length === 0) {
+          notifySuccess("این سفارش کاملاً پرداخت شده است.");
+          refresh();
+          return;
+        }
+        notifySuccess("پرداخت و تکمیل سفارش انجام شد");
+        refresh();
+        return;
+      }
+
+      if (!tenderLanded) {
+        notifySuccess("این سفارش کاملاً پرداخت شده است.");
+        refresh();
+        return;
+      }
+      notifySuccess("پرداخت کامل ثبت شد");
+      refresh();
+    } finally {
+      setSettlingId(null);
+    }
+  };
+
+  const busy = advancingId !== null || settlingId !== null;
 
   // Reading the order list is `orders:read`, while the POS page itself is
   // `orders:write`: an employee with only write must not see this panel fire a
@@ -332,6 +469,32 @@ export default function PosOrdersPanel({
               const advanceLabel = ownerAdvanceLabel(order.status);
               const advanceSteps = ownerFlowSteps(order.status);
               const isAdvancing = advancingId === order.id;
+              const isSettling = settlingId === order.id;
+              // Paid when either real signal says so: `isPaid === true` wins
+              // over a stale positive `remaining`, and `remaining === 0` is
+              // paid even if `isPaid` lags. Legacy rows missing both fields
+              // stay payable here; the click re-reads the order and skips the
+              // tender when it is already paid.
+              const rowIsPaid =
+                order.isPaid === true ||
+                (typeof order.remaining === "number" &&
+                  order.remaining === 0);
+              const rowHasRemaining = !rowIsPaid;
+              let settleLabel: string | null = null;
+              let settleMode: "pay" | "payComplete" | null = null;
+              if (canWriteOrders && order.status !== "cancelled") {
+                if (order.status === "completed") {
+                  if (rowHasRemaining) {
+                    settleLabel = "پرداخت کامل";
+                    settleMode = "pay";
+                  }
+                } else {
+                  settleLabel = rowHasRemaining
+                    ? "پرداخت و تکمیل"
+                    : "تکمیل سفارش";
+                  settleMode = "payComplete";
+                }
+              }
               return (
                 <li
                   key={order.id}
@@ -366,10 +529,37 @@ export default function PosOrdersPanel({
                       <span className="whitespace-nowrap">
                         {formatFaDateTime(order.createdAt)}
                       </span>
+                      {typeof order.remaining === "number" &&
+                        order.remaining > 0 &&
+                        rowHasRemaining && (
+                          <span className="whitespace-nowrap text-xs text-amber-700 dark:text-amber-300">
+                            مانده: {formatPrice(order.remaining)}
+                          </span>
+                        )}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {settleLabel && settleMode && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="min-h-9"
+                        disabled={busy}
+                        onClick={() => {
+                          if (settleMode) void settleOrder(order, settleMode);
+                        }}
+                      >
+                        {isSettling && (
+                          <Loader2
+                            size={14}
+                            aria-hidden="true"
+                            className="ms-1 animate-spin motion-reduce:animate-none"
+                          />
+                        )}
+                        {isSettling ? "در حال ثبت..." : settleLabel}
+                      </Button>
+                    )}
                     {canWriteOrders &&
                       advanceLabel &&
                       advanceSteps.length > 0 && (
@@ -393,6 +583,7 @@ export default function PosOrdersPanel({
                       type="button"
                       size="sm"
                       variant="outline"
+                      disabled={busy}
                       onClick={() => setSelectedOrderId(order.id)}
                     >
                       <Eye size={16} aria-hidden="true" className="ms-1" />

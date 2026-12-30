@@ -7,8 +7,8 @@ import { isEmployeeRole } from "@/store/user/role";
 
 /**
  * Owner/admin settings pages (profile, security, billing, loyalty) are not
- * for employee sessions: send them to the employee-accessible appearance page
- * instead of rendering owner-only content.
+ * for employee sessions: employees are no longer routed into settings at
+ * all, so send them to the POS instead of rendering owner-only content.
  */
 export default function OwnerOnlySettings({
   children,
@@ -20,7 +20,7 @@ export default function OwnerOnlySettings({
   const isEmployee = isEmployeeRole(role);
 
   useEffect(() => {
-    if (isEmployee) router.replace("/dashboard/settings/appearance");
+    if (isEmployee) router.replace("/dashboard/pos");
   }, [isEmployee, router]);
 
   if (isEmployee) return null;

@@ -257,7 +257,7 @@ export interface OrderResponse {
   refunded?: number;
   refundable?: number;
   fullyRefunded?: boolean;
-  /** #310: tender ledger view, present on the single-order detail only. */
+  /** #310: gross tender sums on detail and list rows; the `tenders` ledger array itself is detail-only. */
   paidAmount?: number;
   remaining?: number;
   isPaid?: boolean;
@@ -2258,7 +2258,10 @@ export class OrderService {
       skip,
       limit: query.pageSize,
     });
-    return { items: orders.map((o) => this.toOwnerResponse(o)), total };
+    return {
+      items: await this.toOwnerResponsesWithPaid(orders),
+      total,
+    };
   }
 
   async adminListOrders(query: ListAdminOrdersDto) {
@@ -2273,7 +2276,10 @@ export class OrderService {
       skip,
       limit: query.pageSize,
     });
-    return { items: orders.map((o) => this.toOwnerResponse(o)), total };
+    return {
+      items: await this.toOwnerResponsesWithPaid(orders),
+      total,
+    };
   }
 
   async adminGetOrder(orderId: string): Promise<OrderResponse> {
@@ -2329,7 +2335,8 @@ export class OrderService {
     response.refundable = Math.max(0, paid - refunded);
     response.fullyRefunded =
       num(order.total) > 0 && refunded >= num(order.total);
-    // #310: the tender ledger rides here too, and only here. `paidAmount` is
+    // #310: the tender ledger itself rides here only (list rows carry just
+    // the gross `paidAmount`/`remaining`/`isPaid` sums). `paidAmount` is
     // gross (refunds and debt settlements deliberately do not enter it), so
     // the receipt can show what was actually handed over.
     const tenders = await this.orderRepo.listTenders(order.id);
@@ -3271,6 +3278,28 @@ export class OrderService {
 
   private toOwnerResponse(order: OrderRow): OrderResponse {
     return this.toResponse(order, false);
+  }
+
+  /**
+   * Owner rows plus the gross tender sums (`paidAmount`/`remaining`/`isPaid`,
+   * #310), from one batched tender read for the whole page. The `tenders`
+   * ledger itself stays on the single-order detail only. The formulas match
+   * `getOrderDetail` exactly, including its total-0 edge (`0 >= 0` is paid).
+   */
+  private async toOwnerResponsesWithPaid(
+    orders: OrderRow[],
+  ): Promise<OrderResponse[]> {
+    const paidByOrderId = await this.orderRepo.sumTenderAmounts(
+      orders.map((order) => idStr(order.id)),
+    );
+    return orders.map((order) => {
+      const response = this.toOwnerResponse(order);
+      const paidAmount = num(paidByOrderId.get(idStr(order.id)) ?? 0);
+      response.paidAmount = paidAmount;
+      response.remaining = Math.max(0, num(order.total) - paidAmount);
+      response.isPaid = paidAmount >= num(order.total);
+      return response;
+    });
   }
 
   /**

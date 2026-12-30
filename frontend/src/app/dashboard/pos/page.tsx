@@ -16,6 +16,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getMenu, getMenus } from "@/store/menu/action";
 import {
   buildManualOrderBody,
+  changeOrderStatus,
   createManualOrder,
   getOrder,
   lookupOrderCustomers,
@@ -75,11 +76,13 @@ import {
   parseMoneyInput,
   parseTip,
   receiptLines,
+  resolveFullTenderMethod,
   stableSubmitKey,
   withoutTenderRow,
   type ManualTenderMethod,
   type SubmitKey,
 } from "@/features/order/payment";
+import { completionSteps } from "@/features/order/flow";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
@@ -191,6 +194,11 @@ export default function StaffPosPage() {
   const [creating, setCreating] = useState(false);
   // Bumped after a create/replay so the embedded order panel reloads.
   const [ordersVersion, setOrdersVersion] = useState(0);
+  // Mobile-only view switch (below lg): which page section is shown. From lg
+  // up both sections are always visible (CSS `lg:block` wins over the mobile
+  // `hidden`), and the orders panel stays mounted either way so its
+  // polling/live refresh never restarts on a switch.
+  const [posView, setPosView] = useState<"order" | "orders">("order");
   // Key of the last failed submit. A retry of the same body reuses it, so an
   // order the server may already have created is replayed, never duplicated.
   const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
@@ -494,6 +502,19 @@ export default function StaffPosPage() {
     changeQty(item.id, selections, 1);
   };
 
+  /** Jump to the cart card (mobile shortcut under the search input). */
+  const scrollToCart = () => {
+    const target = document.getElementById("pos-cart");
+    if (!target) return;
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    target.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
+
   /** Back to an empty ticket; the order is either created or safely queued. */
   const resetForm = () => {
     pendingSubmitRef.current = null;
@@ -615,6 +636,7 @@ export default function StaffPosPage() {
         isPaid: created.isPaid ?? false,
         tenders: created.tenders ?? [],
       });
+      setTenderMethod(resolveFullTenderMethod(paymentMethod));
       setTenderAmount(defaultTenderAmount(remaining));
       setCart({});
       setPicks({});
@@ -764,6 +786,145 @@ export default function StaffPosPage() {
     }
   };
 
+  /**
+   * One-click full payment: ONE tender for the whole remaining balance with
+   * the preselected method, optionally followed by the full completion
+   * sequence in the same action. A tender failure never proceeds to status
+   * steps; a status failure after the money landed says so instead of
+   * claiming success, and the cashier can retry «تکمیل سفارش» (the tender
+   * step then auto-skips because the order is paid).
+   */
+  const payFullAndMaybeComplete = async (complete: boolean) => {
+    if (!createdOrder || !payment || paymentBusy || creating) return;
+    setPaymentBusy(true);
+    setPaymentError(null);
+    let paid = payment;
+    let tenderLanded = false;
+    try {
+      if (payment.remaining > 0) {
+        const fingerprint = `${createdOrder.id}|full|${tenderMethod}|${payment.remaining}`;
+        const nextKey = stableSubmitKey(
+          tenderKeysRef.current.get("full") ?? null,
+          fingerprint,
+          newIdempotencyKey
+        );
+        tenderKeysRef.current.set("full", nextKey);
+        try {
+          const res = await dispatch(
+            registerTender({
+              orderId: createdOrder.id,
+              method: tenderMethod,
+              amount: payment.remaining,
+              idempotencyKey: nextKey.key,
+            })
+          ).unwrap();
+          const data = (res as { data?: TenderResultType })?.data;
+          if (data) {
+            paid = {
+              paidAmount: data.paidAmount,
+              remaining: data.remaining,
+              isPaid: data.isPaid,
+              tenders: [
+                ...paid.tenders.filter((t) => t.id !== data.tender.id),
+                data.tender,
+              ],
+            };
+            setPayment(paid);
+          }
+          tenderKeysRef.current.delete("full");
+          tenderLanded = true;
+        } catch (err) {
+          const kind = classifyTenderError(orderErrorInput(err));
+          const message = TENDER_ERROR_MESSAGES[kind];
+          setPaymentError(message);
+          notifyError(err, message);
+          return;
+        }
+      }
+
+      if (complete) {
+        let completionError: unknown = null;
+        let completionFailed = false;
+        try {
+          const res = await dispatch(getOrder(createdOrder.id)).unwrap();
+          const freshStatus =
+            (res as { data?: { status?: string } })?.data?.status ??
+            createdOrder.status;
+          const steps = completionSteps(freshStatus);
+          if (steps.length === 0 && freshStatus !== "completed") {
+            completionFailed = true;
+          } else {
+            for (const step of steps) {
+              await dispatch(
+                changeOrderStatus({ orderId: createdOrder.id, to: step })
+              ).unwrap();
+            }
+          }
+        } catch (err) {
+          completionFailed = true;
+          completionError = err;
+        }
+        if (completionFailed) {
+          const message = tenderLanded
+            ? "پرداخت ثبت شد اما تکمیل سفارش انجام نشد؛ دوباره تلاش کنید"
+            : "تکمیل سفارش انجام نشد؛ دوباره تلاش کنید";
+          setPaymentError(message);
+          notifyError(completionError, message);
+          setOrdersVersion((version) => version + 1);
+          const refreshed = await dispatch(getOrder(createdOrder.id))
+            .unwrap()
+            .catch(() => null);
+          const refreshedStatus = (
+            refreshed as { data?: { status?: string } } | null
+          )?.data?.status;
+          if (refreshedStatus) {
+            setCreatedOrder((prev) =>
+              prev ? { ...prev, status: refreshedStatus } : prev
+            );
+          }
+          return;
+        }
+        setCreatedOrder((prev) =>
+          prev ? { ...prev, status: "completed" } : prev
+        );
+      }
+
+      notifySuccess(
+        complete ? "پرداخت و تکمیل سفارش انجام شد" : "پرداخت کامل ثبت شد"
+      );
+      setOrdersVersion((version) => version + 1);
+      setTenderRows([]);
+      const refreshed = await dispatch(getOrder(createdOrder.id))
+        .unwrap()
+        .catch(() => null);
+      const refreshedData = (
+        refreshed as { data?: OrderCreateResultType } | null
+      )?.data;
+      if (refreshedData) {
+        if (refreshedData.status) {
+          setCreatedOrder((prev) =>
+            prev ? { ...prev, status: refreshedData.status } : prev
+          );
+        }
+        if (
+          typeof refreshedData.paidAmount === "number" &&
+          typeof refreshedData.remaining === "number"
+        ) {
+          paid = {
+            paidAmount: refreshedData.paidAmount,
+            remaining: refreshedData.remaining,
+            isPaid: refreshedData.isPaid ?? paid.isPaid,
+            tenders: refreshedData.tenders ?? paid.tenders,
+          };
+          setPayment(paid);
+        }
+      }
+    } finally {
+      setPaymentBusy(false);
+      setTenderAmount(defaultTenderAmount(paid.remaining));
+    }
+  };
+
   // Employees sell on their own open register only — no picker, no sale
   // without an open shift. Owners pick a register (or none) and sell freely.
   const showOpenShiftLoading =
@@ -880,11 +1041,50 @@ export default function StaffPosPage() {
     <div className="space-y-6">
       {pageTitle}
 
+      {/* Below lg the two sections are one-at-a-time views; from lg up this
+          switch is gone and both sections render side by side / stacked. */}
+      <div
+        role="group"
+        aria-label="بخش‌های صفحه صندوق"
+        className="lg:hidden flex gap-1 rounded-xl border border-stone-200 dark:border-white/10 bg-cream-50 dark:bg-night-800 p-1"
+      >
+        <button
+          type="button"
+          aria-pressed={posView === "order"}
+          aria-controls="pos-order-section"
+          onClick={() => setPosView("order")}
+          className={`flex-1 min-h-11 rounded-lg px-3 text-sm font-semibold transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 ${
+            posView === "order"
+              ? "bg-ember-500 text-white shadow-sm"
+              : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
+          }`}
+        >
+          ثبت سفارش
+        </button>
+        <button
+          type="button"
+          aria-pressed={posView === "orders"}
+          aria-controls="pos-orders-section"
+          onClick={() => setPosView("orders")}
+          className={`flex-1 min-h-11 rounded-lg px-3 text-sm font-semibold transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 ${
+            posView === "orders"
+              ? "bg-ember-500 text-white shadow-sm"
+              : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
+          }`}
+        >
+          سفارش‌ها
+        </button>
+      </div>
+
       <OfflineQueueBanner
         refreshToken={queueVersion}
         onReplayed={() => setOrdersVersion((version) => version + 1)}
       />
 
+      <div
+        id="pos-order-section"
+        className={posView === "order" ? "space-y-6" : "hidden space-y-6 lg:block"}
+      >
       <Card className="flex flex-wrap items-center gap-3 text-sm">
         {isEmployee ? (
           <>
@@ -908,7 +1108,7 @@ export default function StaffPosPage() {
               aria-label="انتخاب صندوق"
               value={registerId}
               onChange={(e) => setRegisterId(e.target.value)}
-              className="py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
+              className="w-full sm:w-auto py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
             >
               <option value="">بدون صندوق</option>
               {(registers as { _id: string; name?: string }[]).map((r) => (
@@ -934,7 +1134,7 @@ export default function StaffPosPage() {
               setPicks({});
               setPickerNotice(null);
             }}
-            className="py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
+            className="w-full sm:w-auto py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 focus:ring-2 focus:ring-ember-500 focus:outline-none cursor-pointer transition motion-reduce:transition-none"
           >
             {menus.map((m) => (
               <option key={m.id} value={m.id}>
@@ -955,7 +1155,8 @@ export default function StaffPosPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         <Card className="lg:col-span-2 space-y-4">
-          <div className="relative">
+          <div className="sticky top-3 z-10 bg-cream-50 dark:bg-night-800 pb-2 lg:relative lg:top-auto lg:pb-0">
+            <div className="relative">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -967,7 +1168,19 @@ export default function StaffPosPage() {
               size={18}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 dark:text-stone-500"
             />
+            </div>
           </div>
+
+          {!(createdOrder && payment) && lines.length > 0 && (
+            <button
+              type="button"
+              onClick={scrollToCart}
+              className="lg:hidden flex w-full min-h-11 items-center justify-center gap-2 rounded-xl bg-ember-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition motion-reduce:transition-none hover:bg-ember-600 focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 cursor-pointer"
+            >
+              سبد خرید: {formatNumber(lines.length)} قلم · {formatPrice(total)}{" "}
+              — مشاهده سبد
+            </button>
+          )}
 
           {catalogState === "loading" ? (
             <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
@@ -1017,7 +1230,7 @@ export default function StaffPosPage() {
                             type="button"
                             aria-label={`کم کردن ${item.name}`}
                             onClick={() => changeQty(item.id, selections, -1)}
-                            className="w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer"
+                            className="w-11 h-11 sm:w-9 sm:h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer"
                           >
                             <Minus size={16} />
                           </button>
@@ -1028,7 +1241,7 @@ export default function StaffPosPage() {
                             type="button"
                             aria-label={`اضافه کردن ${item.name}`}
                             onClick={() => addToCart(item)}
-                            className="w-9 h-9 grid place-items-center rounded-lg bg-ember-500 hover:bg-ember-600 text-white shadow-sm transition motion-reduce:transition-none cursor-pointer"
+                            className="w-11 h-11 sm:w-9 sm:h-9 grid place-items-center rounded-lg bg-ember-500 hover:bg-ember-600 text-white shadow-sm transition motion-reduce:transition-none cursor-pointer"
                           >
                             <Plus size={16} />
                           </button>
@@ -1038,7 +1251,7 @@ export default function StaffPosPage() {
                           type="button"
                           aria-label={`افزودن ${item.name} به سبد`}
                           onClick={() => addToCart(item)}
-                          className="w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer shrink-0"
+                          className="w-11 h-11 sm:w-9 sm:h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer shrink-0"
                         >
                           <Plus size={16} />
                         </button>
@@ -1072,7 +1285,7 @@ export default function StaffPosPage() {
                                     onClick={() =>
                                       pickOption(item.id, group.name, option.name)
                                     }
-                                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition motion-reduce:transition-none cursor-pointer ${
+                                    className={`inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition motion-reduce:transition-none cursor-pointer ${
                                       active
                                         ? "border-ember-500 bg-ember-500 text-white hover:bg-ember-600"
                                         : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 hover:text-ember-700 dark:hover:text-ember-200"
@@ -1111,7 +1324,8 @@ export default function StaffPosPage() {
           )}
         </Card>
 
-        <Card className="space-y-4">
+        <div id="pos-cart" className="scroll-mt-4 lg:sticky lg:top-6">
+          <Card className="space-y-4">
           {createdOrder && payment ? (
             /*
               #312: the ticket is created; this panel is its payment. The
@@ -1189,10 +1403,23 @@ export default function StaffPosPage() {
               )}
 
               {payment.isPaid ? (
-                <p className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
-                  <CheckCircle2 size={16} className="shrink-0" />
-                  این سفارش کاملاً پرداخت شده است.
-                </p>
+                <>
+                  <p className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
+                    <CheckCircle2 size={16} className="shrink-0" />
+                    این سفارش کاملاً پرداخت شده است.
+                  </p>
+                  {createdOrder.status !== "completed" &&
+                    createdOrder.status !== "cancelled" && (
+                      <Button
+                        type="button"
+                        onClick={() => payFullAndMaybeComplete(true)}
+                        disabled={paymentBusy || creating}
+                        className="w-full min-h-11"
+                      >
+                        {paymentBusy ? "لطفا صبر کنید..." : "تکمیل سفارش"}
+                      </Button>
+                    )}
+                </>
               ) : (
                 <>
                   <div
@@ -1219,77 +1446,111 @@ export default function StaffPosPage() {
                     ))}
                   </div>
 
-                  <div className="flex flex-wrap items-end gap-2">
-                    <input
-                      value={tenderAmount}
-                      onChange={(e) => setTenderAmount(e.target.value)}
-                      placeholder="مبلغ پرداخت"
-                      aria-label="مبلغ پرداخت"
-                      inputMode="numeric"
-                      dir="ltr"
-                      disabled={paymentBusy}
-                      className="flex-1 min-w-40 py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200 disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={addTenderRow}
-                      disabled={paymentBusy}
-                    >
-                      افزودن ردیف
-                    </Button>
-                  </div>
-
-                  {tenderRows.length > 0 && (
-                    <>
-                      <ul className="space-y-1">
-                        {tenderRows.map((row) => (
-                          <li
-                            key={row.id}
-                            className="flex items-center gap-2 text-sm"
-                          >
-                            <span className="flex-1 min-w-0 truncate text-stone-700 dark:text-stone-200">
-                              {TENDER_METHOD_FA[row.method]} —{" "}
-                              {formatPrice(row.amount)}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label="حذف ردیف پرداخت"
-                              onClick={() => removeTenderRow(row.id)}
-                              disabled={paymentBusy}
-                              className="w-9 h-9 grid place-items-center rounded-lg hover:bg-red-500/10 text-red-600 dark:text-red-400 transition motion-reduce:transition-none cursor-pointer shrink-0 disabled:opacity-50"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="text-xs text-stone-500 dark:text-stone-400">
-                        جمع ردیف‌ها:{" "}
-                        {formatPrice(tenderAllocation.allocated)} — مانده پس
-                        از پرداخت: {formatPrice(tenderAllocation.remaining)}
-                      </p>
-                    </>
-                  )}
-
-                  {paymentError && (
-                    <p
-                      role="alert"
-                      className="text-sm text-red-600 dark:text-red-400"
-                    >
-                      {paymentError}
-                    </p>
-                  )}
-
                   <Button
                     type="button"
-                    onClick={submitTenders}
-                    disabled={paymentBusy || tenderRows.length === 0}
-                    className="w-full"
+                    onClick={() => payFullAndMaybeComplete(false)}
+                    disabled={paymentBusy || creating}
+                    className="w-full min-h-11"
                   >
-                    {paymentBusy ? "لطفا صبر کنید..." : "ثبت پرداخت"}
+                    {paymentBusy
+                      ? "لطفا صبر کنید..."
+                      : `پرداخت کامل ${formatPrice(payment.remaining)}`}
                   </Button>
+                  {createdOrder.status !== "completed" &&
+                    createdOrder.status !== "cancelled" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => payFullAndMaybeComplete(true)}
+                        disabled={paymentBusy || creating}
+                        className="w-full min-h-11"
+                      >
+                        {paymentBusy
+                          ? "لطفا صبر کنید..."
+                          : "پرداخت کامل و تکمیل سفارش"}
+                      </Button>
+                    )}
                 </>
+              )}
+
+              {paymentError && (
+                <p
+                  role="alert"
+                  className="text-sm text-red-600 dark:text-red-400"
+                >
+                  {paymentError}
+                </p>
+              )}
+
+              {!payment.isPaid && (
+                <details className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3">
+                  <summary className="flex min-h-11 cursor-pointer items-center rounded-lg text-sm font-medium text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-ember-500/50">
+                    پرداخت چندمرحله‌ای (تقسیم مبلغ)
+                  </summary>
+                  <div className="space-y-3 pt-3">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <input
+                        value={tenderAmount}
+                        onChange={(e) => setTenderAmount(e.target.value)}
+                        placeholder="مبلغ پرداخت"
+                        aria-label="مبلغ پرداخت"
+                        inputMode="numeric"
+                        dir="ltr"
+                        disabled={paymentBusy}
+                        className="flex-1 min-w-40 py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200 disabled:opacity-60 disabled:cursor-not-allowed"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={addTenderRow}
+                        disabled={paymentBusy}
+                      >
+                        افزودن ردیف
+                      </Button>
+                    </div>
+
+                    {tenderRows.length > 0 && (
+                      <>
+                        <ul className="space-y-1">
+                          {tenderRows.map((row) => (
+                            <li
+                              key={row.id}
+                              className="flex items-center gap-2 text-sm"
+                            >
+                              <span className="flex-1 min-w-0 truncate text-stone-700 dark:text-stone-200">
+                                {TENDER_METHOD_FA[row.method]} —{" "}
+                                {formatPrice(row.amount)}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="حذف ردیف پرداخت"
+                                onClick={() => removeTenderRow(row.id)}
+                                disabled={paymentBusy}
+                                className="w-9 h-9 grid place-items-center rounded-lg hover:bg-red-500/10 text-red-600 dark:text-red-400 transition motion-reduce:transition-none cursor-pointer shrink-0 disabled:opacity-50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          جمع ردیف‌ها:{" "}
+                          {formatPrice(tenderAllocation.allocated)} — مانده پس
+                          از پرداخت: {formatPrice(tenderAllocation.remaining)}
+                        </p>
+                      </>
+                    )}
+
+                    <Button
+                      type="button"
+                      onClick={submitTenders}
+                      disabled={paymentBusy || tenderRows.length === 0}
+                      className="w-full"
+                    >
+                      {paymentBusy ? "لطفا صبر کنید..." : "ثبت پرداخت"}
+                    </Button>
+                  </div>
+                </details>
               )}
 
               <Button
@@ -1414,7 +1675,7 @@ export default function StaffPosPage() {
                   // optional panel right where the phone field lives.
                   if (next === "credit") setExtrasOpen(true);
                 }}
-                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
+                className={`min-h-11 px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
                   paymentMethod === m.value
                     ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
                     : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
@@ -1731,10 +1992,17 @@ export default function StaffPosPage() {
           </Button>
             </>
           )}
-        </Card>
+          </Card>
+        </div>
+      </div>
       </div>
 
-      <PosOrdersPanel refreshToken={ordersVersion} />
+      <div
+        id="pos-orders-section"
+        className={posView === "orders" ? "block" : "hidden lg:block"}
+      >
+        <PosOrdersPanel refreshToken={ordersVersion} />
+      </div>
     </div>
   );
 }

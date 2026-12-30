@@ -127,6 +127,17 @@ export function isTenderMethod(value: unknown): value is TenderMethod {
 }
 
 /**
+ * Tender method for the one-click full-payment action on an existing order
+ * whose stored `paymentMethod` may be absent or `online`: a manual method
+ * (cash/card/credit) passes through, anything else falls back to `cash`.
+ */
+export function resolveFullTenderMethod(
+  paymentMethod: unknown
+): ManualTenderMethod {
+  return isTenderMethod(paymentMethod) ? paymentMethod : "cash";
+}
+
+/**
  * The split draft after one of its rows was tendered: that row leaves the
  * form, the rest keep their order.
  *

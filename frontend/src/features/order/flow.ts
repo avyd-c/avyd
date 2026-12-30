@@ -24,6 +24,16 @@ const OWNER_FLOW_STEPS: Record<OrderStatusCode, OrderStatusCode[]> = {
   cancelled: [],
 };
 
+const COMPLETION_STEPS: Record<OrderStatusCode, OrderStatusCode[]> = {
+  pending: ["confirmed", "preparing", "ready", "served", "completed"],
+  confirmed: ["preparing", "ready", "served", "completed"],
+  preparing: ["ready", "served", "completed"],
+  ready: ["served", "completed"],
+  served: ["completed"],
+  completed: [],
+  cancelled: [],
+};
+
 const OWNER_ADVANCE_LABEL: Record<OrderStatusCode, string | null> = {
   pending: "تایید و شروع آماده‌سازی",
   confirmed: STATUS_ACTION_LABEL.preparing,
@@ -47,6 +57,17 @@ function hasStatus(map: Record<string, unknown>, status: string): boolean {
 export function ownerFlowSteps(status: string): OrderStatusCode[] {
   if (!hasStatus(OWNER_FLOW_STEPS, status)) return [];
   return [...OWNER_FLOW_STEPS[status as OrderStatusCode]];
+}
+
+/**
+ * Full server-valid sequence to `completed` from `status`. Each entry is
+ * its own `POST /order/status` call; the backend machine is unchanged.
+ * Terminal and unknown statuses return an empty list, as a fresh copy so
+ * callers cannot mutate the table.
+ */
+export function completionSteps(status: string): OrderStatusCode[] {
+  if (!hasStatus(COMPLETION_STEPS, status)) return [];
+  return [...COMPLETION_STEPS[status as OrderStatusCode]];
 }
 
 /**

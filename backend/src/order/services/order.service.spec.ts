@@ -193,6 +193,7 @@ function setup(cache?: unknown) {
     // unpaid order; each test overrides what it is about.
     findTenderByKey: jest.fn().mockResolvedValue(null),
     sumTenderAmount: jest.fn().mockResolvedValue(0),
+    sumTenderAmounts: jest.fn().mockResolvedValue(new Map()),
     listTenders: jest.fn().mockResolvedValue([]),
     createTender: jest.fn(),
     lockDebtByOrderId: jest.fn().mockResolvedValue(null),
@@ -6229,6 +6230,81 @@ describe('OrderService', () => {
         method: 'card',
         amount: 50000,
       });
+    });
+
+    it('attaches paidAmount/remaining/isPaid to every listOrders row from one tender sum', async () => {
+      const ctx = setup();
+      const paid = tenderableOrder({ total: 100000 });
+      const partial = tenderableOrder({ total: 100000 });
+      const unpaid = tenderableOrder({ total: 100000 });
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [paid, partial, unpaid],
+        total: 3,
+      });
+      ctx.orderRepository.sumTenderAmounts.mockResolvedValue(
+        new Map([
+          [paid.id, 100000],
+          [partial.id, 40000],
+        ]),
+      );
+
+      const listed = await ctx.service.listOrders(ownerId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(ctx.orderRepository.sumTenderAmounts).toHaveBeenCalledTimes(1);
+      expect(ctx.orderRepository.sumTenderAmounts).toHaveBeenCalledWith([
+        paid.id,
+        partial.id,
+        unpaid.id,
+      ]);
+      expect(listed.items[0]).toMatchObject({
+        paidAmount: 100000,
+        remaining: 0,
+        isPaid: true,
+      });
+      expect(listed.items[1]).toMatchObject({
+        paidAmount: 40000,
+        remaining: 60000,
+        isPaid: false,
+      });
+      expect(listed.items[2]).toMatchObject({
+        paidAmount: 0,
+        remaining: 100000,
+        isPaid: false,
+      });
+      // The ledger itself stays detail-only: list rows carry the sums only.
+      for (const item of listed.items) {
+        expect(item).not.toHaveProperty('tenders');
+      }
+    });
+
+    it('attaches paidAmount/remaining/isPaid to adminListOrders rows', async () => {
+      const ctx = setup();
+      const partial = tenderableOrder({ total: 100000 });
+      ctx.orderRepository.findAll.mockResolvedValue({
+        orders: [partial],
+        total: 1,
+      });
+      ctx.orderRepository.sumTenderAmounts.mockResolvedValue(
+        new Map([[partial.id, 40000]]),
+      );
+
+      const listed = await ctx.service.adminListOrders({
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(ctx.orderRepository.sumTenderAmounts).toHaveBeenCalledWith([
+        partial.id,
+      ]);
+      expect(listed.items[0]).toMatchObject({
+        paidAmount: 40000,
+        remaining: 60000,
+        isPaid: false,
+      });
+      expect(listed.items[0]).not.toHaveProperty('tenders');
     });
 
     it('refuses the tender when the owner plan has no orders, before any read', async () => {

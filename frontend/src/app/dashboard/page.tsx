@@ -703,12 +703,14 @@ export default function DashboardPage() {
                 icon={BarChart3}
               />
             )}
-          <QuickLink
-            title="تنظیمات"
-            description="مدیریت پروفایل، رمز عبور و بیشتر"
-            href="/dashboard/settings"
-            icon={Settings}
-          />
+          {canSeeLink({ role: ["admin"] }, role, permissions) && (
+            <QuickLink
+              title="تنظیمات"
+              description="مدیریت پروفایل، رمز عبور و بیشتر"
+              href="/dashboard/settings"
+              icon={Settings}
+            />
+          )}
         </div>
       </section>
     </div>

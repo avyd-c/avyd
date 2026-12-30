@@ -233,7 +233,7 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
 
 ### Cards
 
-- Base `Card` (`Card.tsx`): `rounded-2xl overflow-hidden shadow-sm border border-stone-200 dark:border-white/10 bg-cream-50 dark:bg-night-800`,
+- Base `Card` (`Card.tsx`): `rounded-2xl shadow-sm border border-stone-200 dark:border-white/10 bg-cream-50 dark:bg-night-800` (no `overflow-hidden` — a sticky child such as the POS search bar must be able to stick inside it),
   default `p-6`; pass `padded={false}` when the caller supplies its own padding
   (e.g. `KpiCard`'s `p-4 md:p-5`) — `cn()` is a plain join, so two same-property
   utilities would otherwise fight in the stylesheet. Content `CardContent p-4`.
