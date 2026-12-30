@@ -75,6 +75,7 @@ import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
 import OfflineQueueBanner from "@/components/orders/OfflineQueueBanner";
+import PosOrdersPanel from "@/components/orders/PosOrdersPanel";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
 import { ErrorState, StaleNotice } from "@/components/ErrorState";
@@ -128,7 +129,6 @@ export default function StaffPosPage() {
   const menuError = useAppSelector((state) => state.menu.error);
   // The envelope behind `menuError`: only it carries the 403 status.
   const menuLastError = useAppSelector((state) => state.menu.lastError);
-  const orderPending = useAppSelector((state) => state.order.pending);
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
   const isEmployee = isEmployeeRole(userRole);
@@ -151,6 +151,7 @@ export default function StaffPosPage() {
   } | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [notes, setNotes] = useState("");
   const [registerId, setRegisterId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
   const [discountCode, setDiscountCode] = useState("");
@@ -161,6 +162,11 @@ export default function StaffPosPage() {
   const [planChecked, setPlanChecked] = useState(currentPlan !== null);
   // Bumped after an enqueue so the offline banner re-reads the queue.
   const [queueVersion, setQueueVersion] = useState(0);
+  // Local create marker: the shared `order.pending` also flips on the order
+  // panel's list/summary refreshes and must not disable order creation.
+  const [creating, setCreating] = useState(false);
+  // Bumped after a create/replay so the embedded order panel reloads.
+  const [ordersVersion, setOrdersVersion] = useState(0);
   // Key of the last failed submit. A retry of the same body reuses it, so an
   // order the server may already have created is replayed, never duplicated.
   const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
@@ -396,6 +402,7 @@ export default function StaffPosPage() {
     setPickerNotice(null);
     setCustomerName("");
     setCustomerPhone("");
+    setNotes("");
     setPaymentMethod("");
     setDiscountCode("");
     setOrderType("");
@@ -416,6 +423,7 @@ export default function StaffPosPage() {
   };
 
   const handleSubmit = async () => {
+    if (creating) return;
     if (orderType === "dine_in" && !table.trim()) {
       setFormError("برای سفارش سالن شماره میز الزامی است.");
       return;
@@ -438,6 +446,7 @@ export default function StaffPosPage() {
       table: table.trim() || undefined,
       customerName,
       customerPhone: customerPhone || undefined,
+      notes,
       // Employee calls never carry a register — the server resolves it from
       // the caller's own open shift. Owner calls carry the picked one.
       cashRegisterId: isEmployee ? undefined : registerId || undefined,
@@ -474,6 +483,7 @@ export default function StaffPosPage() {
         ? previous.key
         : newIdempotencyKey();
 
+    setCreating(true);
     try {
       const res = await dispatch(
         createManualOrder({ ...body, idempotencyKey })
@@ -482,6 +492,7 @@ export default function StaffPosPage() {
       const created = (res as { data?: OrderCreateResultType })?.data;
       notifySuccess(envelope?.message, "سفارش ثبت شد");
       pendingSubmitRef.current = null;
+      setOrdersVersion((version) => version + 1);
       /*
         #312: keep the created order instead of resetting. Its id drives the
         tender/gateway calls and its own subtotal/serviceCharge/tax/tip/total
@@ -540,6 +551,8 @@ export default function StaffPosPage() {
       } else {
         notifyError("ذخیرهٔ سفارش در صف ممکن نشد؛ سبد را دوباره بررسی کنید.");
       }
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -751,7 +764,10 @@ export default function StaffPosPage() {
     <div className="space-y-6">
       {pageTitle}
 
-      <OfflineQueueBanner refreshToken={queueVersion} />
+      <OfflineQueueBanner
+        refreshToken={queueVersion}
+        onReplayed={() => setOrdersVersion((version) => version + 1)}
+      />
 
       <Card className="flex flex-wrap items-center gap-3 text-sm">
         {isEmployee ? (
@@ -1298,6 +1314,15 @@ export default function StaffPosPage() {
             className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
           />
 
+          <input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="یادداشت (اختیاری)"
+            aria-label="یادداشت سفارش (اختیاری)"
+            maxLength={500}
+            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+          />
+
           {/*
             #197: optional promo code. The discount and total are the server's
             answer after the order is created; this form never computes them.
@@ -1386,15 +1411,17 @@ export default function StaffPosPage() {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={orderPending}
+            disabled={creating}
             className="w-full"
           >
-            {orderPending ? "لطفا صبر کنید..." : "ثبت سفارش"}
+            {creating ? "لطفا صبر کنید..." : "ثبت سفارش"}
           </Button>
             </>
           )}
         </Card>
       </div>
+
+      <PosOrdersPanel refreshToken={ordersVersion} />
     </div>
   );
 }
