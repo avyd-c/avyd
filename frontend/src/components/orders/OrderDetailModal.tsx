@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ClipboardList,
@@ -24,25 +24,36 @@ import {
   STATUS_ACTION_LABEL,
 } from "@/features/order/constants";
 import {
+  completionSteps,
   ownerAdvanceLabel,
   ownerCanCancel,
   ownerFlowSteps,
 } from "@/features/order/flow";
+import { newIdempotencyKey } from "@/features/order/offline-queue";
 import {
   changeOrderStatus,
   getOrder,
   refundOrder,
+  registerTender,
   type ChangeOrderStatusBody,
 } from "@/store/order/action";
 import { clearCurrent } from "@/store/order/orderSlice";
 import { detailForId } from "@/store/order/detail-state";
 import { refundAmountError } from "@/store/order/refund-state";
 import {
+  MANUAL_TENDER_METHODS,
   RECEIPT_LABELS_FA,
   RECEIPT_TONE_CLASS,
+  TENDER_ERROR_MESSAGES,
   TENDER_METHOD_FA,
+  classifyTenderError,
   isTenderMethod,
+  orderErrorInput,
   receiptLines,
+  resolveFullTenderMethod,
+  stableSubmitKey,
+  type ManualTenderMethod,
+  type SubmitKey,
 } from "@/features/order/payment";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { canUseCapability } from "@/features/employee/capabilities";
@@ -100,6 +111,15 @@ export default function OrderDetailModal({
   const [refundKey, setRefundKey] = useState<string | null>(null);
   const [refundPending, setRefundPending] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
+  // One-click full payment (#312): the chosen manual method, its busy flag,
+  // its inline failure and its one replay key. The method is seeded from the
+  // order's own `paymentMethod` once per order (below), never overwritten
+  // while the user is picking chips.
+  const [payMethod, setPayMethod] = useState<ManualTenderMethod>("cash");
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const paySubmitKeyRef = useRef<SubmitKey | null>(null);
+  const payMethodInitForRef = useRef<string | null>(null);
 
   useEffect(() => {
     // Reset local per-order state on every open/switch; a confirm dialog or a
@@ -114,6 +134,9 @@ export default function OrderDetailModal({
     setRefundKey(null);
     setRefundPending(false);
     setRefundError(null);
+    setPayBusy(false);
+    setPayError(null);
+    paySubmitKeyRef.current = null;
 
     if (orderId) {
       dispatch(getOrder(orderId));
@@ -147,6 +170,19 @@ export default function OrderDetailModal({
   useEffect(() => {
     setEtaInput(detail?.etaMinutes != null ? String(detail.etaMinutes) : "");
   }, [orderId, detail?.etaMinutes]);
+
+  // Seed the one-click method from the order's stored `paymentMethod` once
+  // per loaded order. The ref guard (cleared whenever no detail is loaded)
+  // keeps a refresh from overwriting the user's chip picks.
+  useEffect(() => {
+    if (!detail?.id) {
+      payMethodInitForRef.current = null;
+      return;
+    }
+    if (payMethodInitForRef.current === detail.id) return;
+    payMethodInitForRef.current = detail.id;
+    setPayMethod(resolveFullTenderMethod(detail.paymentMethod));
+  }, [detail]);
 
   /** Drop the refund draft, its replay key and its failure. */
   const resetRefund = () => {
@@ -252,6 +288,97 @@ export default function OrderDetailModal({
     }
   };
 
+  /**
+   * One-click full payment from the detail: one tender for the whole
+   * remaining balance with the picked method, optionally followed by the
+   * full completion chain. A tender failure is shown inline and never
+   * proceeds to status steps; a status failure after the money landed says
+   * so honestly and reloads the detail instead of claiming success.
+   */
+  const payFull = async (complete: boolean) => {
+    if (!detail || payBusy || pendingAction !== null) return;
+    if (!canWriteOrders || detail.status === "cancelled") return;
+    const targetId = detail.id;
+    const remaining =
+      typeof detail.remaining === "number" && detail.remaining > 0
+        ? detail.remaining
+        : 0;
+    setPayBusy(true);
+    setPayError(null);
+    let tenderLanded = false;
+    try {
+      if (remaining > 0) {
+        const fingerprint = `${targetId}|${payMethod}|${remaining}`;
+        const nextKey = stableSubmitKey(
+          paySubmitKeyRef.current,
+          fingerprint,
+          newIdempotencyKey
+        );
+        paySubmitKeyRef.current = nextKey;
+        try {
+          await dispatch(
+            registerTender({
+              orderId: targetId,
+              method: payMethod,
+              amount: remaining,
+              idempotencyKey: nextKey.key,
+            })
+          ).unwrap();
+          paySubmitKeyRef.current = null;
+          tenderLanded = true;
+        } catch (err) {
+          const kind = classifyTenderError(orderErrorInput(err));
+          const message = TENDER_ERROR_MESSAGES[kind];
+          setPayError(message);
+          notifyError(err, message);
+          return;
+        }
+      }
+
+      if (complete) {
+        let completionFailed = false;
+        let completionError: unknown = null;
+        try {
+          const res = await dispatch(getOrder(targetId)).unwrap();
+          const freshStatus =
+            (res as { data?: { status?: string } })?.data?.status ??
+            detail.status;
+          const steps = completionSteps(freshStatus);
+          if (steps.length === 0 && freshStatus !== "completed") {
+            completionFailed = true;
+          } else {
+            for (const step of steps) {
+              await dispatch(
+                changeOrderStatus({ orderId: targetId, to: step })
+              ).unwrap();
+            }
+          }
+        } catch (err) {
+          completionFailed = true;
+          completionError = err;
+        }
+        if (completionFailed) {
+          const message = tenderLanded
+            ? "پرداخت ثبت شد اما تکمیل سفارش انجام نشد؛ دوباره تلاش کنید"
+            : "تغییر وضعیت انجام نشد";
+          setPayError(message);
+          notifyError(completionError, message);
+          dispatch(getOrder(targetId));
+          onChanged();
+          return;
+        }
+      }
+
+      notifySuccess(
+        complete ? "پرداخت و تکمیل سفارش انجام شد" : "پرداخت کامل ثبت شد"
+      );
+      dispatch(getOrder(targetId));
+      onChanged();
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
   const confirmCancellation = () => {
     run("cancelled", cancelReason.trim());
   };
@@ -309,6 +436,17 @@ export default function OrderDetailModal({
   const advanceLabel = detail ? ownerAdvanceLabel(detail.status) : null;
   const canCancel = detail ? ownerCanCancel(detail.status) : false;
   const busy = pendingAction !== null || etaInvalid;
+  const payRemaining =
+    detail && typeof detail.remaining === "number" && detail.remaining > 0
+      ? detail.remaining
+      : 0;
+  const payCompletionSteps = detail ? completionSteps(detail.status) : [];
+  const showPaymentActions =
+    !!detail &&
+    canWriteOrders &&
+    detail.status !== "cancelled" &&
+    (payRemaining > 0 ||
+      (payCompletionSteps.length > 0 && detail.status !== "completed"));
 
   return (
     <>
@@ -558,6 +696,97 @@ export default function OrderDetailModal({
                       </li>
                     ))}
                   </ul>
+                )}
+              </div>
+            )}
+
+            {/*
+              One-click settle (#312): full remaining in one tender, with the
+              completion chain on request. Rendered independently of the
+              tenders ledger above, so an unpaid order with no tenders yet
+              still shows it.
+            */}
+            {showPaymentActions && (
+              <div className="space-y-3">
+                <h4 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex flex-wrap items-center gap-2">
+                  <CreditCard
+                    size={16}
+                    className="text-ember-600 dark:text-ember-200"
+                  />
+                  پرداخت سفارش
+                </h4>
+                {payRemaining > 0 && (
+                  <div
+                    role="radiogroup"
+                    aria-label="روش پرداخت"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {MANUAL_TENDER_METHODS.map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        role="radio"
+                        aria-checked={payMethod === method}
+                        onClick={() => setPayMethod(method)}
+                        disabled={payBusy}
+                        className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          payMethod === method
+                            ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                            : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                        }`}
+                      >
+                        {TENDER_METHOD_FA[method]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {payRemaining > 0 ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="min-h-9"
+                        disabled={payBusy}
+                        onClick={() => void payFull(false)}
+                      >
+                        {payBusy
+                          ? "لطفا صبر کنید..."
+                          : `پرداخت کامل ${formatPrice(payRemaining)}`}
+                      </Button>
+                      {payCompletionSteps.length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="min-h-9"
+                          disabled={payBusy}
+                          onClick={() => void payFull(true)}
+                        >
+                          {payBusy ? "لطفا صبر کنید..." : "پرداخت و تکمیل سفارش"}
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="min-h-9"
+                      disabled={payBusy}
+                      onClick={() => void payFull(true)}
+                    >
+                      {payBusy ? "لطفا صبر کنید..." : "تکمیل کامل سفارش"}
+                    </Button>
+                  )}
+                </div>
+                {payError && (
+                  <p
+                    role="alert"
+                    className="text-sm text-red-600 dark:text-red-400"
+                  >
+                    {payError}
+                  </p>
                 )}
               </div>
             )}

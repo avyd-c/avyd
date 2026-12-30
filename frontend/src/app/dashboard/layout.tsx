@@ -231,6 +231,7 @@ const links: {
     label: "تنظیمات",
     description: "پروفایل، امنیت، ظاهر و صورت‌حساب",
     section: "مدیریت",
+    role: ["admin"],
   },
   {
     href: "/dashboard/employees",

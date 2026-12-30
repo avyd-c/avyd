@@ -808,6 +808,24 @@ export class OrderRepository {
   }
 
   /**
+   * Gross tender sums for many orders in one `groupBy`, keyed by orderId:
+   * the list-page batch form of `sumTenderAmount`, with the same semantics
+   * (refunds and debt settlements deliberately do not enter it).
+   */
+  async sumTenderAmounts(orderIds: string[]): Promise<Map<string, number>> {
+    const validIds = orderIds
+      .map((orderId) => toUuidOrNull(orderId))
+      .filter((oid): oid is string => oid !== null);
+    if (validIds.length === 0) return new Map();
+    const rows = await this.prisma.orderTender.groupBy({
+      by: ['orderId'],
+      where: { orderId: { in: validIds } },
+      _sum: { amount: true },
+    });
+    return new Map(rows.map((row) => [row.orderId, row._sum?.amount ?? 0]));
+  }
+
+  /**
    * Row lock on one order's debt row for the rest of the transaction (#310).
    *
    * A credit tender caps itself at the debt's outstanding balance, while a

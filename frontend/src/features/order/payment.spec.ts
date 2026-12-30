@@ -12,6 +12,7 @@ import {
   parseMoneyInput,
   parseTip,
   receiptLines,
+  resolveFullTenderMethod,
   stableSubmitKey,
   withoutTenderRow,
   type SubmitKey,
@@ -47,6 +48,21 @@ describe("isTenderMethod", () => {
     expect(isTenderMethod("online")).toBe(false);
     expect(isTenderMethod("cheque")).toBe(false);
     expect(isTenderMethod(undefined)).toBe(false);
+  });
+});
+
+describe("resolveFullTenderMethod", () => {
+  it("passes manual tender methods through", () => {
+    expect(resolveFullTenderMethod("cash")).toBe("cash");
+    expect(resolveFullTenderMethod("card")).toBe("card");
+    expect(resolveFullTenderMethod("credit")).toBe("credit");
+  });
+
+  it("falls back to cash for absent or online methods", () => {
+    expect(resolveFullTenderMethod(undefined)).toBe("cash");
+    expect(resolveFullTenderMethod(null)).toBe("cash");
+    expect(resolveFullTenderMethod("online")).toBe("cash");
+    expect(resolveFullTenderMethod("")).toBe("cash");
   });
 });
 

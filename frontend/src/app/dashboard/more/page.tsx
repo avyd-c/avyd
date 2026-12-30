@@ -224,6 +224,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "تنظیمات",
     description: "پروفایل، امنیت، ظاهر و صورت‌حساب",
     section: "مدیریت",
+    role: ["admin"],
   },
   {
     href: "/dashboard/employees",
@@ -322,7 +323,7 @@ export default function MorePage() {
           بیشتر
         </h1>
         <p className="text-sm text-stone-500 dark:text-stone-400 truncate">
-          همه بخش‌های پنل، پیام‌ها و تنظیمات
+          همه بخش‌های پنل و پیام‌ها
         </p>
       </div>
 

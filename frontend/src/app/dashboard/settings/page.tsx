@@ -10,10 +10,16 @@ export default function SettingsPage() {
   const role = useAppSelector((state) => state.user.user?.role);
 
   useEffect(() => {
+    // Wait for the role instead of defaulting a loading session to the
+    // profile page: Auth already gates this tree until the user is loaded,
+    // so the empty render below stays the no-flash state until then.
+    if (!role) return;
     router.replace(
-      isEmployeeRole(role)
-        ? "/dashboard/settings/appearance"
-        : "/dashboard/settings/profile"
+      role === "admin"
+        ? "/dashboard/settings/profile"
+        : isEmployeeRole(role)
+          ? "/dashboard/pos"
+          : "/dashboard"
     );
   }, [router, role]);
 
