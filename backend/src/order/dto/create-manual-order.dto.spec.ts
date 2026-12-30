@@ -64,6 +64,38 @@ describe('CreateManualOrderDto (#143)', () => {
   });
 });
 
+describe('customerName', () => {
+  it('accepts an omitted customer name on both DTOs', async () => {
+    const manual = plainToInstance(CreateManualOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+    });
+    expect(await validateDto(manual)).toHaveLength(0);
+
+    const publicDto = plainToInstance(CreatePublicOrderDto, {
+      items: [{ menuItemId: itemId, qty: 1 }],
+      type: 'takeaway',
+    });
+    expect(await validateDto(publicDto)).toHaveLength(0);
+  });
+
+  it('accepts an empty or blank customer name', async () => {
+    for (const customerName of ['', '   ']) {
+      expect(await validateDto(manualDto({ customerName }))).toHaveLength(0);
+    }
+  });
+
+  it('still caps the customer name at 80 characters', async () => {
+    expect(
+      await validateDto(manualDto({ customerName: 'ا'.repeat(80) })),
+    ).toHaveLength(0);
+    const errors = await validateDto(
+      manualDto({ customerName: 'ا'.repeat(81) }),
+    );
+    expect(errors.some((e) => e.property === 'customerName')).toBe(true);
+  });
+});
+
 describe('idempotencyKey (#290)', () => {
   it('accepts an absent key: every call keeps creating a new order', async () => {
     expect(await validateDto(manualDto())).toHaveLength(0);

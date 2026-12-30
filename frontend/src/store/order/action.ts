@@ -39,7 +39,7 @@ export interface CreatePublicOrderBody {
   items: PublicOrderLine[];
   type: string;
   table?: string;
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   notes?: string;
   lang?: string;
@@ -71,7 +71,7 @@ export interface CreateManualOrderBody {
   }[];
   type: string;
   table?: string;
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   notes?: string;
   lang?: string;
@@ -119,7 +119,7 @@ export interface BuildManualOrderInput {
   items: ManualOrderLine[];
   type: string;
   table?: string;
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   notes?: string;
   lang?: string;
@@ -179,14 +179,15 @@ function parsePointsToRedeem(
  * No I/O, no DOM — safe for vitest.
  *
  * Guards (all Persian):
- * - empty cart / blank customer name are rejected for every role;
+ * - empty cart is rejected for every role;
  * - a line's option picks are checked against the item's groups when the
  *   caller supplies them (`validateLineSelections`), so a missing required
  *   option is caught before the backend's 400;
  * - employee calls require `paymentMethod` and never carry `cashRegisterId`;
  * - `credit` requires a customer phone for every role (owner source included);
- * - blank optionals (`table`, `customerPhone`, `notes`, `cashRegisterId`,
- *   `paymentMethod`, `discountCode`) are omitted, never sent as `""` (whitelist 400).
+ * - blank optionals (`customerName`, `table`, `customerPhone`, `notes`,
+ *   `cashRegisterId`, `paymentMethod`, `discountCode`) are omitted, never sent
+ *   as `""` (whitelist 400).
  */
 export function buildManualOrderBody(
   input: BuildManualOrderInput
@@ -211,9 +212,6 @@ export function buildManualOrderBody(
     if (invalid) return { error: invalid };
   }
   const customerName = trimOrUndefined(input.customerName);
-  if (!customerName) {
-    return { error: "نام مشتری الزامی است." };
-  }
   const type = trimOrUndefined(input.type);
   if (!type) {
     return { error: "نوع سفارش را انتخاب کن." };
@@ -270,7 +268,7 @@ export function buildManualOrderBody(
     }),
     type,
     ...(table ? { table } : {}),
-    customerName,
+    ...(customerName ? { customerName } : {}),
     ...(customerPhone ? { customerPhone } : {}),
     ...(notes ? { notes } : {}),
     ...(lang ? { lang } : {}),
@@ -306,6 +304,7 @@ export interface ManualOrderModalDraft {
  * owner the body is byte-for-byte what the modal used to build: no payment
  * method and no register unless the caller supplies one.
  * A dine-in order needs a table, mirroring the backend's `order.table_required`.
+ * The customer name is optional; a blank or missing one is omitted from the body.
  */
 export function buildModalManualOrderBody(
   draft: ManualOrderModalDraft,
@@ -317,7 +316,6 @@ export function buildModalManualOrderBody(
   return buildManualOrderBody({
     ...draft,
     isEmployee,
-    customerName: draft.customerName?.trim() || "مشتری حضوری",
   });
 }
 

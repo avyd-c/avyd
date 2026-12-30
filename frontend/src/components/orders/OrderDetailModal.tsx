@@ -309,7 +309,7 @@ export default function OrderDetailModal({
               <p className="text-stone-600 dark:text-stone-300">
                 مشتری:{" "}
                 <span className="font-medium text-stone-900 dark:text-stone-100">
-                  {detail.customerName}
+                  {detail.customerName?.trim() || "—"}
                 </span>
               </p>
               <p className="text-stone-600 dark:text-stone-300" dir="ltr">

@@ -219,7 +219,7 @@ export default function CheckoutClient({
               values.type === "delivery"
                 ? undefined
                 : values.table?.trim() || undefined,
-            customerName: values.customerName.trim(),
+            customerName: values.customerName?.trim() || undefined,
             customerPhone: values.customerPhone?.trim() || undefined,
             notes: values.notes?.trim() || undefined,
             // #197: the promo code is optional and never sent blank.
@@ -562,7 +562,8 @@ export default function CheckoutClient({
               control={control}
               name="customerName"
               label={s.checkout_name}
-              requirement="required"
+              requirement="optional"
+              optionalLabel={s.common_optional}
               placeholder={s.checkout_name_placeholder}
             />
           </div>

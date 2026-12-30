@@ -476,7 +476,7 @@ export default function OrdersPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span className="block text-stone-900 dark:text-stone-100">
-                        {order.customerName}
+                        {order.customerName?.trim() || "—"}
                       </span>
                       {order.customerPhone && (
                         <span

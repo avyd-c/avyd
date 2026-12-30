@@ -1284,8 +1284,8 @@ export default function StaffPosPage() {
           <input
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="نام مشتری"
-            aria-label="نام مشتری"
+            placeholder="نام مشتری (اختیاری)"
+            aria-label="نام مشتری (اختیاری)"
             className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
           />
 

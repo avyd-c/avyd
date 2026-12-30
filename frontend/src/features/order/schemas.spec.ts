@@ -52,6 +52,36 @@ describe("createCheckoutSchema", () => {
     ).toBe(true);
   });
 
+  it("accepts an empty or omitted customer name and still caps it at 80 chars", () => {
+    expect(
+      schema.safeParse({ ...base, type: "takeaway", customerName: "" }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        table: "",
+        type: "takeaway",
+        customerPhone: "",
+        notes: "",
+        discountCode: "",
+        tip: "",
+      }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        ...base,
+        type: "takeaway",
+        customerName: "ا".repeat(80),
+      }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        ...base,
+        type: "takeaway",
+        customerName: "ا".repeat(81),
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects an invalid phone number", () => {
     expect(
       schema.safeParse({

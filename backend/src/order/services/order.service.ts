@@ -1993,7 +1993,7 @@ export class OrderService {
               orderNumber,
               type: dto.type as OrderType,
               table: tableLabel,
-              customerName: dto.customerName.trim(),
+              customerName: dto.customerName?.trim() ?? '',
               customerPhone: dto.customerPhone?.trim() ?? '',
               lang,
               items: lines,

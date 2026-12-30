@@ -581,6 +581,29 @@ describe('OrderService', () => {
       expect(written.items).toHaveLength(2);
     });
 
+    it.each([undefined, '   '])(
+      'stores an absent or blank customer name as an empty string (%p)',
+      async (customerName) => {
+        const ctx = setup();
+        ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
+        ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+        let created: Record<string, unknown> | undefined;
+        ctx.orderRepository.create.mockImplementation(
+          (doc: Record<string, unknown>) => {
+            created = doc;
+            return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+          },
+        );
+
+        await ctx.service.createPublicOrder(
+          'my-menu',
+          createDto({ customerName }),
+        );
+
+        expect(created?.customerName).toBe('');
+      },
+    );
+
     it('returns the created order even when the owner push throws', async () => {
       const ctx = setup();
       ctx.menuRepository.findMenuBySlug.mockResolvedValue(publicMenu());
@@ -4514,6 +4537,26 @@ describe('OrderService', () => {
       );
 
       expect(ctx.orderRepository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('stores an omitted customer name on a manual order as an empty string', async () => {
+      const ctx = setup();
+      ctx.menuRepository.findMenuById.mockResolvedValue(publicMenu());
+      ctx.recipeService.getRecipeCost.mockResolvedValue({ lines: [] });
+      let created: Record<string, unknown> | undefined;
+      ctx.orderRepository.create.mockImplementation(
+        (doc: Record<string, unknown>) => {
+          created = doc;
+          return Promise.resolve(orderRow({ ...doc, id: randomUUID() }));
+        },
+      );
+
+      await ctx.service.createManualOrder(
+        ownerId,
+        createDto({ menuId, customerName: undefined }),
+      );
+
+      expect(created?.customerName).toBe('');
     });
 
     it('keeps a cash order when settings cannot be read', async () => {
