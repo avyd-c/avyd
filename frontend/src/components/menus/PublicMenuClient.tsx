@@ -20,6 +20,7 @@ import RecommendationStrip from "@/components/menus/RecommendationStrip";
 import { CartBar, type CartApi } from "@/components/orders/CartBar";
 import { useCart, buildQtyByItem } from "@/features/order/cart";
 import { readMenuLang, storeMenuLang } from "@/features/menu/lang-store";
+import { storeLastMenuSlug } from "@/features/menu/last-menu-store";
 import {
   tableFromSearch,
   tableQuerySuffix,
@@ -71,6 +72,10 @@ export default function PublicMenuClient({
   useEffect(() => {
     storeMenuLang(slug, lang);
   }, [slug, lang]);
+
+  useEffect(() => {
+    storeLastMenuSlug(slug);
+  }, [slug]);
 
   /*
    * Quiet background refresh (issue #66): the server-painted menu renders

@@ -24,6 +24,7 @@ import {
 import { usePublicStrings } from "@/features/i18n/public-strings-context";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import { saveOrder } from "@/features/order/order-store";
+import { storeLastMenuSlug } from "@/features/menu/last-menu-store";
 import {
   parseTip,
   receiptLines,
@@ -173,6 +174,11 @@ export default function CheckoutClient({
       // Storage unavailable — language still applies to the current page.
     }
   }, [slug, lang]);
+
+  // Remember the menu a checkout belongs to so `/orders` can link back to it.
+  useEffect(() => {
+    storeLastMenuSlug(slug);
+  }, [slug]);
 
   // The checkout follows the menu it belongs to.
   const theme = normalizeMenuTheme(menu.theme);
