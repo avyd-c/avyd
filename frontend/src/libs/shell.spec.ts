@@ -364,6 +364,12 @@ describe("mobile nav coverage", () => {
     expect(sidebarHrefs.length).toBeGreaterThan(20);
   });
 
+  it("does not expose the disabled campaigns section in any nav surface", () => {
+    for (const surface of [sidebarHrefs, tabHrefs, moreHrefs]) {
+      expect(surface).not.toContain("/dashboard/campaigns");
+    }
+  });
+
   it("lists exactly the sidebar destinations the tab bar does not own", () => {
     expect([...moreHrefs].sort()).toEqual([...expectedMore].sort());
   });
