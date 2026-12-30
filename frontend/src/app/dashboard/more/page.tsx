@@ -55,7 +55,7 @@ interface MoreLink {
 
 /**
  * Everything the bottom tab bar does not own. The four primary destinations
- * (خانه/سفارش‌ها/منو/گزارش‌ها) stay in the tab bar; پیام‌ها gets the prominent
+ * (خانه/صندوق/منو/گزارش‌ها) stay in the tab bar; پیام‌ها gets the prominent
  * slot below with its unread bubble; the profile card, the theme row and the
  * logout below mirror what the old drawer footer held. Entries, sections and
  * role flags mirror the dashboard layout's nav, so a role sees the same pages
@@ -79,6 +79,14 @@ const MORE_LINKS: MoreLink[] = [
     description: "منوی دیجیتال جدید در چند قدم",
     section: "منو و سفارش",
     role: ["user", "admin"],
+  },
+  {
+    href: "/dashboard/orders",
+    icon: <ShoppingCart />,
+    label: "سفارشات",
+    description: "پیگیری سفارش‌های فعال",
+    section: "منو و سفارش",
+    capability: "orders:read",
   },
   {
     href: "/dashboard/kitchen",
@@ -208,15 +216,6 @@ const MORE_LINKS: MoreLink[] = [
     section: "عملیات",
     role: ["user", "admin", "employee"],
     capability: "shifts:read",
-  },
-  {
-    href: "/dashboard/pos",
-    icon: <ShoppingCart />,
-    label: "ثبت سفارش",
-    description: "فروش روی صندوق خودت",
-    section: "عملیات",
-    role: ["user", "admin", "employee"],
-    capability: "orders:write",
   },
   {
     href: "/dashboard/settings",

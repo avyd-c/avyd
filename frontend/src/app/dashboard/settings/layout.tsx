@@ -65,7 +65,12 @@ const SettingsLayout = ({ children }: { children: React.ReactNode }) => {
     // promises. Content taller than the column still scrolls `main`.
     <div className="max-w-7xl mx-auto h-full min-h-0 flex flex-col lg:flex-row gap-2 lg:gap-6">
       <SettingMenu links={links} />
-      <div className="flex-1 min-w-0 min-h-0 overflow-auto">{children}</div>
+      <div
+        data-shell-scroll="settings-content"
+        className="flex-1 min-w-0 min-h-0 overflow-auto"
+      >
+        {children}
+      </div>
     </div>
   );
 };

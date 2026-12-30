@@ -84,6 +84,29 @@
   --color-stone-900: #241a13;
 }
 
+/* POS mobile basket sheet + its count badge (dashboard/pos): a short
+   slide-and-fade on open, a pop when the count changes. Consumers pair
+   these with `motion-reduce:animate-none`. */
+@keyframes pos-cart-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pos-cart-badge-pop {
+  from {
+    transform: scale(1.35);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
 .input-style {
   @apply w-full p-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:outline-none focus:ring-2 focus:ring-ember-500 transition motion-reduce:transition-none;
 }

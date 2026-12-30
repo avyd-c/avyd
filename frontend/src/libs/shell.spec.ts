@@ -407,6 +407,13 @@ describe("mobile nav coverage", () => {
     expect([...moreHrefs].sort()).toEqual([...expectedMore].sort());
   });
 
+  it("puts «صندوق» (ثبت سفارش) on the tab bar, not سفارش‌ها", () => {
+    expect(tabHrefs).toContain("/dashboard/pos");
+    expect(tabHrefs).not.toContain("/dashboard/orders");
+    expect(moreHrefs).toContain("/dashboard/orders");
+    expect(moreHrefs).not.toContain("/dashboard/pos");
+  });
+
   it("keeps kitchen and expenses reachable from «بیشتر» (#337)", () => {
     expect(moreHrefs).toContain("/dashboard/kitchen");
     expect(moreHrefs).toContain("/dashboard/expenses");
@@ -443,7 +450,7 @@ describe("shell owner files carry no legacy v2 tokens", () => {
       path.join(SRC_ROOT, "app", "dashboard", "layout.tsx"),
       "utf8"
     );
-    const mainClass = layout.match(/<main className="([^"]*)"/)?.[1];
+    const mainClass = layout.match(/<main[^>]*className="([^"]*)"/)?.[1];
     expect(mainClass, "dashboard layout must render a <main>").toBeDefined();
     expect(mainClass).not.toContain("pb-[calc");
     expect(mainClass).not.toMatch(/(?:^|\s)(?:sm:|md:|lg:)?p-\d/);

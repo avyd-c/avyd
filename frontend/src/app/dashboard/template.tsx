@@ -1,7 +1,13 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { ReactNode, useEffect } from "react";
+import {
+  dashboardScrollKey,
+  scrollerScrollKey,
+  scrollTopForNavigation,
+} from "@/features/dashboard/scroll-restoration";
 
 /**
  * Bottom reserve for the fixed mobile tab bar (`min-h-14` + safe-area).
@@ -18,6 +24,15 @@ const tabBarSpacer = (
     className="h-[calc(5rem_+_env(safe-area-inset-bottom))] md:hidden"
   />
 );
+
+/**
+ * Saved scroll offsets, keyed by page URL + scroller name. Module scope on
+ * purpose: this template remounts on every navigation (that is what replays
+ * the fade), so per-instance state would lose the offset exactly when Back
+ * needs it.
+ */
+const savedScrollTops = new Map<string, number>();
+let popNavigationPending = false;
 
 /**
  * Wraps every dashboard page so a navigation feels like a page change instead of
@@ -37,6 +52,13 @@ const tabBarSpacer = (
  * whole page instead. The reduced-motion branch returns a bare fragment, whose
  * children already sit directly in the definite-height wrapper — both paths
  * therefore end up the same height.
+ *
+ * Scroll ownership also lives here, because the dashboard scroller is `main`
+ * (and, on settings, its named content column) inside the persisted layout —
+ * the window never scrolls, so the router's own restoration cannot see it.
+ * Every forward navigation starts at the top, Back/Forward returns to the
+ * offset saved when that page was left, and a hash target is never moved.
+ * The decision itself is the pure `scrollTopForNavigation` helper.
  */
 export default function DashboardTemplate({
   children,
@@ -44,6 +66,105 @@ export default function DashboardTemplate({
   children: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    const pageKey = dashboardScrollKey(
+      window.location.pathname,
+      window.location.search
+    );
+    const isPopNavigation = popNavigationPending;
+    popNavigationPending = false;
+    const hasHash = window.location.hash.length > 0;
+
+    const main = document.querySelector<HTMLElement>("[data-shell-main]");
+    const scrollers: { name: string; element: HTMLElement }[] = [];
+    if (main) scrollers.push({ name: "main", element: main });
+    main
+      ?.querySelectorAll<HTMLElement>("[data-shell-scroll]")
+      .forEach((element) => {
+        if (element.dataset.shellScroll) {
+          scrollers.push({
+            name: element.dataset.shellScroll,
+            element,
+          });
+        }
+      });
+
+    const targets = scrollers
+      .map((scroller) => ({
+        ...scroller,
+        key: scrollerScrollKey(pageKey, scroller.name),
+        top: scrollTopForNavigation({
+          isPopNavigation,
+          savedTop: savedScrollTops.get(
+            scrollerScrollKey(pageKey, scroller.name)
+          ),
+          hasHash,
+        }),
+      }))
+      .filter(
+        (target): target is typeof target & { top: number } =>
+          target.top !== null
+      );
+
+    let userTookOver = false;
+    const markUserTookOver = () => {
+      userTookOver = true;
+    };
+    const applyTargets = () => {
+      for (const target of targets) target.element.scrollTop = target.top;
+    };
+    // Apply after paint, twice: the entering page may not have its final
+    // height on the first frame, and a restore clamped to a short page
+    // would silently land at the wrong offset.
+    let frame = requestAnimationFrame(() => {
+      applyTargets();
+      frame = requestAnimationFrame(applyTargets);
+    });
+    // Back/Forward to a page whose data arrives async: the saved offset only
+    // becomes reachable once the list grew. One guarded retry, skipped the
+    // moment the user scrolls themselves.
+    let retry = 0;
+    if (isPopNavigation) {
+      retry = window.setTimeout(() => {
+        if (!userTookOver) applyTargets();
+      }, 350);
+    }
+
+    const saveTop = (name: string, element: HTMLElement) => {
+      savedScrollTops.set(scrollerScrollKey(pageKey, name), element.scrollTop);
+    };
+    const scrollHandlers = scrollers.map((scroller) => {
+      const handler = () => saveTop(scroller.name, scroller.element);
+      scroller.element.addEventListener("scroll", handler, { passive: true });
+      return { element: scroller.element, handler };
+    });
+    const onPopState = () => {
+      popNavigationPending = true;
+      for (const scroller of scrollers) {
+        saveTop(scroller.name, scroller.element);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("wheel", markUserTookOver, { passive: true });
+    window.addEventListener("touchmove", markUserTookOver, { passive: true });
+    window.addEventListener("pointerdown", markUserTookOver);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(retry);
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("wheel", markUserTookOver);
+      window.removeEventListener("touchmove", markUserTookOver);
+      window.removeEventListener("pointerdown", markUserTookOver);
+      for (const { element, handler } of scrollHandlers) {
+        element.removeEventListener("scroll", handler);
+        const scroller = scrollers.find((item) => item.element === element);
+        if (scroller) saveTop(scroller.name, element);
+      }
+    };
+  }, [pathname]);
 
   if (reduceMotion) return <>{children}{tabBarSpacer}</>;
 
