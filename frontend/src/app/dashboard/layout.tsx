@@ -307,7 +307,10 @@ export default function DashboardLayout({
               reserve lives in `dashboard/template.tsx` (browsers drop a
               scroll container's `padding-bottom` from the scrollable
               overflow once content overflows). */}
-          <main className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4 md:px-6 md:pt-6 pb-0 md:pb-6">
+          <main
+            data-shell-main=""
+            className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4 md:px-6 md:pt-6 pb-0 md:pb-6"
+          >
             <div className="relative z-10 max-w-7xl mx-auto w-full h-full">
               {children}
             </div>

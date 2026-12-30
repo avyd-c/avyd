@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   CreditCard,
   Minus,
   Plus,
   Search,
   ShoppingCart,
   Trash2,
+  X,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getMenu, getMenus } from "@/store/menu/action";
@@ -83,6 +85,9 @@ import {
   type SubmitKey,
 } from "@/features/order/payment";
 import { completionSteps } from "@/features/order/flow";
+import { summarizePosCart } from "@/features/order/pos-cart-summary";
+import { countBadgeLabel } from "@/libs/shell";
+import { cn } from "@/libs/utils";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
@@ -199,6 +204,67 @@ export default function StaffPosPage() {
   // `hidden`), and the orders panel stays mounted either way so its
   // polling/live refresh never restarts on a switch.
   const [posView, setPosView] = useState<"order" | "orders">("order");
+  // Mobile basket sheet (below lg): the cart card renders in-flow on desktop
+  // and as a bottom sheet on the phone — one DOM node, one set of fields, so
+  // typed customer details can never diverge between two copies of the form.
+  const [cartOpen, setCartOpen] = useState(false);
+  const cartSheetRef = useRef<HTMLDivElement>(null);
+  const cartCloseRef = useRef<HTMLButtonElement>(null);
+  const cartFabRef = useRef<HTMLButtonElement>(null);
+  const closeCartSheet = useCallback(() => {
+    setCartOpen(false);
+    // The FAB unmounts while the sheet is open; focus it once it is back.
+    requestAnimationFrame(() =>
+      cartFabRef.current?.focus({ preventScroll: true })
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!cartOpen) return;
+    cartCloseRef.current?.focus({ preventScroll: true });
+    // The page behind the sheet must not scroll with it: the dashboard
+    // scroller is `main`, not the window `Modal` locks.
+    const main = document.querySelector<HTMLElement>("[data-shell-main]");
+    const prevOverflow = main?.style.overflow;
+    if (main) main.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeCartSheet();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const container = cartSheetRef.current;
+      if (!container) return;
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    // Crossing to desktop turns the sheet back into the sticky card; an
+    // open dialog state must not survive into that layout.
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onDesktop = () => {
+      if (desktop.matches) setCartOpen(false);
+    };
+    desktop.addEventListener("change", onDesktop);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onDesktop);
+      if (main) main.style.overflow = prevOverflow ?? "";
+    };
+  }, [cartOpen, closeCartSheet]);
   // Key of the last failed submit. A retry of the same body reuses it, so an
   // order the server may already have created is replayed, never duplicated.
   const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
@@ -332,14 +398,27 @@ export default function StaffPosPage() {
     [cart]
   );
 
-  const total = lines.reduce((sum, line) => {
-    const item = byId.get(line.menuItemId);
-    return (
-      sum +
-      (item ? lineUnitPrice(item.price, item.optionGroups, line.selections) : 0) *
-        line.qty
-    );
-  }, 0);
+  // One summary for the panel total and the floating basket: `itemCount`
+  // (quantities summed) is the badge count, `lineCount` the rows, `total`
+  // the money — the three can never disagree.
+  const cartSummary = useMemo(
+    () =>
+      summarizePosCart(
+        lines.map((line) => {
+          const item = byId.get(line.menuItemId);
+          return {
+            qty: line.qty,
+            unitPrice: item
+              ? lineUnitPrice(item.price, item.optionGroups, line.selections)
+              : 0,
+          };
+        })
+      ),
+    [lines, byId]
+  );
+  const total = cartSummary.total;
+  const itemCount = cartSummary.itemCount;
+  const cartBadge = countBadgeLabel(itemCount);
 
   /*
     #312 preview of the server's service charge / tax / tip. It is labelled as
@@ -426,6 +505,40 @@ export default function StaffPosPage() {
     ((user?.serviceChargeRate ?? 0) > 0 ||
       (user?.taxRate ?? 0) > 0 ||
       (tipParsed.tip ?? 0) > 0);
+
+  // The floating basket always shows the live state in one glance — items
+  // and their جمع, an empty basket, or the created order awaiting payment —
+  // and its accessible name carries the exact same numbers.
+  const cartFabMode =
+    createdOrder && payment
+      ? "payment"
+      : itemCount > 0
+        ? "items"
+        : "empty";
+  const cartFabTitle =
+    cartFabMode === "payment"
+      ? payment?.isPaid
+        ? "پرداخت سفارش تکمیل شد"
+        : "پرداخت سفارش"
+      : cartFabMode === "items"
+        ? "سبد خرید"
+        : "سبد خرید خالی است";
+  const cartFabDetail =
+    cartFabMode === "payment"
+      ? payment?.isPaid
+        ? `سفارش ${createdOrder?.orderNumber ?? ""}`
+        : `مانده: ${formatPrice(payment?.remaining ?? 0)}`
+      : cartFabMode === "items"
+        ? `${formatNumber(itemCount)} قلم · ${formatPrice(total)}`
+        : "برای ثبت سفارش، آیتمی اضافه کنید";
+  const cartFabAriaLabel =
+    cartFabMode === "payment"
+      ? payment?.isPaid
+        ? `پرداخت سفارش تکمیل شده است، سفارش ${createdOrder?.orderNumber ?? ""}`
+        : `پرداخت سفارش، مانده قابل پرداخت ${formatPrice(payment?.remaining ?? 0)} — مشاهده جزئیات پرداخت`
+      : cartFabMode === "items"
+        ? `سبد خرید، ${formatNumber(itemCount)} قلم، جمع ${formatPrice(total)} — مشاهده سبد`
+        : "سبد خرید خالی است";
   const tenderAllocation = allocateTenders(
     tenderRows,
     payment?.remaining ?? 0
@@ -461,13 +574,6 @@ export default function StaffPosPage() {
     });
   };
 
-  const removeLine = (key: string) =>
-    setCart((prev) => {
-      const rest = { ...prev };
-      delete rest[key];
-      return rest;
-    });
-
   const pickOption = (itemId: string, groupName: string, optionName: string) => {
     setPicks((prev) => {
       const current = prev[itemId] ?? {};
@@ -502,22 +608,10 @@ export default function StaffPosPage() {
     changeQty(item.id, selections, 1);
   };
 
-  /** Jump to the cart card (mobile shortcut under the search input). */
-  const scrollToCart = () => {
-    const target = document.getElementById("pos-cart");
-    if (!target) return;
-    const reducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
-    ).matches;
-    target.scrollIntoView({
-      behavior: reducedMotion ? "auto" : "smooth",
-      block: "start",
-    });
-  };
-
   /** Back to an empty ticket; the order is either created or safely queued. */
   const resetForm = () => {
     pendingSubmitRef.current = null;
+    setCartOpen(false);
     setCart({});
     setPicks({});
     setPickerNotice(null);
@@ -1065,7 +1159,10 @@ export default function StaffPosPage() {
           type="button"
           aria-pressed={posView === "orders"}
           aria-controls="pos-orders-section"
-          onClick={() => setPosView("orders")}
+          onClick={() => {
+            setCartOpen(false);
+            setPosView("orders");
+          }}
           className={`flex-1 min-h-11 rounded-lg px-3 text-sm font-semibold transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 ${
             posView === "orders"
               ? "bg-ember-500 text-white shadow-sm"
@@ -1170,17 +1267,6 @@ export default function StaffPosPage() {
             />
             </div>
           </div>
-
-          {!(createdOrder && payment) && lines.length > 0 && (
-            <button
-              type="button"
-              onClick={scrollToCart}
-              className="lg:hidden flex w-full min-h-11 items-center justify-center gap-2 rounded-xl bg-ember-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition motion-reduce:transition-none hover:bg-ember-600 focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 cursor-pointer"
-            >
-              سبد خرید: {formatNumber(lines.length)} قلم · {formatPrice(total)}{" "}
-              — مشاهده سبد
-            </button>
-          )}
 
           {catalogState === "loading" ? (
             <p className="text-center py-6 text-sm text-stone-500 dark:text-stone-400">
@@ -1324,8 +1410,57 @@ export default function StaffPosPage() {
           )}
         </Card>
 
-        <div id="pos-cart" className="scroll-mt-4 lg:sticky lg:top-6">
-          <Card className="space-y-4">
+        {/*
+          One cart node, two presentations: below `lg` it is hidden in flow
+          and becomes a bottom sheet while `cartOpen`; from `lg` the
+          `lg:contents` wrapper drops out and the card itself is the sticky
+          grid column. The backdrop closes only the phone presentation.
+        */}
+        <div id="pos-cart" className="contents">
+          {cartOpen && (
+            <div
+              aria-hidden="true"
+              onClick={closeCartSheet}
+              className="lg:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+            />
+          )}
+          <div
+            ref={cartSheetRef}
+            role={cartOpen ? "dialog" : undefined}
+            aria-modal={cartOpen || undefined}
+            aria-label={
+              cartOpen
+                ? createdOrder && payment
+                  ? "پرداخت سفارش"
+                  : "سبد خرید"
+                : undefined
+            }
+            className={
+              cartOpen
+                ? "fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-stone-200 dark:border-white/10 bg-sand-50 dark:bg-night-900 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-xl animate-[pos-cart-sheet-in_0.22s_ease-out] motion-reduce:animate-none lg:hidden"
+                : "hidden lg:contents"
+            }
+          >
+            <div className="relative mb-2 lg:hidden">
+              <span
+                aria-hidden="true"
+                className="mx-auto block h-1.5 w-10 rounded-full bg-stone-300 dark:bg-white/20"
+              />
+              <button
+                ref={cartCloseRef}
+                type="button"
+                onClick={closeCartSheet}
+                aria-label={
+                  createdOrder && payment
+                    ? "بستن پرداخت سفارش"
+                    : "بستن سبد خرید"
+                }
+                className="absolute -top-2 end-0 w-11 h-11 grid place-items-center rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/10 transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          <Card padded={false} className="space-y-4 p-4 sm:p-6 lg:sticky lg:top-6">
           {createdOrder && payment ? (
             /*
               #312: the ticket is created; this panel is its payment. The
@@ -1584,7 +1719,7 @@ export default function StaffPosPage() {
                   <li key={line.key} className="flex items-center gap-2">
                     <span className="flex-1 min-w-0">
                       <span className="block truncate text-stone-700 dark:text-stone-200">
-                        {item.name} × {line.qty}
+                        {item.name}
                       </span>
                       {label && (
                         <span className="block truncate text-xs text-stone-500 dark:text-stone-400">
@@ -1601,14 +1736,37 @@ export default function StaffPosPage() {
                         ) * line.qty
                       )}
                     </span>
-                    <button
-                      type="button"
-                      aria-label={`حذف ${item.name} از سبد`}
-                      onClick={() => removeLine(line.key)}
-                      className="w-9 h-9 grid place-items-center rounded-lg hover:bg-red-500/10 text-red-600 dark:text-red-400 transition motion-reduce:transition-none cursor-pointer shrink-0"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    {/* Quantity stepper: minus at qty 1 removes the line,
+                        so the basket is fully editable from this sheet. */}
+                    <span className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={
+                          line.qty === 1
+                            ? `حذف ${item.name} از سبد`
+                            : `کم کردن ${item.name}`
+                        }
+                        onClick={() =>
+                          changeQty(line.menuItemId, line.selections, -1)
+                        }
+                        className="w-9 h-9 grid place-items-center rounded-lg border border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer"
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <span className="w-5 text-center text-sm font-bold text-stone-900 dark:text-stone-100">
+                        {formatNumber(line.qty)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`اضافه کردن ${item.name} به سبد`}
+                        onClick={() =>
+                          changeQty(line.menuItemId, line.selections, 1)
+                        }
+                        className="w-9 h-9 grid place-items-center rounded-lg bg-ember-500 hover:bg-ember-600 text-white shadow-sm transition motion-reduce:transition-none cursor-pointer"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </span>
                   </li>
                 );
               })}
@@ -1993,8 +2151,84 @@ export default function StaffPosPage() {
             </>
           )}
           </Card>
+          </div>
         </div>
       </div>
+
+      {/*
+        Clearance for the floating basket: it always floats above the
+        catalog on the phone, so the page end needs the same reserve the
+        tab bar gets — otherwise the last item parks under it at full
+        scroll. Desktop (`lg:`) has neither bar here.
+      */}
+      <div aria-hidden="true" className="h-20 lg:hidden" />
+
+      {/*
+        The floating basket (phone only): fixed above the tab bar, always
+        mounted in the order view, and the single entry point to the sheet
+        above. Its size never changes between states — only colour and
+        copy do — so adding the first item never shifts anything.
+      */}
+      {!cartOpen && (
+        <button
+          ref={cartFabRef}
+          type="button"
+          onClick={() => setCartOpen(true)}
+          aria-haspopup="dialog"
+          aria-expanded={cartOpen}
+          aria-controls="pos-cart"
+          aria-label={cartFabAriaLabel}
+          className={cn(
+            "lg:hidden fixed inset-x-3 sm:inset-x-4 bottom-[calc(4.25rem_+_env(safe-area-inset-bottom))] z-40 mx-auto max-w-md min-h-14 flex items-center gap-3 rounded-full px-4 py-2 shadow-lg transition motion-reduce:transition-none focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer",
+            cartFabMode === "empty"
+              ? "bg-cream-50 dark:bg-night-800 text-stone-600 dark:text-stone-300 border border-stone-300 dark:border-white/10 hover:border-ember-500"
+              : "bg-ember-500 hover:bg-ember-600 text-white border border-ember-600/30 dark:border-white/10"
+          )}
+        >
+          <span className="relative shrink-0">
+            {cartFabMode === "payment" ? (
+              payment?.isPaid ? (
+                <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+              ) : (
+                <CreditCard className="w-6 h-6" aria-hidden="true" />
+              )
+            ) : (
+              <ShoppingCart
+                className={cn(
+                  "w-6 h-6",
+                  cartFabMode === "empty" && "opacity-60"
+                )}
+                aria-hidden="true"
+              />
+            )}
+            {cartFabMode === "items" && cartBadge && (
+              <span
+                key={itemCount}
+                aria-hidden="true"
+                className="absolute -top-2 -end-2.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-cream-50 text-ember-700 text-[11px] font-bold leading-none animate-[pos-cart-badge-pop_0.22s_ease-out] motion-reduce:animate-none"
+              >
+                {cartBadge}
+              </span>
+            )}
+          </span>
+          <span className="flex-1 min-w-0 text-start">
+            <span className="block truncate text-sm font-semibold leading-tight">
+              {cartFabTitle}
+            </span>
+            <span
+              className={cn(
+                "block truncate text-xs leading-tight",
+                cartFabMode === "empty"
+                  ? "text-stone-500 dark:text-stone-400"
+                  : "text-ember-100"
+              )}
+            >
+              {cartFabDetail}
+            </span>
+          </span>
+          <ChevronUp className="w-5 h-5 shrink-0" aria-hidden="true" />
+        </button>
+      )}
       </div>
 
       <div

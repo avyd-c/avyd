@@ -41,7 +41,7 @@ interface MobileTabBarProps {
  */
 const PRIMARY_TABS = [
   { href: "/dashboard", label: "خانه", icon: Home },
-  { href: "/dashboard/orders", label: "سفارش‌ها", icon: ShoppingCart },
+  { href: "/dashboard/pos", label: "صندوق", icon: ShoppingCart },
   { href: "/dashboard/menus", label: "منو", icon: MenuSquare },
   { href: "/dashboard/reports", label: "گزارش‌ها", icon: FileText },
 ] as const;
@@ -75,14 +75,6 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
       .unwrap()
       .catch(() => undefined);
   }, [dispatch]);
-  // The summary is null until the first board/summary request answers; the
-  // dashboard home now carries the same figure in the reports overview, so the
-  // badge works before the owner ever opens the orders board.
-  const boardActive = useAppSelector((state) => state.order.summary?.active);
-  const overviewActive = useAppSelector(
-    (state) => state.reports.overview?.sales?.summary.active
-  );
-  const ordersBadge = countBadgeLabel(boardActive ?? overviewActive);
   const unreadMessages = useAppSelector(
     (state) => state.messaging.unreadTotal
   );
@@ -134,14 +126,6 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
 
               <span className="relative">
                 <Icon className="w-5 h-5" />
-                {tab.href === "/dashboard/orders" && ordersBadge && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -top-1.5 -end-2 min-w-4 h-4 px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-semibold leading-none"
-                  >
-                    {ordersBadge}
-                  </span>
-                )}
               </span>
 
               <span className="max-w-full truncate">{tab.label}</span>

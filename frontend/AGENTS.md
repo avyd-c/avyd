@@ -377,9 +377,10 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   `h-dvh overflow-hidden` with `main` as `flex-1 min-h-0 overflow-y-auto`.
 - `MobileTabBar` (`dashboard/MobileTabBar.tsx`): fixed bottom, `md:hidden`,
   `z-30`, solid `bg-cream-50 dark:bg-night-800` + top border +
-  `pb-[env(safe-area-inset-bottom)]`; five entries (خانه/سفارش‌ها/منو/گزارش‌ها/بیشتر),
-  each `flex-1 min-h-14` with a 20px icon, 10px label, `aria-current="page"`, a
-  4px active indicator, and an active-orders bubble from `order.summary.active`.
+  `pb-[env(safe-area-inset-bottom)]`; five entries (خانه/صندوق/منو/گزارش‌ها/بیشتر),
+  each `flex-1 min-h-14` with a 20px icon, 10px label, `aria-current="page"`, and a
+  4px active indicator. «صندوق» is `/dashboard/pos` (ثبت سفارش) — سفارش‌ها moved to
+  the «بیشتر» page, so no tab carries an orders bubble any more.
   «بیشتر» is a `Link` to `/dashboard/more` (`aria-current="page"`, staying lit
   on every non-primary route via `moreTabActive`) with the unread-messages
   bubble from `messaging.unreadTotal`, so notifications stay reachable without
@@ -400,7 +401,18 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   `bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0`. The spacer
   must stay in-flow: browsers drop a scroll container's `padding-bottom`
   from the scrollable overflow once content overflows, so a `pb-*` reserve
-  alone parks the page end under the tab bar.
+  alone parks the page end under the tab bar. Scroll ownership lives in
+  `dashboard/template.tsx` + `features/dashboard/scroll-restoration.ts`: the
+  scrollers are `main` (`data-shell-main`) and named columns
+  (`data-shell-scroll`, e.g. settings content), never the window, so every
+  forward navigation resets them to the top while Back/Forward restores the
+  offset saved when the page was left (hash targets are never moved).
+  On `/dashboard/pos` below `lg` the basket is a floating pill above the tab
+  bar (`bottom-[calc(4.25rem_+_env(safe-area-inset-bottom))]`, always mounted
+  in the order view — empty, items, and awaiting-payment states alike) that
+  opens the one cart card as a bottom sheet; from `lg` the same node is the
+  sticky desktop column (`lg:contents` wrapper). Its badge counts total
+  quantity, not lines (`features/order/pos-cart-summary.ts`).
 - `MainFooter`: `py-10 px-6 md:px-12`, brand `font-extrabold`, copyright
   `text-xs text-center text-gray-500 dark:text-gray-400`.
 
