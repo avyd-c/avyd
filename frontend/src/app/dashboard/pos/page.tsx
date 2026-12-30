@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Minus,
   Plus,
@@ -153,6 +154,9 @@ export default function StaffPosPage() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [notes, setNotes] = useState("");
+  // Optional fields (name/phone/discount/tip/notes) and the charge estimate
+  // live in one on-demand panel so the default sale surface stays lean.
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const [registerId, setRegisterId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
   const [discountCode, setDiscountCode] = useState("");
@@ -321,6 +325,20 @@ export default function StaffPosPage() {
     taxRate: user?.taxRate,
     tip: tipParsed.tip ?? 0,
   });
+  const creditSelected = paymentMethod === "credit";
+  const extraOptionLabels = [
+    customerName.trim() ? "نام مشتری" : null,
+    customerPhone.trim() ? "تلفن مشتری" : null,
+    discountCode.trim() ? "کد تخفیف" : null,
+    tipInput.trim() ? "انعام" : null,
+    notes.trim() ? "یادداشت" : null,
+  ].filter((label): label is string => label !== null);
+  const extraOptionCount = extraOptionLabels.length;
+  const showEstimate =
+    lines.length > 0 &&
+    ((user?.serviceChargeRate ?? 0) > 0 ||
+      (user?.taxRate ?? 0) > 0 ||
+      (tipParsed.tip ?? 0) > 0);
   const tenderAllocation = allocateTenders(
     tenderRows,
     payment?.remaining ?? 0
@@ -406,6 +424,7 @@ export default function StaffPosPage() {
     setCustomerName("");
     setCustomerPhone("");
     setNotes("");
+    setExtrasOpen(false);
     setPaymentMethod("");
     setDiscountCode("");
     setOrderType("");
@@ -1262,136 +1281,12 @@ export default function StaffPosPage() {
             </span>
           </p>
 
-          {/*
-            #309/#312: the only money field the cashier sends. Blank or zero is
-            omitted; the server computes service charge and tax from the
-            tenant rates and folds the tip into the total.
-          */}
-          <input
-            value={tipInput}
-            onChange={(e) => setTipInput(e.target.value)}
-            placeholder="انعام (اختیاری)"
-            aria-label="مبلغ انعام"
-            inputMode="numeric"
-            dir="ltr"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-          {tipParsed.error && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {tipParsed.error}
-            </p>
-          )}
-
-          {/*
-            The pre-create preview of the server formula. Labelled تقریبی on
-            purpose: the created order's own serviceCharge/tax/tip replace it.
-          */}
-          {lines.length > 0 &&
-            ((user?.serviceChargeRate ?? 0) > 0 ||
-              (user?.taxRate ?? 0) > 0 ||
-              (tipParsed.tip ?? 0) > 0) && (
-            <div className="space-y-1 text-xs text-stone-500 dark:text-stone-400">
-              <div className="flex items-center justify-between gap-2">
-                <span>
-                  حق سرویس ({formatNumber((user?.serviceChargeRate ?? 0) / 100)}٪)
-                </span>
-                <span>{formatPrice(estimate.serviceCharge)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>مالیات ({formatNumber((user?.taxRate ?? 0) / 100)}٪)</span>
-                <span>{formatPrice(estimate.tax)}</span>
-              </div>
-              {estimate.tip > 0 && (
-                <div className="flex items-center justify-between gap-2">
-                  <span>انعام</span>
-                  <span>{formatPrice(estimate.tip)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2 font-semibold text-stone-700 dark:text-stone-200">
-                <span>مبلغ قابل پرداخت (تقریبی)</span>
-                <span>{formatPrice(estimate.total)}</span>
-              </div>
-            </div>
-          )}
-
-          <input
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="نام مشتری (اختیاری)"
-            aria-label="نام مشتری (اختیاری)"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-
-          <input
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            placeholder="تلفن مشتری (برای اعتباری الزامی است)"
-            aria-label="تلفن مشتری"
-            dir="ltr"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-
-          <input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="یادداشت (اختیاری)"
-            aria-label="یادداشت سفارش (اختیاری)"
-            maxLength={500}
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-
-          {/*
-            #197: optional promo code. The discount and total are the server's
-            answer after the order is created; this form never computes them.
-          */}
-          <div>
-            <label
-              htmlFor="pos-discount-code"
-              className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
-            >
-              کد تخفیف{" "}
-              <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
-                (اختیاری)
+          {showEstimate && (
+            <p className="flex items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
+              <span>مبلغ قابل پرداخت (تقریبی)</span>
+              <span className="font-semibold text-stone-700 dark:text-stone-200">
+                {formatPrice(estimate.total)}
               </span>
-            </label>
-            <input
-              id="pos-discount-code"
-              dir="ltr"
-              maxLength={40}
-              value={discountCode}
-              onChange={(e) => setDiscountCode(e.target.value)}
-              placeholder="مثلاً AVID10"
-              className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-            />
-          </div>
-
-          <div
-            role="radiogroup"
-            aria-label="روش پرداخت"
-            className="flex flex-wrap gap-2"
-          >
-            {PAYMENT_METHODS.map((m) => (
-              <button
-                key={m.value}
-                type="button"
-                role="radio"
-                aria-checked={paymentMethod === m.value}
-                onClick={() =>
-                  setPaymentMethod(paymentMethod === m.value && !isEmployee ? "" : m.value)
-                }
-                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
-                  paymentMethod === m.value
-                    ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
-                    : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-          {!isEmployee && (
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              روش پرداخت برای مالک اختیاری است؛ برای کارمند الزامی است.
             </p>
           )}
 
@@ -1418,6 +1313,267 @@ export default function StaffPosPage() {
               className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
             />
           )}
+
+          <div
+            role="radiogroup"
+            aria-label="روش پرداخت"
+            className="flex flex-wrap gap-2"
+          >
+            {PAYMENT_METHODS.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                role="radio"
+                aria-checked={paymentMethod === m.value}
+                onClick={() => {
+                  const next =
+                    paymentMethod === m.value && !isEmployee ? "" : m.value;
+                  setPaymentMethod(next);
+                  // Credit sales require the customer phone, so open the
+                  // optional panel right where the phone field lives.
+                  if (next === "credit") setExtrasOpen(true);
+                }}
+                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
+                  paymentMethod === m.value
+                    ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                    : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {!isEmployee && (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              روش پرداخت برای مالک اختیاری است؛ برای کارمند الزامی است.
+            </p>
+          )}
+
+          {/*
+            Name, phone, discount code, tip, notes and the estimate breakdown
+            are optional, so they stay behind one clearly labelled toggle. The
+            panel stays mounted (hidden) so toggling never drops typed input,
+            and the summary badge tells the cashier something is set while it
+            is collapsed.
+          */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              id="pos-extras-toggle"
+              aria-expanded={extrasOpen}
+              aria-controls="pos-extras-panel"
+              onClick={() => setExtrasOpen((open) => !open)}
+              className="w-full flex items-start justify-between gap-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-2.5 text-start transition-colors motion-reduce:transition-none hover:border-ember-500 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-stone-800 dark:text-stone-100">
+                    گزینه‌های بیشتر
+                  </span>
+                  {extraOptionCount > 0 && (
+                    <span
+                      title={extraOptionLabels.join("، ")}
+                      className="inline-flex items-center rounded-full border border-ember-500/30 bg-ember-100 dark:bg-ember-500/15 px-2 py-0.5 text-[11px] font-medium text-ember-700 dark:text-ember-100"
+                    >
+                      {formatNumber(extraOptionCount)} مورد تنظیم شده
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">
+                  نام مشتری، تلفن، کد تخفیف، انعام و یادداشت
+                </span>
+              </span>
+              <ChevronDown
+                size={16}
+                aria-hidden="true"
+                className={`mt-0.5 shrink-0 text-stone-500 dark:text-stone-400 transition-transform motion-reduce:transition-none ${
+                  extrasOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            <div
+              id="pos-extras-panel"
+              role="region"
+              aria-labelledby="pos-extras-toggle"
+              hidden={!extrasOpen}
+              className="space-y-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3"
+            >
+              <div>
+                <label
+                  htmlFor="pos-customer-name"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  نام مشتری{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-customer-name"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="نام مشتری (اختیاری)"
+                  aria-label="نام مشتری (اختیاری)"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pos-customer-phone"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  تلفن مشتری{" "}
+                  {creditSelected ? (
+                    <span className="text-xs font-normal text-amber-700 dark:text-amber-300">
+                      (برای اعتباری الزامی است)
+                    </span>
+                  ) : (
+                    <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                      (اختیاری)
+                    </span>
+                  )}
+                </label>
+                <input
+                  id="pos-customer-phone"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="تلفن مشتری"
+                  aria-label="تلفن مشتری"
+                  aria-required={creditSelected}
+                  aria-describedby={
+                    creditSelected ? "pos-phone-credit-hint" : undefined
+                  }
+                  dir="ltr"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+                {creditSelected && (
+                  <p
+                    id="pos-phone-credit-hint"
+                    className="mt-1 text-xs text-amber-700 dark:text-amber-300"
+                  >
+                    برای فروش اعتباری، شماره تلفن مشتری الزامی است.
+                  </p>
+                )}
+              </div>
+
+              {/*
+                #197: optional promo code. The discount and total are the
+                server's answer after the order is created; this form never
+                computes them.
+              */}
+              <div>
+                <label
+                  htmlFor="pos-discount-code"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  کد تخفیف{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-discount-code"
+                  dir="ltr"
+                  maxLength={40}
+                  value={discountCode}
+                  onChange={(e) => setDiscountCode(e.target.value)}
+                  placeholder="مثلاً AVID10"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              {/*
+                #309/#312: the only money field the cashier sends. Blank or
+                zero is omitted; the server computes service charge and tax
+                from the tenant rates and folds the tip into the total.
+              */}
+              <div>
+                <label
+                  htmlFor="pos-tip"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  انعام{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-tip"
+                  value={tipInput}
+                  onChange={(e) => setTipInput(e.target.value)}
+                  placeholder="انعام (اختیاری)"
+                  aria-label="مبلغ انعام"
+                  inputMode="numeric"
+                  dir="ltr"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+                {tipParsed.error && (
+                  <p
+                    role="alert"
+                    className="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
+                    {tipParsed.error}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pos-notes"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  یادداشت{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="یادداشت (اختیاری)"
+                  aria-label="یادداشت سفارش (اختیاری)"
+                  maxLength={500}
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              {/*
+                The pre-create preview of the server formula. Labelled تقریبی
+                on purpose: the created order's own serviceCharge/tax/tip
+                replace it.
+              */}
+              {showEstimate && (
+                <div className="space-y-1 rounded-lg bg-sand-50 dark:bg-night-900/40 p-3 text-xs text-stone-500 dark:text-stone-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      حق سرویس (
+                      {formatNumber((user?.serviceChargeRate ?? 0) / 100)}٪)
+                    </span>
+                    <span>{formatPrice(estimate.serviceCharge)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      مالیات ({formatNumber((user?.taxRate ?? 0) / 100)}٪)
+                    </span>
+                    <span>{formatPrice(estimate.tax)}</span>
+                  </div>
+                  {estimate.tip > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span>انعام</span>
+                      <span>{formatPrice(estimate.tip)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 font-semibold text-stone-700 dark:text-stone-200">
+                    <span>مبلغ قابل پرداخت (تقریبی)</span>
+                    <span>{formatPrice(estimate.total)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
 
           {formError && (
             <p role="alert" className="text-red-600 dark:text-red-400 text-sm">
