@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import clsx from "clsx";
 import React, { JSX } from "react";
+import { canSeeLink } from "@/libs/shell";
+import { useAppSelector } from "@/store/hooks";
 
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(href + "/");
@@ -16,6 +18,7 @@ interface SidebarProps {
     icon: JSX.Element;
     label: string;
     description: string;
+    role?: ("user" | "admin" | "employee")[];
   }[];
 }
 
@@ -35,6 +38,10 @@ interface SidebarProps {
 const SettingMenu: React.FC<SidebarProps> = ({ links }) => {
   const pathname = usePathname();
   const reduceMotion = useReducedMotion();
+  const user = useAppSelector((state) => state.user.user);
+  const visibleLinks = links.filter((link) =>
+    canSeeLink(link, user?.role, user?.permissions)
+  );
 
   return (
     <nav
@@ -62,7 +69,7 @@ const SettingMenu: React.FC<SidebarProps> = ({ links }) => {
           and stays below the modals at `z-50`. */}
       <div className="sticky top-0 z-20 -mx-3 px-3 py-2 sm:-mx-4 sm:px-4 md:-mx-6 md:px-6 bg-white/95 dark:bg-night-900/95 backdrop-blur lg:static lg:mx-0 lg:px-4 lg:py-0 lg:bg-transparent lg:dark:bg-transparent lg:backdrop-blur-none">
         <ul className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible snap-x lg:snap-none pb-1 lg:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {links.map((link) => {
+          {visibleLinks.map((link) => {
             const active = isActive(pathname, link.href);
 
             return (

@@ -81,10 +81,10 @@ export class CreatePublicOrderDto {
   @MaxLength(40)
   table?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
   @MaxLength(80)
-  customerName: string;
+  customerName?: string;
 
   @IsOptional()
   @IsString()

@@ -3,11 +3,11 @@
 /**
  * The customer's own name and phone, remembered on the device.
  *
- * Checkout asks for exactly one required field (`customerName`) and one
- * conditional one (the table number for a dine-in order). Everything else is
- * optional, so a returning customer's form should already be filled: this is
- * the same shape as the track token that `order-store.ts` keeps, stored
- * separately because it is about the *person*, not about an order.
+ * Checkout has no required personal field: the customer name and phone are
+ * optional, and only the table number is conditional (for a dine-in order).
+ * A returning customer's form should already be filled: this is the same
+ * shape as the track token that `order-store.ts` keeps, stored separately
+ * because it is about the *person*, not about an order.
  *
  * Nothing here is an account: it is a convenience on one browser, it is never
  * sent anywhere except as the checkout body, and clearing site data clears it.

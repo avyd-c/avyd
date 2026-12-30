@@ -19,6 +19,7 @@ import {
 } from "../stock";
 import { unitShortLabel } from "../schemas";
 import { Badge } from "@/components/Badge";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { notifyError, notifySuccess } from "@/libs/toast";
 
 const inputClass =
@@ -37,7 +38,9 @@ const inputClass =
 export function CountLinesEditor({ count }: { count: InventoryCountType }) {
   const dispatch = useAppDispatch();
   const pending = useAppSelector((state) => state.inventoryCount.pending);
-  const editable = countCanEdit(count.status);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
+  const editable = canWrite && countCanEdit(count.status);
 
   const [values, setValues] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState(count.notes);

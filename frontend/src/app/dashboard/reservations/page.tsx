@@ -46,6 +46,7 @@ import {
 } from "@/features/tables/types";
 import { ReservationForm } from "@/features/tables/forms/ReservationForm";
 import { WaitlistForm } from "@/features/tables/forms/WaitlistForm";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 /** The backend caps a page at 100; the date filter is applied on this page. */
 const PAGE_SIZE = 100;
@@ -71,6 +72,8 @@ export default function ReservationsPage() {
     error,
     lastError,
   } = useAppSelector((state) => state.tables);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "tables:write");
 
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState("");
@@ -168,28 +171,33 @@ export default function ReservationsPage() {
       .catch((err) => notifyError(err));
   };
 
-  const reservationActions = (row: ReservationType) => (
-    <div className="flex justify-center gap-1">
-      <button
-        type="button"
-        onClick={() => setReservationModal({ reservation: row })}
-        className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-        aria-label={`ویرایش رزرو ${row.customerName}`}
-        title="ویرایش"
-      >
-        <Edit size={18} />
-      </button>
-      <button
-        type="button"
-        onClick={() => setDeleteReservationTarget(row)}
-        className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-        aria-label={`حذف رزرو ${row.customerName}`}
-        title="حذف"
-      >
-        <Trash2 size={18} />
-      </button>
-    </div>
-  );
+  const reservationActions = (row: ReservationType) =>
+    canWrite ? (
+      <div className="flex justify-center gap-1">
+        <button
+          type="button"
+          onClick={() => setReservationModal({ reservation: row })}
+          className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+          aria-label={`ویرایش رزرو ${row.customerName}`}
+          title="ویرایش"
+        >
+          <Edit size={18} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeleteReservationTarget(row)}
+          className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+          aria-label={`حذف رزرو ${row.customerName}`}
+          title="حذف"
+        >
+          <Trash2 size={18} />
+        </button>
+      </div>
+    ) : (
+      <span className="block text-center text-stone-400 dark:text-stone-500">
+        —
+      </span>
+    );
 
   return (
     <>
@@ -224,7 +232,7 @@ export default function ReservationsPage() {
       />
 
       <Modal
-        isOpen={reservationModal !== null}
+        isOpen={canWrite && reservationModal !== null}
         onClose={() => setReservationModal(null)}
         title={reservationModal?.reservation ? "ویرایش رزرو" : "رزرو جدید"}
         maxWidth="max-w-lg"
@@ -239,7 +247,7 @@ export default function ReservationsPage() {
       </Modal>
 
       <Modal
-        isOpen={waitlistModal}
+        isOpen={canWrite && waitlistModal}
         onClose={() => setWaitlistModal(false)}
         title="افزودن به لیست انتظار"
         maxWidth="max-w-md"
@@ -258,15 +266,17 @@ export default function ReservationsPage() {
               />
               رزرو میز
             </h1>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-2"
-              onClick={() => setReservationModal({ reservation: null })}
-            >
-              <Plus size={18} />
-              رزرو جدید
-            </Button>
+            {canWrite && (
+              <Button
+                type="button"
+                size="sm"
+                className="gap-2"
+                onClick={() => setReservationModal({ reservation: null })}
+              >
+                <Plus size={18} />
+                رزرو جدید
+              </Button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
@@ -465,16 +475,18 @@ export default function ReservationsPage() {
               <UserPlus size={20} className="text-ember-600 dark:text-ember-200" />
               لیست انتظار
             </h2>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="gap-2"
-              onClick={() => setWaitlistModal(true)}
-            >
-              <Plus size={18} />
-              افزودن مهمان
-            </Button>
+            {canWrite && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-2"
+                onClick={() => setWaitlistModal(true)}
+              >
+                <Plus size={18} />
+                افزودن مهمان
+              </Button>
+            )}
           </div>
 
           {waitlistState === "stale" && (
@@ -503,29 +515,32 @@ export default function ReservationsPage() {
                   <Badge tone={waitlistStatusTone(entry.status)}>
                     {waitlistStatusLabel(entry.status)}
                   </Badge>
-                  {nextWaitlistStatuses(entry.status).map((next) => (
+                  {canWrite &&
+                    nextWaitlistStatuses(entry.status).map((next) => (
+                      <button
+                        key={next}
+                        type="button"
+                        onClick={() => moveWaitlist(entry, next)}
+                        className={`px-2 py-1 rounded-lg text-xs transition motion-reduce:transition-none cursor-pointer ${
+                          next === "seated"
+                            ? "bg-green-500/10 text-green-700 dark:bg-green-500/15 dark:text-green-300 hover:bg-green-500/20 dark:hover:bg-green-500/25"
+                            : "bg-red-500/10 text-red-700 dark:bg-red-500/15 dark:text-red-300 hover:bg-red-500/20 dark:hover:bg-red-500/25"
+                        }`}
+                      >
+                        {next === "seated" ? "نشاندن" : "لغو"}
+                      </button>
+                    ))}
+                  {canWrite && (
                     <button
-                      key={next}
                       type="button"
-                      onClick={() => moveWaitlist(entry, next)}
-                      className={`px-2 py-1 rounded-lg text-xs transition motion-reduce:transition-none cursor-pointer ${
-                        next === "seated"
-                          ? "bg-green-500/10 text-green-700 dark:bg-green-500/15 dark:text-green-300 hover:bg-green-500/20 dark:hover:bg-green-500/25"
-                          : "bg-red-500/10 text-red-700 dark:bg-red-500/15 dark:text-red-300 hover:bg-red-500/20 dark:hover:bg-red-500/25"
-                      }`}
+                      onClick={() => setDeleteWaitlistTarget(entry)}
+                      className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                      aria-label={`حذف ${entry.customerName} از لیست انتظار`}
+                      title="حذف"
                     >
-                      {next === "seated" ? "نشاندن" : "لغو"}
+                      <Trash2 size={16} />
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setDeleteWaitlistTarget(entry)}
-                    className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                    aria-label={`حذف ${entry.customerName} از لیست انتظار`}
-                    title="حذف"
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  )}
                 </div>
               </li>
             ))}

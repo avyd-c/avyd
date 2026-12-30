@@ -305,3 +305,41 @@ export function toggleCapability(
   selection[code] = selection[code] !== true;
   return selectionToCapabilities(selection);
 }
+
+/** The subset of the user row the capability helper needs. */
+export interface CapabilityPrincipal {
+  role?: string | null;
+  permissions?: readonly unknown[] | null;
+}
+
+/**
+ * Owner/admin sessions bypass every employee capability check on the backend
+ * (`CapabilitiesGuard`). Anything else, including a missing role on a partial
+ * store row, is treated as an employee grant so a missing field never widens
+ * access (default deny).
+ */
+export function isOwnerRole(role: string | null | undefined): boolean {
+  return role === "user" || role === "admin";
+}
+
+/**
+ * Whether a principal holds one capability. Owners/admins always pass;
+ * everyone else must carry the exact normalized capability in `permissions`.
+ * A missing or malformed grant is no grant.
+ */
+export function hasCapability(
+  role: string | null | undefined,
+  permissions: readonly unknown[] | null | undefined,
+  capability: EmployeeCapability,
+): boolean {
+  if (isOwnerRole(role)) return true;
+  return normalizeCapabilities(permissions).includes(capability);
+}
+
+/** Convenience wrapper over `hasCapability` for a `state.user.user` row. */
+export function canUseCapability(
+  user: CapabilityPrincipal | null | undefined,
+  capability: EmployeeCapability,
+): boolean {
+  return hasCapability(user?.role, user?.permissions, capability);
+}

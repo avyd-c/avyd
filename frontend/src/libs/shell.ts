@@ -5,6 +5,10 @@
  */
 
 import { formatNumber } from "./price";
+import {
+  canUseCapability,
+  type EmployeeCapability,
+} from "@/features/employee/capabilities";
 
 export interface ShellNavLink {
   href: string;
@@ -76,24 +80,30 @@ export function groupSections<T extends Pick<ShellNavLink, "section">>(
 export type NavRole = "user" | "admin" | "employee";
 
 /**
- * Whether a role may see a nav entry.
+ * Whether a session may see a nav entry. The role filter runs first; then an
+ * entry's optional capability is checked against the employee's grants
+ * (owner/admin bypass it, and missing grants mean hidden).
  *
- * An employee's profile comes from `EmployeeSerializer`, which has no `role`
- * field — the store holds `undefined` for an employee session. A missing role
- * must mean employee here, not "unrestricted", or every employee-only entry
- * (`my-shift`, `pos`) disappears from their nav. The API enforces the same
- * split; this is only what gets painted.
+ * A missing role (e.g. a partial store row) still means employee here, not
+ * "unrestricted", so a missing field can never widen access. The API enforces
+ * the same split; this is only what gets painted.
  */
 export function canSeeLink(
-  link: { role?: readonly NavRole[] },
-  role: string | null | undefined
+  link: { role?: readonly NavRole[]; capability?: EmployeeCapability },
+  role: string | null | undefined,
+  permissions?: readonly unknown[] | null
 ): boolean {
-  if (!link.role) return true;
-  const effective: NavRole =
-    role === "user" || role === "admin" || role === "employee"
-      ? role
-      : "employee";
-  return link.role.includes(effective);
+  if (link.role) {
+    const effective: NavRole =
+      role === "user" || role === "admin" || role === "employee"
+        ? role
+        : "employee";
+    if (!link.role.includes(effective)) return false;
+  }
+  if (!link.capability) return true;
+  // Owner/admin bypass capability checks; employees (and a missing role,
+  // matching the role rule above) need the exact grant. No grant → hidden.
+  return canUseCapability({ role, permissions }, link.capability);
 }
 
 /**

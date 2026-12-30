@@ -30,18 +30,20 @@ import {
 import { TableForm } from "@/features/tables/forms/TableForm";
 import { FloorSectionForm } from "@/features/tables/forms/FloorSectionForm";
 import type { FloorSectionType, TableType } from "@/features/tables/types";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 /** The backend caps a page at 100; the map wants the whole floor in one read. */
 const PAGE_SIZE = 100;
 
 interface TableCardProps {
   table: TableType;
+  canWrite: boolean;
   onEdit: (table: TableType) => void;
   onDelete: (table: TableType) => void;
 }
 
 /** One table on the map: label, capacity and occupancy as text + colour. */
-function TableCard({ table, onEdit, onDelete }: TableCardProps) {
+function TableCard({ table, canWrite, onEdit, onDelete }: TableCardProps) {
   const occupancy = occupancyOf(table);
   return (
     <div className="min-w-0 flex flex-col gap-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-4">
@@ -76,26 +78,28 @@ function TableCard({ table, onEdit, onDelete }: TableCardProps) {
         ) : (
           <Badge>غیرفعال</Badge>
         )}
-        <div className="flex gap-1">
-          <button
-            type="button"
-            onClick={() => onEdit(table)}
-            className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-            aria-label={`ویرایش میز ${table.label}`}
-            title="ویرایش"
-          >
-            <Edit size={18} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onDelete(table)}
-            className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-            aria-label={`حذف میز ${table.label}`}
-            title="حذف"
-          >
-            <Trash2 size={18} />
-          </button>
-        </div>
+        {canWrite && (
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => onEdit(table)}
+              className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+              aria-label={`ویرایش میز ${table.label}`}
+              title="ویرایش"
+            >
+              <Edit size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(table)}
+              className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+              aria-label={`حذف میز ${table.label}`}
+              title="حذف"
+            >
+              <Trash2 size={18} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -110,6 +114,8 @@ export default function TablesPage() {
   const dispatch = useAppDispatch();
   const { tables, tablesTotal, floorSections, pending, error, lastError } =
     useAppSelector((state) => state.tables);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "tables:write");
 
   const [page, setPage] = useState(1);
   const [tableModal, setTableModal] = useState<{
@@ -239,27 +245,29 @@ export default function TablesPage() {
               <Armchair size={20} className="text-ember-600 dark:text-ember-200" />
               میزها و سالن
             </h1>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-2"
-                onClick={() => setSectionModal({ section: null })}
-              >
-                <Layers size={18} />
-                بخش سالن
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="gap-2"
-                onClick={() => setTableModal({ table: null })}
-              >
-                <Plus size={18} />
-                میز جدید
-              </Button>
-            </div>
+            {canWrite && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-2"
+                  onClick={() => setSectionModal({ section: null })}
+                >
+                  <Layers size={18} />
+                  بخش سالن
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-2"
+                  onClick={() => setTableModal({ table: null })}
+                >
+                  <Plus size={18} />
+                  میز جدید
+                </Button>
+              </div>
+            )}
           </div>
 
           {listState === "stale" && (
@@ -289,15 +297,17 @@ export default function TablesPage() {
                     هنوز میزی ثبت نشده است. اول یک بخش سالن بسازید یا مستقیم میز
                     اضافه کنید.
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="gap-2"
-                    onClick={() => setTableModal({ table: null })}
-                  >
-                    <Plus size={18} />
-                    افزودن اولین میز
-                  </Button>
+                  {canWrite && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-2"
+                      onClick={() => setTableModal({ table: null })}
+                    >
+                      <Plus size={18} />
+                      افزودن اولین میز
+                    </Button>
+                  )}
                 </>
               )}
             </div>
@@ -313,59 +323,61 @@ export default function TablesPage() {
                   {formatNumber(group.tables.length)} میز
                 </span>
               </h2>
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTableModal({
-                      table: null,
-                      floorSectionId:
-                        group.id === UNGROUPED_SECTION_ID
-                          ? undefined
-                          : group.id,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-ember-700 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                  aria-label={`افزودن میز به ${group.name}`}
-                >
-                  <Plus size={16} />
-                  میز
-                </button>
-                {group.id !== UNGROUPED_SECTION_ID && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSectionModal({
-                          section:
-                            floorSections.find(
-                              (section) => section._id === group.id
-                            ) ?? null,
-                        })
-                      }
-                      className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                      aria-label={`ویرایش بخش ${group.name}`}
-                      title="ویرایش بخش"
-                    >
-                      <Edit size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const section = floorSections.find(
-                          (row) => row._id === group.id
-                        );
-                        if (section) setDeleteSectionTarget(section);
-                      }}
-                      className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                      aria-label={`حذف بخش ${group.name}`}
-                      title="حذف بخش"
-                    >
-                      <Trash2 size={18} />
-                    </button>
-                  </>
-                )}
-              </div>
+              {canWrite && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTableModal({
+                        table: null,
+                        floorSectionId:
+                          group.id === UNGROUPED_SECTION_ID
+                            ? undefined
+                            : group.id,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-ember-700 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                    aria-label={`افزودن میز به ${group.name}`}
+                  >
+                    <Plus size={16} />
+                    میز
+                  </button>
+                  {group.id !== UNGROUPED_SECTION_ID && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSectionModal({
+                            section:
+                              floorSections.find(
+                                (section) => section._id === group.id
+                              ) ?? null,
+                          })
+                        }
+                        className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                        aria-label={`ویرایش بخش ${group.name}`}
+                        title="ویرایش بخش"
+                      >
+                        <Edit size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const section = floorSections.find(
+                            (row) => row._id === group.id
+                          );
+                          if (section) setDeleteSectionTarget(section);
+                        }}
+                        className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                        aria-label={`حذف بخش ${group.name}`}
+                        title="حذف بخش"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {group.tables.length === 0 ? (
@@ -378,6 +390,7 @@ export default function TablesPage() {
                   <TableCard
                     key={table._id}
                     table={table}
+                    canWrite={canWrite}
                     onEdit={(row) => setTableModal({ table: row })}
                     onDelete={(row) => setDeleteTableTarget(row)}
                   />

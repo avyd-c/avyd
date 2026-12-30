@@ -45,6 +45,7 @@ import { Card } from "@/components/Card";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import { formatPrice } from "@/libs/price";
 import { ReceivePurchaseOrderForm } from "@/features/inventory/forms/ReceivePurchaseOrderForm";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 type ConfirmKind = "approve" | "cancel" | "delete";
 
@@ -58,6 +59,8 @@ export default function PurchaseOrderDetailPage() {
     (state) => state.purchaseOrder
   );
   const planSnapshot = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     planSnapshot === null ||
     isFeatureAllowed(planSnapshot.plan.limits, "inventory");
@@ -151,7 +154,7 @@ export default function PurchaseOrderDetailPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={confirmKind !== null}
+        isOpen={canWrite && confirmKind !== null}
         title={confirmKind ? confirmCopy[confirmKind].title : undefined}
         description={
           confirmKind ? confirmCopy[confirmKind].description : undefined
@@ -166,7 +169,7 @@ export default function PurchaseOrderDetailPage() {
         onCancel={() => setConfirmKind(null)}
       />
       <Modal
-        isOpen={receiveOpen}
+        isOpen={canWrite && receiveOpen}
         onClose={() => setReceiveOpen(false)}
         title="ثبت رسید کالا"
         maxWidth="max-w-lg"
@@ -244,56 +247,58 @@ export default function PurchaseOrderDetailPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {poCanApprove(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("approve")}
-                      className="gap-1.5"
-                    >
-                      <CheckCircle2 size={16} />
-                      تأیید سفارش
-                    </Button>
-                  )}
-                  {poCanReceive(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => setReceiveOpen(true)}
-                      className="gap-1.5"
-                    >
-                      <PackageCheck size={16} />
-                      ثبت رسید
-                    </Button>
-                  )}
-                  {poCanCancel(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("cancel")}
-                      className="gap-1.5"
-                    >
-                      <XCircle size={16} />
-                      لغو سفارش
-                    </Button>
-                  )}
-                  {poCanDelete(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("delete")}
-                    >
-                      حذف پیش‌نویس
-                    </Button>
-                  )}
-                </div>
+                {canWrite && (
+                  <div className="flex flex-wrap gap-2">
+                    {poCanApprove(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("approve")}
+                        className="gap-1.5"
+                      >
+                        <CheckCircle2 size={16} />
+                        تأیید سفارش
+                      </Button>
+                    )}
+                    {poCanReceive(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => setReceiveOpen(true)}
+                        className="gap-1.5"
+                      >
+                        <PackageCheck size={16} />
+                        ثبت رسید
+                      </Button>
+                    )}
+                    {poCanCancel(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("cancel")}
+                        className="gap-1.5"
+                      >
+                        <XCircle size={16} />
+                        لغو سفارش
+                      </Button>
+                    )}
+                    {poCanDelete(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("delete")}
+                      >
+                        حذف پیش‌نویس
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">

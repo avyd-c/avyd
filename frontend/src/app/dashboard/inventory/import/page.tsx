@@ -30,6 +30,7 @@ import { Card } from "@/components/Card";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import Pagination from "@/components/dashboard/Pagination";
 import { notifySuccess, notifyError } from "@/libs/toast";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { formatNumber } from "@/libs/price";
 
 const RESULT_PAGE_SIZE = 10;
@@ -52,6 +53,8 @@ export default function InventoryImportPage() {
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const plans = useAppSelector((state) => state.subscription.plans);
   const planPending = useAppSelector((state) => state.subscription.pending);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const [draft, setDraft] = useState<ImportDraft>(emptyImportDraft);
   const [resultPage, setResultPage] = useState(1);
   const [exporting, setExporting] = useState(false);
@@ -108,7 +111,7 @@ export default function InventoryImportPage() {
   );
 
   const handleFile = async (file: File | undefined) => {
-    if (!file || !inventoryAllowed || importing) return;
+    if (!file || !inventoryAllowed || !canWrite || importing) return;
     try {
       const text = await file.text();
       const next = draftFromCsv(file.name, text);
@@ -128,7 +131,8 @@ export default function InventoryImportPage() {
   };
 
   const handleImport = () => {
-    if (!inventoryAllowed || draft.rows.length === 0 || importing) return;
+    if (!inventoryAllowed || !canWrite || draft.rows.length === 0 || importing)
+      return;
     setImporting(true);
     dispatch(importInventory({ items: draft.rows }))
       .unwrap()
@@ -247,32 +251,34 @@ export default function InventoryImportPage() {
             e.target.value = "";
           }}
         />
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="انتخاب فایل CSV"
-          onClick={() => fileRef.current?.click()}
-          onKeyDown={onDropzoneKey}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={onDrop}
-          className="rounded-xl border border-dashed border-stone-300 dark:border-white/15 hover:border-ember-500 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none cursor-pointer p-6 text-center"
-        >
-          <Upload size={24} className="mx-auto text-stone-400 dark:text-stone-500" />
-          <p className="mt-2 text-sm font-medium text-stone-800 dark:text-stone-100">
-            فایل CSV را اینجا رها کنید یا کلیک کنید
-          </p>
-          {draft.fileName ? (
-            <p className="mt-1 text-sm text-stone-600 dark:text-stone-300 truncate">
-              {draft.fileName}
+        {canWrite && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="انتخاب فایل CSV"
+            onClick={() => fileRef.current?.click()}
+            onKeyDown={onDropzoneKey}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={onDrop}
+            className="rounded-xl border border-dashed border-stone-300 dark:border-white/15 hover:border-ember-500 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none cursor-pointer p-6 text-center"
+          >
+            <Upload size={24} className="mx-auto text-stone-400 dark:text-stone-500" />
+            <p className="mt-2 text-sm font-medium text-stone-800 dark:text-stone-100">
+              فایل CSV را اینجا رها کنید یا کلیک کنید
             </p>
-          ) : (
-            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-              فقط فایل ‎.csv
-            </p>
-          )}
-        </div>
+            {draft.fileName ? (
+              <p className="mt-1 text-sm text-stone-600 dark:text-stone-300 truncate">
+                {draft.fileName}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                فقط فایل ‎.csv
+              </p>
+            )}
+          </div>
+        )}
 
-        {draft.rows.length > 0 && (
+        {canWrite && draft.rows.length > 0 && (
           <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 p-4">
             <p className="text-sm text-stone-700 dark:text-stone-200">
               تعداد ردیف‌های آماده ارسال: {formatNumber(draft.rows.length)}
@@ -290,7 +296,7 @@ export default function InventoryImportPage() {
           </div>
         )}
 
-        {importing && (
+        {canWrite && importing && (
           <div
             className="mt-4 h-2 overflow-hidden rounded-full bg-stone-100 dark:bg-white/10"
             role="progressbar"
@@ -300,7 +306,7 @@ export default function InventoryImportPage() {
           </div>
         )}
 
-        {draft.fileName && draft.rows.length === 0 && !importing && (
+        {canWrite && draft.fileName && draft.rows.length === 0 && !importing && (
           <p className="mt-6 text-sm text-center text-stone-500 dark:text-stone-400 py-4">
             ردیفی برای ارسال پیدا نشد
           </p>

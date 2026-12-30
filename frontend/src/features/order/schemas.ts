@@ -41,8 +41,8 @@ export function createCheckoutSchema(
       table: z.string().max(40, s.checkout_table_too_long),
       customerName: z
         .string()
-        .min(2, s.checkout_name_min)
-        .max(80, s.checkout_name_too_long),
+        .max(80, s.checkout_name_too_long)
+        .optional(),
       customerPhone: z
         .string()
         .refine((v) => !v || phoneRegex.test(v), s.checkout_phone_invalid),

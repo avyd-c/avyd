@@ -45,6 +45,7 @@ import {
   stockTone,
   unitCostForDisplay,
 } from "@/features/inventory/stock";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const LEDGER_PAGE_SIZE = 10;
 
@@ -110,6 +111,8 @@ export default function InventoryDetailPage() {
   const { current, pending, transactions, transactionsTotal } =
     useAppSelector((state) => state.inventory);
   const planSnapshot = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     planSnapshot === null ||
     isFeatureAllowed(planSnapshot.plan.limits, "inventory");
@@ -210,7 +213,7 @@ export default function InventoryDetailPage() {
   return (
     <>
       <Modal
-        isOpen={modal !== null}
+        isOpen={canWrite && modal !== null}
         onClose={closeModal}
         title={modalTitle}
         maxWidth="max-w-md"
@@ -284,47 +287,49 @@ export default function InventoryDetailPage() {
                     ارزش موجودی: {formatPrice(current.valuation.totalValue)}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="gap-2"
-                    onClick={() => setModal("in")}
-                  >
-                    <Plus size={16} />
-                    ورود کالا
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-2"
-                    onClick={() => setModal("out")}
-                  >
-                    <Minus size={16} />
-                    خروج کالا
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-2"
-                    onClick={() => setModal("adjust")}
-                  >
-                    <SlidersHorizontal size={16} />
-                    اصلاح
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-2"
-                    onClick={() => setModal("edit")}
-                  >
-                    <Pencil size={16} />
-                    ویرایش
-                  </Button>
-                </div>
+                {canWrite && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-2"
+                      onClick={() => setModal("in")}
+                    >
+                      <Plus size={16} />
+                      ورود کالا
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-2"
+                      onClick={() => setModal("out")}
+                    >
+                      <Minus size={16} />
+                      خروج کالا
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-2"
+                      onClick={() => setModal("adjust")}
+                    >
+                      <SlidersHorizontal size={16} />
+                      اصلاح
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-2"
+                      onClick={() => setModal("edit")}
+                    >
+                      <Pencil size={16} />
+                      ویرایش
+                    </Button>
+                  </div>
+                )}
               </div>
             </Card>
 

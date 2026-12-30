@@ -102,25 +102,31 @@ describe("buildManualOrderBody", () => {
     expect(bare.body).not.toHaveProperty("paymentMethod");
   });
 
-  it("rejects an empty cart and a blank customer name", () => {
+  it("rejects an empty cart", () => {
     expect(
       buildManualOrderBody({
         isEmployee: false,
         items: [],
         type: "dine_in",
-      table: "T1",
+        table: "T1",
         customerName: "علی",
       }).error
     ).toBe("سبد خالی است — حداقل یک آیتم اضافه کن.");
-    expect(
-      buildManualOrderBody({
+  });
+
+  it("accepts a missing or blank customer name and omits it from the body", () => {
+    for (const customerName of [undefined, "", "   "]) {
+      const res = buildManualOrderBody({
         isEmployee: false,
         items: LINES,
         type: "dine_in",
-      table: "T1",
-        customerName: "   ",
-      }).error
-    ).toBe("نام مشتری الزامی است.");
+        table: "T1",
+        customerName,
+      });
+      expect(res.error).toBeUndefined();
+      expect(res.body).toBeDefined();
+      expect(res.body).not.toHaveProperty("customerName");
+    }
   });
 
   it("omits blank optionals instead of sending empty strings", () => {
@@ -345,15 +351,14 @@ describe("buildModalManualOrderBody (#31)", () => {
       menuId: "menu-1",
       type: "dine_in",
       table: "12",
-      customerName: "مشتری حضوری",
       customerPhone: "09123456789",
       notes: "بدون یخ",
       paymentMethod: "cash",
     });
+    expect(res.body).not.toHaveProperty("customerName");
     expect(res.body).not.toHaveProperty("cashRegisterId");
     expect(Object.keys(res.body!).sort()).toEqual(
       [
-        "customerName",
         "customerPhone",
         "items",
         "menuId",
@@ -412,9 +417,9 @@ describe("buildModalManualOrderBody (#31)", () => {
     expect(res.error).toBeUndefined();
     expect(res.body).toMatchObject({
       menuId: "menu-1",
-      customerName: "مشتری حضوری",
       customerPhone: "09123456789",
     });
+    expect(res.body).not.toHaveProperty("customerName");
     expect(res.body).not.toHaveProperty("paymentMethod");
     expect(res.body).not.toHaveProperty("cashRegisterId");
   });

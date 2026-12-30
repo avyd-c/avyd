@@ -17,7 +17,12 @@ const SRC_ROOT = path.resolve(process.cwd(), "src");
 const DASHBOARD_APP = path.join(SRC_ROOT, "app", "dashboard");
 
 /** Routes that only redirect; they never render a heading. */
-const REDIRECT_STUBS = ["analytics/page.tsx", "settings/page.tsx"];
+const REDIRECT_STUBS = [
+  "analytics/page.tsx",
+  "campaigns/page.tsx",
+  "settings/language/page.tsx",
+  "settings/page.tsx",
+];
 
 function pageFiles(dir: string): string[] {
   return fs

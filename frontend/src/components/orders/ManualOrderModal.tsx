@@ -430,8 +430,8 @@ export default function ManualOrderModal({ open, onClose, onCreated }: Props) {
             className={inputClasses}
           />
           <input
-            aria-label="نام مشتری"
-            placeholder="نام مشتری"
+            aria-label="نام مشتری (اختیاری)"
+            placeholder="نام مشتری (اختیاری)"
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
             className={inputClasses}

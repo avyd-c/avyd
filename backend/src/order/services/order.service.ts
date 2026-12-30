@@ -23,6 +23,7 @@ import { CreateManualOrderDto } from '../dto/create-manual-order.dto';
 import { FeedOrdersDto } from '../dto/feed-orders.dto';
 import { ListOrdersDto } from '../dto/list-orders.dto';
 import { ListDebtDto } from '../dto/list-debt.dto';
+import { ListCustomersDto } from '../../customer/dto/list-customers.dto';
 import { ListAdminOrdersDto } from '../dto/list-admin-orders.dto';
 import { TrendOrdersDto } from '../dto/trend-orders.dto';
 import { RefundOrderDto } from '../dto/refund-order.dto';
@@ -69,6 +70,20 @@ import type { Prisma } from '../../generated/prisma/client';
  * the client poll interval.
  */
 const ORDER_SUMMARY_TTL_MS = 10_000;
+
+/** At most this many prior customers are offered by the POS lookup. */
+const ORDER_CUSTOMER_LOOKUP_LIMIT = 10;
+
+/**
+ * One prior customer as the POS credit flow sees it. Deliberately minimal:
+ * the cashier needs a name and phone to pick the right ledger, not CRM notes
+ * or preferences.
+ */
+export interface OrderCustomerLookupItem {
+  id: string;
+  name: string;
+  phone: string;
+}
 
 interface OrderLineInput {
   menuItemId: string;
@@ -1629,6 +1644,35 @@ export class OrderService {
     return { items, total, totals };
   }
 
+  /**
+   * Prior-customer lookup for the POS credit flow: an employee with
+   * `orders:write` may search their tenant's customers by phone or name
+   * without holding the CRM `customers:read` capability. Tenant scoping stays
+   * inside `CustomerService.list`; the returned rows are only id, name and
+   * phone so no CRM detail leaks through this narrower surface.
+   */
+  async lookupCustomer(
+    ownerId: string,
+    search: string,
+  ): Promise<OrderCustomerLookupItem[]> {
+    await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const term = typeof search === 'string' ? search.trim() : '';
+    // Mirrors the DTO's `@MinLength(3)`; keep the service safe when called
+    // directly with a blank or too-short term.
+    if (term.length < 3) return [];
+    const query = Object.assign(new ListCustomersDto(), {
+      search: term,
+      page: 1,
+      limit: ORDER_CUSTOMER_LOOKUP_LIMIT,
+    });
+    const { items } = await this.customerService.list(ownerId, query);
+    return (Array.isArray(items) ? items : []).map((row) => ({
+      id: idStr(row.id),
+      name: str(row.name),
+      phone: str(row.phone),
+    }));
+  }
+
   async getDebtDetail(ownerId: string, orderId: string, employeeId?: string) {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     const debt = await this.orderRepo.findDebtByOrderId(orderId);
@@ -1993,7 +2037,7 @@ export class OrderService {
               orderNumber,
               type: dto.type as OrderType,
               table: tableLabel,
-              customerName: dto.customerName.trim(),
+              customerName: dto.customerName?.trim() ?? '',
               customerPhone: dto.customerPhone?.trim() ?? '',
               lang,
               items: lines,

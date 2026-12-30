@@ -15,6 +15,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getUnreadCount } from "@/store/messaging/action";
 import { UserType } from "@/store/user/userSlice";
 import { visibleNavLinks } from "@/features/subscription/nav-gate";
+import type { EmployeeCapability } from "@/features/employee/capabilities";
 
 interface MobileTabLink {
   href: string;
@@ -25,6 +26,7 @@ interface MobileTabLink {
   /** Same flags as the sidebar entry the tab points at. */
   featured?: boolean;
   role?: UserType["role"][];
+  capability?: EmployeeCapability;
 }
 
 interface MobileTabBarProps {
@@ -61,6 +63,7 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
   const dispatch = useAppDispatch();
   const pathname = usePathname();
   const userRole = useAppSelector((state) => state.user.user?.role);
+  const userPermissions = useAppSelector((state) => state.user.user?.permissions);
   const planLimits = useAppSelector(
     (state) => state.subscription.current?.plan.limits
   );
@@ -87,7 +90,9 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
 
   const visibleHrefs = new Set(
     visibleNavLinks(
-      links.filter((link) => canSeeLink(link, userRole)),
+      links.filter((link) =>
+        canSeeLink(link, userRole, userPermissions)
+      ),
       planLimits
     ).map((link) => link.href)
   );

@@ -31,6 +31,8 @@ interface KitchenTicketProps {
   marking: boolean;
   /** True while any advance is in flight (the slice has one shared write flag). */
   busy: boolean;
+  /** False for a read-only kitchen grant (`kitchen:read` without `kitchen:write`). */
+  canAdvanceReady?: boolean;
   onMarkReady: (orderId: string) => void;
 }
 
@@ -59,6 +61,7 @@ export function KitchenTicket({
   extraSeconds,
   marking,
   busy,
+  canAdvanceReady = true,
   onMarkReady,
 }: KitchenTicketProps) {
   const column = kitchenColumnOf(order.status);
@@ -143,16 +146,22 @@ export function KitchenTicket({
 
       <footer>
         {canMarkReady(order.status) ? (
-          <Button
-            type="button"
-            onClick={() => onMarkReady(order.id)}
-            disabled={marking || busy}
-            className="w-full min-h-11"
-            aria-label={`اعلام آمادگی سفارش ${order.orderNumber}`}
-          >
-            <CheckCircle2 size={18} aria-hidden="true" className="me-1.5" />
-            {marking ? "در حال ثبت..." : "آماده شد"}
-          </Button>
+          canAdvanceReady ? (
+            <Button
+              type="button"
+              onClick={() => onMarkReady(order.id)}
+              disabled={marking || busy}
+              className="w-full min-h-11"
+              aria-label={`اعلام آمادگی سفارش ${order.orderNumber}`}
+            >
+              <CheckCircle2 size={18} aria-hidden="true" className="me-1.5" />
+              {marking ? "در حال ثبت..." : "آماده شد"}
+            </Button>
+          ) : (
+            <p className="text-center text-xs text-stone-500 dark:text-stone-400">
+              فقط مشاهده — دسترسی اعلام آمادگی فعال نیست.
+            </p>
+          )
         ) : order.status === "ready" ? (
           <p className="text-center text-xs font-medium text-green-700 dark:text-green-300">
             آماده است — در انتظار سرو

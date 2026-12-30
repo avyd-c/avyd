@@ -39,6 +39,7 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import { CountLinesEditor } from "@/features/inventory/forms/CountLinesEditor";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 type ConfirmKind = "submit" | "approve" | "cancel" | "delete";
 
@@ -50,6 +51,8 @@ export default function InventoryCountDetailPage() {
   const dispatch = useAppDispatch();
   const { current, pending } = useAppSelector((state) => state.inventoryCount);
   const planSnapshot = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     planSnapshot === null ||
     isFeatureAllowed(planSnapshot.plan.limits, "inventory");
@@ -158,7 +161,7 @@ export default function InventoryCountDetailPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={confirmKind !== null}
+        isOpen={canWrite && confirmKind !== null}
         title={confirmKind ? confirmCopy[confirmKind].title : undefined}
         description={
           confirmKind ? confirmCopy[confirmKind].description : undefined
@@ -211,59 +214,61 @@ export default function InventoryCountDetailPage() {
                       ` • تأیید ${formatFaDateTime(current.approvedAt)}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {countCanSubmit(current) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("submit")}
-                      className="gap-1.5"
-                    >
-                      <Send size={16} />
-                      ثبت نهایی
-                    </Button>
-                  )}
-                  {countCanApprove(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("approve")}
-                      className="gap-1.5"
-                    >
-                      <ClipboardCheck size={16} />
-                      تأیید و اصلاح موجودی
-                    </Button>
-                  )}
-                  {countCanCancel(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("cancel")}
-                      className="gap-1.5"
-                    >
-                      <XCircle size={16} />
-                      لغو
-                    </Button>
-                  )}
-                  {countCanDelete(current.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      disabled={pending}
-                      onClick={() => setConfirmKind("delete")}
-                    >
-                      حذف پیش‌نویس
-                    </Button>
-                  )}
-                </div>
+                {canWrite && (
+                  <div className="flex flex-wrap gap-2">
+                    {countCanSubmit(current) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("submit")}
+                        className="gap-1.5"
+                      >
+                        <Send size={16} />
+                        ثبت نهایی
+                      </Button>
+                    )}
+                    {countCanApprove(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("approve")}
+                        className="gap-1.5"
+                      >
+                        <ClipboardCheck size={16} />
+                        تأیید و اصلاح موجودی
+                      </Button>
+                    )}
+                    {countCanCancel(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("cancel")}
+                        className="gap-1.5"
+                      >
+                        <XCircle size={16} />
+                        لغو
+                      </Button>
+                    )}
+                    {countCanDelete(current.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={pending}
+                        onClick={() => setConfirmKind("delete")}
+                      >
+                        حذف پیش‌نویس
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {current.status === "draft" && !countIsComplete(current) && (
+              {canWrite && current.status === "draft" && !countIsComplete(current) && (
                 <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">
                   برای ثبت نهایی، مقدار شمارش همه ردیف‌ها را وارد و ذخیره کنید.
                 </p>

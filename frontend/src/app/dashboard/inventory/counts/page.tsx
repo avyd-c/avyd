@@ -29,6 +29,7 @@ import {
   loadErrorMessage,
 } from "@/features/dashboard/load-state";
 import { InventoryCountCreateForm } from "@/features/inventory/forms/InventoryCountCreateForm";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
@@ -40,6 +41,8 @@ export default function InventoryCountsPage() {
     (state) => state.inventoryCount
   );
   const currentPlan = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     currentPlan === null || isFeatureAllowed(currentPlan.plan.limits, "inventory");
 
@@ -96,7 +99,7 @@ export default function InventoryCountsPage() {
   return (
     <>
       <Modal
-        isOpen={showCreate}
+        isOpen={canWrite && showCreate}
         onClose={() => setShowCreate(false)}
         title="شمارش انبار جدید"
         maxWidth="max-w-2xl"
@@ -111,15 +114,17 @@ export default function InventoryCountsPage() {
       <Card>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           {pageTitle}
-          <Button
-            type="button"
-            size="sm"
-            className="gap-2"
-            onClick={() => setShowCreate(true)}
-          >
-            <Plus size={18} />
-            شمارش جدید
-          </Button>
+          {canWrite && (
+            <Button
+              type="button"
+              size="sm"
+              className="gap-2"
+              onClick={() => setShowCreate(true)}
+            >
+              <Plus size={18} />
+              شمارش جدید
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2 mb-4">

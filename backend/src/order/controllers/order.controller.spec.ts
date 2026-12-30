@@ -52,6 +52,7 @@ function setup() {
     registerTender: jest.fn(),
     listDebts: jest.fn(),
     getDebtDetail: jest.fn(),
+    lookupCustomer: jest.fn(),
     listOrders: jest.fn(),
     getSummary: jest.fn(),
     getTrend: jest.fn(),
@@ -560,6 +561,38 @@ describe('OrderController', () => {
       employeeId,
     );
   });
+
+  it('looks up prior customers as plain data, forwarding the owner tenant', async () => {
+    const { controller, orderService } = setup();
+    const rows = [{ id: randomUUID(), name: 'علی', phone: '09123456789' }];
+    orderService.lookupCustomer.mockResolvedValue(rows);
+
+    const result = await controller.lookupCustomer(
+      { search: '0912' } as never,
+      { userId: ownerId } as never,
+    );
+
+    expect(orderService.lookupCustomer).toHaveBeenCalledWith(ownerId, '0912');
+    expect(result).toBeInstanceOf(DataResult);
+    expect((result as DataResult<typeof rows>).data).toEqual(rows);
+  });
+
+  it('derives the owner tenant for an employee customer lookup', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    orderService.lookupCustomer.mockResolvedValue([]);
+
+    await controller.lookupCustomer(
+      { search: 'سارا' } as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    expect(orderService.lookupCustomer).toHaveBeenCalledWith(ownerId, 'سارا');
+    expect(orderService.lookupCustomer).not.toHaveBeenCalledWith(
+      employeeId,
+      expect.anything(),
+    );
+  });
 });
 
 describe('OrdersController', () => {
@@ -755,6 +788,19 @@ describe('OrderController capability enforcement (#258)', () => {
     expect(guards.indexOf(ThrottlerGuard)).toBeGreaterThan(
       guards.indexOf(CapabilitiesGuard),
     );
+  });
+
+  it('gates the POS customer lookup on orders:write and throttles it', () => {
+    const handler = OrderController.prototype.lookupCustomer;
+    const guards = guardsOf(handler);
+
+    expect(requiredOf(handler)).toEqual(['orders:write']);
+    expect(guards).toEqual([
+      JwtAuthGuard,
+      RolesGuard,
+      CapabilitiesGuard,
+      ThrottlerGuard,
+    ]);
   });
 
   it('denies an employee without debts:read', async () => {
@@ -1005,11 +1051,53 @@ describe('OrderController capability enforcement (#258)', () => {
     expect(orderService.createManualOrder).not.toHaveBeenCalled();
   });
 
+  it('denies an employee without orders:write for the customer lookup', async () => {
+    const { controller, orderService } = setup();
+    const handler: Handler = OrderController.prototype.lookupCustomer;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:read'],
+    });
+
+    const lookup = async () => {
+      guard.canActivate(ctx);
+      return controller.lookupCustomer(
+        { search: '0912' } as never,
+        { userId: randomUUID(), ownerId, role: 'employee' } as never,
+      );
+    };
+
+    await expect(lookup()).rejects.toThrow(ForbiddenException);
+    expect(orderService.lookupCustomer).not.toHaveBeenCalled();
+  });
+
+  it('admits an employee holding orders:write for the customer lookup', async () => {
+    const { controller, orderService } = setup();
+    const employeeId = randomUUID();
+    const handler: Handler = OrderController.prototype.lookupCustomer;
+    const guard = new CapabilitiesGuard(new Reflector());
+    const ctx = callerContext(handler, {
+      role: 'employee',
+      capabilities: ['orders:write'],
+    });
+    orderService.lookupCustomer.mockResolvedValue([]);
+
+    expect(guard.canActivate(ctx)).toBe(true);
+    await controller.lookupCustomer(
+      { search: '0912' } as never,
+      { userId: employeeId, ownerId, role: 'employee' } as never,
+    );
+
+    expect(orderService.lookupCustomer).toHaveBeenCalledWith(ownerId, '0912');
+  });
+
   it('leaves the owner and admin unlimited', () => {
     const guard = new CapabilitiesGuard(new Reflector());
     const handlers: Handler[] = [
       OrderController.prototype.listDebts,
       OrderController.prototype.createManualOrder,
+      OrderController.prototype.lookupCustomer,
       OrdersController.prototype.listOrders,
     ];
 

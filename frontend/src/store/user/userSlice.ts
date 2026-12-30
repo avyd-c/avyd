@@ -53,6 +53,11 @@ export type UserType = {
   loyaltyRedemptionValue?: number;
   loyaltyExpiryDays?: number;
   role: "user" | "admin" | "employee";
+  /**
+   * Employee capability codes from `EmployeeSerializer`/`GET /auth/me`.
+   * Owners and admins bypass capability checks and may not carry this field.
+   */
+  permissions?: string[];
   password?: boolean;
   currentPlan?: string;
   subscriptionStartDate?: Date;

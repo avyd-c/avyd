@@ -16,6 +16,10 @@ import {
   removeOrder,
   type StoredOrder,
 } from "@/features/order/order-store";
+import {
+  readLastMenuSlug,
+  resolveBackMenuSlug,
+} from "@/features/menu/last-menu-store";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import type { MenuThemeId } from "@/features/menu/themes";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -131,6 +135,7 @@ function OrderCardBody({
 export default function MyOrdersPage() {
   const [state, setState] = useState<ListState>("loading");
   const [orders, setOrders] = useState<StoredOrder[]>([]);
+  const [lastMenuSlug, setLastMenuSlug] = useState<string | null>(null);
 
   // `readOrders()` reads `window.localStorage`, so it must never run during
   // render: the first client render has to match the server markup, and SSR
@@ -139,6 +144,7 @@ export default function MyOrdersPage() {
   const refresh = useCallback(() => {
     const { orders: stored, error } = readOrders();
     setOrders(stored);
+    setLastMenuSlug(readLastMenuSlug());
     setState(error ? "error" : "ready");
   }, []);
 
@@ -165,6 +171,7 @@ export default function MyOrdersPage() {
         <OrdersContent
           state={state}
           orders={orders}
+          lastMenuSlug={lastMenuSlug}
           onRemove={handleRemove}
           onRetry={refresh}
           theme={theme}
@@ -177,18 +184,26 @@ export default function MyOrdersPage() {
 function OrdersContent({
   state,
   orders,
+  lastMenuSlug,
   onRemove,
   onRetry,
   theme,
 }: {
   state: ListState;
   orders: StoredOrder[];
+  lastMenuSlug: string | null;
   onRemove: (id: string) => void;
   onRetry: () => void;
   theme: MenuThemeId;
 }) {
   const { dir, strings: s } = usePublicStrings();
   const tokens = orderThemeTokens(theme);
+  // Back returns to the menu this visitor was last using (falling back to the
+  // newest order's menu), not the marketing home page. Home only remains when
+  // no menu slug is known at all.
+  const backSlug = resolveBackMenuSlug(orders, lastMenuSlug);
+  const backHref = backSlug ? `/menu/${encodeURIComponent(backSlug)}` : "/";
+  const backLabel = backSlug ? s.common_back_to_menu : s.common_back_home;
   // Deleting from history is destructive, so the trash button only arms the
   // ConfirmDialog; the actual removal happens on confirm.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -196,8 +211,8 @@ function OrdersContent({
     if (confirmingId) onRemove(confirmingId);
     setConfirmingId(null);
   };
-  // "Back to home" points back: `ArrowRight` in RTL, `ArrowLeft` in LTR.
-  const HomeIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
+  // The back link points back: `ArrowRight` in RTL, `ArrowLeft` in LTR.
+  const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
 
   if (state === "loading") {
     return (
@@ -258,11 +273,11 @@ function OrdersContent({
             {s.orders_empty_body}
           </p>
           <Link
-            href="/"
+            href={backHref}
             className={`inline-flex items-center gap-2 px-5 py-2 rounded-xl text-sm transition ${tokens.accentSolid} focus:outline-none focus:ring-2 ${tokens.focusRing}`}
           >
-            {s.common_back_home}
-            <HomeIcon size={16} />
+            {backLabel}
+            <BackIcon size={16} />
           </Link>
         </div>
       </main>
@@ -271,6 +286,16 @@ function OrdersContent({
 
   return (
     <main dir={dir} className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+      <div className="flex justify-center">
+        <Link
+          href={backHref}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm ${tokens.page} ${tokens.text} border ${tokens.fieldBorder} transition motion-reduce:transition-none hover:opacity-80 focus:outline-none focus:ring-2 ${tokens.focusRing}`}
+        >
+          {backLabel}
+          <BackIcon size={16} />
+        </Link>
+      </div>
+
       <header className="text-center space-y-2">
         <h1 className={`text-2xl font-bold ${tokens.heading}`}>
           {s.orders_my}

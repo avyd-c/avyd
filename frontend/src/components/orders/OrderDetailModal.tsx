@@ -21,13 +21,18 @@ import {
   formatFaDateTime,
   orderStatusLabel,
   orderTypeLabel,
-  ownerAllowedNext,
   STATUS_ACTION_LABEL,
 } from "@/features/order/constants";
+import {
+  ownerAdvanceLabel,
+  ownerCanCancel,
+  ownerFlowSteps,
+} from "@/features/order/flow";
 import {
   changeOrderStatus,
   getOrder,
   refundOrder,
+  type ChangeOrderStatusBody,
 } from "@/store/order/action";
 import { clearCurrent } from "@/store/order/orderSlice";
 import { detailForId } from "@/store/order/detail-state";
@@ -40,6 +45,7 @@ import {
   receiptLines,
 } from "@/features/order/payment";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 interface OrderDetailModalProps {
   orderId: string | null;
@@ -75,6 +81,8 @@ export default function OrderDetailModal({
   const detailPending = useAppSelector((s) => s.order.detailPending);
   const detailError = useAppSelector((s) => s.order.detailError);
   const detailErrorId = useAppSelector((s) => s.order.detailErrorId);
+  const user = useAppSelector((s) => s.user.user);
+  const canWriteOrders = canUseCapability(user, "orders:write");
   // Local, per-request busy marker. The slice-wide `s.order.pending` also flips
   // on the board's 20s poll, which would grey these buttons mid-interaction.
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -197,6 +205,53 @@ export default function OrderDetailModal({
       });
   };
 
+  /**
+   * One primary action for the simplified owner flow: dispatch the server-valid
+   * chain step by step (each call is a real transition the server re-validates),
+   * carrying the prep estimate on the first step only. If a later step fails
+   * after earlier ones landed, show the error and reload the detail + board so
+   * the partially advanced state is shown honestly instead of claiming the
+   * final status.
+   */
+  const advance = async () => {
+    if (!detail || pendingAction !== null || etaInvalid) return;
+    const orderId = detail.id;
+    const steps = ownerFlowSteps(detail.status);
+    if (steps.length === 0) return;
+    setPendingAction(steps[0]);
+    let completedSteps = 0;
+    let lastResponse: unknown;
+    try {
+      for (let index = 0; index < steps.length; index += 1) {
+        const body: ChangeOrderStatusBody = {
+          orderId,
+          to: steps[index],
+          ...(index === 0 && etaToSend !== undefined
+            ? { etaMinutes: etaToSend }
+            : {}),
+        };
+        try {
+          lastResponse = await dispatch(changeOrderStatus(body)).unwrap();
+        } catch (err) {
+          notifyError(err, "تغییر وضعیت انجام نشد");
+          if (completedSteps > 0) {
+            dispatch(getOrder(orderId));
+            onChanged();
+          }
+          return;
+        }
+        completedSteps += 1;
+      }
+      notifySuccess(
+        (lastResponse as { message?: string })?.message,
+        "وضعیت سفارش به‌روزرسانی شد"
+      );
+      onChanged();
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
   const confirmCancellation = () => {
     run("cancelled", cancelReason.trim());
   };
@@ -250,7 +305,9 @@ export default function OrderDetailModal({
       });
   };
 
-  const next = detail ? ownerAllowedNext(detail.status) : [];
+  const advanceSteps = detail ? ownerFlowSteps(detail.status) : [];
+  const advanceLabel = detail ? ownerAdvanceLabel(detail.status) : null;
+  const canCancel = detail ? ownerCanCancel(detail.status) : false;
   const busy = pendingAction !== null || etaInvalid;
 
   return (
@@ -309,7 +366,7 @@ export default function OrderDetailModal({
               <p className="text-stone-600 dark:text-stone-300">
                 مشتری:{" "}
                 <span className="font-medium text-stone-900 dark:text-stone-100">
-                  {detail.customerName}
+                  {detail.customerName?.trim() || "—"}
                 </span>
               </p>
               <p className="text-stone-600 dark:text-stone-300" dir="ltr">
@@ -335,42 +392,48 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="order-eta-minutes"
-                className="text-sm font-medium text-stone-700 dark:text-stone-300"
-              >
-                زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
-              </label>
-              <input
-                id="order-eta-minutes"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={480}
-                step={1}
-                dir="ltr"
-                value={etaInput}
-                onChange={(e) => setEtaInput(e.target.value)}
-                placeholder={
-                  detail.etaMinutes != null
-                    ? String(detail.etaMinutes)
-                    : "مثلاً ۲۵"
-                }
-                className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
-              />
-              {etaInvalid ? (
-                <p className="text-red-500 dark:text-red-400 text-sm">
-                  عدد صحیح ۱ تا ۴۸۰ وارد کنید
-                </p>
-              ) : (
-                detail.etaMinutes != null && (
-                  <p className="text-xs text-stone-500 dark:text-stone-400">
-                    زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
+            {(canWriteOrders || detail.etaMinutes != null) && (
+              <div className="flex flex-col gap-1">
+                {canWriteOrders && (
+                  <>
+                    <label
+                      htmlFor="order-eta-minutes"
+                      className="text-sm font-medium text-stone-700 dark:text-stone-300"
+                    >
+                      زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
+                    </label>
+                    <input
+                      id="order-eta-minutes"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={480}
+                      step={1}
+                      dir="ltr"
+                      value={etaInput}
+                      onChange={(e) => setEtaInput(e.target.value)}
+                      placeholder={
+                        detail.etaMinutes != null
+                          ? String(detail.etaMinutes)
+                          : "مثلاً ۲۵"
+                      }
+                      className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
+                    />
+                  </>
+                )}
+                {canWriteOrders && etaInvalid ? (
+                  <p className="text-red-500 dark:text-red-400 text-sm">
+                    عدد صحیح ۱ تا ۴۸۰ وارد کنید
                   </p>
-                )
-              )}
-            </div>
+                ) : (
+                  detail.etaMinutes != null && (
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
+                    </p>
+                  )
+                )}
+              </div>
+            )}
 
             <div className="rounded-xl border border-stone-200 dark:border-white/10 overflow-hidden">
               <table className="w-full text-sm text-right">
@@ -530,7 +593,10 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            {(next.length > 0 || (detail.refundable ?? 0) > 0) && (
+            {canWriteOrders &&
+              (advanceSteps.length > 0 ||
+                canCancel ||
+                (detail.refundable ?? 0) > 0) && (
               <div className="flex flex-wrap gap-2 justify-end">
                 {(detail.refundable ?? 0) > 0 && (
                   <Button
@@ -543,32 +609,29 @@ export default function OrderDetailModal({
                     بازپرداخت
                   </Button>
                 )}
-                {next.map((to) =>
-                  to === "cancelled" ? (
-                    <Button
-                      key={to}
-                      variant="destructive"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setConfirmCancel(true)}
-                    >
-                      {STATUS_ACTION_LABEL[to]}
-                    </Button>
-                  ) : (
-                    <Button
-                      key={to}
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => run(to)}
-                    >
-                      {to === "confirmed" ? (
-                        <CheckCircle2 size={16} className="ms-1" />
-                      ) : (
-                        <Loader2 size={16} className="ms-1" />
-                      )}
-                      {STATUS_ACTION_LABEL[to]}
-                    </Button>
-                  )
+                {advanceLabel && advanceSteps.length > 0 && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void advance()}
+                  >
+                    {detail.status === "pending" ? (
+                      <CheckCircle2 size={16} className="ms-1" />
+                    ) : (
+                      <Loader2 size={16} className="ms-1" />
+                    )}
+                    {advanceLabel}
+                  </Button>
+                )}
+                {canCancel && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setConfirmCancel(true)}
+                  >
+                    {STATUS_ACTION_LABEL.cancelled}
+                  </Button>
                 )}
               </div>
             )}

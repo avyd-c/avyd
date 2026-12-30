@@ -90,7 +90,7 @@ next-batch` می‌آورد و در §۷ به `scripts/deploy.sh`، `scripts/pre
 | `AGENTS.md`: «`gh` v2.46.0، احراز هویت‌شده» | تأیید شد (`gh auth status` سبز) | `gh --version` · `gh auth status` |
 | `AGENTS.md` §GitHub issues: tracker همان GitHub است | `git remote -v` اکنون `git@github-avyd:avyd-c/avyd.git` (`github.com/avyd-c/avyd`) را نشان می‌دهد و `gh` احراز هویت‌شده است ⇒ **قطعی: GitHub** | `git remote -v` · `gh auth status` |
 
-> بازشماری ۲۰۲۶-۱۲-۱۹: `page.tsx` اکنون ۶۴، endpointها اکنون ۲۲۹ مسیر در ۳۹ کنترلر و پوشه‌های ماژول ۲۳ دامنه + `common` است؛ ردیف‌های بالا لحظهٔ بازبینی ۲۰۲۶-۱۰-۲۷ را ثبت می‌کنند.
+> بازشماری ۲۰۲۶-۱۲-۱۹: `page.tsx` اکنون ۶۴، endpointها اکنون ۲۲۸ مسیر در ۳۹ کنترلر و پوشه‌های ماژول ۲۳ دامنه + `common` است؛ ردیف‌های بالا لحظهٔ بازبینی ۲۰۲۶-۱۰-۲۷ را ثبت می‌کنند.
 
 ---
 

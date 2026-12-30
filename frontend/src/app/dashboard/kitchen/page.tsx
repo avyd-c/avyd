@@ -47,6 +47,10 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { formatNumber } from "@/libs/price";
 import { notifyError, notifySuccess, notifyWarning } from "@/libs/toast";
 import { statusOf } from "@/features/order/live-feed";
+import {
+  canUseCapability,
+  isOwnerRole,
+} from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 30;
 
@@ -78,8 +82,9 @@ export default function KitchenPage() {
     markingId,
   } = useAppSelector((s) => s.kitchen);
   const stations = useAppSelector((s) => s.station.items);
-  const role = useAppSelector((s) => s.user.user?.role);
-  const canManage = role === "user" || role === "admin";
+  const user = useAppSelector((s) => s.user.user);
+  const canManage = isOwnerRole(user?.role);
+  const canAdvanceReady = canUseCapability(user, "kitchen:write");
 
   const [stationId, setStationId] = useState("");
   const [page, setPage] = useState(1);
@@ -171,6 +176,7 @@ export default function KitchenPage() {
   }, [readyCue]);
 
   const advance = async (orderId: string) => {
+    if (!canAdvanceReady) return;
     try {
       const res = await dispatch(
         markKitchenOrderReady({ orderId, to: "ready" })
@@ -180,9 +186,8 @@ export default function KitchenPage() {
       // instead of trusting the local patch: another writer may have moved it.
       void load().catch(() => {});
     } catch (err) {
-      // A kitchen token without `kitchen:write` gets a 403 here. The capability
-      // list is not part of /user/me, so the button cannot be hidden up front;
-      // the refusal gets its own hint instead of a generic failure toast.
+      // The action is hidden without `kitchen:write`; keep the 403 hint as a
+      // defensive fallback for a grant revoked while the screen is open.
       if (statusOf(err) === 403) {
         notifyWarning(
           "دسترسی اعلام آمادگی برای این حساب فعال نیست. از مالک بخواهید دسترسی آشپزخانه را بدهد."
@@ -392,6 +397,7 @@ export default function KitchenPage() {
                         extraSeconds={extraSeconds}
                         marking={markingId === order.id}
                         busy={markingId !== null}
+                        canAdvanceReady={canAdvanceReady}
                         onMarkReady={(id) => void advance(id)}
                       />
                     ))}

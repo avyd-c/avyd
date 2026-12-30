@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Minus,
   Plus,
@@ -17,9 +18,16 @@ import {
   buildManualOrderBody,
   createManualOrder,
   getOrder,
+  lookupOrderCustomers,
   registerTender,
   type OrderLineSelection,
 } from "@/store/order/action";
+import {
+  CUSTOMER_LOOKUP_DEBOUNCE_MS,
+  buildCustomerLookupQuery,
+  parseCustomerLookupResponse,
+  type CustomerLookupRow,
+} from "@/features/order/customer-lookup";
 import {
   clearPayment,
   type OrderCreateResultType,
@@ -35,6 +43,7 @@ import {
 } from "@/store/subscription/format";
 import type { menuItemType } from "@/store/menu/menuSlice";
 import { isEmployeeRole } from "@/store/user/role";
+import { canUseCapability } from "@/features/employee/capabilities";
 import {
   lineUnitPrice,
   orderLineKey,
@@ -75,6 +84,7 @@ import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { Button } from "@/components/Button";
 import OfflineQueueBanner from "@/components/orders/OfflineQueueBanner";
+import PosOrdersPanel from "@/components/orders/PosOrdersPanel";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { Card } from "@/components/Card";
 import { ErrorState, StaleNotice } from "@/components/ErrorState";
@@ -128,7 +138,6 @@ export default function StaffPosPage() {
   const menuError = useAppSelector((state) => state.menu.error);
   // The envelope behind `menuError`: only it carries the 403 status.
   const menuLastError = useAppSelector((state) => state.menu.lastError);
-  const orderPending = useAppSelector((state) => state.order.pending);
   const registers = useAppSelector((state) => state.cashRegister.items);
   const userRole = useAppSelector((state) => state.user.user?.role);
   const isEmployee = isEmployeeRole(userRole);
@@ -151,6 +160,22 @@ export default function StaffPosPage() {
   } | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  // Credit-payment prior-customer lookup runs on local state only: suggestions
+  // must not disturb the shared `order.pending` used by the order board.
+  const [customerSuggestions, setCustomerSuggestions] = useState<
+    CustomerLookupRow[]
+  >([]);
+  const [customerLookupStatus, setCustomerLookupStatus] = useState<
+    "idle" | "searching" | "ready" | "error"
+  >("idle");
+  const customerLookupRequestRef = useRef(0);
+  // Holds the just-selected phone so its own state update does not reopen the
+  // suggestions list; editing the field clears it again.
+  const skipCustomerLookupRef = useRef<string | null>(null);
+  const [notes, setNotes] = useState("");
+  // Optional fields (name/phone/discount/tip/notes) and the charge estimate
+  // live in one on-demand panel so the default sale surface stays lean.
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const [registerId, setRegisterId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
   const [discountCode, setDiscountCode] = useState("");
@@ -161,6 +186,11 @@ export default function StaffPosPage() {
   const [planChecked, setPlanChecked] = useState(currentPlan !== null);
   // Bumped after an enqueue so the offline banner re-reads the queue.
   const [queueVersion, setQueueVersion] = useState(0);
+  // Local create marker: the shared `order.pending` also flips on the order
+  // panel's list/summary refreshes and must not disable order creation.
+  const [creating, setCreating] = useState(false);
+  // Bumped after a create/replay so the embedded order panel reloads.
+  const [ordersVersion, setOrdersVersion] = useState(0);
   // Key of the last failed submit. A retry of the same body reuses it, so an
   // order the server may already have created is replayed, never duplicated.
   const pendingSubmitRef = useRef<{ key: string; fingerprint: string } | null>(
@@ -192,6 +222,7 @@ export default function StaffPosPage() {
   const tenderKeysRef = useRef<Map<string, SubmitKey>>(new Map());
   const tenderRowSeqRef = useRef(1);
   const user = useAppSelector((state) => state.user.user);
+  const canWriteOrders = canUseCapability(user, "orders:write");
 
   /*
     The plan is the gate for the whole page: `POST /order/create` asserts the
@@ -216,7 +247,8 @@ export default function StaffPosPage() {
 
   const planReady = !planGated || currentPlan !== null || planChecked;
   const ordersGate = featureGate(currentPlan?.plan.limits, "orders");
-  const ordersAllowed = !planGated || ordersGate === "allowed";
+  const ordersAllowed =
+    canWriteOrders && (!planGated || ordersGate === "allowed");
 
   const retryPlan = () => {
     dispatch(getCurrentPlan())
@@ -312,6 +344,80 @@ export default function StaffPosPage() {
     taxRate: user?.taxRate,
     tip: tipParsed.tip ?? 0,
   });
+  const creditSelected = paymentMethod === "credit";
+
+  // POS credit lookup: debounce the typed phone (or name) while the credit
+  // method is active and the extras panel is open. Only the latest request may
+  // update the list — an out-of-order answer is dropped by request id/active.
+  // Clearing suggestions lives in the event handlers (phone edit, method
+  // change, panel toggle, form reset), not in this effect body.
+  useEffect(() => {
+    if (!creditSelected || !extrasOpen) return;
+    const query = buildCustomerLookupQuery(customerPhone);
+    if (!query) return;
+    if (skipCustomerLookupRef.current === query.search) return;
+    const requestId = ++customerLookupRequestRef.current;
+    let active = true;
+    const timer = setTimeout(() => {
+      setCustomerLookupStatus("searching");
+      dispatch(lookupOrderCustomers(query.search))
+        .unwrap()
+        .then((payload) => {
+          if (!active || customerLookupRequestRef.current !== requestId) {
+            return;
+          }
+          setCustomerSuggestions(parseCustomerLookupResponse(payload));
+          setCustomerLookupStatus("ready");
+        })
+        .catch(() => {
+          if (!active || customerLookupRequestRef.current !== requestId) {
+            return;
+          }
+          setCustomerSuggestions([]);
+          setCustomerLookupStatus("error");
+        });
+    }, CUSTOMER_LOOKUP_DEBOUNCE_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [creditSelected, extrasOpen, customerPhone, dispatch]);
+
+  const resetCustomerLookup = () => {
+    customerLookupRequestRef.current += 1;
+    skipCustomerLookupRef.current = null;
+    setCustomerSuggestions([]);
+    setCustomerLookupStatus("idle");
+  };
+
+  /**
+   * An explicit suggestion click is the cashier choosing this customer, so
+   * both fields are replaced from the record rather than merged with a stale
+   * typed name. The chosen phone is skipped by the effect so the list closes
+   * and does not immediately re-open for the same value.
+   */
+  const selectCustomerSuggestion = (suggestion: CustomerLookupRow) => {
+    customerLookupRequestRef.current += 1;
+    skipCustomerLookupRef.current = suggestion.phone.trim();
+    setCustomerPhone(suggestion.phone);
+    setCustomerName(suggestion.name);
+    setCustomerSuggestions([]);
+    setCustomerLookupStatus("idle");
+  };
+
+  const extraOptionLabels = [
+    customerName.trim() ? "نام مشتری" : null,
+    customerPhone.trim() ? "تلفن مشتری" : null,
+    discountCode.trim() ? "کد تخفیف" : null,
+    tipInput.trim() ? "انعام" : null,
+    notes.trim() ? "یادداشت" : null,
+  ].filter((label): label is string => label !== null);
+  const extraOptionCount = extraOptionLabels.length;
+  const showEstimate =
+    lines.length > 0 &&
+    ((user?.serviceChargeRate ?? 0) > 0 ||
+      (user?.taxRate ?? 0) > 0 ||
+      (tipParsed.tip ?? 0) > 0);
   const tenderAllocation = allocateTenders(
     tenderRows,
     payment?.remaining ?? 0
@@ -396,6 +502,9 @@ export default function StaffPosPage() {
     setPickerNotice(null);
     setCustomerName("");
     setCustomerPhone("");
+    resetCustomerLookup();
+    setNotes("");
+    setExtrasOpen(false);
     setPaymentMethod("");
     setDiscountCode("");
     setOrderType("");
@@ -416,6 +525,7 @@ export default function StaffPosPage() {
   };
 
   const handleSubmit = async () => {
+    if (creating) return;
     if (orderType === "dine_in" && !table.trim()) {
       setFormError("برای سفارش سالن شماره میز الزامی است.");
       return;
@@ -438,6 +548,7 @@ export default function StaffPosPage() {
       table: table.trim() || undefined,
       customerName,
       customerPhone: customerPhone || undefined,
+      notes,
       // Employee calls never carry a register — the server resolves it from
       // the caller's own open shift. Owner calls carry the picked one.
       cashRegisterId: isEmployee ? undefined : registerId || undefined,
@@ -474,6 +585,7 @@ export default function StaffPosPage() {
         ? previous.key
         : newIdempotencyKey();
 
+    setCreating(true);
     try {
       const res = await dispatch(
         createManualOrder({ ...body, idempotencyKey })
@@ -482,6 +594,7 @@ export default function StaffPosPage() {
       const created = (res as { data?: OrderCreateResultType })?.data;
       notifySuccess(envelope?.message, "سفارش ثبت شد");
       pendingSubmitRef.current = null;
+      setOrdersVersion((version) => version + 1);
       /*
         #312: keep the created order instead of resetting. Its id drives the
         tender/gateway calls and its own subtotal/serviceCharge/tax/tip/total
@@ -540,6 +653,8 @@ export default function StaffPosPage() {
       } else {
         notifyError("ذخیرهٔ سفارش در صف ممکن نشد؛ سبد را دوباره بررسی کنید.");
       }
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -664,6 +779,20 @@ export default function StaffPosPage() {
     </h1>
   );
 
+  if (!canWriteOrders) {
+    return (
+      <div className="space-y-6">
+        {pageTitle}
+        <Card className="space-y-3">
+          <p className="text-sm text-stone-600 dark:text-stone-300">
+            دسترسی ثبت سفارش برای این حساب فعال نیست. از مالک بخواهید دسترسی
+            «ثبت و تغییر سفارش» را بدهد.
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
   /*
     Plan gate before the shift gates: with `orders` off there is nothing to
     sell, and an employee's shift state is irrelevant until the plan allows it.
@@ -751,7 +880,10 @@ export default function StaffPosPage() {
     <div className="space-y-6">
       {pageTitle}
 
-      <OfflineQueueBanner refreshToken={queueVersion} />
+      <OfflineQueueBanner
+        refreshToken={queueVersion}
+        onReplayed={() => setOrdersVersion((version) => version + 1)}
+      />
 
       <Card className="flex flex-wrap items-center gap-3 text-sm">
         {isEmployee ? (
@@ -1229,127 +1361,12 @@ export default function StaffPosPage() {
             </span>
           </p>
 
-          {/*
-            #309/#312: the only money field the cashier sends. Blank or zero is
-            omitted; the server computes service charge and tax from the
-            tenant rates and folds the tip into the total.
-          */}
-          <input
-            value={tipInput}
-            onChange={(e) => setTipInput(e.target.value)}
-            placeholder="انعام (اختیاری)"
-            aria-label="مبلغ انعام"
-            inputMode="numeric"
-            dir="ltr"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-          {tipParsed.error && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {tipParsed.error}
-            </p>
-          )}
-
-          {/*
-            The pre-create preview of the server formula. Labelled تقریبی on
-            purpose: the created order's own serviceCharge/tax/tip replace it.
-          */}
-          {lines.length > 0 &&
-            ((user?.serviceChargeRate ?? 0) > 0 ||
-              (user?.taxRate ?? 0) > 0 ||
-              (tipParsed.tip ?? 0) > 0) && (
-            <div className="space-y-1 text-xs text-stone-500 dark:text-stone-400">
-              <div className="flex items-center justify-between gap-2">
-                <span>
-                  حق سرویس ({formatNumber((user?.serviceChargeRate ?? 0) / 100)}٪)
-                </span>
-                <span>{formatPrice(estimate.serviceCharge)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>مالیات ({formatNumber((user?.taxRate ?? 0) / 100)}٪)</span>
-                <span>{formatPrice(estimate.tax)}</span>
-              </div>
-              {estimate.tip > 0 && (
-                <div className="flex items-center justify-between gap-2">
-                  <span>انعام</span>
-                  <span>{formatPrice(estimate.tip)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2 font-semibold text-stone-700 dark:text-stone-200">
-                <span>مبلغ قابل پرداخت (تقریبی)</span>
-                <span>{formatPrice(estimate.total)}</span>
-              </div>
-            </div>
-          )}
-
-          <input
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="نام مشتری"
-            aria-label="نام مشتری"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-
-          <input
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            placeholder="تلفن مشتری (برای اعتباری الزامی است)"
-            aria-label="تلفن مشتری"
-            dir="ltr"
-            className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-          />
-
-          {/*
-            #197: optional promo code. The discount and total are the server's
-            answer after the order is created; this form never computes them.
-          */}
-          <div>
-            <label
-              htmlFor="pos-discount-code"
-              className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
-            >
-              کد تخفیف{" "}
-              <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
-                (اختیاری)
+          {showEstimate && (
+            <p className="flex items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
+              <span>مبلغ قابل پرداخت (تقریبی)</span>
+              <span className="font-semibold text-stone-700 dark:text-stone-200">
+                {formatPrice(estimate.total)}
               </span>
-            </label>
-            <input
-              id="pos-discount-code"
-              dir="ltr"
-              maxLength={40}
-              value={discountCode}
-              onChange={(e) => setDiscountCode(e.target.value)}
-              placeholder="مثلاً AVID10"
-              className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
-            />
-          </div>
-
-          <div
-            role="radiogroup"
-            aria-label="روش پرداخت"
-            className="flex flex-wrap gap-2"
-          >
-            {PAYMENT_METHODS.map((m) => (
-              <button
-                key={m.value}
-                type="button"
-                role="radio"
-                aria-checked={paymentMethod === m.value}
-                onClick={() =>
-                  setPaymentMethod(paymentMethod === m.value && !isEmployee ? "" : m.value)
-                }
-                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
-                  paymentMethod === m.value
-                    ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
-                    : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-          {!isEmployee && (
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              روش پرداخت برای مالک اختیاری است؛ برای کارمند الزامی است.
             </p>
           )}
 
@@ -1377,6 +1394,327 @@ export default function StaffPosPage() {
             />
           )}
 
+          <div
+            role="radiogroup"
+            aria-label="روش پرداخت"
+            className="flex flex-wrap gap-2"
+          >
+            {PAYMENT_METHODS.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                role="radio"
+                aria-checked={paymentMethod === m.value}
+                onClick={() => {
+                  const next =
+                    paymentMethod === m.value && !isEmployee ? "" : m.value;
+                  if (next !== paymentMethod) resetCustomerLookup();
+                  setPaymentMethod(next);
+                  // Credit sales require the customer phone, so open the
+                  // optional panel right where the phone field lives.
+                  if (next === "credit") setExtrasOpen(true);
+                }}
+                className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer ${
+                  paymentMethod === m.value
+                    ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                    : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {!isEmployee && (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              روش پرداخت برای مالک اختیاری است؛ برای کارمند الزامی است.
+            </p>
+          )}
+
+          {/*
+            Name, phone, discount code, tip, notes and the estimate breakdown
+            are optional, so they stay behind one clearly labelled toggle. The
+            panel stays mounted (hidden) so toggling never drops typed input,
+            and the summary badge tells the cashier something is set while it
+            is collapsed.
+          */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              id="pos-extras-toggle"
+              aria-expanded={extrasOpen}
+              aria-controls="pos-extras-panel"
+              onClick={() => {
+                if (extrasOpen) resetCustomerLookup();
+                setExtrasOpen((open) => !open);
+              }}
+              className="w-full flex items-start justify-between gap-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-2.5 text-start transition-colors motion-reduce:transition-none hover:border-ember-500 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-stone-800 dark:text-stone-100">
+                    گزینه‌های بیشتر
+                  </span>
+                  {extraOptionCount > 0 && (
+                    <span
+                      title={extraOptionLabels.join("، ")}
+                      className="inline-flex items-center rounded-full border border-ember-500/30 bg-ember-100 dark:bg-ember-500/15 px-2 py-0.5 text-[11px] font-medium text-ember-700 dark:text-ember-100"
+                    >
+                      {formatNumber(extraOptionCount)} مورد تنظیم شده
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">
+                  نام مشتری، تلفن، کد تخفیف، انعام و یادداشت
+                </span>
+              </span>
+              <ChevronDown
+                size={16}
+                aria-hidden="true"
+                className={`mt-0.5 shrink-0 text-stone-500 dark:text-stone-400 transition-transform motion-reduce:transition-none ${
+                  extrasOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            <div
+              id="pos-extras-panel"
+              role="region"
+              aria-labelledby="pos-extras-toggle"
+              hidden={!extrasOpen}
+              className="space-y-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3"
+            >
+              <div>
+                <label
+                  htmlFor="pos-customer-name"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  نام مشتری{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-customer-name"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="نام مشتری (اختیاری)"
+                  aria-label="نام مشتری (اختیاری)"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pos-customer-phone"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  تلفن مشتری{" "}
+                  {creditSelected ? (
+                    <span className="text-xs font-normal text-amber-700 dark:text-amber-300">
+                      (برای اعتباری الزامی است)
+                    </span>
+                  ) : (
+                    <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                      (اختیاری)
+                    </span>
+                  )}
+                </label>
+                <input
+                  id="pos-customer-phone"
+                  value={customerPhone}
+                  onChange={(e) => {
+                    resetCustomerLookup();
+                    setCustomerPhone(e.target.value);
+                  }}
+                  placeholder="تلفن مشتری"
+                  aria-label="تلفن مشتری"
+                  aria-required={creditSelected}
+                  aria-describedby={
+                    creditSelected ? "pos-phone-credit-hint" : undefined
+                  }
+                  dir="ltr"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+                {creditSelected && (
+                  <p
+                    id="pos-phone-credit-hint"
+                    className="mt-1 text-xs text-amber-700 dark:text-amber-300"
+                  >
+                    برای فروش اعتباری، شماره تلفن مشتری الزامی است.
+                  </p>
+                )}
+                {creditSelected && (
+                  <div className="mt-2 space-y-1" aria-live="polite">
+                    {customerLookupStatus === "searching" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        در حال جست‌وجوی مشتری قبلی...
+                      </p>
+                    )}
+                    {customerLookupStatus === "error" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        جست‌وجوی مشتری انجام نشد؛ شماره را دستی وارد کنید.
+                      </p>
+                    )}
+                    {customerLookupStatus === "ready" &&
+                      customerSuggestions.length === 0 && (
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          مشتری قبلی با این شماره پیدا نشد.
+                        </p>
+                      )}
+                    {customerSuggestions.length > 0 && (
+                      <ul
+                        aria-label="مشتریان قبلی"
+                        className="max-h-44 overflow-y-auto rounded-lg border border-stone-200 dark:border-white/10 bg-sand-50 dark:bg-night-900/40 divide-y divide-stone-200 dark:divide-white/10"
+                      >
+                        {customerSuggestions.map((suggestion) => (
+                          <li key={suggestion.id}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                selectCustomerSuggestion(suggestion)
+                              }
+                              className="w-full min-h-9 flex items-center justify-between gap-2 px-2.5 py-2 text-start transition-colors motion-reduce:transition-none hover:bg-ember-500/10 dark:hover:bg-ember-500/15 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm text-stone-800 dark:text-stone-100">
+                                  {suggestion.name || "بدون نام"}
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="block text-xs text-stone-500 dark:text-stone-400"
+                                >
+                                  {suggestion.phone}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-xs font-medium text-ember-700 dark:text-ember-200">
+                                انتخاب
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/*
+                #197: optional promo code. The discount and total are the
+                server's answer after the order is created; this form never
+                computes them.
+              */}
+              <div>
+                <label
+                  htmlFor="pos-discount-code"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  کد تخفیف{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-discount-code"
+                  dir="ltr"
+                  maxLength={40}
+                  value={discountCode}
+                  onChange={(e) => setDiscountCode(e.target.value)}
+                  placeholder="مثلاً AVID10"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              {/*
+                #309/#312: the only money field the cashier sends. Blank or
+                zero is omitted; the server computes service charge and tax
+                from the tenant rates and folds the tip into the total.
+              */}
+              <div>
+                <label
+                  htmlFor="pos-tip"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  انعام{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-tip"
+                  value={tipInput}
+                  onChange={(e) => setTipInput(e.target.value)}
+                  placeholder="انعام (اختیاری)"
+                  aria-label="مبلغ انعام"
+                  inputMode="numeric"
+                  dir="ltr"
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+                {tipParsed.error && (
+                  <p
+                    role="alert"
+                    className="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
+                    {tipParsed.error}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pos-notes"
+                  className="block text-sm font-medium mb-1 text-stone-700 dark:text-stone-300"
+                >
+                  یادداشت{" "}
+                  <span className="text-xs font-normal text-stone-500 dark:text-stone-400">
+                    (اختیاری)
+                  </span>
+                </label>
+                <input
+                  id="pos-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="یادداشت (اختیاری)"
+                  aria-label="یادداشت سفارش (اختیاری)"
+                  maxLength={500}
+                  className="w-full py-2 px-3 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-700 dark:text-stone-200"
+                />
+              </div>
+
+              {/*
+                The pre-create preview of the server formula. Labelled تقریبی
+                on purpose: the created order's own serviceCharge/tax/tip
+                replace it.
+              */}
+              {showEstimate && (
+                <div className="space-y-1 rounded-lg bg-sand-50 dark:bg-night-900/40 p-3 text-xs text-stone-500 dark:text-stone-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      حق سرویس (
+                      {formatNumber((user?.serviceChargeRate ?? 0) / 100)}٪)
+                    </span>
+                    <span>{formatPrice(estimate.serviceCharge)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      مالیات ({formatNumber((user?.taxRate ?? 0) / 100)}٪)
+                    </span>
+                    <span>{formatPrice(estimate.tax)}</span>
+                  </div>
+                  {estimate.tip > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span>انعام</span>
+                      <span>{formatPrice(estimate.tip)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 font-semibold text-stone-700 dark:text-stone-200">
+                    <span>مبلغ قابل پرداخت (تقریبی)</span>
+                    <span>{formatPrice(estimate.total)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           {formError && (
             <p role="alert" className="text-red-600 dark:text-red-400 text-sm">
               {formError}
@@ -1386,15 +1724,17 @@ export default function StaffPosPage() {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={orderPending}
+            disabled={creating}
             className="w-full"
           >
-            {orderPending ? "لطفا صبر کنید..." : "ثبت سفارش"}
+            {creating ? "لطفا صبر کنید..." : "ثبت سفارش"}
           </Button>
             </>
           )}
         </Card>
       </div>
+
+      <PosOrdersPanel refreshToken={ordersVersion} />
     </div>
   );
 }

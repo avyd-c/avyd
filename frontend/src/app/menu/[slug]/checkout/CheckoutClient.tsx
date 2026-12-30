@@ -24,6 +24,7 @@ import {
 import { usePublicStrings } from "@/features/i18n/public-strings-context";
 import { OrderThemeShell, orderThemeTokens } from "@/features/order/theme";
 import { saveOrder } from "@/features/order/order-store";
+import { storeLastMenuSlug } from "@/features/menu/last-menu-store";
 import {
   parseTip,
   receiptLines,
@@ -174,6 +175,11 @@ export default function CheckoutClient({
     }
   }, [slug, lang]);
 
+  // Remember the menu a checkout belongs to so `/orders` can link back to it.
+  useEffect(() => {
+    storeLastMenuSlug(slug);
+  }, [slug]);
+
   // The checkout follows the menu it belongs to.
   const theme = normalizeMenuTheme(menu.theme);
   const tokens = orderThemeTokens(theme);
@@ -213,7 +219,7 @@ export default function CheckoutClient({
               values.type === "delivery"
                 ? undefined
                 : values.table?.trim() || undefined,
-            customerName: values.customerName.trim(),
+            customerName: values.customerName?.trim() || undefined,
             customerPhone: values.customerPhone?.trim() || undefined,
             notes: values.notes?.trim() || undefined,
             // #197: the promo code is optional and never sent blank.
@@ -556,7 +562,8 @@ export default function CheckoutClient({
               control={control}
               name="customerName"
               label={s.checkout_name}
-              requirement="required"
+              requirement="optional"
+              optionalLabel={s.common_optional}
               placeholder={s.checkout_name_placeholder}
             />
           </div>

@@ -17,6 +17,7 @@ import {
   selectOwnShifts,
 } from "@/store/shift/bodies";
 import { isEmployeeRole } from "@/store/user/role";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { isCounterAllowed, upgradeTargetForCounter } from "@/store/subscription/format";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import {
@@ -114,8 +115,10 @@ export default function MyShiftPage() {
     (s: RootState) => s.shift.openShiftPending,
   );
   const openShiftError = useSelector((s: RootState) => s.shift.openShiftError);
-  const userRole = useSelector((s: RootState) => s.user.user?.role);
+  const user = useSelector((s: RootState) => s.user.user);
+  const userRole = user?.role;
   const isEmployee = isEmployeeRole(userRole);
+  const canWriteShifts = canUseCapability(user, "shifts:write");
   const current = useSelector((s: RootState) => s.subscription.current);
   const plans = useSelector((s: RootState) => s.subscription.plans);
   const limits = current?.plan?.limits;
@@ -339,65 +342,81 @@ export default function MyShiftPage() {
             فقط پرداخت‌های نقدی در صندوق شمرده می‌شوند؛ کارت و نسیه جدا هستند.
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="my-shift-closing" className={LABEL_CLASS}>
-                مبلغ نقدی شمارش‌شده
-              </label>
-              <input
-                id="my-shift-closing"
-                type="text"
-                inputMode="numeric"
-                dir="ltr"
-                placeholder="مثلاً 1250000"
-                value={mapLatinDigits(closingCash)}
-                onChange={(e) => setClosingCash(mapLatinDigits(e.target.value))}
-                className={`${INPUT_CLASS} mt-1`}
-              />
-            </div>
-            <div>
-              <label htmlFor="my-shift-notes" className={LABEL_CLASS}>
-                یادداشت پایان شیفت
-              </label>
-              <input
-                id="my-shift-notes"
-                type="text"
-                placeholder="مثلاً اختلاف به‌خاطر خرید لوازم"
-                maxLength={500}
-                value={closeNotes}
-                onChange={(e) => setCloseNotes(e.target.value)}
-                className={`${INPUT_CLASS} mt-1`}
-              />
-            </div>
-          </div>
+          {canWriteShifts ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="my-shift-closing" className={LABEL_CLASS}>
+                    مبلغ نقدی شمارش‌شده
+                  </label>
+                  <input
+                    id="my-shift-closing"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    placeholder="مثلاً 1250000"
+                    value={mapLatinDigits(closingCash)}
+                    onChange={(e) =>
+                      setClosingCash(mapLatinDigits(e.target.value))
+                    }
+                    className={`${INPUT_CLASS} mt-1`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="my-shift-notes" className={LABEL_CLASS}>
+                    یادداشت پایان شیفت
+                  </label>
+                  <input
+                    id="my-shift-notes"
+                    type="text"
+                    placeholder="مثلاً اختلاف به‌خاطر خرید لوازم"
+                    maxLength={500}
+                    value={closeNotes}
+                    onChange={(e) => setCloseNotes(e.target.value)}
+                    className={`${INPUT_CLASS} mt-1`}
+                  />
+                </div>
+              </div>
 
-          <div className="mt-4 flex items-center justify-between gap-3 flex-wrap">
-            <p
-              className={`text-sm font-semibold ${
-                previewDiff === null
-                  ? "text-stone-500 dark:text-stone-400"
-                  : previewDiff === 0
-                    ? "text-green-600 dark:text-green-400"
-                    : "text-red-600 dark:text-red-400"
-              }`}
-            >
-              اختلاف پیش‌نمایش:{" "}
-              {previewDiff === null ? "—" : formatPrice(previewDiff)}
-            </p>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleClockOut}
-              disabled={pending || busy || !closingValid}
-            >
-              {busy ? "لطفا صبر کنید..." : "بستن صندوق"}
-            </Button>
-          </div>
-          {!closingValid && (
-            <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-              برای بستن شیفت، مبلغ نقدی شمارش‌شده را وارد کنید.
+              <div className="mt-4 flex items-center justify-between gap-3 flex-wrap">
+                <p
+                  className={`text-sm font-semibold ${
+                    previewDiff === null
+                      ? "text-stone-500 dark:text-stone-400"
+                      : previewDiff === 0
+                        ? "text-green-600 dark:text-green-400"
+                        : "text-red-600 dark:text-red-400"
+                  }`}
+                >
+                  اختلاف پیش‌نمایش:{" "}
+                  {previewDiff === null ? "—" : formatPrice(previewDiff)}
+                </p>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={handleClockOut}
+                  disabled={pending || busy || !closingValid}
+                >
+                  {busy ? "لطفا صبر کنید..." : "بستن صندوق"}
+                </Button>
+              </div>
+              {!closingValid && (
+                <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                  برای بستن شیفت، مبلغ نقدی شمارش‌شده را وارد کنید.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              فقط مشاهده — دسترسی ثبت پایان شیفت برای این حساب فعال نیست.
             </p>
           )}
+        </Card>
+      ) : !canWriteShifts ? (
+        <Card>
+          <p className="text-sm text-stone-600 dark:text-stone-300">
+            فقط مشاهده — دسترسی شروع شیفت برای این حساب فعال نیست.
+          </p>
         </Card>
       ) : registersLocked ? (
         <PlanUpgradePrompt

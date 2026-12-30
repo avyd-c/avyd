@@ -16,7 +16,6 @@ import {
   CreditCard,
   ImagePlus,
   LogOut,
-  Megaphone,
   MessageSquare,
   Package,
   PlusCircle,
@@ -39,6 +38,8 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import ThemeToggle from "@/components/ThemeToggle";
 import { UserType } from "@/store/user/userSlice";
+import type { EmployeeCapability } from "@/features/employee/capabilities";
+import { isOwnerRole } from "@/features/employee/capabilities";
 
 interface MoreLink {
   href: string;
@@ -49,6 +50,7 @@ interface MoreLink {
   /** Same marker as the sidebar entry, so "special" reads the same here. */
   featured?: boolean;
   role?: UserType["role"][];
+  capability?: EmployeeCapability;
 }
 
 /**
@@ -76,6 +78,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "ساخت منو",
     description: "منوی دیجیتال جدید در چند قدم",
     section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/kitchen",
@@ -83,6 +86,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "آشپزخانه",
     description: "صف سفارش‌ها روی صفحه آشپزخانه",
     section: "منو و سفارش",
+    capability: "kitchen:read",
   },
   {
     href: "/dashboard/complaints",
@@ -90,6 +94,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "شکایت‌ها",
     description: "بررسی و پاسخ به شکایت مشتریان",
     section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/ratings",
@@ -105,6 +110,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "بدهی مشتریان",
     description: "مانده بدهی و تسویه نسیه",
     section: "منو و سفارش",
+    capability: "debts:read",
   },
   {
     href: "/dashboard/customers",
@@ -112,14 +118,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "مشتریان",
     description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
-  },
-  {
-    href: "/dashboard/campaigns",
-    icon: <Megaphone />,
-    label: "کمپین‌ها",
-    description: "پیام بازاریابی به بخش‌های مشتریان",
-    section: "منو و سفارش",
-    role: ["user", "admin"],
+    capability: "customers:read",
   },
   {
     href: "/dashboard/tables",
@@ -127,6 +126,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "میزها و سالن",
     description: "نقشه میزها، بخش‌های سالن و وضعیت اشغال",
     section: "عملیات",
+    capability: "tables:read",
   },
   {
     href: "/dashboard/reservations",
@@ -134,6 +134,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "رزرو و لیست انتظار",
     description: "رزرو میز، تقویم رزروها و صف انتظار",
     section: "عملیات",
+    capability: "tables:read",
   },
   {
     href: "/dashboard/stock-proposals",
@@ -141,6 +142,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "پیشنهادهای انبار",
     description: "ثبت پیشنهاد و تأیید یا رد آن",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/inventory",
@@ -148,6 +150,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "انبارداری",
     description: "موجودی اقلام و کنترل ورود و خروج",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/suppliers",
@@ -155,6 +158,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "تأمین‌کنندگان",
     description: "دفترچه تماس تأمین‌کنندگان",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/purchases",
@@ -162,6 +166,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "سفارش‌های خرید",
     description: "خرید، تأیید و رسید کالا",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/inventory/counts",
@@ -169,6 +174,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "شمارش انبار",
     description: "شمارش فیزیکی و اصلاح اختلاف",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/expenses",
@@ -176,6 +182,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "هزینه‌ها",
     description: "ثبت و پیگیری هزینه‌های کسب‌وکار",
     section: "عملیات",
+    capability: "expenses:read",
   },
   {
     href: "/dashboard/recipes",
@@ -183,6 +190,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "رسپی‌ها",
     description: "بهای تمام‌شده و تاریخچه مواد",
     section: "عملیات",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/media",
@@ -190,6 +198,7 @@ const MORE_LINKS: MoreLink[] = [
     label: "کتابخانه رسانه",
     description: "مشاهده و حذف فایل‌های بارگذاری‌شده",
     section: "عملیات",
+    capability: "media:write",
   },
   {
     href: "/dashboard/my-shift",
@@ -198,6 +207,7 @@ const MORE_LINKS: MoreLink[] = [
     description: "شروع و پایان شیفت",
     section: "عملیات",
     role: ["user", "admin", "employee"],
+    capability: "shifts:read",
   },
   {
     href: "/dashboard/pos",
@@ -206,6 +216,7 @@ const MORE_LINKS: MoreLink[] = [
     description: "فروش روی صندوق خودت",
     section: "عملیات",
     role: ["user", "admin", "employee"],
+    capability: "orders:write",
   },
   {
     href: "/dashboard/settings",
@@ -253,6 +264,8 @@ export default function MorePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const user = useAppSelector((state) => state.user.user);
   const userRole = user?.role;
+  const userPermissions = user?.permissions;
+  const isOwner = isOwnerRole(userRole);
   const planLimits = useAppSelector(
     (state) => state.subscription.current?.plan.limits
   );
@@ -270,7 +283,9 @@ export default function MorePage() {
   }, [dispatch]);
 
   const visibleLinks = visibleNavLinks(
-    MORE_LINKS.filter((link) => canSeeLink(link, userRole)),
+    MORE_LINKS.filter((link) =>
+      canSeeLink(link, userRole, userPermissions)
+    ),
     planLimits
   );
 
@@ -311,25 +326,27 @@ export default function MorePage() {
         </p>
       </div>
 
-      <Card padded={false}>
-        <Link
-          href="/dashboard/settings/profile"
-          className="flex items-center gap-3 min-w-0 p-4 rounded-2xl transition-colors motion-reduce:transition-none hover:bg-stone-100 dark:hover:bg-white/5 active:scale-[0.99] motion-reduce:active:scale-100"
-        >
-          <span className="w-11 h-11 rounded-xl bg-ember-500 text-white grid place-items-center text-base font-bold shrink-0">
-            {displayName.slice(0, 1)}
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-sm font-semibold text-stone-900 dark:text-white truncate">
-              {displayName}
+      {isOwner && (
+        <Card padded={false}>
+          <Link
+            href="/dashboard/settings/profile"
+            className="flex items-center gap-3 min-w-0 p-4 rounded-2xl transition-colors motion-reduce:transition-none hover:bg-stone-100 dark:hover:bg-white/5 active:scale-[0.99] motion-reduce:active:scale-100"
+          >
+            <span className="w-11 h-11 rounded-xl bg-ember-500 text-white grid place-items-center text-base font-bold shrink-0">
+              {displayName.slice(0, 1)}
             </span>
-            <span className="block text-xs text-stone-500 dark:text-stone-400 truncate">
-              مشاهده پروفایل
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-semibold text-stone-900 dark:text-white truncate">
+                {displayName}
+              </span>
+              <span className="block text-xs text-stone-500 dark:text-stone-400 truncate">
+                مشاهده پروفایل
+              </span>
             </span>
-          </span>
-          <ChevronLeft className="w-5 h-5 shrink-0 text-stone-400 dark:text-stone-500" />
-        </Link>
-      </Card>
+            <ChevronLeft className="w-5 h-5 shrink-0 text-stone-400 dark:text-stone-500" />
+          </Link>
+        </Card>
+      )}
 
       <Card padded={false}>
         <Link

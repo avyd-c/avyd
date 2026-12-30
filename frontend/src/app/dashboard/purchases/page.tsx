@@ -29,6 +29,7 @@ import {
   loadErrorMessage,
 } from "@/features/dashboard/load-state";
 import { PurchaseOrderCreateForm } from "@/features/inventory/forms/PurchaseOrderCreateForm";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { formatPrice } from "@/libs/price";
 
 const PAGE_SIZE = 10;
@@ -40,6 +41,8 @@ export default function PurchasesPage() {
     (state) => state.purchaseOrder
   );
   const currentPlan = useAppSelector((state) => state.subscription.current);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const inventoryAllowed =
     currentPlan === null || isFeatureAllowed(currentPlan.plan.limits, "inventory");
 
@@ -108,7 +111,7 @@ export default function PurchasesPage() {
   return (
     <>
       <Modal
-        isOpen={showCreate}
+        isOpen={canWrite && showCreate}
         onClose={() => setShowCreate(false)}
         title="سفارش خرید جدید"
         maxWidth="max-w-2xl"
@@ -120,15 +123,17 @@ export default function PurchasesPage() {
       <Card>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           {pageTitle}
-          <Button
-            type="button"
-            size="sm"
-            className="gap-2"
-            onClick={() => setShowCreate(true)}
-          >
-            <Plus size={18} />
-            سفارش خرید جدید
-          </Button>
+          {canWrite && (
+            <Button
+              type="button"
+              size="sm"
+              className="gap-2"
+              onClick={() => setShowCreate(true)}
+            >
+              <Plus size={18} />
+              سفارش خرید جدید
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2 mb-4">

@@ -10,12 +10,17 @@ import { logoutAPI } from "@/store/auth/action";
 import { getUnreadCount } from "@/store/messaging/action";
 import { canSeeLink, countBadgeLabel, resolveTitle } from "@/libs/shell";
 import { navEntryVisible } from "@/features/subscription/nav-gate";
+import {
+  isOwnerRole,
+  type EmployeeCapability,
+} from "@/features/employee/capabilities";
 
 interface HeaderLink {
   href: string;
   icon: JSX.Element;
   label: string;
   description: string;
+  capability?: EmployeeCapability;
 }
 
 interface HeaderProps {
@@ -35,6 +40,7 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const user = useAppSelector((state) => state.user.user);
+  const isOwner = isOwnerRole(user?.role);
   const planLimits = useAppSelector(
     (state) => state.subscription.current?.plan.limits
   );
@@ -111,7 +117,11 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
             )}
           </Link>
 
-          {canSeeLink({ role: ["user", "admin"] }, user?.role) &&
+          {canSeeLink(
+            { role: ["user", "admin"] },
+            user?.role,
+            user?.permissions
+          ) &&
             navEntryVisible(planLimits, "/dashboard/assistant") && (
             <Link
               href="/dashboard/assistant"
@@ -126,17 +136,19 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
             <ThemeToggle />
           </div>
 
-          <Link
-            href="/dashboard/settings/profile"
-            className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 hover:border-ember-500 transition-colors motion-reduce:transition-none"
-          >
-            <span className="w-7 h-7 rounded-full bg-ember-500 text-white grid place-items-center text-xs font-semibold shrink-0">
-              {(user?.businessName || user?.name || "آ").slice(0, 1)}
-            </span>
-            <span className="text-sm text-stone-700 dark:text-stone-200 truncate max-w-40">
-              {user?.businessName || user?.name || "پروفایل"}
-            </span>
-          </Link>
+          {isOwner && (
+            <Link
+              href="/dashboard/settings/profile"
+              className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 hover:border-ember-500 transition-colors motion-reduce:transition-none"
+            >
+              <span className="w-7 h-7 rounded-full bg-ember-500 text-white grid place-items-center text-xs font-semibold shrink-0">
+                {(user?.businessName || user?.name || "آ").slice(0, 1)}
+              </span>
+              <span className="text-sm text-stone-700 dark:text-stone-200 truncate max-w-40">
+                {user?.businessName || user?.name || "پروفایل"}
+              </span>
+            </Link>
+          )}
 
           {/* Below md this bar is hidden and the «بیشتر» page owns logout;
               the label drops to icon-only from md so the row still fits
