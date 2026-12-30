@@ -54,6 +54,7 @@ import {
 } from "@/features/order/trend-view";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { canSeeLink } from "@/libs/shell";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { cn } from "@/libs/utils";
 import { getOrders } from "@/store/order/action";
 import { getReportsOverview } from "@/store/reports/action";
@@ -93,11 +94,14 @@ const TOP_ITEMS_MESSAGES = {
 export default function DashboardPage() {
   const dispatch = useAppDispatch();
 
-  const name = useAppSelector(
-    (state) => state.user.user?.businessName || state.user.user?.name
-  );
+  const user = useAppSelector((state) => state.user.user);
+  const name = user?.businessName || user?.name;
   // D5: an employee lands here after login; the assistant CTA would only 403.
-  const role = useAppSelector((state) => state.user.user?.role);
+  const role = user?.role;
+  const permissions = user?.permissions;
+  const canReadOrders = canUseCapability(user, "orders:read");
+  const canReadReports = canUseCapability(user, "reports:read");
+  const canReadInventory = canUseCapability(user, "inventory:read");
   const {
     orders,
     pending: orderPending,
@@ -136,13 +140,19 @@ export default function DashboardPage() {
   }, [dispatch, currentPlan, planChecked, planPending]);
 
   const planReady = currentPlan !== null || planChecked;
-  const ordersAllowed =
+  const planOrdersAllowed =
     planReady &&
     (currentPlan === null || hasFeature(currentPlan.plan.limits, "orders"));
-  const inventoryAllowed =
+  const planInventoryAllowed =
     planReady &&
     (currentPlan === null ||
       hasFeature(currentPlan.plan.limits, "inventory"));
+  const ordersAllowed = planOrdersAllowed && canReadOrders;
+  const inventoryAllowed = planInventoryAllowed && canReadInventory;
+  // `/reports/overview` is gated on `reports:read` for the whole payload, so
+  // the report sections need both the plan feature and that grant.
+  const reportsOrdersAllowed = ordersAllowed && canReadReports;
+  const reportsInventoryAllowed = inventoryAllowed && canReadReports;
 
   /*
     `shifts`, `ratings` and `ratingsSummary` are deliberately absent: the home
@@ -151,10 +161,10 @@ export default function DashboardPage() {
   */
   const include = useMemo<ReportSection[]>(() => {
     const sections: ReportSection[] = [];
-    if (ordersAllowed) sections.push("sales", "breakdowns");
-    if (inventoryAllowed) sections.push("inventory");
+    if (reportsOrdersAllowed) sections.push("sales", "breakdowns");
+    if (reportsInventoryAllowed) sections.push("inventory");
     return sections;
-  }, [ordersAllowed, inventoryAllowed]);
+  }, [reportsOrdersAllowed, reportsInventoryAllowed]);
 
   // Local noon on both ends, so the backend's local calendar day matches ours.
   const range = useMemo(
@@ -179,12 +189,12 @@ export default function DashboardPage() {
     if (!sameWindow) return null;
     // The reports page shares this slice; a narrower include that lacks the
     // sections this page draws is stale for the home too.
-    if (ordersAllowed && (!overview.sales || !overview.breakdowns)) {
+    if (reportsOrdersAllowed && (!overview.sales || !overview.breakdowns)) {
       return null;
     }
-    if (inventoryAllowed && !overview.inventory) return null;
+    if (reportsInventoryAllowed && !overview.inventory) return null;
     return overview;
-  }, [overview, from, to, ordersAllowed, inventoryAllowed]);
+  }, [overview, from, to, reportsOrdersAllowed, reportsInventoryAllowed]);
 
   // One overview request per days/plan change, and only when a section is
   // actually allowed.
@@ -363,14 +373,21 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/dashboard/menu/create"
-              className="inline-flex items-center gap-2 rounded-full bg-espresso-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-espresso-600 active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none"
-            >
-              <PlusCircle className="h-4 w-4" />
-              ساخت منوی جدید
-            </Link>
-            {navEntryVisible(planLimits, "/dashboard/reports") && (
+            {canSeeLink({ role: ["user", "admin"] }, role, permissions) && (
+              <Link
+                href="/dashboard/menu/create"
+                className="inline-flex items-center gap-2 rounded-full bg-espresso-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-espresso-600 active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none"
+              >
+                <PlusCircle className="h-4 w-4" />
+                ساخت منوی جدید
+              </Link>
+            )}
+            {canSeeLink(
+              { capability: "reports:read" },
+              role,
+              permissions
+            ) &&
+              navEntryVisible(planLimits, "/dashboard/reports") && (
               <Link
                 href="/dashboard/reports"
                 className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-2.5 text-sm font-semibold text-stone-700 transition hover:border-espresso-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-200 dark:hover:border-caramel-500"
@@ -405,7 +422,7 @@ export default function DashboardPage() {
         <SectionNote>در حال بررسی پلن اشتراک...</SectionNote>
       ) : (
         <>
-          {!ordersAllowed && (
+          {!planOrdersAllowed && (
             <PlanUpgradePrompt
               title="سفارش‌دهی در پلن فعلی شما فعال نیست"
               description="برای دیدن آمار فروش، روند روزانه و پرفروش‌ترین آیتم‌ها پلن اشتراک خود را ارتقا دهید."
@@ -429,7 +446,7 @@ export default function DashboardPage() {
                 </Button>
               </div>
             </Card>
-          ) : ordersAllowed ? (
+          ) : reportsOrdersAllowed ? (
             <>
               {/* ---- four KPIs ---- */}
               <section>
@@ -601,7 +618,7 @@ export default function DashboardPage() {
                 </Card>
               </section>
             </>
-          ) : inventoryAllowed ? (
+          ) : reportsInventoryAllowed ? (
             <section>
               <h2 className="mb-4 text-xl font-bold text-stone-900 dark:text-stone-100">
                 هشدارها
@@ -624,7 +641,7 @@ export default function DashboardPage() {
             />
           )}
 
-          {!inventoryAllowed && ordersAllowed && (
+          {!planInventoryAllowed && ordersAllowed && (
             <PlanUpgradePrompt
               title="انبارداری در پلن فعلی شما فعال نیست"
               description="برای دیدن ارزش موجودی، اقلام کم‌موجودی و بچ‌های نزدیک به انقضا پلن اشتراک خود را ارتقا دهید."
@@ -634,7 +651,7 @@ export default function DashboardPage() {
         </>
       )}
 
-      {canSeeLink({ role: ["user", "admin"] }, role) &&
+      {canSeeLink({ role: ["user", "admin"] }, role, permissions) &&
         navEntryVisible(planLimits, "/dashboard/assistant") && (
           <AssistantSpotlight />
         )}
@@ -644,42 +661,49 @@ export default function DashboardPage() {
           دسترسی سریع
         </h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:gap-6 xl:grid-cols-3">
-          <QuickLink
-            title="ساخت منو"
-            description="ایجاد سریع منوی دیجیتال جدید"
-            href="/dashboard/menu/create"
-            icon={PlusCircle}
-          />
-          <QuickLink
-            title="مدیریت منوها"
-            description="ویرایش، حذف یا سازماندهی منوها"
-            href="/dashboard/menus"
-            icon={MenuSquare}
-          />
-          {navEntryVisible(planLimits, "/dashboard/orders") && (
-            <QuickLink
-              title="سفارشات"
-              description="پیگیری سفارشات فعال"
-              href="/dashboard/orders"
-              icon={ShoppingCart}
-            />
+          {canSeeLink({ role: ["user", "admin"] }, role, permissions) && (
+            <>
+              <QuickLink
+                title="ساخت منو"
+                description="ایجاد سریع منوی دیجیتال جدید"
+                href="/dashboard/menu/create"
+                icon={PlusCircle}
+              />
+              <QuickLink
+                title="مدیریت منوها"
+                description="ویرایش، حذف یا سازماندهی منوها"
+                href="/dashboard/menus"
+                icon={MenuSquare}
+              />
+            </>
           )}
-          {navEntryVisible(planLimits, "/dashboard/inventory") && (
-            <QuickLink
-              title="انبارداری"
-              description="کنترل موجودی و ورود کالا"
-              href="/dashboard/inventory"
-              icon={Package}
-            />
-          )}
-          {navEntryVisible(planLimits, "/dashboard/reports") && (
-            <QuickLink
-              title="گزارش‌ها"
-              description="تحلیل فروش، پرداخت و روند کسب‌وکار"
-              href="/dashboard/reports"
-              icon={BarChart3}
-            />
-          )}
+          {canSeeLink({ capability: "orders:read" }, role, permissions) &&
+            navEntryVisible(planLimits, "/dashboard/orders") && (
+              <QuickLink
+                title="سفارشات"
+                description="پیگیری سفارشات فعال"
+                href="/dashboard/orders"
+                icon={ShoppingCart}
+              />
+            )}
+          {canSeeLink({ capability: "inventory:read" }, role, permissions) &&
+            navEntryVisible(planLimits, "/dashboard/inventory") && (
+              <QuickLink
+                title="انبارداری"
+                description="کنترل موجودی و ورود کالا"
+                href="/dashboard/inventory"
+                icon={Package}
+              />
+            )}
+          {canSeeLink({ capability: "reports:read" }, role, permissions) &&
+            navEntryVisible(planLimits, "/dashboard/reports") && (
+              <QuickLink
+                title="گزارش‌ها"
+                description="تحلیل فروش، پرداخت و روند کسب‌وکار"
+                href="/dashboard/reports"
+                icon={BarChart3}
+              />
+            )}
           <QuickLink
             title="تنظیمات"
             description="مدیریت پروفایل، رمز عبور و بیشتر"

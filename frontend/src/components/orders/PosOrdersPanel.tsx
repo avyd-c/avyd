@@ -32,6 +32,7 @@ import type { OrderType } from "@/store/order/orderSlice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
@@ -65,6 +66,9 @@ export default function PosOrdersPanel({
 }: PosOrdersPanelProps) {
   const dispatch = useAppDispatch();
   const { orders, ordersTotal, summary } = useAppSelector((state) => state.order);
+  const user = useAppSelector((state) => state.user.user);
+  const canReadOrders = canUseCapability(user, "orders:read");
+  const canWriteOrders = canUseCapability(user, "orders:write");
 
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
@@ -91,6 +95,7 @@ export default function PosOrdersPanel({
   }, [search, debouncedSearch]);
 
   const load = useCallback(() => {
+    if (!canReadOrders) return;
     const requestId = ++requestSeqRef.current;
     dispatch(
       getOrders({
@@ -119,34 +124,38 @@ export default function PosOrdersPanel({
       .finally(() => {
         if (requestSeqRef.current === requestId) setFetching(false);
       });
-  }, [dispatch, status, type, debouncedSearch, page]);
+  }, [dispatch, status, type, debouncedSearch, page, canReadOrders]);
 
   const refresh = useCallback(() => {
+    if (!canReadOrders) return;
     setFetching(true);
     setLoadError(undefined);
     load();
     dispatch(getOrdersSummary());
-  }, [dispatch, load]);
+  }, [dispatch, load, canReadOrders]);
 
   useEffect(() => {
+    if (!canReadOrders) return;
     load();
-  }, [load]);
+  }, [load, canReadOrders]);
 
   useEffect(() => {
+    if (!canReadOrders) return;
     dispatch(getOrdersSummary());
-  }, [dispatch]);
+  }, [dispatch, canReadOrders]);
 
   // POS creates and offline replays bump the token; refresh both the list and
   // the counters so the panel never shows the pre-create state.
   const lastRefreshTokenRef = useRef(refreshToken);
   useEffect(() => {
+    if (!canReadOrders) return;
     if (lastRefreshTokenRef.current === refreshToken) return;
     lastRefreshTokenRef.current = refreshToken;
     load();
     dispatch(getOrdersSummary());
-  }, [refreshToken, load, dispatch]);
+  }, [refreshToken, load, dispatch, canReadOrders]);
 
-  useOrdersLive({ onRefetch: refresh });
+  useOrdersLive({ onRefetch: refresh, enabled: canReadOrders });
 
   const { totalPages, safePage } = paginate(ordersTotal, page, PAGE_SIZE);
 
@@ -157,7 +166,7 @@ export default function PosOrdersPanel({
   });
 
   const advanceOrder = async (order: OrderType) => {
-    if (advancingId !== null) return;
+    if (!canWriteOrders || advancingId !== null) return;
     const steps = ownerFlowSteps(order.status);
     if (steps.length === 0) return;
     setAdvancingId(order.id);
@@ -188,6 +197,11 @@ export default function PosOrdersPanel({
   };
 
   const busy = advancingId !== null;
+
+  // Reading the order list is `orders:read`, while the POS page itself is
+  // `orders:write`: an employee with only write must not see this panel fire a
+  // list request the backend refuses.
+  if (!canReadOrders) return null;
 
   return (
     <>
@@ -356,7 +370,9 @@ export default function PosOrdersPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {advanceLabel && advanceSteps.length > 0 && (
+                    {canWriteOrders &&
+                      advanceLabel &&
+                      advanceSteps.length > 0 && (
                       <Button
                         type="button"
                         size="sm"

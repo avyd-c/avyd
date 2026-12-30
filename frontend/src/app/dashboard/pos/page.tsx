@@ -35,6 +35,7 @@ import {
 } from "@/store/subscription/format";
 import type { menuItemType } from "@/store/menu/menuSlice";
 import { isEmployeeRole } from "@/store/user/role";
+import { canUseCapability } from "@/features/employee/capabilities";
 import {
   lineUnitPrice,
   orderLineKey,
@@ -198,6 +199,7 @@ export default function StaffPosPage() {
   const tenderKeysRef = useRef<Map<string, SubmitKey>>(new Map());
   const tenderRowSeqRef = useRef(1);
   const user = useAppSelector((state) => state.user.user);
+  const canWriteOrders = canUseCapability(user, "orders:write");
 
   /*
     The plan is the gate for the whole page: `POST /order/create` asserts the
@@ -222,7 +224,8 @@ export default function StaffPosPage() {
 
   const planReady = !planGated || currentPlan !== null || planChecked;
   const ordersGate = featureGate(currentPlan?.plan.limits, "orders");
-  const ordersAllowed = !planGated || ordersGate === "allowed";
+  const ordersAllowed =
+    canWriteOrders && (!planGated || ordersGate === "allowed");
 
   const retryPlan = () => {
     dispatch(getCurrentPlan())
@@ -676,6 +679,20 @@ export default function StaffPosPage() {
       ثبت سفارش
     </h1>
   );
+
+  if (!canWriteOrders) {
+    return (
+      <div className="space-y-6">
+        {pageTitle}
+        <Card className="space-y-3">
+          <p className="text-sm text-stone-600 dark:text-stone-300">
+            دسترسی ثبت سفارش برای این حساب فعال نیست. از مالک بخواهید دسترسی
+            «ثبت و تغییر سفارش» را بدهد.
+          </p>
+        </Card>
+      </div>
+    );
+  }
 
   /*
     Plan gate before the shift gates: with `orders` off there is nothing to

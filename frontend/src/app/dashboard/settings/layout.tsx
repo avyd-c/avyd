@@ -4,7 +4,6 @@ import {
   Bell,
   Palette,
   CreditCard,
-  Globe,
   Gift,
 } from "lucide-react";
 import SettingMenu from "./components/SettingMenu";
@@ -15,42 +14,40 @@ const links = [
     icon: <User />,
     label: "پروفایل",
     description: "ویرایش نام، ایمیل و اطلاعات شخصی",
+    role: ["user", "admin"] as ("user" | "admin" | "employee")[],
   },
   {
     href: "/dashboard/settings/security",
     icon: <Shield />,
     label: "امنیت",
-    description: "مدیریت رمز عبور و احراز هویت دو مرحله‌ای",
+    description: "تغییر رمز عبور حساب کاربری",
+    role: ["user", "admin"] as ("user" | "admin" | "employee")[],
   },
   {
     href: "/dashboard/settings/notifications",
     icon: <Bell />,
     label: "اعلان‌ها",
-    description: "تنظیم نحوه دریافت اطلاع‌رسانی‌ها",
+    description: "مدیریت اعلان‌های مرورگر",
   },
   {
     href: "/dashboard/settings/appearance",
     icon: <Palette />,
     label: "ظاهر",
-    description: "انتخاب تم و رنگ‌بندی برنامه",
+    description: "انتخاب حالت نمایش برنامه",
   },
   {
     href: "/dashboard/settings/billing",
     icon: <CreditCard />,
     label: "صورت‌حساب",
     description: "مدیریت اشتراک و پرداخت‌ها",
+    role: ["user", "admin"] as ("user" | "admin" | "employee")[],
   },
   {
     href: "/dashboard/settings/loyalty",
     icon: <Gift />,
     label: "باشگاه مشتریان",
     description: "امتیاز و تخفیف وفاداری مشتریان",
-  },
-  {
-    href: "/dashboard/settings/language",
-    icon: <Globe />,
-    label: "زبان",
-    description: "انتخاب زبان نمایش برنامه",
+    role: ["user", "admin"] as ("user" | "admin" | "employee")[],
   },
 ];
 

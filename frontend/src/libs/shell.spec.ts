@@ -203,6 +203,39 @@ describe("canSeeLink", () => {
     expect(canSeeLink(allThree, undefined)).toBe(true);
     expect(canSeeLink(allThree, "employee")).toBe(true);
   });
+
+  it("hides a capability entry from an employee without the grant", () => {
+    const orders = { capability: "orders:read" as const };
+    expect(canSeeLink(orders, "employee", [])).toBe(false);
+    expect(canSeeLink(orders, "employee", ["orders:write"])).toBe(false);
+    expect(canSeeLink(orders, "employee")).toBe(false);
+  });
+
+  it("shows a capability entry when the employee carries the exact grant", () => {
+    const orders = { capability: "orders:read" as const };
+    expect(canSeeLink(orders, "employee", ["orders:read"])).toBe(true);
+    expect(
+      canSeeLink(orders, "employee", ["orders:read", "kitchen:read"]),
+    ).toBe(true);
+    expect(canSeeLink(orders, undefined, ["orders:read"])).toBe(true);
+  });
+
+  it("lets owners and admins see capability entries without permissions", () => {
+    const inventory = { capability: "inventory:read" as const };
+    expect(canSeeLink(inventory, "user")).toBe(true);
+    expect(canSeeLink(inventory, "admin")).toBe(true);
+    expect(canSeeLink(inventory, "user", [])).toBe(true);
+    expect(canSeeLink(inventory, "admin", undefined)).toBe(true);
+  });
+
+  it("still applies the role filter alongside a capability", () => {
+    const ownerOnly = {
+      role: ["user", "admin"] as const,
+      capability: "reports:read" as const,
+    };
+    expect(canSeeLink(ownerOnly, "employee", ["reports:read"])).toBe(false);
+    expect(canSeeLink(ownerOnly, "user", [])).toBe(true);
+  });
 });
 
 describe("mobileTabActive", () => {

@@ -32,6 +32,7 @@ import {
 import Auth from "@/hooks/Auth";
 import { JSX } from "react";
 import { UserType } from "@/store/user/userSlice";
+import type { EmployeeCapability } from "@/features/employee/capabilities";
 
 export const metadata: Metadata = {
   title: "داشبورد",
@@ -46,6 +47,7 @@ const links: {
   section: string;
   featured?: boolean;
   role?: UserType["role"][];
+  capability?: EmployeeCapability;
 }[] = [
   {
     href: "/dashboard",
@@ -70,6 +72,7 @@ const links: {
     label: "گزارش‌ها",
     description: "فروش، انبار، شیفت‌ها و امتیازها در یک نگاه",
     section: "اصلی",
+    capability: "reports:read",
   },
   {
     href: "/dashboard/menus",
@@ -77,6 +80,7 @@ const links: {
     label: "مدیریت منوها",
     description: "ساخت، ویرایش و سازماندهی منوها",
     section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/menu/create",
@@ -84,6 +88,7 @@ const links: {
     label: "ساخت منو",
     description: "منوی دیجیتال جدید در چند قدم",
     section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/orders",
@@ -91,6 +96,7 @@ const links: {
     label: "سفارشات",
     description: "پیگیری سفارش‌های فعال",
     section: "منو و سفارش",
+    capability: "orders:read",
   },
   {
     href: "/dashboard/kitchen",
@@ -98,6 +104,7 @@ const links: {
     label: "آشپزخانه",
     description: "صف سفارش‌ها روی صفحه آشپزخانه",
     section: "منو و سفارش",
+    capability: "kitchen:read",
   },
   {
     href: "/dashboard/tables",
@@ -105,6 +112,7 @@ const links: {
     label: "میزها و سالن",
     description: "نقشه میزها، بخش‌های سالن و وضعیت اشغال",
     section: "عملیات",
+    capability: "tables:read",
   },
   {
     href: "/dashboard/reservations",
@@ -112,6 +120,7 @@ const links: {
     label: "رزرو و لیست انتظار",
     description: "رزرو میز، تقویم رزروها و صف انتظار",
     section: "عملیات",
+    capability: "tables:read",
   },
   {
     href: "/dashboard/complaints",
@@ -119,6 +128,7 @@ const links: {
     label: "شکایت‌ها",
     description: "بررسی و پاسخ به شکایت مشتریان",
     section: "منو و سفارش",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/messages",
@@ -141,6 +151,7 @@ const links: {
     label: "پیشنهادهای انبار",
     description: "ثبت پیشنهاد و تأیید یا رد آن",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/debts",
@@ -148,6 +159,7 @@ const links: {
     label: "بدهی مشتریان",
     description: "مانده بدهی و تسویه نسیه",
     section: "منو و سفارش",
+    capability: "debts:read",
   },
   {
     href: "/dashboard/customers",
@@ -155,6 +167,7 @@ const links: {
     label: "مشتریان",
     description: "پروفایل، سفارش‌ها و بدهی هر مشتری",
     section: "منو و سفارش",
+    capability: "customers:read",
   },
   {
     href: "/dashboard/inventory",
@@ -162,6 +175,7 @@ const links: {
     label: "انبارداری",
     description: "موجودی اقلام و کنترل ورود و خروج",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/suppliers",
@@ -169,6 +183,7 @@ const links: {
     label: "تأمین‌کنندگان",
     description: "دفترچه تماس تأمین‌کنندگان",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/purchases",
@@ -176,6 +191,7 @@ const links: {
     label: "سفارش‌های خرید",
     description: "خرید، تأیید و رسید کالا",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/inventory/counts",
@@ -183,6 +199,7 @@ const links: {
     label: "شمارش انبار",
     description: "شمارش فیزیکی و اصلاح اختلاف",
     section: "عملیات",
+    capability: "inventory:read",
   },
   {
     href: "/dashboard/expenses",
@@ -190,6 +207,7 @@ const links: {
     label: "هزینه‌ها",
     description: "ثبت و پیگیری هزینه‌های کسب‌وکار",
     section: "عملیات",
+    capability: "expenses:read",
   },
   {
     href: "/dashboard/recipes",
@@ -197,6 +215,7 @@ const links: {
     label: "رسپی‌ها",
     description: "بهای تمام‌شده و تاریخچه مواد",
     section: "عملیات",
+    role: ["user", "admin"],
   },
   {
     href: "/dashboard/media",
@@ -204,6 +223,7 @@ const links: {
     label: "کتابخانه رسانه",
     description: "مشاهده و حذف فایل‌های بارگذاری‌شده",
     section: "عملیات",
+    capability: "media:write",
   },
   {
     href: "/dashboard/settings",
@@ -243,6 +263,7 @@ const links: {
     description: "شروع و پایان شیفت",
     section: "عملیات",
     role: ["user", "admin", "employee"],
+    capability: "shifts:read",
   },
   {
     href: "/dashboard/pos",
@@ -251,6 +272,7 @@ const links: {
     description: "فروش روی صندوق خودت",
     section: "عملیات",
     role: ["user", "admin", "employee"],
+    capability: "orders:write",
   },
 ];
 

@@ -36,6 +36,7 @@ import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 /** paid (zero balance) → success, any open balance → neutral. */
 const debtTone = (balance: number): DsTone =>
@@ -48,6 +49,8 @@ export default function CustomerDebtsPage() {
   const { items, total, totals, pending, current } = useAppSelector(
     (s) => s.customerDebt,
   );
+  const user = useAppSelector((s) => s.user.user);
+  const canSettle = canUseCapability(user, "debts:write");
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -103,6 +106,7 @@ export default function CustomerDebtsPage() {
   }, [load]);
 
   const openSettle = (orderId: string) => {
+    if (!canSettle) return;
     setSettleOrderId(orderId);
     form.reset({ orderId, amount: 1 });
     dispatch(getDebtDetail(orderId))
@@ -138,7 +142,7 @@ export default function CustomerDebtsPage() {
   return (
     <>
       <Modal
-        isOpen={!!settleOrderId}
+        isOpen={canSettle && !!settleOrderId}
         onClose={closeSettle}
         title="تسویه بدهی"
         maxWidth="max-w-md"
@@ -356,14 +360,20 @@ export default function CustomerDebtsPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-center">
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => openSettle(d.orderId)}
-                            disabled={d.balance <= 0}
-                          >
-                            تسویه
-                          </Button>
+                          {canSettle ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => openSettle(d.orderId)}
+                              disabled={d.balance <= 0}
+                            >
+                              تسویه
+                            </Button>
+                          ) : (
+                            <span className="text-stone-400 dark:text-stone-500">
+                              فقط مشاهده
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))

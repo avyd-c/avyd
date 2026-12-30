@@ -30,6 +30,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { notifySuccess, notifyWarning } from "@/libs/toast";
 import { getApiMessage } from "@/libs/api-errors";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { isFeatureAllowed } from "@/store/subscription/format";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import { subscribePush } from "@/store/push/action";
@@ -111,6 +112,8 @@ export default function OrdersPage() {
     subscribePending,
   } = useAppSelector((s) => s.push);
   const registers = useAppSelector((s) => s.cashRegister.items);
+  const user = useAppSelector((s) => s.user.user);
+  const canWriteOrders = canUseCapability(user, "orders:write");
   const currentPlan = useAppSelector((s) => s.subscription.current);
   const ordersAllowed =
     currentPlan === null ||
@@ -290,7 +293,7 @@ export default function OrdersPage() {
   return (
     <>
       <ManualOrderModal
-        open={manualOpen}
+        open={manualOpen && canWriteOrders}
         onClose={() => setManualOpen(false)}
         onCreated={() => {
           load();
@@ -369,9 +372,11 @@ export default function OrdersPage() {
                 <RefreshCw size={16} className={pending ? "animate-spin" : ""} />
                 بروزرسانی
               </button>
-              <Button onClick={() => setManualOpen(true)}>
-                افزودن سفارش دستی
-              </Button>
+              {canWriteOrders && (
+                <Button onClick={() => setManualOpen(true)}>
+                  افزودن سفارش دستی
+                </Button>
+              )}
             </div>
           </div>
 

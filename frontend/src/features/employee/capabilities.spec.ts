@@ -5,9 +5,12 @@ import {
   CAPABILITY_RESOURCES,
   EMPLOYEE_CAPABILITIES,
   RESOURCE_LABELS,
+  canUseCapability,
   capabilitiesToSelection,
   groupCapabilitiesByResource,
+  hasCapability,
   isEmployeeCapability,
+  isOwnerRole,
   normalizeCapabilities,
   selectionToCapabilities,
   toggleCapability,
@@ -177,5 +180,98 @@ describe("isEmployeeCapability", () => {
     expect(isEmployeeCapability("orders:write")).toBe(true);
     expect(isEmployeeCapability("orders:delete")).toBe(false);
     expect(isEmployeeCapability(1)).toBe(false);
+  });
+});
+
+describe("isOwnerRole", () => {
+  it("is true only for the two owner-side roles", () => {
+    expect(isOwnerRole("user")).toBe(true);
+    expect(isOwnerRole("admin")).toBe(true);
+    expect(isOwnerRole("employee")).toBe(false);
+    expect(isOwnerRole(undefined)).toBe(false);
+    expect(isOwnerRole(null)).toBe(false);
+  });
+});
+
+describe("hasCapability", () => {
+  it("lets owners and admins bypass every capability check", () => {
+    for (const role of ["user", "admin"]) {
+      expect(hasCapability(role, undefined, "orders:read")).toBe(true);
+      expect(hasCapability(role, [], "kitchen:write")).toBe(true);
+      expect(hasCapability(role, ["unknown:code"], "employees:manage")).toBe(
+        true,
+      );
+    }
+  });
+
+  it("requires the exact normalized capability for an employee", () => {
+    expect(hasCapability("employee", ["orders:read"], "orders:read")).toBe(
+      true,
+    );
+    expect(hasCapability("employee", ["orders:write"], "orders:read")).toBe(
+      false,
+    );
+    expect(hasCapability("employee", ["orders:read"], "orders:write")).toBe(
+      false,
+    );
+  });
+
+  it("treats a missing role as an employee, not an owner", () => {
+    expect(hasCapability(undefined, ["orders:read"], "orders:read")).toBe(true);
+    expect(hasCapability(null, ["orders:read"], "orders:write")).toBe(false);
+    expect(hasCapability(undefined, undefined, "orders:read")).toBe(false);
+  });
+
+  it("drops unknown or malformed grants instead of matching loosely", () => {
+    expect(
+      hasCapability(
+        "employee",
+        ["orders:read", "orders:delete", 42, null],
+        "orders:read",
+      ),
+    ).toBe(true);
+    expect(
+      hasCapability("employee", ["orders:delete", 42], "orders:read"),
+    ).toBe(false);
+    expect(hasCapability("employee", undefined, "orders:read")).toBe(false);
+    expect(hasCapability("employee", null, "orders:read")).toBe(false);
+  });
+
+  it("returns false for every capability without a grant", () => {
+    for (const code of EMPLOYEE_CAPABILITIES) {
+      expect(hasCapability("employee", [], code)).toBe(false);
+      expect(hasCapability(undefined, undefined, code)).toBe(false);
+    }
+  });
+});
+
+describe("canUseCapability", () => {
+  it("reads role and permissions from a user row", () => {
+    expect(
+      canUseCapability(
+        { role: "employee", permissions: ["expenses:read"] },
+        "expenses:read",
+      ),
+    ).toBe(true);
+    expect(
+      canUseCapability(
+        { role: "employee", permissions: ["expenses:read"] },
+        "expenses:write",
+      ),
+    ).toBe(false);
+  });
+
+  it("lets owner/admin rows through even without a permissions field", () => {
+    expect(canUseCapability({ role: "user" }, "inventory:write")).toBe(true);
+    expect(canUseCapability({ role: "admin" }, "kitchen:write")).toBe(true);
+  });
+
+  it("defaults to deny for empty or missing users", () => {
+    expect(canUseCapability(null, "orders:read")).toBe(false);
+    expect(canUseCapability(undefined, "orders:read")).toBe(false);
+    expect(canUseCapability({}, "orders:read")).toBe(false);
+    expect(
+      canUseCapability({ role: "employee", permissions: [] }, "orders:read"),
+    ).toBe(false);
   });
 });

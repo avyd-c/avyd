@@ -45,6 +45,7 @@ import {
   stockStatusLabel,
   stockTone,
 } from "@/features/inventory/stock";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
@@ -67,6 +68,8 @@ export default function InventoryListPage() {
     error,
     lastError,
   } = useAppSelector((state) => state.inventory);
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "inventory:write");
   const currentPlan = useAppSelector((state) => state.subscription.current);
   const inventoryAllowed =
     currentPlan === null || isFeatureAllowed(currentPlan.plan.limits, "inventory");
@@ -184,7 +187,7 @@ export default function InventoryListPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={!!deleteId}
+        isOpen={canWrite && !!deleteId}
         title="حذف آیتم انبار"
         description="آیتم به‌صورت نرم حذف می‌شود و تاریخچه تراکنش‌ها حفظ می‌ماند. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
@@ -194,7 +197,7 @@ export default function InventoryListPage() {
         onCancel={() => setDeleteId(null)}
       />
       <Modal
-        isOpen={showCreate}
+        isOpen={canWrite && showCreate}
         onClose={() => setShowCreate(false)}
         title="آیتم جدید انبار"
         maxWidth="max-w-md"
@@ -281,15 +284,17 @@ export default function InventoryListPage() {
               >
                 درون‌ریزی / برون‌بری
               </Link>
-              <Button
-                type="button"
-                size="sm"
-                className="gap-2"
-                onClick={() => setShowCreate(true)}
-              >
-                <Plus size={18} />
-                آیتم جدید
-              </Button>
+              {canWrite && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-2"
+                  onClick={() => setShowCreate(true)}
+                >
+                  <Plus size={18} />
+                  آیتم جدید
+                </Button>
+              )}
             </div>
           </div>
 
@@ -374,15 +379,17 @@ export default function InventoryListPage() {
                         >
                           <Edit size={18} />
                         </Link>
-                        <button
-                          type="button"
-                          className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                          onClick={() => setDeleteId(item._id)}
-                          aria-label="حذف آیتم"
-                          title="حذف"
-                        >
-                          <Trash2 size={18} />
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                            onClick={() => setDeleteId(item._id)}
+                            aria-label="حذف آیتم"
+                            title="حذف"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -441,15 +448,17 @@ export default function InventoryListPage() {
                     موجودی فعلی • {item.isActive ? "فعال" : "غیرفعال"}
                   </p>
                 </Link>
-                <button
-                  type="button"
-                  className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                  onClick={() => setDeleteId(item._id)}
-                  aria-label={`حذف ${item.name}`}
-                  title="حذف"
-                >
-                  <Trash2 size={18} />
-                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                    onClick={() => setDeleteId(item._id)}
+                    aria-label={`حذف ${item.name}`}
+                    title="حذف"
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                )}
               </div>
             ))}
             {items.length === 0 &&

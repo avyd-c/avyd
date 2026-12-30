@@ -45,6 +45,7 @@ import {
   receiptLines,
 } from "@/features/order/payment";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 interface OrderDetailModalProps {
   orderId: string | null;
@@ -80,6 +81,8 @@ export default function OrderDetailModal({
   const detailPending = useAppSelector((s) => s.order.detailPending);
   const detailError = useAppSelector((s) => s.order.detailError);
   const detailErrorId = useAppSelector((s) => s.order.detailErrorId);
+  const user = useAppSelector((s) => s.user.user);
+  const canWriteOrders = canUseCapability(user, "orders:write");
   // Local, per-request busy marker. The slice-wide `s.order.pending` also flips
   // on the board's 20s poll, which would grey these buttons mid-interaction.
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -389,42 +392,44 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="order-eta-minutes"
-                className="text-sm font-medium text-stone-700 dark:text-stone-300"
-              >
-                زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
-              </label>
-              <input
-                id="order-eta-minutes"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={480}
-                step={1}
-                dir="ltr"
-                value={etaInput}
-                onChange={(e) => setEtaInput(e.target.value)}
-                placeholder={
-                  detail.etaMinutes != null
-                    ? String(detail.etaMinutes)
-                    : "مثلاً ۲۵"
-                }
-                className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
-              />
-              {etaInvalid ? (
-                <p className="text-red-500 dark:text-red-400 text-sm">
-                  عدد صحیح ۱ تا ۴۸۰ وارد کنید
-                </p>
-              ) : (
-                detail.etaMinutes != null && (
-                  <p className="text-xs text-stone-500 dark:text-stone-400">
-                    زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
+            {canWriteOrders && (
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="order-eta-minutes"
+                  className="text-sm font-medium text-stone-700 dark:text-stone-300"
+                >
+                  زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
+                </label>
+                <input
+                  id="order-eta-minutes"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={480}
+                  step={1}
+                  dir="ltr"
+                  value={etaInput}
+                  onChange={(e) => setEtaInput(e.target.value)}
+                  placeholder={
+                    detail.etaMinutes != null
+                      ? String(detail.etaMinutes)
+                      : "مثلاً ۲۵"
+                  }
+                  className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
+                />
+                {etaInvalid ? (
+                  <p className="text-red-500 dark:text-red-400 text-sm">
+                    عدد صحیح ۱ تا ۴۸۰ وارد کنید
                   </p>
-                )
-              )}
-            </div>
+                ) : (
+                  detail.etaMinutes != null && (
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
+                    </p>
+                  )
+                )}
+              </div>
+            )}
 
             <div className="rounded-xl border border-stone-200 dark:border-white/10 overflow-hidden">
               <table className="w-full text-sm text-right">
@@ -584,9 +589,10 @@ export default function OrderDetailModal({
               </p>
             )}
 
-            {(advanceSteps.length > 0 ||
-              canCancel ||
-              (detail.refundable ?? 0) > 0) && (
+            {canWriteOrders &&
+              (advanceSteps.length > 0 ||
+                canCancel ||
+                (detail.refundable ?? 0) > 0) && (
               <div className="flex flex-wrap gap-2 justify-end">
                 {(detail.refundable ?? 0) > 0 && (
                   <Button

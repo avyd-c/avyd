@@ -37,6 +37,7 @@ import {
   type ExpenseType,
 } from "@/features/expense/expense";
 import { expenseCategoryLabel } from "@/features/expense/schemas";
+import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
@@ -58,6 +59,8 @@ export default function ExpensesPage() {
   const { expenses, total, pending, error, lastError } = useAppSelector(
     (state) => state.expense
   );
+  const user = useAppSelector((state) => state.user.user);
+  const canWrite = canUseCapability(user, "expenses:write");
 
   const [page, setPage] = useState(1);
   const [from, setFrom] = useState("");
@@ -144,7 +147,7 @@ export default function ExpensesPage() {
   return (
     <>
       <ConfirmDialog
-        isOpen={!!deleteId}
+        isOpen={canWrite && !!deleteId}
         title="حذف هزینه"
         description="این هزینه برای همیشه حذف می‌شود. ادامه می‌دهید؟"
         confirmText="بله، حذف کن"
@@ -155,7 +158,7 @@ export default function ExpensesPage() {
       />
 
       <Modal
-        isOpen={formOpen}
+        isOpen={canWrite && formOpen}
         onClose={() => setFormOpen(false)}
         title={editing ? "ویرایش هزینه" : "هزینه جدید"}
         maxWidth="max-w-lg"
@@ -204,15 +207,17 @@ export default function ExpensesPage() {
               <Wallet size={20} className="text-ember-600 dark:text-ember-200" />
               هزینه‌ها
             </h1>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-2"
-              onClick={openCreate}
-            >
-              <Plus size={18} />
-              هزینه جدید
-            </Button>
+            {canWrite && (
+              <Button
+                type="button"
+                size="sm"
+                className="gap-2"
+                onClick={openCreate}
+              >
+                <Plus size={18} />
+                هزینه جدید
+              </Button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
@@ -334,26 +339,32 @@ export default function ExpensesPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(expense)}
-                          className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                          aria-label={`ویرایش هزینه ${formatFaDateTime(expense.date)}`}
-                          title="ویرایش"
-                        >
-                          <Edit size={18} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteId(expense._id)}
-                          className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                          aria-label={`حذف هزینه ${formatFaDateTime(expense.date)}`}
-                          title="حذف"
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
+                      {canWrite ? (
+                        <div className="flex justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(expense)}
+                            className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                            aria-label={`ویرایش هزینه ${formatFaDateTime(expense.date)}`}
+                            title="ویرایش"
+                          >
+                            <Edit size={18} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteId(expense._id)}
+                            className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                            aria-label={`حذف هزینه ${formatFaDateTime(expense.date)}`}
+                            title="حذف"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="block text-center text-stone-400 dark:text-stone-500">
+                          —
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -420,26 +431,28 @@ export default function ExpensesPage() {
                       "بدون رسید"
                     )}
                   </span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(expense)}
-                      className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
-                      aria-label={`ویرایش هزینه ${formatFaDateTime(expense.date)}`}
-                      title="ویرایش"
-                    >
-                      <Edit size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteId(expense._id)}
-                      className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
-                      aria-label={`حذف هزینه ${formatFaDateTime(expense.date)}`}
-                      title="حذف"
-                    >
-                      <Trash2 size={18} />
-                    </button>
-                  </div>
+                  {canWrite && (
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(expense)}
+                        className="p-2 rounded-lg text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                        aria-label={`ویرایش هزینه ${formatFaDateTime(expense.date)}`}
+                        title="ویرایش"
+                      >
+                        <Edit size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteId(expense._id)}
+                        className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                        aria-label={`حذف هزینه ${formatFaDateTime(expense.date)}`}
+                        title="حذف"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

@@ -18,6 +18,7 @@ import {
   sidebarToggleLabel,
 } from "@/libs/shell";
 import { visibleNavLinks } from "@/features/subscription/nav-gate";
+import type { EmployeeCapability } from "@/features/employee/capabilities";
 
 interface SidebarLink {
   href: string;
@@ -28,6 +29,7 @@ interface SidebarLink {
   /** Painted like any other entry plus a Sparkles marker, so it reads as "special". */
   featured?: boolean;
   role?: UserType["role"][];
+  capability?: EmployeeCapability;
 }
 
 interface SidebarProps {
@@ -38,6 +40,7 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
   const dispatch = useAppDispatch();
   const isSidebarFull = useAppSelector((state) => state.ui.isSidebarFull);
   const userRole = useAppSelector((state) => state.user.user?.role);
+  const userPermissions = useAppSelector((state) => state.user.user?.permissions);
   const unreadMessages = useAppSelector(
     (state) => state.messaging?.unreadTotal ?? 0
   );
@@ -53,7 +56,9 @@ const Sidebar: React.FC<SidebarProps> = ({ links }) => {
   const reduceMotion = useReducedMotion();
 
   const visibleLinks = visibleNavLinks(
-    links.filter((link) => canSeeLink(link, userRole)),
+    links.filter((link) =>
+      canSeeLink(link, userRole, userPermissions)
+    ),
     planLimits
   );
 
