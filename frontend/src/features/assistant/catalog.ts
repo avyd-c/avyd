@@ -9,6 +9,18 @@ import { BarChart3, ChefHat, Tag, type LucideIcon } from "lucide-react";
  * the old tool rail carried), so clicking one can never land on a different
  * answer than the words promise.
  */
+/**
+ * The three starters of an untouched conversation (§2): a sales report, the
+ * low-stock threshold, and the one-item stock check the purchase caveat
+ * points at. They live inside the transcript (under the greeting), not in a
+ * permanent row above the composer.
+ */
+export const STARTER_PROMPTS: string[] = [
+  "گزارش فروش هفته گذشته را بده",
+  "کدام اقلام انبار رو به اتمام هستند؟",
+  "موجودی یک ماده مشخص را بررسی کن",
+];
+
 export const QUICK_PROMPTS: string[] = [
   "گزارش فروش هفته گذشته را بده",
   "کدام اقلام انبار رو به اتمام هستند؟",

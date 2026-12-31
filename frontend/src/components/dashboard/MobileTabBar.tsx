@@ -10,6 +10,7 @@ import {
   countBadgeLabel,
   mobileTabActive,
   moreTabActive,
+  shouldHideMobileTabBar,
 } from "@/libs/shell";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getUnreadCount } from "@/store/messaging/action";
@@ -88,6 +89,11 @@ export default function MobileTabBar({ links }: MobileTabBarProps) {
       planLimits
     ).map((link) => link.href)
   );
+  // The assistant is a focused full-screen chat (§2): it owns the visible
+  // height, so the bottom bar steps aside there — and only there. The exit
+  // back into the dashboard stays in the chat's own header.
+  if (shouldHideMobileTabBar(pathname ?? "")) return null;
+
   const tabs = PRIMARY_TABS.filter((tab) => visibleHrefs.has(tab.href));
 
   // Only the tabs actually rendered own "primary": on a plan-filtered bar a

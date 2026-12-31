@@ -1,30 +1,38 @@
 import { QUICK_PROMPTS } from "@/features/assistant/catalog";
 
 /**
- * «پیام‌های آماده» — the preset prompts, as a plain list of buttons.
+ * Prompt chips that fill the composer for review — never send directly and
+ * never replace an existing draft silently (the page merges, §2).
  *
- * This used to be a bottom sheet of tools; it is now just the list, and the rail
- * renders it directly. The file name is left alone on purpose — renaming it is
- * the orchestrator's call, not a side effect of a layout change.
- *
- * Picking one fills the composer rather than sending, so the owner can reword
- * the request before it runs.
+ * Rendered where they belong: starters inside an untouched transcript and
+ * follow-ups under the answer they came from. No permanent row sits on the
+ * composer any more.
  */
 export function AssistantQuickPrompts({
   onPick,
+  prompts = QUICK_PROMPTS,
+  label,
 }: {
   onPick: (prompt: string) => void;
+  prompts?: string[];
+  /** Accessible group name, e.g. «پیشنهادهای شروع گفتگو». */
+  label?: string;
 }) {
+  if (prompts.length === 0) return null;
   return (
-    <div className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {QUICK_PROMPTS.map((prompt) => (
+    <div
+      role={label ? "group" : undefined}
+      aria-label={label}
+      className="flex flex-wrap gap-1.5"
+    >
+      {prompts.map((prompt) => (
         <button
           key={prompt}
           type="button"
           onClick={() => onPick(prompt)}
-          className="shrink-0 max-w-[60%] truncate rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-2.5 py-0.5 text-xs text-stone-800 dark:text-stone-100 hover:border-ember-500 dark:hover:border-ember-400 active:scale-[0.98] motion-reduce:transform-none transition-all cursor-pointer"
+          className="shrink-0 max-w-full rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1 text-sm text-stone-800 dark:text-stone-100 hover:border-ember-500 dark:hover:border-ember-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 active:scale-[0.98] motion-reduce:transform-none transition-all cursor-pointer"
         >
-          {prompt}
+          <span className="block truncate">{prompt}</span>
         </button>
       ))}
     </div>

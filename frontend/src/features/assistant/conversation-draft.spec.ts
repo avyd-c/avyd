@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  classifyExecuteFailure,
   formatActionExpiry,
   initialRecipeSelection,
   isActionExpired,
@@ -455,6 +456,29 @@ describe("W0-07 reloaded decisions", () => {
     const { messages } = turnsToMessages([turn({ action: boundAction })]);
 
     expect(messages[0].action?.status).toBe("pending");
+  });
+});
+
+describe("classifyExecuteFailure", () => {
+  it("treats a server envelope as a known rejection", () => {
+    expect(
+      classifyExecuteFailure({ statusCode: 400, message: "نامعتبر" })
+    ).toBe("rejected");
+    expect(
+      classifyExecuteFailure({
+        response: { status: 503, data: { statusCode: 503, message: "x" } },
+      })
+    ).toBe("rejected");
+  });
+
+  it("treats no-answer failures as an unknown result", () => {
+    expect(classifyExecuteFailure("خطای ناشناخته رخ داد.")).toBe(
+      "unknown-result"
+    );
+    expect(classifyExecuteFailure(new Error("Network Error"))).toBe(
+      "unknown-result"
+    );
+    expect(classifyExecuteFailure(undefined)).toBe("unknown-result");
   });
 });
 

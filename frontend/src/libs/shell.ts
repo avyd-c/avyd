@@ -178,3 +178,22 @@ export function unownedHrefs(
 ): string[] {
   return hrefs.filter((href) => !ownedHrefs.includes(href));
 }
+
+/**
+ * The assistant is a focused full-screen chat on the phone: it owns the
+ * whole visible height, so the fixed bottom tab bar (and its in-flow
+ * reserve) is hidden there — and only there. Every other route keeps the
+ * bar exactly as before.
+ */
+export function isAssistantChatPath(pathname: string): boolean {
+  const current = normalizePath(pathname);
+  return (
+    current === "/dashboard/assistant" ||
+    current.startsWith("/dashboard/assistant/")
+  );
+}
+
+/** Whether the mobile bottom bar must stay out of this route. */
+export function shouldHideMobileTabBar(pathname: string): boolean {
+  return isAssistantChatPath(pathname);
+}

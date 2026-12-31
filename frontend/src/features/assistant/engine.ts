@@ -239,9 +239,15 @@ export function buildAssistantReply(prompt: string): Reply {
   // «چه چیزی سفارش بدهم؟» is a purchase question, not a sales question — it has
   // to win over the فروش branch below, which also matches the word «سفارش».
   if (mentions(text, "بخرم", "خرید", "تهیه", "سفارش بده", "تأمین", "تامین")) {
+    // A threshold reading is not a purchase quantity (§3.2): the demo must
+    // not repeat the screenshot's leap from «رو به اتمام» to a weekend order.
     return {
-      text: "برای آخر هفته این اقلام را سفارش بده؛ موجودی فعلی‌شان تا آخر هفته کفاف نمی‌دهد.",
-      report: STOCK_REPORT,
+      text: "طبق گزارش انبار، چند قلم به آستانهٔ بحرانی رسیده‌اند؛ اما این گزارش به‌تنهایی نمی‌گوید برای آخر هفته چه مقدار لازم دارید. می‌خواهی موجودی یک مادهٔ مشخص را بررسی کنیم؟",
+      report: {
+        ...STOCK_REPORT,
+        footer:
+          "این گزارش فقط اقلام نزدیک آستانه را نشان می‌دهد و مقدار خرید آخر هفته را مشخص نمی‌کند؛ برای مقدار دقیق، مصرف موردنیاز و زمان تأمین هم لازم است.",
+      },
     };
   }
 
