@@ -317,7 +317,7 @@ export default function HomePage() {
         "۲ کارمند و ۲ صندوق",
         "۱ گیگابایت فضا",
       ],
-      cta: "انتخاب پلن پلاس",
+      cta: "مقایسهٔ پلن‌ها",
       popular: true,
     },
     {
@@ -332,7 +332,7 @@ export default function HomePage() {
         "فضای ذخیره‌سازی نامحدود",
         "پشتیبانی ویژه",
       ],
-      cta: "انتخاب پلن پرو",
+      cta: "مقایسهٔ پلن‌ها",
       popular: false,
     },
   ];
@@ -417,65 +417,55 @@ export default function HomePage() {
           <div className="relative max-w-7xl mx-auto px-4 md:px-10">
             <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-16">
               <div className="flex-1 text-center lg:text-right min-w-0">
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5 }}
-                >
+                {/* Hero copy is plain markup on purpose: the headline and the
+                    CTAs must be visible on the first paint — including before
+                    hydration and with JS unavailable — so no entrance
+                    animation may start them at opacity 0. */}
+                <div>
                   <Badge className="bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 border border-ember-500/20 mb-6">
                     <Sparkles className="w-4 h-4" />
                     منوی دیجیتال فارسی برای رستوران و کافه
                   </Badge>
-                </motion.div>
+                </div>
 
-                <motion.h1
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5, delay: 0.1 }}
-                  className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-stone-900 dark:text-white leading-[1.25]"
-                >
-                  منوی QR که{" "}
+                <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-stone-900 dark:text-white leading-[1.25]">
+                  منوی کافه‌ات با یک اسکن باز می‌شه؛{" "}
                   <span className="text-ember-700 dark:text-ember-500">
-                    سریع‌تر می‌فروشد
-                  </span>{" "}
-                  و خطا را صفر می‌کند
-                </motion.h1>
+                    قیمت و موجودی رو همون لحظه عوض کن.
+                  </span>
+                </h1>
 
-                <motion.p
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5, delay: 0.2 }}
-                  className="text-stone-600 dark:text-stone-300 text-lg leading-relaxed mt-6 max-w-xl mx-auto lg:mx-0"
-                >
+                <p className="text-stone-600 dark:text-stone-300 text-lg leading-relaxed mt-6 max-w-xl mx-auto lg:mx-0">
                   با آوید در چند دقیقه منوی دیجیتال بسازید: QR اختصاصی هر میز،
                   سفارش آنلاین، صندوق و گزارش فروش — بدون اپلیکیشن، بدون
                   سخت‌افزار گران، کاملاً فارسی و راست‌چین.
-                </motion.p>
+                </p>
 
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.5, delay: 0.3 }}
-                  className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mt-8"
-                >
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mt-8">
                   <AuthCtaLink
                     label="شروع رایگان"
                     className="px-8 py-3 rounded-full bg-gradient-to-l from-ember-500 to-ember-600 text-white font-semibold shadow-lg shadow-ember-500/25 hover:shadow-xl hover:shadow-ember-500/30 hover:opacity-90 transition-all active:scale-[0.98] motion-reduce:transform-none"
                   />
+                  <Link
+                    href="/demo"
+                    className="px-8 py-3 rounded-full border border-ember-500 text-ember-700 dark:text-ember-200 hover:bg-ember-500/10 font-semibold transition-all active:scale-[0.98] motion-reduce:transform-none"
+                  >
+                    دیدن منوی نمونه
+                  </Link>
                   <Link
                     href="/pricing"
                     className="px-8 py-3 rounded-full border border-ember-500 text-ember-700 dark:text-ember-200 hover:bg-ember-500/10 font-semibold transition-all active:scale-[0.98] motion-reduce:transform-none"
                   >
                     دیدن تعرفه‌ها
                   </Link>
-                </motion.div>
+                </div>
 
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.5, delay: 0.5 }}
-                  className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 mt-8 text-sm text-stone-600 dark:text-stone-400"
-                >
+                <p className="text-sm text-stone-600 dark:text-stone-400 mt-4 leading-relaxed">
+                  ساخت و نمایش منوی QR رایگانه؛ سفارش‌گیری و صندوق در پلن‌های
+                  پولی فعال می‌شن.
+                </p>
+
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 mt-6 text-sm text-stone-600 dark:text-stone-400">
                   <span className="flex items-center gap-1.5">
                     <CheckCircle className="w-4 h-4 text-green-500 dark:text-green-400" />
                     بدون نیاز به کارت بانکی
@@ -488,17 +478,12 @@ export default function HomePage() {
                     <CheckCircle className="w-4 h-4 text-green-500 dark:text-green-400" />
                     پشتیبانی فارسی
                   </span>
-                </motion.div>
+                </div>
               </div>
 
-              <motion.div
-                initial={{ opacity: 0, x: -30 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.6, delay: 0.3 }}
-                className="flex-1 flex justify-center w-full"
-              >
+              <div className="flex-1 flex justify-center w-full">
                 <PhoneMockup />
-              </motion.div>
+              </div>
             </div>
           </div>
         </section>
