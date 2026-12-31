@@ -412,7 +412,11 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   in the order view — empty, items, and awaiting-payment states alike) that
   opens the one cart card as a bottom sheet; from `lg` the same node is the
   sticky desktop column (`lg:contents` wrapper). Its badge counts total
-  quantity, not lines (`features/order/pos-cart-summary.ts`).
+  quantity, not lines (`features/order/pos-cart-summary.ts`). While open the
+  sheet (and its backdrop) portals to `<body>` like `Modal`: the content
+  column is a `relative z-10` stacking context, so an in-flow `fixed` sheet
+  paints under the `z-30` tab bar no matter its own `z-50` — its submit row
+  ends up parked beneath the bar.
 - `MainFooter`: `py-10 px-6 md:px-12`, brand `font-extrabold`, copyright
   `text-xs text-center text-gray-500 dark:text-gray-400`.
 
@@ -616,10 +620,12 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
 ## 9. AI assistant (`/dashboard/assistant`)
 
 Backend-landed: `POST /assistant/message` + `POST /assistant/execute`
-(`backend/src/assistant/`), OpenAI-compatible proxy with 14 tools — six reads
-(sales_report, stock_audit, customer_insight, inventory_search, recipe_lookup,
-theme_suggest) and eight writes (price_update, menu_item, menu_create,
-category_create, theme_apply, inventory_create, stock_in, stock_adjust).
+(`backend/src/assistant/`), OpenAI-compatible proxy with 58 tools — 28 reads
+and 30 writes (the full registry is `ASSISTANT_TOOL_IDS` /
+`ASSISTANT_EXECUTABLE_TOOL_IDS` in `features/assistant/wire.ts`, mirroring
+`ASSISTANT_TOOLS` in `backend/src/assistant/dto/execute-assistant.dto.ts`).
+Clarification picks round-trip structured (`{ id, optionId }`), and stored
+turns hydrate clarification/evidence/grounding/truncated on reload.
 Wire types live in `features/assistant/wire.ts`; domain types in
 `features/assistant/types.ts`. Read this before touching it — there is one assistant path, not two.
 

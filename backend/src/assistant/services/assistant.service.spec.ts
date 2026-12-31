@@ -22,7 +22,11 @@ import {
   recipeTriples,
   salesReportInputFromOverview,
 } from './assistant-tools';
-import { ASSISTANT_EXECUTABLE_TOOLS } from '../dto/execute-assistant.dto';
+import {
+  ASSISTANT_EXECUTABLE_TOOLS,
+  ASSISTANT_TOOLS,
+} from '../dto/execute-assistant.dto';
+import { KnowledgeService } from '../../knowledge/knowledge.service';
 import { ReportsService } from '../../reports/reports.service';
 import { ReportsModule } from '../../reports/reports.module';
 import { OrderModule } from '../../order/order.module';
@@ -40,6 +44,18 @@ const createdMenuItemId = randomUUID();
 const conversationId = randomUUID();
 const menuId = randomUUID();
 const proposalActionId = randomUUID();
+const orderIdVal = randomUUID();
+const tableIdVal = randomUUID();
+const reservationIdVal = randomUUID();
+const registerIdVal = randomUUID();
+const employeeIdVal = randomUUID();
+const expenseIdVal = randomUUID();
+const complaintIdVal = randomUUID();
+const purchaseOrderIdVal = randomUUID();
+const purchaseLineIdVal = randomUUID();
+const supplierIdVal = randomUUID();
+const shiftIdVal = randomUUID();
+const ratingIdVal = randomUUID();
 
 /** The env a deployment gets unless the operator changed it. */
 const ENV = {
@@ -279,13 +295,21 @@ function setup(env: Record<string, string> = ENV) {
   const config = { get: jest.fn((key: string) => env[key]) };
   const i18n = { t: jest.fn((key: string) => key.replace(/_/g, ' ')) };
 
-  const orderService = { listOrders: jest.fn() };
+  const orderService = {
+    listOrders: jest.fn(),
+    getOrderDetail: jest.fn(),
+    changeStatus: jest.fn(),
+    listDebts: jest.fn(),
+    settleDebt: jest.fn(),
+    getDebtDetail: jest.fn(),
+  };
   // W0-05: analytics cards read through ReportsService, never through the
   // order/inventory services the other tools still use.
   const reportsService = {
     getOverview: jest.fn(),
     getCustomerInsight: jest.fn(),
     getMenuEngineering: jest.fn(),
+    getProfitLoss: jest.fn(),
   };
   const inventoryService = {
     getLowStock: jest.fn(),
@@ -296,6 +320,7 @@ function setup(env: Record<string, string> = ENV) {
     getItemDetail: jest.fn(),
     stockIn: jest.fn(),
     adjust: jest.fn(),
+    listProposals: jest.fn(),
   };
   const itemRepository = {
     findOwnedItemById: jest.fn(),
@@ -310,6 +335,8 @@ function setup(env: Record<string, string> = ENV) {
     createMenu: jest.fn(),
     createCategory: jest.fn(),
     updateMenu: jest.fn(),
+    updateItem: jest.fn(),
+    updateCategory: jest.fn(),
     getMenusByUserId: jest.fn(),
     getMenuById: jest.fn(),
     // W0-04: confirmed writes go through the menu module, never through its
@@ -333,7 +360,76 @@ function setup(env: Record<string, string> = ENV) {
     releaseAction: jest.fn(),
     readMemory: jest.fn(),
     recordMemory: jest.fn(),
+    findClarification: jest.fn(),
+    metrics: jest.fn(),
   };
+
+  // سند §۳ expansion domains: defaults answer with one plausible owned row so
+  // a dispatch test only states what it changes.
+  const tableService = {
+    list: jest.fn(),
+    getById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    listFloorSections: jest.fn(),
+  };
+  const reservationService = {
+    list: jest.fn(),
+    getById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+  };
+  const employeeService = {
+    list: jest.fn(),
+    get: jest.fn(),
+    update: jest.fn(),
+  };
+  const cashRegisterService = {
+    list: jest.fn(),
+    findById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    report: jest.fn(),
+  };
+  const shiftService = {
+    report: jest.fn(),
+    getOpenOwnerShift: jest.fn(),
+    clockIn: jest.fn(),
+    clockOut: jest.fn(),
+    getShift: jest.fn(),
+  };
+  const expenseService = {
+    list: jest.fn(),
+    getById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+  };
+  const complaintService = {
+    listComplaints: jest.fn(),
+    getComplaintDetail: jest.fn(),
+    updateComplaint: jest.fn(),
+  };
+  const ratingsService = {
+    listOwnerRatings: jest.fn(),
+    updateRating: jest.fn(),
+  };
+  const subscriptionService = { getSnapshot: jest.fn() };
+  const purchaseOrderService = {
+    list: jest.fn(),
+    getById: jest.fn(),
+    create: jest.fn(),
+    approve: jest.fn(),
+    receive: jest.fn(),
+  };
+  const supplierService = {
+    list: jest.fn(),
+    getById: jest.fn(),
+  };
+  const knowledgeService = new KnowledgeService(
+    { knowledgeChunk: { findMany: jest.fn().mockResolvedValue([]) } } as never,
+    { embed: jest.fn().mockResolvedValue(null) } as never,
+  );
+  jest.spyOn(knowledgeService, 'retrieve').mockResolvedValue([]);
 
   // Defaults, so a test only has to state what it changes.
   orderService.listOrders.mockResolvedValue({ items: [], total: 0 });
@@ -463,6 +559,311 @@ function setup(env: Record<string, string> = ENV) {
     truncated: false,
   });
   conversationService.recordMemory.mockResolvedValue(undefined);
+  conversationService.findClarification.mockResolvedValue(null);
+  orderService.getOrderDetail.mockResolvedValue({
+    id: orderIdVal,
+    orderNumber: '101',
+    status: 'pending',
+    customerName: 'علی',
+    total: 50000,
+    paidAmount: 0,
+    remaining: 50000,
+    items: [{ name: 'برگر', qty: 1, price: 50000 }],
+  });
+  orderService.changeStatus.mockResolvedValue({});
+  orderService.listDebts.mockResolvedValue({
+    items: [
+      {
+        orderId: orderIdVal,
+        customerName: 'علی',
+        customerPhone: '09120000000',
+        orderNumber: '101',
+        balance: 8000,
+        total: 8000,
+      },
+    ],
+    total: 1,
+    totals: { balance: 8000 },
+  });
+  orderService.getDebtDetail.mockResolvedValue({
+    debt: {
+      orderId: orderIdVal,
+      customerPhone: '09120000000',
+      total: 8000,
+      paid: 0,
+      balance: 8000,
+    },
+    order: {
+      orderNumber: '101',
+      customerName: 'علی',
+      total: 8000,
+      status: 'served',
+    },
+  });
+  orderService.settleDebt.mockResolvedValue({
+    orderId: orderIdVal,
+    customerPhone: '09120000000',
+    total: 8000,
+    paid: 5000,
+    balance: 3000,
+  });
+  reportsService.getProfitLoss.mockResolvedValue({
+    range: { from: '2026-10-10', to: '2026-10-16', days: 7 },
+    revenue: 1000,
+    discounts: 0,
+    refunds: 0,
+    cogs: 100,
+    grossProfit: 900,
+    expenses: 100,
+    netProfit: 800,
+    cashFlow: {},
+  });
+  inventoryService.listProposals.mockResolvedValue({
+    proposals: [],
+    total: 0,
+    page: 1,
+    limit: 50,
+  });
+  menuService.updateItem.mockResolvedValue({});
+  menuService.updateCategory.mockResolvedValue({});
+  menuService.getMenuById.mockResolvedValue({
+    id: menuId,
+    userId: ownerId,
+    name: 'منوی کافه',
+    theme: 'classic',
+    description: '',
+    defaultLanguage: 'fa',
+  });
+  const tableRow = {
+    _id: tableIdVal,
+    id: tableIdVal,
+    label: 'میز ۱',
+    capacity: 4,
+    isActive: true,
+    occupied: false,
+    reserved: false,
+  };
+  tableService.list.mockResolvedValue({ items: [tableRow], total: 1 });
+  tableService.getById.mockResolvedValue(tableRow);
+  tableService.create.mockResolvedValue(tableRow);
+  tableService.update.mockResolvedValue(tableRow);
+  tableService.listFloorSections.mockResolvedValue({ items: [], total: 0 });
+  const reservationRow = {
+    _id: reservationIdVal,
+    id: reservationIdVal,
+    tableId: tableIdVal,
+    customerName: 'علی',
+    customerPhone: '09120000000',
+    startsAt: new Date(Date.now() + 3_600_000).toISOString(),
+    endsAt: new Date(Date.now() + 7_200_000).toISOString(),
+    partySize: 2,
+    status: 'confirmed',
+  };
+  reservationService.list.mockResolvedValue({
+    items: [reservationRow],
+    total: 1,
+  });
+  reservationService.getById.mockResolvedValue(reservationRow);
+  reservationService.create.mockResolvedValue(reservationRow);
+  reservationService.update.mockResolvedValue(reservationRow);
+  const employeeRow = {
+    _id: employeeIdVal,
+    name: 'سارا',
+    position: 'صندوقدار',
+    isActive: true,
+    cashRegisters: [registerIdVal],
+  };
+  employeeService.list.mockResolvedValue({ items: [employeeRow] });
+  employeeService.get.mockResolvedValue({ employee: employeeRow });
+  employeeService.update.mockResolvedValue({ employee: employeeRow });
+  const registerRow = {
+    _id: registerIdVal,
+    id: registerIdVal,
+    name: 'صندوق ۱',
+    location: 'ورودی',
+    isActive: true,
+  };
+  cashRegisterService.list.mockResolvedValue({ items: [registerRow] });
+  cashRegisterService.findById.mockResolvedValue(registerRow);
+  cashRegisterService.create.mockResolvedValue({ cashRegister: registerRow });
+  cashRegisterService.update.mockResolvedValue({ cashRegister: registerRow });
+  cashRegisterService.report.mockResolvedValue({
+    cashRegister: registerRow,
+    orders: {
+      count: 1,
+      total: 1000,
+      byMethod: {
+        cash: { orders: 1, total: 1000 },
+        card: { orders: 0, total: 0 },
+        credit: { orders: 0, total: 0 },
+        unknown: { orders: 0, total: 0 },
+      },
+    },
+    shifts: {
+      sessions: 1,
+      openingCash: 0,
+      closingCash: 0,
+      expectedCash: 1000,
+      discrepancy: 0,
+    },
+  });
+  shiftService.report.mockResolvedValue({
+    items: [],
+    totals: {
+      sessions: 1,
+      openingCash: 0,
+      closingCash: 0,
+      expectedCash: 1000,
+      cashSalesTotal: 1000,
+      orderCount: 2,
+      discrepancy: 0,
+    },
+    total: 1,
+    truncated: false,
+  });
+  shiftService.getOpenOwnerShift.mockResolvedValue({ shift: null });
+  shiftService.clockIn.mockResolvedValue({
+    shift: { _id: shiftIdVal, status: 'open' },
+  });
+  shiftService.clockOut.mockResolvedValue({
+    shift: {
+      _id: shiftIdVal,
+      status: 'closed',
+      closingCash: 900,
+      discrepancy: 0,
+    },
+  });
+  shiftService.getShift.mockResolvedValue({
+    shift: { _id: shiftIdVal, status: 'closed' },
+  });
+  const expenseRow = {
+    _id: expenseIdVal,
+    id: expenseIdVal,
+    category: 'rent',
+    amount: 1000,
+    date: '2026-12-01',
+    note: '',
+  };
+  expenseService.list.mockResolvedValue({ items: [expenseRow], total: 1 });
+  expenseService.getById.mockResolvedValue(expenseRow);
+  expenseService.create.mockResolvedValue(expenseRow);
+  expenseService.update.mockResolvedValue(expenseRow);
+  const complaintRow = {
+    _id: complaintIdVal,
+    id: complaintIdVal,
+    type: 'service',
+    status: 'new',
+    text: 'متن حساس شکایت',
+    contact: '09120000000',
+    reply: '',
+    createdAt: new Date().toISOString(),
+  };
+  complaintService.listComplaints.mockResolvedValue({
+    items: [complaintRow],
+    total: 1,
+  });
+  complaintService.getComplaintDetail.mockResolvedValue(complaintRow);
+  complaintService.updateComplaint.mockResolvedValue({
+    ...complaintRow,
+    reply: 'ممنون که گفتید',
+  });
+  ratingsService.listOwnerRatings.mockResolvedValue({
+    itemId: itemA,
+    average: 5,
+    count: 1,
+    items: [
+      {
+        id: ratingIdVal,
+        stars: 5,
+        comment: 'عالی بود',
+        visible: true,
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  });
+  ratingsService.updateRating.mockResolvedValue({
+    id: ratingIdVal,
+    visible: false,
+  });
+  subscriptionService.getSnapshot.mockResolvedValue({
+    plan: {
+      id: randomUUID(),
+      key: 'pro',
+      name: 'پرو',
+      limits: {
+        menus: null,
+        categories: null,
+        items: null,
+        orders: true,
+        inventory: true,
+        receipts: true,
+        ai: true,
+        loyalty: false,
+        aiRequestsPerMonth: 100,
+        employees: null,
+        cashRegisters: null,
+        storageBytes: null,
+      },
+    },
+    usage: {
+      menus: 1,
+      categories: 1,
+      items: 1,
+      employees: 0,
+      cashRegisters: 1,
+      aiRequestsThisMonth: 10,
+      storageBytes: 0,
+    },
+    subscription: {
+      startDate: '2026-12-01',
+      endDate: '2027-01-01',
+      daysRemaining: 30,
+      isExpiringSoon: false,
+      durationInMonths: 1,
+      pricePaid: 1000,
+    },
+  });
+  const purchaseRow = {
+    id: purchaseOrderIdVal,
+    supplierId: supplierIdVal,
+    supplierName: 'تأمین‌کنندهٔ نمونه',
+    status: 'draft',
+    totalAmount: 2000,
+    items: [
+      {
+        id: purchaseLineIdVal,
+        itemId: inventoryItemId,
+        itemName: 'برنج',
+        unit: 'kg',
+        orderedQty: 2,
+        receivedQty: 0,
+        remainingQty: 2,
+        unitPrice: 1000,
+      },
+    ],
+  };
+  purchaseOrderService.list.mockResolvedValue({
+    items: [purchaseRow],
+    total: 1,
+  });
+  purchaseOrderService.getById.mockResolvedValue(purchaseRow);
+  purchaseOrderService.create.mockResolvedValue(purchaseRow);
+  purchaseOrderService.approve.mockResolvedValue({
+    ...purchaseRow,
+    status: 'approved',
+  });
+  purchaseOrderService.receive.mockResolvedValue({
+    ...purchaseRow,
+    status: 'received',
+  });
+  supplierService.list.mockResolvedValue({
+    items: [{ id: supplierIdVal, name: 'تأمین‌کنندهٔ نمونه' }],
+    total: 1,
+  });
+  supplierService.getById.mockResolvedValue({
+    id: supplierIdVal,
+    name: 'تأمین‌کنندهٔ نمونه',
+  });
 
   const fetchMock = jest.fn();
   const previousFetch = globalThis.fetch;
@@ -509,6 +910,18 @@ function setup(env: Record<string, string> = ENV) {
     undefined as never,
     auditService as never,
     reportsService as never,
+    knowledgeService as never,
+    tableService as never,
+    reservationService as never,
+    employeeService as never,
+    cashRegisterService as never,
+    shiftService as never,
+    expenseService as never,
+    complaintService as never,
+    ratingsService as never,
+    subscriptionService as never,
+    purchaseOrderService as never,
+    supplierService as never,
   );
 
   return {
@@ -525,6 +938,18 @@ function setup(env: Record<string, string> = ENV) {
     recipeService,
     conversationService,
     auditService,
+    knowledgeService,
+    tableService,
+    reservationService,
+    employeeService,
+    cashRegisterService,
+    shiftService,
+    expenseService,
+    complaintService,
+    ratingsService,
+    subscriptionService,
+    purchaseOrderService,
+    supplierService,
     fetch: fetchMock,
     warn,
     restore: () => {
@@ -628,7 +1053,7 @@ describe('AssistantService', () => {
       expect(result.action).toBeUndefined();
     });
 
-    it('posts to the OpenAI chat completions path with all fifteen tools attached', async () => {
+    it('posts to the OpenAI chat completions path with every tool attached on an unclassifiable prompt', async () => {
       const t = setup();
       restoreAll = t.restore;
       t.fetch.mockResolvedValue(jsonReply(proseReply('ok')));
@@ -638,7 +1063,7 @@ describe('AssistantService', () => {
       const request = posted(t.fetch);
       expect(request.url).toBe('https://api.example.test/v1/chat/completions');
       expect(request.model).toBe('gapgpt-agent');
-      expect(request.tools).toHaveLength(15);
+      expect(request.tools).toHaveLength(ASSISTANT_TOOLS.length);
       expect(request.tools[0].type).toBe('function');
       const [, init] = t.fetch.mock.calls[0] as [string, RequestInit];
       expect(init.method).toBe('POST');
@@ -1266,19 +1691,136 @@ describe('AssistantService', () => {
         tool: 'stock_adjust',
         args: { itemId: inventoryItemId, delta: 3, unit: 'kg' },
       },
+      { tool: 'item_update', args: { itemId: itemA, price: 120000 } },
+      { tool: 'menu_update', args: { menuId, name: 'منوی جدید' } },
+      { tool: 'category_update', args: { categoryId, name: 'دسرها' } },
+      {
+        tool: 'recipe_upsert',
+        args: {
+          menuItemId: itemA,
+          recipe: {
+            suggested: true,
+            reason: 'رسپی استاندارد',
+            ingredients: [{ name: 'برنج', qty: 100, unit: 'g' }],
+          },
+        },
+      },
+      {
+        tool: 'order_status',
+        args: { orderId: orderIdVal, status: 'preparing' },
+      },
+      { tool: 'table_create', args: { label: 'میز ۲', capacity: 2 } },
+      { tool: 'table_update', args: { tableId: tableIdVal, capacity: 6 } },
+      {
+        tool: 'reservation_create',
+        args: {
+          tableId: tableIdVal,
+          customerName: 'علی',
+          startsAt: '2026-12-27T19:00:00',
+          endsAt: '2026-12-27T21:00:00',
+          partySize: 2,
+        },
+      },
+      {
+        tool: 'reservation_move',
+        args: { reservationId: reservationIdVal, partySize: 3 },
+      },
+      {
+        tool: 'purchase_order_create',
+        args: {
+          supplierId: supplierIdVal,
+          items: [
+            { itemId: inventoryItemId, qty: 2, unit: 'kg', unitPrice: 1000 },
+          ],
+        },
+      },
+      {
+        tool: 'purchase_order_approve',
+        args: { purchaseOrderId: purchaseOrderIdVal },
+      },
+      {
+        tool: 'purchase_receive',
+        args: {
+          purchaseOrderId: purchaseOrderIdVal,
+          items: [{ purchaseOrderItemId: purchaseLineIdVal, qty: 1 }],
+        },
+      },
+      { tool: 'cash_register_create', args: { name: 'صندوق ۲' } },
+      {
+        tool: 'cash_register_update',
+        args: { registerId: registerIdVal, name: 'صندوق جدید' },
+      },
+      {
+        tool: 'shift_start',
+        args: { registerId: registerIdVal, openingCash: 50000 },
+      },
+      { tool: 'shift_end', args: { closingCash: 90000 } },
+      {
+        tool: 'expense_create',
+        args: { category: 'rent', amount: 1000, date: '2026-12-01' },
+      },
+      {
+        tool: 'expense_update',
+        args: { expenseId: expenseIdVal, amount: 2000 },
+      },
+      {
+        tool: 'complaint_reply',
+        args: { complaintId: complaintIdVal, reply: 'ممنون که گفتید' },
+      },
+      {
+        tool: 'rating_visibility',
+        args: { ratingId: ratingIdVal, itemId: itemA, visible: false },
+      },
+      {
+        tool: 'employee_register_assign',
+        args: { employeeId: employeeIdVal, registerIds: [registerIdVal] },
+      },
+      { tool: 'debt_settle', args: { orderId: orderIdVal, amount: 5000 } },
     ];
 
-    /** The two builders that resolve a stored row before building their card. */
+    /** The builders that resolve a stored row before building their card. */
     function primeDraftReads(t: ReturnType<typeof setup>, tool: string) {
-      if (tool === 'price_update') {
+      if (
+        tool === 'price_update' ||
+        tool === 'item_update' ||
+        tool === 'recipe_upsert'
+      ) {
         t.itemRepository.findOwnedItemById.mockResolvedValue(
           menuItem(itemA, 'برگر', 100000),
         );
       }
-      if (tool === 'menu_item') {
+      if (tool === 'menu_item' || tool === 'category_update') {
         t.menuRepository.findMenuById.mockResolvedValue(
           menuTree(ownerId, [[categoryId, 'نوشیدنی‌ها']]),
         );
+      }
+      if (tool === 'purchase_receive') {
+        t.purchaseOrderService.getById.mockResolvedValue({
+          id: purchaseOrderIdVal,
+          status: 'approved',
+          supplierName: 'تأمین‌کنندهٔ نمونه',
+          totalAmount: 2000,
+          items: [
+            {
+              id: purchaseLineIdVal,
+              itemName: 'برنج',
+              unit: 'kg',
+              orderedQty: 2,
+              receivedQty: 0,
+              unitPrice: 1000,
+            },
+          ],
+        });
+      }
+      if (tool === 'shift_end') {
+        t.shiftService.getOpenOwnerShift.mockResolvedValue({
+          shift: {
+            _id: shiftIdVal,
+            expectedCash: 100000,
+            discrepancy: 0,
+            status: 'open',
+          },
+        });
       }
     }
 
@@ -1300,7 +1842,14 @@ describe('AssistantService', () => {
         } as never);
 
         expect(result.action?.tool).toBe(entry.tool);
-        expect(result.action?.args).toEqual(entry.args);
+        // Server-stamped tools carry one extra server-filled arg by design
+        // (سند §۶): the echoed args plus the stamp, never a different shape.
+        const stamped = ['purchase_receive', 'shift_end', 'debt_settle'];
+        if (stamped.includes(entry.tool)) {
+          expect(result.action?.args).toMatchObject(entry.args);
+        } else {
+          expect(result.action?.args).toEqual(entry.args);
+        }
         expect(result.report).toBeUndefined();
         expect(result.action?.risk).toBeGreaterThanOrEqual(1);
         expect(result.action?.expiresAt).toBeDefined();
@@ -1374,6 +1923,27 @@ describe('AssistantService', () => {
       { tool: 'recipe_lookup', args: { menuItemId: itemA } },
       { tool: 'theme_suggest', args: {} },
       { tool: 'menu_engineering', args: {} },
+      { tool: 'list_menus', args: {} },
+      { tool: 'find_menu_items', args: { query: 'برگر' } },
+      { tool: 'orders_overview', args: {} },
+      { tool: 'order_lookup', args: { orderId: orderIdVal } },
+      { tool: 'tables_overview', args: {} },
+      { tool: 'reservations_overview', args: {} },
+      { tool: 'purchase_overview', args: {} },
+      { tool: 'stock_proposal_suggest', args: {} },
+      { tool: 'stock_proposal_list', args: {} },
+      { tool: 'reports_overview', args: {} },
+      { tool: 'expense_report', args: {} },
+      { tool: 'shift_report', args: {} },
+      { tool: 'cash_register_report', args: { cashRegisterId: registerIdVal } },
+      { tool: 'ratings_insight', args: {} },
+      { tool: 'complaint_insight', args: {} },
+      { tool: 'debt_report', args: {} },
+      { tool: 'employee_list', args: {} },
+      { tool: 'subscription_status', args: {} },
+      { tool: 'daily_briefing', args: {} },
+      { tool: 'app_help', args: { question: 'رسپی را از کجا تعریف کنم؟' } },
+      { tool: 'capability_lookup', args: { topic: 'recipe' } },
     ];
 
     /** The reads each report needs; a read tool never touches a write mock. */
@@ -1396,6 +1966,20 @@ describe('AssistantService', () => {
         t.reportsService.getMenuEngineering.mockResolvedValue(
           menuMatrix({ rows: [menuMatrixRow()] }),
         );
+      }
+      if (tool === 'ratings_insight') {
+        t.reportsService.getOverview.mockResolvedValue({
+          ...reportsOverview(),
+          ratingsSummary: {
+            average: 4.5,
+            count: 3,
+            distribution: [
+              { stars: 5, count: 2 },
+              { stars: 4, count: 1 },
+            ],
+            recent: [],
+          },
+        });
       }
       if (tool === 'recipe_lookup') {
         t.itemRepository.findOwnedItemById.mockResolvedValue(
@@ -1437,7 +2021,7 @@ describe('AssistantService', () => {
         primeReportReads(t, entry.tool);
 
         const result = await t.service.message(ownerId, {
-          prompt: 'این را گزارش بده',
+          prompt: 'این را ببین',
         } as never);
 
         expect(result.report).toBeDefined();
@@ -4902,5 +5486,316 @@ describe('AssistantService', () => {
       ).rejects.toThrow('assistant.inventory_item_not_found');
       expect(t.inventoryService.stockIn).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('AssistantService سند §۸ acceptance', () => {
+  it('resumes the interrupted stock_adjust from the clarification pick, without a model round-trip', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch.mockResolvedValue(
+      jsonReply(
+        toolReply('stock_adjust', {
+          itemName: 'چای',
+          delta: -2,
+          unit: 'kg',
+        }),
+      ),
+    );
+    t.inventoryService.listItems.mockResolvedValue({
+      items: [
+        { _id: itemA, name: 'چای' },
+        { _id: itemB, name: 'چای' },
+      ],
+      total: 2,
+    });
+
+    const first = await t.service.message(ownerId, {
+      prompt: 'چای',
+    } as never);
+    const clarificationId = first.clarification?.id as string;
+    expect(clarificationId).toBeDefined();
+    // The second turn was stored with its resume payload (§۵ persistence).
+    const turns = t.conversationService.appendTurn.mock.calls.map(
+      (call) => (call as unknown[])[2] as Record<string, unknown>,
+    );
+    expect(turns[1].clarification).toBeDefined();
+    expect(turns[1].pendingIntent).toEqual(
+      expect.objectContaining({ tool: 'stock_adjust', arg: 'itemId' }),
+    );
+
+    t.conversationService.findClarification.mockResolvedValue({
+      clarification: turns[1].clarification as Record<string, unknown>,
+      pendingIntent: turns[1].pendingIntent as Record<string, unknown>,
+    });
+    const resumed = await t.service.message(ownerId, {
+      prompt: 'چای',
+      conversationId,
+      clarification: { id: clarificationId, optionId: itemB },
+    } as never);
+
+    expect(resumed.action?.tool).toBe('stock_adjust');
+    expect(resumed.action?.args.itemId).toBe(itemB);
+    expect(resumed.action?.args.itemName).toBeUndefined();
+    // Resume is deterministic: the model was not asked again.
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an expired clarification pick instead of guessing', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.conversationService.findClarification.mockResolvedValue({
+      clarification: {
+        id: proposalActionId,
+        question: 'کدام؟',
+        options: [{ id: itemA, label: 'چای' }],
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      },
+      pendingIntent: { tool: 'stock_adjust', args: {}, arg: 'itemId' },
+    });
+
+    await expect(
+      t.service.message(ownerId, {
+        prompt: 'چای',
+        conversationId,
+        clarification: { id: proposalActionId, optionId: itemA },
+      } as never),
+    ).rejects.toThrow('assistant.clarification_expired');
+  });
+
+  it('never executes a tool the prompt grouping did not offer', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('گزارش فروش آماده است.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'گزارش فروش این هفته را بده',
+    } as never);
+
+    expect(result.action).toBeUndefined();
+    expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+    expect(t.itemRepository.findOwnedItemById).not.toHaveBeenCalled();
+  });
+
+  it('stops a disabled tool both in the loop and at execute (سند §۷ kill-switch)', async () => {
+    const t = setup({
+      ...ENV,
+      ASSISTANT_DISABLED_TOOLS: 'price_update',
+    });
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('price_update', {
+            itemIds: [itemA],
+            percent: 10,
+            direction: 'increase',
+          }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('این بخش موقتاً غیرفعال است.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'قیمت برگر را بالا ببر',
+    } as never);
+    expect(result.action).toBeUndefined();
+    expect(t.menuService.repriceItems).not.toHaveBeenCalled();
+
+    await expect(
+      t.service.execute(ownerId, {
+        tool: 'price_update',
+        args: { itemIds: [itemA], percent: 10, direction: 'increase' },
+        confirmation: true,
+        conversationId,
+        actionId: proposalActionId,
+      } as never),
+    ).rejects.toThrow('assistant.tool_disabled');
+    expect(t.planLimits.consumeAiQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it('redacts contact data from what the model reads in a tool result (سند §۷)', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(jsonReply(toolReply('debt_report', {})))
+      .mockResolvedValue(jsonReply(proseReply('یک بدهی باز وجود دارد.')));
+
+    await t.service.message(ownerId, {
+      prompt: 'بدهی‌های باز را بگو',
+    } as never);
+
+    const secondBody = JSON.parse(
+      (t.fetch.mock.calls[1] as [string, RequestInit])[1].body as string,
+    ) as { messages: { role: string; content: string }[] };
+    const toolMessages = secondBody.messages
+      .filter((m) => m.role === 'tool')
+      .map((m) => m.content)
+      .join('\n');
+    expect(toolMessages).not.toContain('09120000000');
+    expect(toolMessages).not.toContain('customerPhone');
+  });
+
+  it('refuses a stale debt settlement whose balance moved since the preview (§۶.۲)', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.orderService.getDebtDetail.mockResolvedValue({
+      debt: { orderId: orderIdVal, total: 9000, paid: 0, balance: 9000 },
+      order: {
+        orderNumber: '101',
+        customerName: 'علی',
+        total: 9000,
+        status: 'served',
+      },
+    });
+
+    await expect(
+      executeConfirmed(t, {
+        tool: 'debt_settle',
+        args: { orderId: orderIdVal, amount: 5000, expectedBalance: 8000 },
+        confirmation: true,
+        conversationId,
+      }),
+    ).rejects.toThrow('assistant.proposal_stale');
+    expect(t.orderService.settleDebt).not.toHaveBeenCalled();
+  });
+
+  it('executes a confirmed debt settlement once and audits it', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+
+    const result = await executeConfirmed(t, {
+      tool: 'debt_settle',
+      args: { orderId: orderIdVal, amount: 5000, expectedBalance: 8000 },
+      confirmation: true,
+      conversationId,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(t.orderService.settleDebt).toHaveBeenCalledWith(
+      ownerId,
+      orderIdVal,
+      5000,
+    );
+    expect(t.auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'assistant.debt_settle',
+        targetType: 'order',
+        targetId: orderIdVal,
+      }),
+    );
+  });
+
+  it('refuses a stale shift close whose expected cash moved since the preview (§۶.۲)', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.shiftService.getOpenOwnerShift.mockResolvedValue({
+      shift: { _id: shiftIdVal, expectedCash: 120000, status: 'open' },
+    });
+
+    await expect(
+      executeConfirmed(t, {
+        tool: 'shift_end',
+        args: { closingCash: 90000, expectedCash: 100000 },
+        confirmation: true,
+        conversationId,
+      }),
+    ).rejects.toThrow('assistant.proposal_stale');
+    expect(t.shiftService.clockOut).not.toHaveBeenCalled();
+  });
+
+  it('executes a confirmed item_update through the menu service and re-proves it', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.itemRepository.findOwnedItemById.mockResolvedValue(
+      menuItem(itemA, 'برگر', 120000),
+    );
+
+    const result = await executeConfirmed(t, {
+      tool: 'item_update',
+      args: { itemId: itemA, price: 120000 },
+      confirmation: true,
+      conversationId,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(t.menuService.updateItem).toHaveBeenCalledWith(
+      ownerId,
+      expect.objectContaining({ itemId: itemA, price: 120000 }),
+    );
+    expect(result.result?.after).toEqual({ itemId: itemA });
+  });
+
+  it('answers app_help from the catalog when no guide chunk confirms more, and abstains honestly otherwise', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('app_help', { question: 'رسپی را از کجا تعریف کنم؟' }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('مسیر رسپی در وب است.')));
+
+    const helped = await t.service.message(ownerId, {
+      prompt: 'رسپی را از کجا تعریف کنم؟',
+    } as never);
+    expect(helped.report?.title).toBe('راهنمای آوید');
+    expect(helped.report?.metrics[0].value).toContain('/dashboard/recipes');
+
+    t.fetch
+      .mockReset()
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('app_help', { question: 'xyzzyplugh' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('پیدا نکردم.')));
+    const abstained = await t.service.message(ownerId, {
+      prompt: 'xyzzyplugh چطور است؟',
+    } as never);
+    expect(abstained.report?.metrics[0].value).toBe('تأیید نشد');
+    expect(abstained.report?.footer).toContain('نمی‌توانم');
+  });
+
+  it('grounds app_help answers in document evidence with citations', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.knowledgeService.retrieve = jest.fn().mockResolvedValue([
+      {
+        chunkId: 'chunk-1',
+        sourcePath: 'docs/03-backend/menu-and-content.md',
+        heading: 'رسپی',
+        content: 'از بخش رسپی تعریف کنید.',
+        score: 1,
+      },
+    ]) as never;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('app_help', { question: 'رسپی را از کجا تعریف کنم؟' }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('در بخش رسپی تعریف کنید.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'رسپی را از کجا تعریف کنم؟',
+    } as never);
+
+    const documentEvidence = (result.evidence ?? []).filter(
+      (entry) => entry.kind === 'document',
+    );
+    expect(documentEvidence).toHaveLength(1);
+    expect(documentEvidence[0].sourcePath).toBe(
+      'docs/03-backend/menu-and-content.md',
+    );
+    expect(documentEvidence[0].chunkId).toBe('chunk-1');
   });
 });

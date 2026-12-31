@@ -51,6 +51,18 @@ export interface AssistantTurnResponse {
    * that was already applied — which is how an owner double-prices their menu.
    */
   actionStatus?: AssistantActionStatus;
+  /**
+   * The clarification card exactly as shown (سند §۵): persisted so a reloaded
+   * thread re-offers the same choices with the same expiry, instead of losing
+   * the buttons and keeping only the question text.
+   */
+  clarification?: unknown;
+  /** The evidence entries behind this answer, as shown (سند §۴). */
+  evidence?: unknown;
+  /** The grounding self-check of this answer, as shown. */
+  grounding?: unknown;
+  /** True when the tool loop stopped at its cap or a result was cut. */
+  truncated?: boolean;
 }
 
 /**

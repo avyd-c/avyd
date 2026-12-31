@@ -61,6 +61,22 @@ export class AssistantHistoryEntryDto {
  * `history: null` passes `@IsOptional()`, so the service must read it as
  * `dto.history ?? []` rather than iterating `dto.history` directly.
  */
+/**
+ * The owner's pick on a clarification card (سند §۵).
+ *
+ * `id` names the clarification turn, `optionId` the resolved row's UUID the
+ * card offered. The service re-validates both against the stored pending
+ * intent — expiry, membership and ownership — and resumes the interrupted
+ * tool call; a stale or foreign pick is a 400, never a guess.
+ */
+export class AssistantClarificationSelectionDto {
+  @IsUUID('all')
+  id: string;
+
+  @IsUUID('all')
+  optionId: string;
+}
+
 export class MessageAssistantDto {
   /** The owner's question, in their own words. Trimmed before validation. */
   @IsNotEmpty()
@@ -90,4 +106,14 @@ export class MessageAssistantDto {
   @IsString()
   @IsUUID('all')
   conversationId?: string;
+
+  /**
+   * A clarification pick to resume (see {@link AssistantClarificationSelectionDto}).
+   * The prompt still carries the owner's words for the transcript; the pick,
+   * not the prose, decides which row the interrupted call continues with.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AssistantClarificationSelectionDto)
+  clarification?: AssistantClarificationSelectionDto;
 }

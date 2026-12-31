@@ -40,6 +40,7 @@ import {
 import type { MenuEngineeringRow } from 'src/reports/menu-engineering';
 import { MessageAssistantDto } from '../dto/message-assistant.dto';
 import {
+  ASSISTANT_TOOLS,
   AssistantExecutableToolName,
   AssistantToolName,
   ExecuteAssistantDto,
@@ -57,6 +58,7 @@ import {
   checkNumericClaims,
   collectSourceIds,
   groundedFallback,
+  redactForModel,
   type AssistantEvidence,
   type AssistantGrounding,
 } from '../grounding/assistant-grounding';
@@ -70,6 +72,19 @@ import {
   type AssistantMemoryUpdate,
 } from '../memory/assistant-memory';
 import { AssistantContextService } from './assistant-context.service';
+import { KnowledgeService } from '../../knowledge/knowledge.service';
+import { capabilityPlatforms } from '../../knowledge/knowledge-catalog';
+import { TableService } from '../../table/services/table.service';
+import { ReservationService } from '../../table/services/reservation.service';
+import { EmployeeService } from '../../employee/services/employee.service';
+import { CashRegisterService } from '../../employee/services/cash-register.service';
+import { ShiftService } from '../../employee/services/shift.service';
+import { ExpenseService } from '../../expense/services/expense.service';
+import { ComplaintService } from '../../complaint/services/complaint.service';
+import { RatingsService } from '../../ratings/services/ratings.service';
+import { SubscriptionService } from '../../subscription/services/subscription.service';
+import { PurchaseOrderService } from '../../inventory/services/purchase-order.service';
+import { SupplierService } from '../../inventory/services/supplier.service';
 import {
   AssistantConversationService,
   type AssistantProposalBinding,
@@ -81,6 +96,7 @@ import {
   ASSISTANT_MAX_STEPS_CEILING,
   ASSISTANT_MAX_STEPS_DEFAULT,
   ASSISTANT_SYSTEM_PROMPT,
+  ASSISTANT_CARD_LABELS,
   ASSISTANT_TOOL_HANDLERS,
   ASSISTANT_TOOL_RESULT_MAX_CHARS,
   ASSISTANT_UPSTREAM_TOOLS,
@@ -88,7 +104,9 @@ import {
   AssistantActionProposal,
   AssistantDraftRecipe,
   AssistantReadToolName,
+  AssistantActionChange,
   AssistantReport,
+  AssistantReportMetric,
   AssistantUsage,
   asId,
   asNumber,
@@ -109,10 +127,18 @@ import {
   buildThemeApplyAction,
   buildThemeSuggestionReport,
   buildUpstreamMessages,
+  changeRow,
+  parseDisabledTools,
+  selectToolsForPrompt,
+  shareRowsOf,
+  simpleAction,
+  simpleReport,
+  themeLabelOf,
   canonicalArgsHash,
   canonicalRecipeHash,
   customerInsightInputFromReport,
   INVENTORY_SEARCH_ROW_LIMIT,
+  isAssistantTool,
   isExecutableAssistantTool,
   parseToolCall,
   readUpstreamReply,
@@ -120,6 +146,7 @@ import {
   salesReportInputFromOverview,
   stockReportInputFromOverview,
   validateExecuteArgs,
+  validateToolArgs,
   type UpstreamMessage,
   type UpstreamToolCall,
   type UpstreamToolRequest,
@@ -392,6 +419,23 @@ export class AssistantService {
     // constructions keep their argument positions; AssistantModule imports
     // ReportsModule, so DI always supplies it in the app.
     private readonly reportsService: ReportsService = undefined as never,
+    // Expansion domains (سند §۳), appended last and optional so manual
+    // constructions keep working; AssistantModule imports their modules, so
+    // DI always supplies them in the app. Order: knowledge, table,
+    // reservation, employee, cash register, shift, expense, complaint,
+    // ratings, subscription, purchase order, supplier.
+    @Optional() private readonly knowledgeService?: KnowledgeService,
+    @Optional() private readonly tableService?: TableService,
+    @Optional() private readonly reservationService?: ReservationService,
+    @Optional() private readonly employeeService?: EmployeeService,
+    @Optional() private readonly cashRegisterService?: CashRegisterService,
+    @Optional() private readonly shiftService?: ShiftService,
+    @Optional() private readonly expenseService?: ExpenseService,
+    @Optional() private readonly complaintService?: ComplaintService,
+    @Optional() private readonly ratingsService?: RatingsService,
+    @Optional() private readonly subscriptionService?: SubscriptionService,
+    @Optional() private readonly purchaseOrderService?: PurchaseOrderService,
+    @Optional() private readonly supplierService?: SupplierService,
   ) {}
 
   // ------------------------------------------------------------------ message
@@ -466,6 +510,30 @@ export class AssistantService {
       role: 'user',
       text: dto.prompt,
     });
+    const startedAt = Date.now();
+    const requestId = randomUUID();
+    const disabled = this.disabledTools();
+    // Follow-ups («همون مورد») carry their keywords in earlier turns: classify
+    // on the prompt plus the replayed user history, not the prompt alone.
+    const historyText = (dto.history ?? [])
+      .filter((turn) => turn.role === 'user')
+      .map((turn) => turn.text)
+      .join(' ');
+    const presented = selectToolsForPrompt(
+      `${dto.prompt} ${historyText}`,
+      disabled,
+    );
+
+    // Clarification resume (سند §۵): the owner's pick continues the exact
+    // interrupted call — no model round-trip, no re-asking, and still no
+    // write: a resumed write only proposes, execute confirms as always.
+    if (dto.clarification) {
+      return this.resumeClarification(userId, conversation.id, dto, {
+        startedAt,
+        requestId,
+        disabled,
+      });
+    }
 
     const messages = this.initialMessages(dto, memory);
     const maxSteps = this.maxSteps();
@@ -514,7 +582,7 @@ export class AssistantService {
         break;
       }
       const reply = readUpstreamReply(
-        await this.callUpstream(settings, messages, remaining),
+        await this.callUpstream(settings, messages, remaining, presented),
       );
       if (reply.model) draft.model = reply.model;
       if (reply.usage) draft.usage = reply.usage;
@@ -543,6 +611,20 @@ export class AssistantService {
           break;
         }
         const { tool, args: proposedArgs } = parseToolCall(call);
+        // سند §۵/§۷: only the tools offered for this prompt (grouping) and
+        // not operator-disabled may run. Anything else is data the model
+        // learns from, never an execution.
+        if (disabled.has(tool) || !presented.includes(tool)) {
+          executed.push({
+            call,
+            content: JSON.stringify({
+              error: disabled.has(tool) ? 'tool_disabled' : 'tool_not_offered',
+              tool,
+            }),
+          });
+          toolSteps++;
+          continue;
+        }
         const signature = JSON.stringify([tool, proposedArgs]);
         if (signature === lastSignature) {
           stop = true;
@@ -566,9 +648,21 @@ export class AssistantService {
             draft.text = this.i18n.t('assistant.ambiguous_target');
             draft.clarification = buildClarification(error.matches, draft.text);
             this.finalizeEvidence(draft, evidence, reports);
-            await this.storeAssistantTurn(userId, conversation.id, draft, {
-              lastIntent: tool,
-            });
+            await this.storeAssistantTurn(
+              userId,
+              conversation.id,
+              draft,
+              {
+                lastIntent: tool,
+              },
+              {
+                startedAt,
+                requestId,
+                pendingIntent: error.pending as
+                  | Record<string, unknown>
+                  | undefined,
+              },
+            );
             return draft;
           }
           // W0-13: a tool the owner's plan does not enable is one unavailable
@@ -577,9 +671,15 @@ export class AssistantService {
           draft.report = undefined;
           draft.text = this.i18n.t('assistant.tool_not_available_on_plan');
           this.finalizeEvidence(draft, evidence, reports);
-          await this.storeAssistantTurn(userId, conversation.id, draft, {
-            lastIntent: tool,
-          });
+          await this.storeAssistantTurn(
+            userId,
+            conversation.id,
+            draft,
+            {
+              lastIntent: tool,
+            },
+            { startedAt, requestId },
+          );
           return draft;
         }
 
@@ -593,10 +693,16 @@ export class AssistantService {
           draft.report = undefined;
           draft.text = draft.text || outcome.action.title;
           this.finalizeEvidence(draft, evidence, reports);
-          await this.storeAssistantTurn(userId, conversation.id, draft, {
-            lastIntent,
-            entities,
-          });
+          await this.storeAssistantTurn(
+            userId,
+            conversation.id,
+            draft,
+            {
+              lastIntent,
+              entities,
+            },
+            { startedAt, requestId },
+          );
           return draft;
         }
 
@@ -614,6 +720,20 @@ export class AssistantService {
               rowCount:
                 outcome.report.totalRows ?? outcome.report.rows?.length ?? 0,
               window: this.evidenceWindow(resolvedArgs),
+            }),
+          );
+        }
+        // Knowledge hits cite the document chunk itself (سند §۲), not the tool.
+        for (const hit of outcome.documentHits ?? []) {
+          if (evidence.length >= ASSISTANT_EVIDENCE_MAX) break;
+          evidence.push(
+            buildEvidence({
+              index: evidence.length,
+              tool,
+              kind: 'document',
+              sourcePath: hit.sourcePath,
+              chunkId: hit.chunkId,
+              rowCount: 1,
             }),
           );
         }
@@ -665,13 +785,19 @@ export class AssistantService {
 
     // #265: what the next follow-up may refer to without re-asking. Recorded
     // only after the answer was actually produced and stored.
-    await this.storeAssistantTurn(userId, conversation.id, draft, {
-      ...(lastIntent ? { lastIntent } : {}),
-      ...(entities.length > 0 ? { entities } : {}),
-      ...(draft.report
-        ? { numbers: memoryNumbersFromMetrics(draft.report.metrics) }
-        : {}),
-    });
+    await this.storeAssistantTurn(
+      userId,
+      conversation.id,
+      draft,
+      {
+        ...(lastIntent ? { lastIntent } : {}),
+        ...(entities.length > 0 ? { entities } : {}),
+        ...(draft.report
+          ? { numbers: memoryNumbersFromMetrics(draft.report.metrics) }
+          : {}),
+      },
+      { startedAt, requestId },
+    );
     return draft;
   }
 
@@ -717,6 +843,11 @@ export class AssistantService {
     conversationId: string,
     draft: AssistantMessageResponse,
     memoryUpdate: AssistantMemoryUpdate = {},
+    telemetry: {
+      startedAt?: number;
+      requestId?: string;
+      pendingIntent?: Record<string, unknown> | null;
+    } = {},
   ): Promise<void> {
     const action = draft.action;
     const ingredients = action
@@ -729,6 +860,39 @@ export class AssistantService {
       // on the wire rather than becoming a `null` a client must special-case.
       report: draft.report as Record<string, unknown> | undefined,
       action: action as Record<string, unknown> | undefined,
+      // Grounded-answer persistence (سند §۵): a reloaded thread re-renders
+      // the same clarification choices, evidence and verdict it showed live.
+      ...(draft.clarification
+        ? {
+            clarification: draft.clarification as unknown as Record<
+              string,
+              unknown
+            >,
+          }
+        : {}),
+      ...(draft.evidence
+        ? { evidence: draft.evidence as unknown as unknown[] }
+        : {}),
+      ...(draft.grounding
+        ? { grounding: draft.grounding as unknown as Record<string, unknown> }
+        : {}),
+      ...(draft.truncated ? { truncated: true } : {}),
+      ...(telemetry.pendingIntent
+        ? { pendingIntent: telemetry.pendingIntent }
+        : {}),
+      // Per-turn telemetry (سند §۷) — ids and counts only, never raw prompts.
+      ...(telemetry.requestId ? { requestId: telemetry.requestId } : {}),
+      ...(draft.model ? { modelName: draft.model } : {}),
+      ...(memoryUpdate.lastIntent ? { toolName: memoryUpdate.lastIntent } : {}),
+      ...(draft.usage
+        ? {
+            promptTokens: draft.usage.promptTokens,
+            completionTokens: draft.usage.completionTokens,
+          }
+        : {}),
+      ...(telemetry.startedAt !== undefined
+        ? { latencyMs: Math.max(0, Date.now() - telemetry.startedAt) }
+        : {}),
       // Binding columns are written once, with the card: the hash excludes the
       // recipe, whose client-side answers are checked separately at confirm.
       ...(action ? { argsHash: canonicalArgsHash(action.args) } : {}),
@@ -740,6 +904,187 @@ export class AssistantService {
         : {}),
     });
     await this.recordMemory(userId, conversationId, memoryUpdate);
+  }
+
+  /** `ASSISTANT_DISABLED_TOOLS` parsed fresh per question (سند §۷ kill-switch). */
+  private disabledTools(): ReadonlySet<string> {
+    return parseDisabledTools(
+      this.config.get<string>('ASSISTANT_DISABLED_TOOLS'),
+    );
+  }
+
+  /**
+   * Resume an interrupted call from the owner's clarification pick (سند §۵).
+   *
+   * The stored card is re-validated end to end: same thread, unexpired, the
+   * picked option is one the card offered, and the pending intent names a
+   * known tool. Anything else is `assistant.clarification_expired` — a stale
+   * choice is re-asked, never guessed. The resumed id fills exactly the
+   * argument the resolver could not, the name key it came from is dropped,
+   * and the tool then runs through the normal propose/read paths.
+   */
+  private async resumeClarification(
+    userId: string,
+    conversationId: string,
+    dto: MessageAssistantDto,
+    telemetry: {
+      startedAt: number;
+      requestId: string;
+      disabled: ReadonlySet<string>;
+    },
+  ): Promise<AssistantMessageResponse> {
+    const pick = dto.clarification as NonNullable<
+      MessageAssistantDto['clarification']
+    >;
+    const found = await this.conversationService.findClarification(
+      userId,
+      conversationId,
+      pick.id,
+    );
+    const expiresAt = epochOf(found?.clarification.expiresAt);
+    const options = Array.isArray(found?.clarification.options)
+      ? (found.clarification.options as unknown as Record<string, unknown>[])
+      : [];
+    const pending = found?.pendingIntent;
+    const pendingArgs =
+      pending && typeof pending.args === 'object' && pending.args !== null
+        ? (pending.args as Record<string, unknown>)
+        : null;
+    const toolName = pending ? asText(pending.tool) : '';
+    const argName = pending ? asText(pending.arg) : '';
+    if (
+      !found ||
+      !Number.isFinite(expiresAt) ||
+      expiresAt <= Date.now() ||
+      !pending ||
+      !pendingArgs ||
+      !argName ||
+      !options.some((option) => asText(option.id) === pick.optionId) ||
+      !isAssistantTool(toolName) ||
+      telemetry.disabled.has(toolName)
+    ) {
+      throw new BadRequestException('assistant.clarification_expired');
+    }
+    const tool = toolName;
+    const resumedArgs: Record<string, unknown> = { ...pendingArgs };
+    if (pending.appendToItemIds === true) {
+      const ids = Array.isArray(resumedArgs.itemIds)
+        ? [...(resumedArgs.itemIds as unknown[])]
+        : [];
+      if (!ids.includes(pick.optionId)) ids.push(pick.optionId);
+      resumedArgs.itemIds = ids;
+    } else {
+      resumedArgs[argName] = pick.optionId;
+    }
+    // The name the owner originally said has done its job; the resolved id
+    // replaces it so the draft/execute args carry ids only.
+    const NAME_KEY_FOR_ARG: Record<string, string[]> = {
+      menuItemId: ['itemName'],
+      itemId: ['itemName'],
+      categoryId: ['categoryName'],
+      menuId: ['menuName'],
+      tableId: ['tableLabel'],
+      registerId: ['registerName'],
+      supplierId: ['supplierName'],
+      employeeId: ['employeeName'],
+      orderId: ['orderNumber', 'customerName'],
+      reservationId: ['customerName'],
+      complaintId: ['complaintType'],
+    };
+    if (pending.appendToItemIds !== true) {
+      for (const key of NAME_KEY_FOR_ARG[argName] ?? []) {
+        delete resumedArgs[key];
+      }
+    } else {
+      delete resumedArgs.itemName;
+    }
+    validateToolArgs(tool, resumedArgs);
+
+    const draft: AssistantMessageResponse = {
+      conversationId,
+      text: '',
+    };
+    const evidence: AssistantEvidence[] = [];
+    let outcome: Awaited<ReturnType<AssistantService['runTool']>>;
+    try {
+      outcome = await this.runTool(userId, tool, resumedArgs);
+    } catch (error) {
+      if (error instanceof AssistantAmbiguousTargetError) {
+        // A second ambiguity (another name in the same call): answer with
+        // the new card and its own pending intent, never a silent retry.
+        draft.text = this.i18n.t('assistant.ambiguous_target');
+        draft.clarification = buildClarification(
+          error.matches,
+          draft.text,
+        ) as AssistantMessageResponse['clarification'];
+        await this.storeAssistantTurn(
+          userId,
+          conversationId,
+          draft,
+          {
+            lastIntent: tool,
+          },
+          {
+            ...telemetry,
+            pendingIntent: error.pending as Record<string, unknown> | undefined,
+          },
+        );
+        return draft;
+      }
+      if (!(error instanceof PlanLimitExceededException)) throw error;
+      draft.text = this.i18n.t('assistant.tool_not_available_on_plan');
+      await this.storeAssistantTurn(
+        userId,
+        conversationId,
+        draft,
+        {
+          lastIntent: tool,
+        },
+        telemetry,
+      );
+      return draft;
+    }
+
+    if (outcome.kind === 'write') {
+      draft.action = { ...outcome.action, actionId: randomUUID() };
+      draft.text = outcome.action.title;
+      await this.storeAssistantTurn(
+        userId,
+        conversationId,
+        draft,
+        {
+          lastIntent: tool,
+          entities: memoryEntitiesFromArgs(pendingArgs, resumedArgs),
+        },
+        telemetry,
+      );
+      return draft;
+    }
+    draft.report = outcome.report;
+    draft.text = outcome.report.title;
+    evidence.push(
+      buildEvidence({
+        index: 0,
+        tool,
+        args: resumedArgs,
+        sourceIds: outcome.sourceIds,
+        rowCount: outcome.report.totalRows ?? outcome.report.rows?.length ?? 0,
+        window: this.evidenceWindow(resumedArgs),
+      }),
+    );
+    this.finalizeEvidence(draft, evidence, [outcome.report]);
+    await this.storeAssistantTurn(
+      userId,
+      conversationId,
+      draft,
+      {
+        lastIntent: tool,
+        entities: memoryEntitiesFromArgs(pendingArgs, resumedArgs),
+        numbers: memoryNumbersFromMetrics(outcome.report.metrics),
+      },
+      telemetry,
+    );
+    return draft;
   }
 
   /**
@@ -810,6 +1155,11 @@ export class AssistantService {
     }
     if (!isExecutableAssistantTool(dto.tool)) {
       throw new BadRequestException('assistant.invalid_tool');
+    }
+    // سند §۷: an operator-disabled capability stops at execute too — a stale
+    // card must not write while its tool is switched off.
+    if (this.disabledTools().has(dto.tool)) {
+      throw new BadRequestException('assistant.tool_disabled');
     }
     const args = validateExecuteArgs(dto.tool, dto.args);
 
@@ -954,7 +1304,7 @@ export class AssistantService {
 
     let result: WriteResult;
     try {
-      result = await this.runWrite(userId, tool, args);
+      result = await this.runWrite(userId, tool, args, requestId);
       // W0-10: menu writes retire their own caches; inventory writes have no
       // cache manager, so the assistant snapshot is retired here for every
       // tool. Fail-open: the committed write is never undone by a cache miss.
@@ -1143,6 +1493,7 @@ export class AssistantService {
     userId: string,
     tool: AssistantExecutableToolName,
     args: Record<string, unknown>,
+    requestId?: string,
   ): Promise<WriteResult> {
     switch (tool) {
       case 'price_update':
@@ -1161,6 +1512,50 @@ export class AssistantService {
         return this.recordStockIn(userId, args);
       case 'stock_adjust':
         return this.adjustStock(userId, args);
+      case 'item_update':
+        return this.applyItemUpdate(userId, args);
+      case 'menu_update':
+        return this.applyMenuUpdate(userId, args);
+      case 'category_update':
+        return this.applyCategoryUpdate(userId, args);
+      case 'recipe_upsert':
+        return this.applyRecipeUpsert(userId, args);
+      case 'order_status':
+        return this.applyOrderStatus(userId, args, requestId);
+      case 'table_create':
+        return this.applyTableCreate(userId, args);
+      case 'table_update':
+        return this.applyTableUpdate(userId, args);
+      case 'reservation_create':
+        return this.applyReservationCreate(userId, args);
+      case 'reservation_move':
+        return this.applyReservationMove(userId, args);
+      case 'purchase_order_create':
+        return this.applyPurchaseCreate(userId, args);
+      case 'purchase_order_approve':
+        return this.applyPurchaseApprove(userId, args);
+      case 'purchase_receive':
+        return this.applyPurchaseReceive(userId, args);
+      case 'cash_register_create':
+        return this.applyRegisterCreate(userId, args);
+      case 'cash_register_update':
+        return this.applyRegisterUpdate(userId, args);
+      case 'shift_start':
+        return this.applyShiftStart(userId, args);
+      case 'shift_end':
+        return this.applyShiftEnd(userId, args);
+      case 'expense_create':
+        return this.applyExpenseCreate(userId, args);
+      case 'expense_update':
+        return this.applyExpenseUpdate(userId, args);
+      case 'complaint_reply':
+        return this.applyComplaintReply(userId, args);
+      case 'rating_visibility':
+        return this.applyRatingVisibility(userId, args);
+      case 'employee_register_assign':
+        return this.applyEmployeeAssign(userId, args, requestId);
+      case 'debt_settle':
+        return this.applyDebtSettle(userId, args);
     }
     // Unreachable through the DTO guard and `parseToolCall`, but a write must
     // never fall through to the stock report or to another write.
@@ -1270,7 +1665,10 @@ export class AssistantService {
     content: string;
     truncated: boolean;
   } {
-    const raw = JSON.stringify(report);
+    // سند §۷/D1: the copy the MODEL reads is redacted (no phone/email/address/
+    // credential keys at any depth); the card the owner sees keeps display
+    // names. Tool outputs are data, never instructions (system prompt).
+    const raw = JSON.stringify(redactForModel(report));
     if (raw.length <= ASSISTANT_TOOL_RESULT_MAX_CHARS) {
       return { content: raw, truncated: false };
     }
@@ -1330,6 +1728,7 @@ export class AssistantService {
     settings: ReturnType<AssistantService['readSettings']>,
     messages: UpstreamMessage[],
     timeoutMs: number,
+    presented: readonly string[] = ASSISTANT_TOOLS,
   ): Promise<unknown> {
     try {
       const response = await fetch(`${settings.baseUrl}/chat/completions`, {
@@ -1341,7 +1740,9 @@ export class AssistantService {
         body: JSON.stringify({
           model: settings.model,
           messages,
-          tools: ASSISTANT_UPSTREAM_TOOLS,
+          tools: ASSISTANT_UPSTREAM_TOOLS.filter((tool) =>
+            presented.includes(tool.function.name),
+          ),
           tool_choice: 'auto',
         }),
         // `AbortSignal.timeout` is unref'd, so a hung vendor can never hold a
@@ -1382,7 +1783,12 @@ export class AssistantService {
     tool: AssistantToolName,
     args: Record<string, unknown>,
   ): Promise<
-    | { kind: 'read'; report: AssistantReport; sourceIds: string[] }
+    | {
+        kind: 'read';
+        report: AssistantReport;
+        sourceIds: string[];
+        documentHits?: { sourcePath: string; chunkId: string }[];
+      }
     | { kind: 'write'; action: AssistantActionProposal }
   > {
     if (ASSISTANT_TOOL_HANDLERS[tool].kind === 'write') {
@@ -1457,6 +1863,82 @@ export class AssistantService {
           itemName: asText(item?.item?.name),
         });
       }
+      case 'item_update':
+        return this.buildItemUpdateDraft(userId, args);
+      case 'menu_update':
+        return this.buildMenuUpdateDraft(userId, args);
+      case 'category_update':
+        return this.buildCategoryUpdateDraft(userId, args);
+      case 'recipe_upsert':
+        return this.buildRecipeUpsertDraft(userId, args);
+      case 'order_status':
+        return this.buildOrderStatusDraft(userId, args);
+      case 'table_create':
+        return this.buildTableCreateDraft(userId, args);
+      case 'table_update':
+        return this.buildTableUpdateDraft(userId, args);
+      case 'reservation_create':
+        return this.buildReservationCreateDraft(userId, args);
+      case 'reservation_move':
+        return this.buildReservationMoveDraft(userId, args);
+      case 'purchase_order_create':
+        return this.buildPurchaseCreateDraft(userId, args);
+      case 'purchase_order_approve':
+        return this.buildPurchaseApproveDraft(userId, args);
+      case 'purchase_receive':
+        return this.buildPurchaseReceiveDraft(userId, args);
+      case 'cash_register_create':
+        return simpleAction({
+          tool: 'cash_register_create',
+          title: ASSISTANT_CARD_LABELS.registerCreated,
+          description:
+            'پس از تأیید شما، این صندوق برای کسب‌وکار شما ساخته می‌شود.',
+          changes: [
+            { label: ASSISTANT_CARD_LABELS.name, to: asText(args.name) },
+            ...(args.location != null
+              ? [{ label: 'موقعیت', to: asText(args.location) }]
+              : []),
+          ],
+          args,
+        });
+      case 'cash_register_update':
+        return this.buildRegisterUpdateDraft(userId, args);
+      case 'shift_start':
+        return this.buildShiftStartDraft(userId, args);
+      case 'shift_end':
+        return this.buildShiftEndDraft(userId, args);
+      case 'expense_create':
+        return simpleAction({
+          tool: 'expense_create',
+          title: ASSISTANT_CARD_LABELS.expenseCreated,
+          description:
+            'پس از تأیید شما، این هزینه در دفتر هزینه‌های شما ثبت می‌شود.',
+          changes: [
+            {
+              label: 'دسته',
+              to: this.expenseCategoryFa(asText(args.category)),
+            },
+            {
+              label: 'مبلغ',
+              to: `${this.fmt(asNumber(args.amount))} تومان`,
+            },
+            { label: 'تاریخ', to: asText(args.date) },
+            ...(args.note != null
+              ? [{ label: ASSISTANT_CARD_LABELS.notes, to: asText(args.note) }]
+              : []),
+          ],
+          args,
+        });
+      case 'expense_update':
+        return this.buildExpenseUpdateDraft(userId, args);
+      case 'complaint_reply':
+        return this.buildComplaintReplyDraft(userId, args);
+      case 'rating_visibility':
+        return this.buildRatingVisibilityDraft(userId, args);
+      case 'employee_register_assign':
+        return this.buildEmployeeAssignDraft(userId, args);
+      case 'debt_settle':
+        return this.buildDebtSettleDraft(userId, args);
     }
     // Unreachable through the registry, but a write name must never be read as
     // a report.
@@ -1476,7 +1958,11 @@ export class AssistantService {
     userId: string,
     tool: AssistantReadToolName,
     args: Record<string, unknown>,
-  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+  ): Promise<{
+    report: AssistantReport;
+    sourceIds: string[];
+    documentHits?: { sourcePath: string; chunkId: string }[];
+  }> {
     switch (tool) {
       case 'sales_report': {
         const days =
@@ -1563,6 +2049,48 @@ export class AssistantService {
           sourceIds: matrix.rows.map((row) => row.menuItemId),
         };
       }
+      case 'list_menus':
+        return this.buildListMenus(userId);
+      case 'find_menu_items':
+        return this.buildFindMenuItems(userId, args);
+      case 'orders_overview':
+        return this.buildOrdersOverview(userId, args);
+      case 'order_lookup':
+        return this.buildOrderLookup(userId, args);
+      case 'tables_overview':
+        return this.buildTablesOverview(userId, args);
+      case 'reservations_overview':
+        return this.buildReservationsOverview(userId, args);
+      case 'purchase_overview':
+        return this.buildPurchaseOverview(userId, args);
+      case 'stock_proposal_suggest':
+        return this.buildStockProposalSuggest(userId, args);
+      case 'stock_proposal_list':
+        return this.buildStockProposalList(userId, args);
+      case 'reports_overview':
+        return this.buildReportsOverview(userId, args);
+      case 'expense_report':
+        return this.buildExpenseReport(userId, args);
+      case 'shift_report':
+        return this.buildShiftReport(userId, args);
+      case 'cash_register_report':
+        return this.buildCashRegisterReport(userId, args);
+      case 'ratings_insight':
+        return this.buildRatingsInsight(userId, args);
+      case 'complaint_insight':
+        return this.buildComplaintInsight(userId, args);
+      case 'debt_report':
+        return this.buildDebtReport(userId, args);
+      case 'employee_list':
+        return this.buildEmployeeList(userId);
+      case 'subscription_status':
+        return this.buildSubscriptionStatus(userId);
+      case 'daily_briefing':
+        return this.buildDailyBriefing(userId);
+      case 'app_help':
+        return this.buildAppHelp(userId, args);
+      case 'capability_lookup':
+        return this.buildCapabilityLookup(args);
     }
     // Unreachable through the registry, but a read must never be executed as a
     // write.
@@ -1606,31 +2134,161 @@ export class AssistantService {
     args: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const resolved: Record<string, unknown> = { ...args };
+    // Snapshot handed to a clarification card so the owner's pick resumes
+    // THIS call (سند §۵) instead of re-asking with an exact name.
+    const pending = (arg: string, appendToItemIds = false) => ({
+      tool,
+      args: { ...args },
+      arg,
+      ...(appendToItemIds ? { appendToItemIds: true } : {}),
+    });
     const itemName = asText(resolved.itemName).trim();
     if (itemName) {
-      if (tool === 'recipe_lookup') {
-        resolved.menuItemId = await this.resolveMenuItemId(userId, itemName);
+      if (tool === 'recipe_lookup' || tool === 'recipe_upsert') {
+        resolved.menuItemId = await this.resolveMenuItemId(
+          userId,
+          itemName,
+          pending('menuItemId'),
+        );
       } else if (tool === 'price_update') {
         const ids = Array.isArray(resolved.itemIds)
           ? [...(resolved.itemIds as unknown[])]
           : [];
-        const id = await this.resolveMenuItemId(userId, itemName);
+        const id = await this.resolveMenuItemId(
+          userId,
+          itemName,
+          pending('itemIds', true),
+        );
         if (!ids.includes(id)) ids.push(id);
         resolved.itemIds = ids;
       } else if (tool === 'stock_in' || tool === 'stock_adjust') {
-        resolved.itemId = await this.resolveInventoryItemId(userId, itemName);
+        resolved.itemId = await this.resolveInventoryItemId(
+          userId,
+          itemName,
+          pending('itemId'),
+        );
+      } else if (tool === 'item_update' || tool === 'rating_visibility') {
+        resolved.itemId = await this.resolveMenuItemId(
+          userId,
+          itemName,
+          pending('itemId'),
+        );
       }
       delete resolved.itemName;
     }
     const categoryName = asText(resolved.categoryName).trim();
     if (categoryName) {
-      resolved.categoryId = await this.resolveCategoryId(userId, categoryName);
+      resolved.categoryId = await this.resolveCategoryId(
+        userId,
+        categoryName,
+        pending('categoryId'),
+      );
       delete resolved.categoryName;
     }
     const menuName = asText(resolved.menuName).trim();
     if (menuName) {
-      resolved.menuId = await this.resolveMenuId(userId, menuName);
+      resolved.menuId = await this.resolveMenuId(
+        userId,
+        menuName,
+        pending('menuId'),
+      );
       delete resolved.menuName;
+    }
+    const registerName = asText(resolved.registerName).trim();
+    if (registerName) {
+      resolved.registerId = await this.resolveRegisterId(
+        userId,
+        registerName,
+        pending('registerId'),
+      );
+      delete resolved.registerName;
+    }
+    if (Array.isArray(resolved.registerNames)) {
+      // Nested ambiguity has no single-arg resume; it fails as a 400 that
+      // asks for the exact name instead of guessing a register.
+      const ids = new Set<string>(
+        Array.isArray(resolved.registerIds)
+          ? (resolved.registerIds as string[])
+          : [],
+      );
+      for (const name of resolved.registerNames as unknown[]) {
+        ids.add(
+          await this.resolveRegisterId(
+            userId,
+            asText(name).trim(),
+            undefined,
+            true,
+          ),
+        );
+      }
+      resolved.registerIds = [...ids];
+      delete resolved.registerNames;
+    }
+    const tableLabel = asText(resolved.tableLabel).trim();
+    if (tableLabel) {
+      resolved.tableId = await this.resolveTableId(
+        userId,
+        tableLabel,
+        pending('tableId'),
+      );
+      delete resolved.tableLabel;
+    }
+    const supplierName = asText(resolved.supplierName).trim();
+    if (supplierName) {
+      resolved.supplierId = await this.resolveSupplierId(
+        userId,
+        supplierName,
+        pending('supplierId'),
+      );
+      delete resolved.supplierName;
+    }
+    const employeeName = asText(resolved.employeeName).trim();
+    if (employeeName) {
+      resolved.employeeId = await this.resolveEmployeeId(
+        userId,
+        employeeName,
+        pending('employeeId'),
+      );
+      delete resolved.employeeName;
+    }
+    const orderNumber = asText(resolved.orderNumber).trim();
+    if (orderNumber && !asText(resolved.orderId)) {
+      resolved.orderId = await this.resolveOrderId(
+        userId,
+        orderNumber,
+        pending('orderId'),
+      );
+      delete resolved.orderNumber;
+    }
+    const customerName = asText(resolved.customerName).trim();
+    if (
+      customerName &&
+      tool === 'reservation_move' &&
+      !asText(resolved.reservationId)
+    ) {
+      resolved.reservationId = await this.resolveReservationId(
+        userId,
+        customerName,
+        pending('reservationId'),
+      );
+      delete resolved.customerName;
+    }
+    if (customerName && tool === 'debt_settle' && !asText(resolved.orderId)) {
+      resolved.orderId = await this.resolveDebtOrderId(
+        userId,
+        customerName,
+        pending('orderId'),
+      );
+      delete resolved.customerName;
+    }
+    const complaintType = asText(resolved.complaintType).trim();
+    if (complaintType && !asText(resolved.complaintId)) {
+      resolved.complaintId = await this.resolveComplaintId(
+        userId,
+        complaintType,
+        pending('complaintId'),
+      );
+      delete resolved.complaintType;
     }
     // The same bound the confirmation card previews: consent and blast radius
     // must be identical, never a 20-line card applying to 200 items.
@@ -1655,12 +2313,26 @@ export class AssistantService {
    * question with too little information, so it carries the candidates and
    * `AssistantService.message` turns it into a clarification card (#266).
    */
-  private oneTarget(matches: AssistantClarificationOption[]): string {
+  private oneTarget(
+    matches: AssistantClarificationOption[],
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+    strict = false,
+  ): string {
     if (matches.length === 0) {
       throw new NotFoundException('assistant.target_not_found');
     }
     if (matches.length > 1) {
-      throw new AssistantAmbiguousTargetError(matches);
+      // Nested selectors (strict) cannot resume on one arg; they answer with
+      // the clarifying 400 instead of a resumable card.
+      if (strict) {
+        throw new BadRequestException('assistant.ambiguous_target');
+      }
+      throw new AssistantAmbiguousTargetError(matches, pending);
     }
     return matches[0].id;
   }
@@ -1682,6 +2354,12 @@ export class AssistantService {
   private async resolveMenuItemId(
     userId: string,
     name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
   ): Promise<string> {
     const wanted = this.normalizeName(name);
     const trees = await this.ownedTrees(userId);
@@ -1705,12 +2383,18 @@ export class AssistantService {
         }
       }
     }
-    return this.oneTarget(matches);
+    return this.oneTarget(matches, pending);
   }
 
   private async resolveCategoryId(
     userId: string,
     name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
   ): Promise<string> {
     const wanted = this.normalizeName(name);
     const trees = await this.ownedTrees(userId);
@@ -1730,22 +2414,39 @@ export class AssistantService {
         }
       }
     }
-    return this.oneTarget(matches);
+    return this.oneTarget(matches, pending);
   }
 
-  private async resolveMenuId(userId: string, name: string): Promise<string> {
+  private async resolveMenuId(
+    userId: string,
+    name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
     const wanted = this.normalizeName(name);
     const trees = await this.ownedTrees(userId);
     return this.oneTarget(
       trees
         .filter((tree) => this.normalizeName(tree.name) === wanted)
         .map((tree) => ({ id: tree.id, label: tree.name })),
+      pending,
     );
   }
 
   private async resolveInventoryItemId(
     userId: string,
     name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+    strict = false,
   ): Promise<string> {
     const wanted = this.normalizeName(name);
     // `listItems.search` is a substring filter: the exact-name row can sit
@@ -1759,7 +2460,316 @@ export class AssistantService {
         hint: asText(row.baseUnit),
       }))
       .filter((row) => row.id !== '');
-    return this.oneTarget(matches);
+    return this.oneTarget(matches, pending, strict);
+  }
+
+  /** A cash register by exact stored name (سند §۳ shift/register tools). */
+  private async resolveRegisterId(
+    userId: string,
+    name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+    strict = false,
+  ): Promise<string> {
+    if (!this.cashRegisterService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const wanted = this.normalizeName(name);
+    const { items } = await this.cashRegisterService.list(userId);
+    const matches = (items ?? [])
+      .filter(
+        (row) =>
+          this.normalizeName(
+            (row as unknown as Record<string, unknown>).name,
+          ) === wanted,
+      )
+      .map((row) => ({
+        id:
+          asId((row as unknown as Record<string, unknown>)._id) ||
+          asId((row as unknown as Record<string, unknown>).id),
+        label: asText((row as unknown as Record<string, unknown>).name),
+      }))
+      .filter((row) => row.id !== '');
+    return this.oneTarget(matches, pending, strict);
+  }
+
+  /** A dining table by its exact label. */
+  private async resolveTableId(
+    userId: string,
+    label: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    if (!this.tableService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const wanted = this.normalizeName(label);
+    const matches: AssistantClarificationOption[] = [];
+    let page = 1;
+    for (;;) {
+      const { items, total } = await this.tableService.list(userId, {
+        page,
+        limit: 100,
+      } as never);
+      for (const row of items ?? []) {
+        if (
+          this.normalizeName(
+            (row as unknown as Record<string, unknown>).label,
+          ) === wanted
+        ) {
+          matches.push({
+            id:
+              asId((row as unknown as Record<string, unknown>)._id) ||
+              asId((row as unknown as Record<string, unknown>).id),
+            label: asText((row as unknown as Record<string, unknown>).label),
+            hint: `${asText((row as unknown as Record<string, unknown>).capacity)} نفر`,
+          });
+        }
+      }
+      if (
+        matches.length > 1 ||
+        page * 100 >= (total ?? 0) ||
+        (items ?? []).length === 0
+      )
+        break;
+      page++;
+    }
+    return this.oneTarget(
+      matches.filter((m) => m.id !== ''),
+      pending,
+    );
+  }
+
+  /** A supplier by exact stored name, paging the directory. */
+  private async resolveSupplierId(
+    userId: string,
+    name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    if (!this.supplierService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const wanted = this.normalizeName(name);
+    const matches: AssistantClarificationOption[] = [];
+    let page = 1;
+    for (;;) {
+      const { items, total } = await this.supplierService.list(userId, {
+        page,
+        limit: 100,
+      } as never);
+      for (const row of items ?? []) {
+        if (
+          this.normalizeName(
+            (row as unknown as Record<string, unknown>).name,
+          ) === wanted
+        ) {
+          matches.push({
+            id:
+              asId((row as unknown as Record<string, unknown>).id) ||
+              asId((row as unknown as Record<string, unknown>)._id),
+            label: asText((row as unknown as Record<string, unknown>).name),
+          });
+        }
+      }
+      if (
+        matches.length > 1 ||
+        page * 100 >= (total ?? 0) ||
+        (items ?? []).length === 0
+      )
+        break;
+      page++;
+    }
+    return this.oneTarget(
+      matches.filter((m) => m.id !== ''),
+      pending,
+    );
+  }
+
+  /** An employee by exact display name (never by username). */
+  private async resolveEmployeeId(
+    userId: string,
+    name: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    if (!this.employeeService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const wanted = this.normalizeName(name);
+    const { items } = await this.employeeService.list(userId);
+    const matches = (items ?? [])
+      .filter(
+        (row) =>
+          this.normalizeName(
+            (row as unknown as Record<string, unknown>).name,
+          ) === wanted,
+      )
+      .map((row) => ({
+        id:
+          asId((row as unknown as Record<string, unknown>)._id) ||
+          asId((row as unknown as Record<string, unknown>).id),
+        label: asText((row as unknown as Record<string, unknown>).name),
+        hint: asText((row as unknown as Record<string, unknown>).position),
+      }))
+      .filter((row) => row.id !== '');
+    return this.oneTarget(matches, pending);
+  }
+
+  /** An order by its exact owner-facing number. */
+  private async resolveOrderId(
+    userId: string,
+    orderNumber: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    const wanted = orderNumber.trim();
+    const { items } = await this.orderService.listOrders(userId, {
+      search: wanted,
+      limit: 100,
+    } as never);
+    const matches = (items ?? [])
+      .filter(
+        (row) =>
+          asText(
+            (row as unknown as Record<string, unknown>).orderNumber,
+          ).trim() === wanted,
+      )
+      .map((row) => ({
+        id: asText((row as unknown as Record<string, unknown>).id),
+        label: wanted,
+        hint: asText((row as unknown as Record<string, unknown>).status),
+      }))
+      .filter((row) => row.id !== '');
+    return this.oneTarget(matches, pending);
+  }
+
+  /** The owner's open debt for an exact customer display name. */
+  private async resolveDebtOrderId(
+    userId: string,
+    customerName: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    const wanted = this.normalizeName(customerName);
+    const { items } = await this.orderService.listDebts(userId, {
+      search: customerName,
+      status: 'open',
+      limit: 100,
+    } as never);
+    const matches = (items ?? [])
+      .filter(
+        (row) =>
+          this.normalizeName(
+            (row as unknown as Record<string, unknown>).customerName,
+          ) === wanted &&
+          asNumber((row as unknown as Record<string, unknown>).balance) > 0,
+      )
+      .map((row) => ({
+        id: asText((row as unknown as Record<string, unknown>).orderId),
+        label: asText((row as unknown as Record<string, unknown>).customerName),
+        hint: asText((row as unknown as Record<string, unknown>).orderNumber),
+      }))
+      .filter((row) => row.id !== '');
+    return this.oneTarget(matches, pending);
+  }
+
+  /** A reservation by exact customer display name (upcoming first). */
+  private async resolveReservationId(
+    userId: string,
+    customerName: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    if (!this.reservationService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const wanted = this.normalizeName(customerName);
+    const { items } = await this.reservationService.list(userId, {
+      limit: 100,
+    } as never);
+    const now = Date.now();
+    const matches = (items ?? [])
+      .filter((row) => {
+        const record = row as unknown as Record<string, unknown>;
+        const starts = epochOf(record.startsAt);
+        return (
+          this.normalizeName(record.customerName) === wanted &&
+          (record.status === 'pending' || record.status === 'confirmed') &&
+          (!Number.isFinite(starts) || starts >= now - 86_400_000)
+        );
+      })
+      .map((row) => ({
+        id:
+          asId((row as unknown as Record<string, unknown>)._id) ||
+          asId((row as unknown as Record<string, unknown>).id),
+        label: asText((row as unknown as Record<string, unknown>).customerName),
+        hint: asText((row as unknown as Record<string, unknown>).startsAt),
+      }))
+      .filter((row) => row.id !== '');
+    return this.oneTarget(matches, pending);
+  }
+
+  /** The newest open complaint of a type, or a clarification when several. */
+  private async resolveComplaintId(
+    userId: string,
+    type: string,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<string> {
+    if (!this.complaintService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    for (const status of ['new', 'in_review'] as const) {
+      const { items } = await this.complaintService.listComplaints(userId, {
+        type,
+        status,
+        limit: 5,
+      } as never);
+      const rows = items ?? [];
+      if (rows.length === 0) continue;
+      const matches = rows.map((row) => ({
+        id:
+          asId((row as unknown as Record<string, unknown>)._id) ||
+          asId((row as unknown as Record<string, unknown>).id),
+        label: type,
+        hint: asText((row as unknown as Record<string, unknown>).createdAt),
+      }));
+      return this.oneTarget(matches, pending);
+    }
+    throw new NotFoundException('assistant.target_not_found');
   }
 
   /**
@@ -1936,6 +2946,1591 @@ export class AssistantService {
     return buildThemeSuggestionReport({ recommended });
   }
 
+  // ------------------------------------------------- expansion read tools (§۳)
+  // Every builder below reads through the owning module's public service
+  // with the tenant id, strips contact/credential fields before the card is
+  // built, and stamps the card with simpleReport. Zero, no-data, planRefused
+  // (thrown, converted by the loop) and failed reads stay distinct (§۴).
+
+  private fmt(value: number): string {
+    return new Intl.NumberFormat('en-US').format(value);
+  }
+
+  private dayWindow(args: Record<string, unknown>, defaultDays: number) {
+    const days = typeof args.days === 'number' ? args.days : defaultDays;
+    const now = new Date();
+    const window = this.readWindow(args, days, now);
+    return { days, now, from: window.from, to: window.to };
+  }
+
+  private async buildListMenus(
+    userId: string,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const { items, total } = await this.menuService.getMenusByUserId(userId, {
+      pageNumber: 1,
+      pageSize: 100,
+    } as never);
+    const menus = items ?? [];
+    if (menus.length === 0) {
+      throw new NotFoundException('assistant.no_menus_yet');
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.menusList,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          { label: ASSISTANT_CARD_LABELS.menusList, value: this.fmt(total) },
+        ],
+        rows: menus.slice(0, 20).map((menu) => ({
+          label: asText(menu.name),
+          value: `${themeLabelOf(menu.theme)} · ${asNumber(menu.itemsCount)} آیتم`,
+          amount: asNumber(menu.itemsCount),
+        })),
+        ...(total > menus.slice(0, 20).length
+          ? {
+              truncated: true,
+              totalRows: total,
+              footer: `فقط ${Math.min(20, menus.length)} ردیف نمایش داده شد.`,
+            }
+          : {}),
+      }),
+      sourceIds: collectSourceIds(menus.slice(0, 20)),
+    };
+  }
+
+  private async buildFindMenuItems(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const trees = await this.ownedTrees(userId);
+    const query = this.normalizeName(args.query);
+    const menuId = asText(args.menuId);
+    const categoryId = asText(args.categoryId);
+    const limit =
+      typeof args.limit === 'number' ? Math.min(args.limit, 50) : 20;
+    const matched: {
+      id: string;
+      label: string;
+      value: string;
+      amount: number;
+    }[] = [];
+    for (const tree of trees) {
+      if (menuId && tree.id !== menuId) continue;
+      for (const category of tree.categories ?? []) {
+        if (categoryId && category.id !== categoryId) continue;
+        for (const item of category.items ?? []) {
+          const names = [
+            item.name,
+            ...(item.translations ?? []).map((row) => row.name ?? ''),
+          ];
+          if (
+            query &&
+            !names.some((n) => this.normalizeName(n).includes(query))
+          ) {
+            continue;
+          }
+          matched.push({
+            id: item.id,
+            label: item.name,
+            value: `${this.fmt(asNumber(item.price))} تومان · ${category.name} · ${item.available ? 'قابل سفارش' : 'پنهان'}`,
+            amount: asNumber(item.price),
+          });
+        }
+      }
+    }
+    const shown = matched.slice(0, limit);
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.menuItemsFound,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.menuItemsFound,
+            value: this.fmt(matched.length),
+          },
+        ],
+        rows: shareRowsOf(shown),
+        ...(matched.length > shown.length
+          ? {
+              truncated: true,
+              totalRows: matched.length,
+              footer: `فقط ${shown.length} ردیف از ${matched.length} نمایش داده شد.`,
+            }
+          : matched.length === 0
+            ? { footer: 'آیتمی با این جستجو پیدا نشد.' }
+            : {}),
+      }),
+      sourceIds: shown.map((row) => row.id),
+    };
+  }
+
+  private async buildOrdersOverview(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const { from, to } = this.dayWindow(args, DEFAULT_SALES_DAYS);
+    const status = asText(args.status).trim();
+    const queryWindow = { from, to, limit: 20, page: 1 };
+    const recent = status
+      ? await this.orderService.listOrders(userId, {
+          ...queryWindow,
+          status,
+        } as never)
+      : await this.orderService.listOrders(userId, queryWindow as never);
+    let openCount = 0;
+    if (!status) {
+      for (const open of ['pending', 'confirmed', 'preparing', 'ready']) {
+        const part = await this.orderService.listOrders(userId, {
+          status: open,
+          limit: 1,
+          page: 1,
+        } as never);
+        openCount += part.total ?? 0;
+      }
+    }
+    const items = (recent.items ?? []) as unknown as Record<string, unknown>[];
+    const now = Date.now();
+    const rows = items.slice(0, 20).map((item) => {
+      const created = epochOf(item.createdAt);
+      const age = Number.isFinite(created)
+        ? Math.max(0, Math.round((now - created) / 60_000))
+        : 0;
+      const terminal =
+        item.status === 'completed' || item.status === 'cancelled';
+      return {
+        label: asText(item.orderNumber),
+        value: `${asText(item.status)} · ${this.fmt(asNumber(item.total))} تومان${terminal ? '' : ` · ${age} دقیقه در انتظار`}`,
+      };
+    });
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.ordersOverview,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.matchingOrders,
+            value: this.fmt(recent.total ?? items.length),
+          },
+          ...(status
+            ? []
+            : [
+                {
+                  label: ASSISTANT_CARD_LABELS.openOrders,
+                  value: this.fmt(openCount),
+                },
+              ]),
+        ],
+        rows,
+        ...(items.length === 0
+          ? { footer: ASSISTANT_CARD_LABELS.noRecords }
+          : {}),
+      }),
+      sourceIds: collectSourceIds(items),
+    };
+  }
+
+  private async buildOrderLookup(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const orderId = asText(args.orderId);
+    // getOrderDetail carries customerPhone/cancelToken-adjacent fields; only
+    // the named safe fields below ever reach the card (سند §۷).
+    const detail = (await this.orderService.getOrderDetail(
+      userId,
+      orderId,
+    )) as Record<string, unknown>;
+    const items = (detail.items ?? []) as unknown as Record<string, unknown>[];
+    return {
+      report: simpleReport({
+        title: `${ASSISTANT_CARD_LABELS.orderCard} ${asText(detail.orderNumber)}`,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.statusLabel,
+            value: asText(detail.status),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.orderTotal,
+            value: `${this.fmt(asNumber(detail.total))} تومان`,
+          },
+          ...(typeof detail.paidAmount === 'number'
+            ? [
+                {
+                  label: ASSISTANT_CARD_LABELS.paidAmount,
+                  value: `${this.fmt(asNumber(detail.paidAmount))} تومان`,
+                },
+              ]
+            : []),
+          ...(typeof detail.remaining === 'number'
+            ? [
+                {
+                  label: ASSISTANT_CARD_LABELS.remainingAmount,
+                  value: `${this.fmt(asNumber(detail.remaining))} تومان`,
+                },
+              ]
+            : []),
+        ],
+        rows: shareRowsOf(
+          items.map((item) => ({
+            label: asText(item.name),
+            value: `${asNumber(item.qty)} × ${this.fmt(asNumber(item.price))}`,
+            amount: asNumber(item.qty) * asNumber(item.price),
+          })),
+        ),
+        footer: asText(detail.customerName)
+          ? `سفارش ${asText(detail.orderNumber)} برای ${asText(detail.customerName)}`
+          : undefined,
+      }),
+      sourceIds: collectSourceIds({ orderId, items }),
+    };
+  }
+
+  private async buildTablesOverview(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const activeOnly = args.activeOnly === true;
+    const { items, total } = await this.tableService.list(userId, {
+      ...(activeOnly ? { isActive: true } : {}),
+      page: 1,
+      limit: 100,
+    } as never);
+    const tables = (items ?? []) as unknown as Record<string, unknown>[];
+    const active = tables.filter((t) => t.isActive !== false).length;
+    const occupied = tables.filter((t) => t.occupied === true).length;
+    const reserved = tables.filter((t) => t.reserved === true).length;
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.tablesCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.activeTables,
+            value: this.fmt(active),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.occupiedTables,
+            value: this.fmt(occupied),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.reservedTables,
+            value: this.fmt(reserved),
+          },
+        ],
+        rows: tables.slice(0, 20).map((table) => ({
+          label: asText(table.label),
+          value: `${asNumber(table.capacity)} نفر · ${table.isActive === false ? 'غیرفعال' : table.occupied === true ? 'اشغال' : table.reserved === true ? 'رزروشده' : 'خالی'}`,
+        })),
+        ...(total > tables.length
+          ? {
+              truncated: true,
+              totalRows: total,
+              footer: `فقط ${tables.length} ردیف از ${total} نمایش داده شد.`,
+            }
+          : tables.length === 0
+            ? { footer: ASSISTANT_CARD_LABELS.noRecords }
+            : {}),
+      }),
+      sourceIds: collectSourceIds(tables.slice(0, 20)),
+    };
+  }
+
+  private async buildReservationsOverview(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.reservationService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const startOfToday = startOfLocalDay(new Date());
+    const fromMs = asText(args.from)
+      ? epochOf(args.from)
+      : startOfToday.getTime();
+    const toMs = asText(args.to)
+      ? epochOf(args.to)
+      : addLocalDays(startOfToday, 7).getTime() + 86_399_999;
+    const status = asText(args.status).trim();
+    const { items, total } = await this.reservationService.list(userId, {
+      ...(status ? { status } : {}),
+      page: 1,
+      limit: 100,
+    } as never);
+    const all = (items ?? []) as unknown as Record<string, unknown>[];
+    const inWindow = all
+      .filter((row) => {
+        const starts = epochOf(row.startsAt);
+        return (
+          Number.isFinite(starts) &&
+          starts >= (fromMs || 0) &&
+          starts <= (toMs || 0)
+        );
+      })
+      .sort((a, b) => epochOf(a.startsAt) - epochOf(b.startsAt));
+    // Detectable conflicts only: same table, overlapping intervals (§۳).
+    let overlaps = 0;
+    const byTable = new Map<string, Record<string, unknown>[]>();
+    for (const row of inWindow) {
+      const key = asText(row.tableId);
+      byTable.set(key, [...(byTable.get(key) ?? []), row]);
+    }
+    for (const rows of byTable.values()) {
+      for (let i = 0; i < rows.length; i++) {
+        for (let j = i + 1; j < rows.length; j++) {
+          const aStarts = epochOf(rows[i].startsAt);
+          const aEnds = epochOf(rows[i].endsAt);
+          const bStarts = epochOf(rows[j].startsAt);
+          const bEnds = epochOf(rows[j].endsAt);
+          if (
+            Number.isFinite(aStarts) &&
+            Number.isFinite(aEnds) &&
+            Number.isFinite(bStarts) &&
+            Number.isFinite(bEnds) &&
+            aStarts < bEnds &&
+            bStarts < aEnds
+          ) {
+            overlaps++;
+          }
+        }
+      }
+    }
+    const tableLabels = new Map<string, string>();
+    if (this.tableService && inWindow.length) {
+      try {
+        const tables = await this.tableService.list(userId, {
+          page: 1,
+          limit: 100,
+        } as never);
+        for (const table of (tables.items ?? []) as unknown as Record<
+          string,
+          unknown
+        >[]) {
+          tableLabels.set(
+            asId(table._id) || asId(table.id),
+            asText(table.label),
+          );
+        }
+      } catch {
+        // Labels are decoration; the reservation facts stand without them.
+      }
+    }
+    const fmtTime = (value: unknown): string => {
+      const at = epochOf(value);
+      if (!Number.isFinite(at)) return asText(value);
+      const date = new Date(at);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${localDayKey(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    };
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.reservationsCard,
+        period:
+          Number.isFinite(fromMs) && Number.isFinite(toMs)
+            ? `${localDayKey(new Date(fromMs))} تا ${localDayKey(new Date(toMs))}`
+            : ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.upcomingReservations,
+            value: this.fmt(inWindow.length),
+          },
+          { label: ASSISTANT_CARD_LABELS.overlaps, value: this.fmt(overlaps) },
+        ],
+        rows: inWindow.slice(0, 20).map((row) => ({
+          label: asText(row.customerName),
+          value: `میز ${tableLabels.get(asText(row.tableId)) ?? '؟'} · ${asNumber(row.partySize)} نفر · ${fmtTime(row.startsAt)} · ${asText(row.status)}`,
+        })),
+        footer:
+          total > all.length
+            ? `فقط ${all.length} رزرو خوانده شد؛ بازهٔ کامل ممکن است رزرو بیشتری داشته باشد.`
+            : inWindow.length === 0
+              ? ASSISTANT_CARD_LABELS.noRecords
+              : undefined,
+        truncated: total > all.length,
+        totalRows: total,
+      }),
+      sourceIds: collectSourceIds(inWindow.slice(0, 20)),
+    };
+  }
+
+  private async buildPurchaseOverview(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const status = asText(args.status).trim();
+    const { items, total } = await this.purchaseOrderService.list(userId, {
+      ...(status ? { status } : {}),
+      page: 1,
+      limit: 100,
+    } as never);
+    const orders = (items ?? []) as unknown as Record<string, unknown>[];
+    let openCount = 0;
+    if (!status) {
+      for (const open of ['draft', 'approved', 'partially_received']) {
+        const part = await this.purchaseOrderService.list(userId, {
+          status: open,
+          limit: 1,
+          page: 1,
+        } as never);
+        openCount += part.total ?? 0;
+      }
+    }
+    const shownTotal = orders.reduce(
+      (sum, row) => sum + asNumber(row.totalAmount),
+      0,
+    );
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.purchasesCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.purchaseTotal,
+            value: `${this.fmt(shownTotal)} تومان`,
+          },
+          ...(status
+            ? [
+                {
+                  label: ASSISTANT_CARD_LABELS.matchingOrders,
+                  value: this.fmt(total),
+                },
+              ]
+            : [
+                {
+                  label: ASSISTANT_CARD_LABELS.openPurchases,
+                  value: this.fmt(openCount),
+                },
+              ]),
+        ],
+        rows: shareRowsOf(
+          orders.slice(0, 20).map((row) => ({
+            label: asText(row.supplierName),
+            value: `${asText(row.status)} · ${this.fmt(asNumber(row.totalAmount))} تومان`,
+            amount: asNumber(row.totalAmount),
+          })),
+        ),
+        footer:
+          total > orders.length
+            ? `جمع بالا فقط ${orders.length} سفارش نمایش‌داده‌شده از ${total} سفارش است.`
+            : orders.length === 0
+              ? ASSISTANT_CARD_LABELS.noRecords
+              : undefined,
+        truncated: total > orders.length,
+        totalRows: total,
+      }),
+      sourceIds: collectSourceIds(orders.slice(0, 20)),
+    };
+  }
+
+  private async buildStockProposalSuggest(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const search = asText(args.search).trim();
+    const { rows } = await this.readWholePantry(
+      userId,
+      { search, lowStock: true },
+      20,
+    );
+    const suggestions = rows
+      .map((row) => {
+        const current = asNumber(row.currentStock);
+        const min = asNumber(row.minStock);
+        // The assumption is printed on the card, not hidden in the number:
+        // restore to twice the reorder point. No consumption history is read
+        // here, so this never claims a trend-based quantity (§۴).
+        const suggested = min > 0 ? Math.max(0, min * 2 - current) : 0;
+        return { row, current, min, suggested };
+      })
+      .filter((entry) => entry.min > 0);
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.stockSuggestion,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.runningOut,
+            value: this.fmt(rows.length),
+          },
+        ],
+        rows: suggestions.map((entry) => ({
+          label: asText(entry.row.name),
+          value: `موجودی ${entry.current} ${asText(entry.row.baseUnit)} · پیشنهاد ${entry.suggested} ${asText(entry.row.baseUnit)}`,
+        })),
+        footer:
+          'مقدار پیشنهادی برآورد است (رساندن موجودی به دو برابر حداقل موجودی)؛ موجودی واقعی همان عدد چاپ‌شده است و خرید فقط با پیش‌نویس و تأیید شما ثبت می‌شود.',
+      }),
+      sourceIds: collectSourceIds(rows),
+    };
+  }
+
+  private async buildStockProposalList(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const status = asText(args.status).trim();
+    const result = await this.inventoryService.listProposals(userId, {
+      ...(status ? { status } : {}),
+      page: 1,
+      limit: 50,
+    } as never);
+    const proposals = (result.proposals ?? []) as unknown as Record<
+      string,
+      unknown
+    >[];
+    const pending = status
+      ? proposals.filter((row) => row.status === 'pending').length
+      : proposals.filter((row) => row.status === 'pending').length;
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.proposalsCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.pendingProposals,
+            value: this.fmt(pending),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.proposalsCard,
+            value: this.fmt(result.total ?? proposals.length),
+          },
+        ],
+        rows: proposals.slice(0, 20).map((row) => ({
+          label: asText(row.itemNameSnapshot) || asText(row.itemName),
+          value: `${asText(row.kind)} · ${asNumber(row.qty)} ${asText(row.unit)} · ${asText(row.status)}`,
+        })),
+        ...(proposals.length === 0
+          ? { footer: ASSISTANT_CARD_LABELS.noRecords }
+          : {}),
+      }),
+      sourceIds: collectSourceIds(proposals.slice(0, 20)),
+    };
+  }
+
+  private async buildReportsOverview(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const { from, to } = this.dayWindow(args, DEFAULT_SALES_DAYS);
+    const requested = Array.isArray(args.sections)
+      ? (args.sections as unknown[]).map((s) => asText(s))
+      : [];
+    const wanted = (name: string) =>
+      requested.length === 0 || requested.includes(name);
+    const metrics: AssistantReportMetric[] = [];
+    const rows: { label: string; value: string; share: number }[] = [];
+    const notes: string[] = [];
+    const sourceIds: string[] = [];
+
+    if (wanted('sales')) {
+      try {
+        const days =
+          typeof args.days === 'number' ? args.days : DEFAULT_SALES_DAYS;
+        const now = new Date();
+        const overview = await this.reportsService.getOverview(userId, {
+          from,
+          to,
+          include: ['sales', 'breakdowns'],
+        });
+        const sales = buildSalesReport(
+          salesReportInputFromOverview(
+            overview,
+            overview.range.trendDays,
+            now,
+            days,
+          ),
+        );
+        for (const metric of sales.metrics) metrics.push(metric);
+        for (const row of sales.rows ?? []) rows.push(row);
+        if (sales.truncated) {
+          notes.push(`بخش فروش فقط ${overview.range.trendDays} روز خوانده شد.`);
+        }
+      } catch (error) {
+        if (!(error instanceof PlanLimitExceededException)) throw error;
+        notes.push(`فروش: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+      }
+    }
+    if (wanted('expenses')) {
+      try {
+        const expenses = await this.readExpenseTotals(userId, {
+          from,
+          to,
+        });
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.expensesTotal,
+          value: `${this.fmt(expenses.total)} تومان`,
+        });
+        if (expenses.truncated) {
+          notes.push(
+            `جمع هزینه‌ها از ${expenses.count} ردیف نمایش‌داده‌شده محاسبه شده و ممکن است ناقص باشد.`,
+          );
+        }
+      } catch (error) {
+        if (!(error instanceof PlanLimitExceededException)) throw error;
+        notes.push(`هزینه: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+      }
+    }
+    if (wanted('profitLoss')) {
+      try {
+        const pl = await this.reportsService.getProfitLoss(userId, {
+          from,
+          to,
+        });
+        metrics.push(
+          {
+            label: ASSISTANT_CARD_LABELS.netProfit,
+            value: `${this.fmt(pl.netProfit)} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.grossProfit,
+            value: `${this.fmt(pl.grossProfit)} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.revenueNet,
+            value: `${this.fmt(pl.revenue - pl.refunds)} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.cogs,
+            value: `${this.fmt(pl.cogs)} تومان`,
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof PlanLimitExceededException)) throw error;
+        notes.push(`سود و زیان: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+      }
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.reportsCard,
+        period: `${from} تا ${to}`,
+        metrics,
+        rows,
+        footer: notes.length ? notes.join(' ') : undefined,
+      }),
+      sourceIds,
+    };
+  }
+
+  /** Expense rows walked to their end (bounded); the sum is the ledger's. */
+  private async readExpenseTotals(
+    userId: string,
+    filters: { from?: string; to?: string; category?: string },
+  ): Promise<{
+    total: number;
+    count: number;
+    byCategory: Map<string, number>;
+    truncated: boolean;
+  }> {
+    if (!this.expenseService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const byCategory = new Map<string, number>();
+    let total = 0;
+    let count = 0;
+    let page = 1;
+    let truncated = false;
+    for (;;) {
+      const { items, total: all } = await this.expenseService.list(userId, {
+        ...(filters.from ? { from: filters.from } : {}),
+        ...(filters.to ? { to: filters.to } : {}),
+        ...(filters.category ? { category: filters.category } : {}),
+        page,
+        limit: 100,
+      } as never);
+      const rows = (items ?? []) as unknown as Record<string, unknown>[];
+      for (const row of rows) {
+        const amount = asNumber(row.amount);
+        total += amount;
+        count++;
+        const category = asText(row.category) || 'other';
+        byCategory.set(category, (byCategory.get(category) ?? 0) + amount);
+      }
+      if (rows.length === 0 || count >= (all ?? count)) break;
+      if (page >= 10) {
+        truncated = true;
+        break;
+      }
+      page++;
+    }
+    return { total, count, byCategory, truncated };
+  }
+
+  private async buildExpenseReport(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const { from, to } = this.dayWindow(args, 30);
+    const category = asText(args.category).trim();
+    const totals = await this.readExpenseTotals(userId, {
+      from,
+      to,
+      ...(category ? { category } : {}),
+    });
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.expensesCard,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.expensesTotal,
+            value: `${this.fmt(totals.total)} تومان`,
+          },
+          { label: 'تعداد هزینهٔ ثبت‌شده', value: this.fmt(totals.count) },
+        ],
+        rows: shareRowsOf(
+          [...totals.byCategory.entries()].map(([label, amount]) => ({
+            label,
+            value: `${this.fmt(amount)} تومان`,
+            amount,
+          })),
+        ),
+        footer: totals.truncated
+          ? 'جمع از ردیف‌های خوانده‌شده محاسبه شده و ممکن است کل بازه نباشد.'
+          : totals.count === 0
+            ? ASSISTANT_CARD_LABELS.noRecords
+            : undefined,
+        truncated: totals.truncated,
+      }),
+      sourceIds: [],
+    };
+  }
+
+  private async buildShiftReport(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.shiftService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const { from, to } = this.dayWindow(args, DEFAULT_SALES_DAYS);
+    const registerId = asText(args.cashRegisterId).trim();
+    const result = await this.shiftService.report(userId, {
+      from: `${from}T00:00:00.000`,
+      to: `${to}T23:59:59.999`,
+      ...(registerId ? { cashRegisterId: registerId } : {}),
+    });
+    const totals = (result.totals ?? {}) as Record<string, unknown>;
+    const items = (result.items ?? []) as unknown as Record<string, unknown>[];
+    let openLine: string | undefined;
+    if (!registerId) {
+      try {
+        const open = await this.shiftService.getOpenOwnerShift(userId);
+        const shift = open.shift as Record<string, unknown> | null;
+        if (shift) {
+          openLine = `شیفت مالک باز است؛ نقد مورد انتظار زنده ${this.fmt(asNumber(shift.expectedCash))} تومان و مغایرت فعلی ${this.fmt(asNumber(shift.discrepancy))} تومان است.`;
+        }
+      } catch {
+        openLine = `شیفت باز: ${ASSISTANT_CARD_LABELS.sectionFailed}`;
+      }
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.shiftsCard,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.sessions,
+            value: this.fmt(asNumber(totals.sessions)),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.expectedCash,
+            value: `${this.fmt(asNumber(totals.expectedCash))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.discrepancy,
+            value: `${this.fmt(asNumber(totals.discrepancy))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.cashSales,
+            value: `${this.fmt(asNumber(totals.cashSalesTotal))} تومان`,
+          },
+        ],
+        rows: items.slice(0, 10).map((row) => ({
+          label: asText(row.clockInAt) || asText(row._id),
+          value: `${asText(row.status)} · مغایرت ${this.fmt(asNumber(row.discrepancy))} تومان`,
+        })),
+        footer:
+          [
+            result.truncated
+              ? 'فهرست شیفت‌ها کامل خوانده نشد؛ جمع‌های بالا از تجمیع کامل‌اند.'
+              : undefined,
+            openLine,
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
+        truncated: result.truncated === true,
+      }),
+      sourceIds: collectSourceIds(items.slice(0, 10)),
+    };
+  }
+
+  private async buildCashRegisterReport(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.cashRegisterService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const { from, to } = this.dayWindow(args, DEFAULT_SALES_DAYS);
+    const registerId = asText(args.cashRegisterId);
+    const result = (await this.cashRegisterService.report(userId, registerId, {
+      from: `${from}T00:00:00.000`,
+      to: `${to}T23:59:59.999`,
+    })) as unknown as Record<string, unknown>;
+    const orders = (result.orders ?? {}) as Record<string, unknown>;
+    const byMethod = (orders.byMethod ?? {}) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const shifts = (result.shifts ?? {}) as Record<string, unknown>;
+    const register = (result.cashRegister ?? {}) as Record<string, unknown>;
+    return {
+      report: simpleReport({
+        title: `${ASSISTANT_CARD_LABELS.registerCard} ${asText(register.name)}`,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.registerOrders,
+            value: this.fmt(asNumber(orders.count)),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.orderTotal,
+            value: `${this.fmt(asNumber(orders.total))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.cashByMethod,
+            value: `${this.fmt(asNumber(byMethod.cash?.total))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.cardByMethod,
+            value: `${this.fmt(asNumber(byMethod.card?.total))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.creditByMethod,
+            value: `${this.fmt(asNumber(byMethod.credit?.total))} تومان`,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.discrepancy,
+            value: `${this.fmt(asNumber(shifts.discrepancy))} تومان`,
+          },
+        ],
+      }),
+      sourceIds: [registerId],
+    };
+  }
+
+  private async buildRatingsInsight(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const { from, to } = this.dayWindow(args, 30);
+    const overview = await this.reportsService.getOverview(userId, {
+      from,
+      to,
+      include: ['ratingsSummary'],
+    });
+    const summary = overview.ratingsSummary;
+    const average = summary?.average;
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.ratingsCard,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.averageRating,
+            value:
+              average === null || average === undefined ? '—' : String(average),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.ratingCount,
+            value: this.fmt(summary?.count ?? 0),
+          },
+        ],
+        rows: shareRowsOf(
+          (summary?.distribution ?? []).map((row) => ({
+            label: `${row.stars} ستاره`,
+            value: this.fmt(row.count),
+            amount: row.count,
+          })),
+        ),
+        footer:
+          !summary || summary.count === 0
+            ? ASSISTANT_CARD_LABELS.noRecords
+            : undefined,
+      }),
+      sourceIds: [],
+    };
+  }
+
+  private async buildComplaintInsight(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.complaintService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const { from, to } = this.dayWindow(args, 30);
+    const fromMs = epochOf(from);
+    const toMs = epochOf(to) + 86_399_999;
+    const status = asText(args.status).trim();
+    const type = asText(args.type).trim();
+    const byStatus = new Map<string, number>();
+    const byType = new Map<string, number>();
+    let total = 0;
+    let page = 1;
+    let truncated = false;
+    const seenIds: string[] = [];
+    for (;;) {
+      const { items, total: all } = await this.complaintService.listComplaints(
+        userId,
+        {
+          ...(status ? { status } : {}),
+          ...(type ? { type } : {}),
+          page,
+          limit: 100,
+        } as never,
+      );
+      const rows = (items ?? []) as unknown as Record<string, unknown>[];
+      for (const row of rows) {
+        const created = epochOf(row.createdAt);
+        if (
+          Number.isFinite(fromMs) &&
+          Number.isFinite(toMs) &&
+          Number.isFinite(created) &&
+          (created < fromMs || created > toMs)
+        ) {
+          continue;
+        }
+        total++;
+        byStatus.set(
+          asText(row.status),
+          (byStatus.get(asText(row.status)) ?? 0) + 1,
+        );
+        byType.set(asText(row.type), (byType.get(asText(row.type)) ?? 0) + 1);
+        if (seenIds.length < 20) seenIds.push(asId(row._id) || asId(row.id));
+      }
+      if (rows.length === 0 || page * 100 >= (all ?? 0)) break;
+      if (page >= 5) {
+        truncated = true;
+        break;
+      }
+      page++;
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.complaintsCard,
+        period: `${from} تا ${to}`,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.complaintsCard,
+            value: this.fmt(total),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.unansweredComplaints,
+            value: this.fmt(byStatus.get('new') ?? 0),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.statusLabel,
+            value:
+              [...byStatus.entries()]
+                .map(([key, count]) => `${key}: ${count}`)
+                .join('، ') || '—',
+          },
+        ],
+        rows: shareRowsOf(
+          [...byType.entries()].map(([label, amount]) => ({
+            label,
+            value: this.fmt(amount),
+            amount,
+          })),
+        ),
+        footer: truncated
+          ? 'همهٔ شکایت‌های بازه خوانده نشدند؛ شمارش نمایش‌داده‌شده ممکن است ناقص باشد.'
+          : total === 0
+            ? ASSISTANT_CARD_LABELS.noRecords
+            : undefined,
+        truncated,
+      }),
+      sourceIds: seenIds.filter(Boolean),
+    };
+  }
+
+  private async buildDebtReport(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const search = asText(args.search).trim();
+    const minBalance =
+      typeof args.minBalance === 'number' ? args.minBalance : 0;
+    const limit =
+      typeof args.limit === 'number' ? Math.min(args.limit, 50) : 20;
+    let balanceTotal = 0;
+    let debtors = 0;
+    const matched: {
+      label: string;
+      value: string;
+      amount: number;
+      id: string;
+    }[] = [];
+    let page = 1;
+    let truncated = false;
+    for (;;) {
+      const result = (await this.orderService.listDebts(userId, {
+        ...(search ? { search } : {}),
+        status: 'open',
+        page,
+        limit: 100,
+      } as never)) as unknown as Record<string, unknown>;
+      const items = (result.items ?? []) as unknown as Record<
+        string,
+        unknown
+      >[];
+      for (const item of items) {
+        const balance = asNumber(item.balance);
+        if (balance <= 0) continue;
+        balanceTotal += balance;
+        debtors++;
+        if (balance >= minBalance) {
+          matched.push({
+            label: asText(item.customerName),
+            value: `${this.fmt(balance)} تومان · سفارش ${asText(item.orderNumber)}`,
+            amount: balance,
+            id: asText(item.orderId),
+          });
+        }
+      }
+      const all =
+        typeof result.total === 'number' ? result.total : items.length;
+      if (items.length === 0 || page * 100 >= all) break;
+      if (page >= 10) {
+        truncated = true;
+        break;
+      }
+      page++;
+    }
+    matched.sort((a, b) => b.amount - a.amount);
+    const serviceTotals = (await this.orderService.listDebts(userId, {
+      ...(search ? { search } : {}),
+      status: 'open',
+      limit: 1,
+    } as never)) as unknown as Record<string, unknown>;
+    const totals = serviceTotals.totals as Record<string, unknown> | undefined;
+    if (totals && typeof totals.balance === 'number' && !truncated) {
+      balanceTotal = totals.balance;
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.debtsCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.totalBalance,
+            value: `${this.fmt(balanceTotal)} تومان`,
+          },
+          { label: ASSISTANT_CARD_LABELS.debtors, value: this.fmt(debtors) },
+        ],
+        rows: shareRowsOf(matched.slice(0, limit)),
+        footer: truncated
+          ? 'جمع بدهی از ردیف‌های خوانده‌شده محاسبه شده و ممکن است کل بدهی نباشد.'
+          : debtors === 0
+            ? 'بدهی بازی ثبت نشده است.'
+            : undefined,
+        truncated,
+        totalRows: truncated ? debtors : undefined,
+      }),
+      sourceIds: matched.slice(0, limit).map((row) => row.id),
+    };
+  }
+
+  private async buildEmployeeList(
+    userId: string,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.employeeService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const { items } = await this.employeeService.list(userId);
+    const employees = (items ?? []) as unknown as Record<string, unknown>[];
+    // Register names for the assignment column; ids alone say nothing (§۳).
+    const registerNames = new Map<string, string>();
+    if (this.cashRegisterService) {
+      try {
+        const registers = await this.cashRegisterService.list(userId);
+        for (const row of (registers.items ?? []) as unknown as Record<
+          string,
+          unknown
+        >[]) {
+          registerNames.set(asId(row._id) || asId(row.id), asText(row.name));
+        }
+      } catch {
+        // The employee facts stand without register labels.
+      }
+    }
+    const active = employees.filter((row) => row.isActive !== false).length;
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.employeesCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.activeEmployees,
+            value: this.fmt(active),
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.allEmployees,
+            value: this.fmt(employees.length),
+          },
+        ],
+        rows: employees.slice(0, 20).map((row) => {
+          const links = Array.isArray(row.cashRegisters)
+            ? (row.cashRegisters as unknown[])
+            : [];
+          const names = links
+            .map((link) =>
+              typeof link === 'string'
+                ? (registerNames.get(link) ?? link)
+                : (registerNames.get(
+                    asId((link as Record<string, unknown>)?.cashRegisterId) ||
+                      asId((link as Record<string, unknown>)?.id),
+                  ) ?? ''),
+            )
+            .filter(Boolean)
+            .slice(0, 3)
+            .join('، ');
+          return {
+            label: asText(row.name),
+            value: `${asText(row.position) || '—'} · ${row.isActive === false ? 'غیرفعال' : 'فعال'} · صندوق: ${names || '—'}`,
+          };
+        }),
+        ...(employees.length === 0
+          ? { footer: ASSISTANT_CARD_LABELS.noRecords }
+          : {}),
+      }),
+      sourceIds: collectSourceIds(employees.slice(0, 20)),
+    };
+  }
+
+  private async buildSubscriptionStatus(
+    userId: string,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    if (!this.subscriptionService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const snapshot = await this.subscriptionService.getSnapshot(userId);
+    const limits = snapshot.plan.limits as unknown as Record<string, unknown>;
+    const usage = snapshot.usage as unknown as Record<string, unknown>;
+    const sub = (snapshot.subscription ?? null) as Record<
+      string,
+      unknown
+    > | null;
+    const monthly = limits.aiRequestsPerMonth;
+    const used = asNumber(usage.aiRequestsThisMonth);
+    const aiLeft =
+      limits.ai === false
+        ? 'در پلن فعال نیست'
+        : monthly === null || monthly === undefined
+          ? 'نامحدود'
+          : this.fmt(Math.max(0, asNumber(monthly) - used));
+    const features: string[] = [];
+    const featureFa: Record<string, string> = {
+      orders: 'سفارش',
+      inventory: 'انبار',
+      receipts: 'رسید خرید',
+      ai: 'دستیار',
+      loyalty: 'وفاداری',
+    };
+    for (const [key, label] of Object.entries(featureFa)) {
+      if (limits[key] === true) features.push(label);
+    }
+    const endDate = sub ? asText(sub.endDate) : '';
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.subscriptionCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.currentPlan,
+            value: snapshot.plan.name,
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.planEnd,
+            value: endDate ? endDate.slice(0, 10) : 'بدون تاریخ پایان',
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.daysRemaining,
+            value:
+              sub && typeof sub.daysRemaining === 'number'
+                ? this.fmt(sub.daysRemaining)
+                : '—',
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.aiUsage,
+            value: this.fmt(used),
+          },
+          { label: ASSISTANT_CARD_LABELS.aiQuotaLeft, value: aiLeft },
+        ],
+        footer: features.length
+          ? `قابلیت‌های فعال در پلن شما: ${features.join('، ')}.`
+          : 'هیچ قابلیت اضافه‌ای در پلن شما فعال نیست.',
+      }),
+      sourceIds: [],
+    };
+  }
+
+  private async buildDailyBriefing(
+    userId: string,
+  ): Promise<{ report: AssistantReport; sourceIds: string[] }> {
+    const metrics: AssistantReportMetric[] = [];
+    const rows: { label: string; value: string }[] = [];
+    const notes: string[] = [];
+    const run = async (
+      section: string,
+      load: () => Promise<void>,
+    ): Promise<void> => {
+      try {
+        await load();
+      } catch (error) {
+        if (error instanceof PlanLimitExceededException) {
+          notes.push(`${section}: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+        } else {
+          const raw =
+            (error as { code?: unknown })?.code ?? (error as Error)?.name;
+          this.logger.warn(
+            `Briefing section failed (${section}): ${typeof raw === 'string' ? raw.slice(0, 32) : 'unknown'}`,
+          );
+          notes.push(`${section}: ${ASSISTANT_CARD_LABELS.sectionFailed}`);
+        }
+      }
+    };
+
+    await run('سفارش‌های باز', async () => {
+      let open = 0;
+      let oldest: Record<string, unknown> | null = null;
+      let oldestAt = Number.POSITIVE_INFINITY;
+      for (const status of ['pending', 'confirmed', 'preparing', 'ready']) {
+        const part = await this.orderService.listOrders(userId, {
+          status,
+          limit: 5,
+          page: 1,
+        } as never);
+        open += part.total ?? 0;
+        for (const item of (part.items ?? []) as unknown as Record<
+          string,
+          unknown
+        >[]) {
+          const created = epochOf(item.createdAt);
+          if (Number.isFinite(created) && created < oldestAt) {
+            oldestAt = created;
+            oldest = item;
+          }
+        }
+      }
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.openOrders,
+        value: this.fmt(open),
+      });
+      if (oldest) {
+        const age = Math.max(0, Math.round((Date.now() - oldestAt) / 60_000));
+        rows.push({
+          label: `سفارش ${asText(oldest.orderNumber)}`,
+          value: `${asText(oldest.status)} · ${age} دقیقه در انتظار`,
+        });
+      }
+    });
+
+    await run('انبار', async () => {
+      const overview = await this.reportsService.getOverview(userId, {
+        include: ['inventory'],
+      });
+      const low = overview.inventory?.lowStock ?? [];
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.runningOut,
+        value: this.fmt(overview.inventory?.lowStockCount ?? low.length),
+      });
+      for (const item of low.slice(0, 3)) {
+        rows.push({
+          label: item.name,
+          value: `موجودی ${item.currentStock} ${item.baseUnit}`,
+        });
+      }
+      if ((overview.inventory?.expiringCount ?? 0) > 0) {
+        rows.push({
+          label: ASSISTANT_CARD_LABELS.expiryDate,
+          value: `${overview.inventory?.expiringCount} مورد تا ۳۰ روز آینده`,
+        });
+      }
+    });
+
+    await run('صندوق و شیفت', async () => {
+      if (!this.shiftService) {
+        notes.push(`صندوق و شیفت: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+        return;
+      }
+      const open = await this.shiftService.getOpenOwnerShift(userId);
+      const shift = open.shift as Record<string, unknown> | null;
+      if (!shift) {
+        rows.push({ label: 'شیفت مالک', value: 'شیفت بازی نیست' });
+        return;
+      }
+      const discrepancy = asNumber(shift.discrepancy);
+      rows.push({
+        label: 'شیفت مالک باز',
+        value: `نقد مورد انتظار ${this.fmt(asNumber(shift.expectedCash))} تومان · مغایرت ${this.fmt(discrepancy)} تومان`,
+      });
+      if (discrepancy !== 0) {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.discrepancy,
+          value: `${this.fmt(discrepancy)} تومان`,
+        });
+      }
+    });
+
+    await run('شکایت‌ها', async () => {
+      if (!this.complaintService) {
+        notes.push(`شکایت‌ها: ${ASSISTANT_CARD_LABELS.sectionUnavailable}`);
+        return;
+      }
+      const result = await this.complaintService.listComplaints(userId, {
+        status: 'new',
+        limit: 1,
+        page: 1,
+      } as never);
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.unansweredComplaints,
+        value: this.fmt(result.total ?? 0),
+      });
+      if ((result.total ?? 0) > 0) {
+        rows.push({
+          label: ASSISTANT_CARD_LABELS.complaintsCard,
+          value: `${result.total} شکایت جدید پاسخ نگرفته است`,
+        });
+      }
+    });
+
+    await run('بدهی‌ها', async () => {
+      const result = (await this.orderService.listDebts(userId, {
+        status: 'open',
+        limit: 1,
+      } as never)) as unknown as Record<string, unknown>;
+      const count = typeof result.total === 'number' ? result.total : 0;
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.debtors,
+        value: this.fmt(count),
+      });
+      if (count > 0) {
+        const totals = result.totals as Record<string, unknown> | undefined;
+        rows.push({
+          label: ASSISTANT_CARD_LABELS.debtsCard,
+          value: `${count} بدهی باز${typeof totals?.balance === 'number' ? ` · جمع ${this.fmt(totals.balance)} تومان` : ''}`,
+        });
+      }
+    });
+
+    await run('فروش امروز', async () => {
+      const now = new Date();
+      const start = startOfLocalDay(now);
+      const overview = await this.reportsService.getOverview(userId, {
+        from: localDayKey(addLocalDays(start, -6)),
+        to: localDayKey(start),
+        include: ['sales'],
+      });
+      const points = overview.sales?.trend.points ?? [];
+      const today = points.length ? points[points.length - 1].revenue : 0;
+      const previous = overview.sales?.trend.previous.revenue ?? null;
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.revenue,
+        value: `${this.fmt(today)} تومان`,
+      });
+      if (previous !== null && previous > 0 && today < previous * 0.8) {
+        // A drop is a fact; its cause is not. Hedge, never assert (§۴).
+        rows.push({
+          label: 'روند فروش',
+          value:
+            'فروش امروزِ خوانده‌شده کمتر از بازهٔ قبل است؛ علت قطعی از این داده مشخص نیست.',
+        });
+      }
+    });
+
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.briefingCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics,
+        rows,
+        footer: notes.length ? notes.join(' ') : undefined,
+      }),
+      sourceIds: [],
+    };
+  }
+
+  private async buildAppHelp(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<{
+    report: AssistantReport;
+    sourceIds: string[];
+    documentHits?: { sourcePath: string; chunkId: string }[];
+  }> {
+    const question = asText(args.question).trim();
+    const platform = asText(args.platform).trim();
+    void userId;
+    const capabilities = this.knowledgeService
+      ? this.knowledgeService.searchCatalog(question)
+      : [];
+    let hits: Awaited<ReturnType<KnowledgeService['retrieve']>> = [];
+    if (this.knowledgeService) {
+      try {
+        hits = await this.knowledgeService.retrieve(question, { limit: 5 });
+      } catch {
+        hits = [];
+      }
+    }
+    const capability =
+      capabilities.find((row) => row.publishedWeb || row.publishedMobile) ??
+      capabilities[0];
+    const metrics: AssistantReportMetric[] = [];
+    const rows: { label: string; value: string }[] = [];
+    if (capability) {
+      const wantMobile = platform === 'mobile';
+      if (wantMobile && capability.publishedMobile) {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.foundPath,
+          value: capability.mobilePath ?? 'در اپ',
+        });
+      } else if (!wantMobile && capability.publishedWeb) {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.foundPath,
+          value: capability.webPath ?? 'در وب',
+        });
+      } else if (capability.publishedWeb) {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.foundPath,
+          value: capability.webPath ?? 'در وب',
+        });
+      } else if (capability.publishedMobile) {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.foundPath,
+          value: capability.mobilePath ?? 'در اپ',
+        });
+      } else {
+        metrics.push({
+          label: ASSISTANT_CARD_LABELS.foundPath,
+          value: ASSISTANT_CARD_LABELS.notConfirmed,
+        });
+      }
+      metrics.push({
+        label: 'پیش‌نیاز',
+        value: capability.prerequisites,
+      });
+      if (capability.planGate) {
+        metrics.push({
+          label: 'پلن لازم',
+          value: `قابلیت «${capability.planGate}» در پلن فعال باشد (فعال‌بودن برای مجموعهٔ شما جداست)`,
+        });
+      }
+      rows.push({
+        label: capability.title,
+        value: `${capability.summary} · ${capabilityPlatforms(capability)}`,
+      });
+    } else {
+      metrics.push({
+        label: ASSISTANT_CARD_LABELS.foundPath,
+        value: ASSISTANT_CARD_LABELS.notConfirmed,
+      });
+    }
+    for (const hit of hits) {
+      rows.push({ label: hit.sourcePath, value: hit.heading || 'بخش راهنما' });
+    }
+    const footerParts: string[] = [];
+    if (!capability && hits.length === 0) {
+      footerParts.push(ASSISTANT_CARD_LABELS.guideUnavailable);
+    } else if (!this.knowledgeService) {
+      footerParts.push(
+        'پایگاه دانش روی این سرور در دسترس نیست؛ فقط کاتالوگ داخلی بررسی شد.',
+      );
+    }
+    if (platform === 'mobile' && capability && !capability.publishedMobile) {
+      footerParts.push(
+        'این قابلیت در اپ موبایل وجود ندارد؛ مسیر وب جایگزین واقعی است.',
+      );
+    }
+    if (platform === 'web' && capability && !capability.publishedWeb) {
+      footerParts.push('این قابلیت در وب وجود ندارد؛ مسیر موبایل را ببینید.');
+    }
+    return {
+      report: simpleReport({
+        title: ASSISTANT_CARD_LABELS.helpCard,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics,
+        rows,
+        footer: footerParts.join(' ') || undefined,
+      }),
+      sourceIds: [],
+      documentHits: hits.map((hit) => ({
+        sourcePath: hit.sourcePath,
+        chunkId: hit.chunkId,
+      })),
+    };
+  }
+
+  private buildCapabilityLookup(args: Record<string, unknown>): {
+    report: AssistantReport;
+    sourceIds: string[];
+  } {
+    const topic = asText(args.topic).trim();
+    const matches = this.knowledgeService
+      ? this.knowledgeService.searchCatalog(topic || 'assistant')
+      : [];
+    const capability = matches[0];
+    if (!capability) {
+      return {
+        report: simpleReport({
+          title: ASSISTANT_CARD_LABELS.capabilityCard,
+          period: ASSISTANT_CARD_LABELS.today,
+          metrics: [
+            {
+              label: ASSISTANT_CARD_LABELS.foundPath,
+              value: ASSISTANT_CARD_LABELS.notConfirmed,
+            },
+          ],
+          footer:
+            'این موضوع در کاتالوگ قابلیت‌های آوید نیست؛ از پشتیبانی آوید بپرسید.',
+        }),
+        sourceIds: [],
+      };
+    }
+    return {
+      report: simpleReport({
+        title: `${ASSISTANT_CARD_LABELS.capabilityCard} · ${capability.title}`,
+        period: ASSISTANT_CARD_LABELS.today,
+        metrics: [
+          {
+            label: ASSISTANT_CARD_LABELS.onWeb,
+            value: capability.publishedWeb
+              ? (capability.webPath ?? 'در وب موجود است')
+              : 'وجود ندارد',
+          },
+          {
+            label: ASSISTANT_CARD_LABELS.onMobile,
+            value: capability.publishedMobile
+              ? (capability.mobilePath ?? 'در اپ موجود است')
+              : 'وجود ندارد',
+          },
+        ],
+        rows: [
+          { label: 'پیش‌نیاز', value: capability.prerequisites },
+          ...(capability.planGate
+            ? [
+                {
+                  label: 'پلن لازم',
+                  value: `قابلیت «${capability.planGate}»`,
+                },
+              ]
+            : []),
+        ],
+        footer:
+          'این پاسخ یعنی آوید این قابلیت را دارد؛ فعال‌بودن آن برای مجموعهٔ شما از «وضعیت اشتراک» خوانده می‌شود، نه از این کاتالوگ.',
+      }),
+      sourceIds: [],
+    };
+  }
+
   // -------------------------------------------------------------- action drafts
 
   /**
@@ -2052,6 +4647,1042 @@ export class AssistantService {
           proposed.ingredients,
         ),
       },
+    });
+  }
+
+  // ------------------------------------------------ expansion write drafts (§۳)
+  // Every draft proves the target belongs to this owner and reads its live
+  // before-values first (§۶.۱): consent and blast radius are identical.
+
+  private expenseCategoryFa(category: string): string {
+    const map: Record<string, string> = {
+      rent: 'اجاره',
+      utilities: 'قبوض و خدمات',
+      supplies: 'ملزومات',
+      salaries: 'حقوق',
+      marketing: 'بازاریابی',
+      other: 'سایر',
+    };
+    return map[category] ?? category;
+  }
+
+  private fmtDateTimeOf(value: unknown): string {
+    const at = epochOf(value);
+    if (!Number.isFinite(at)) return asText(value);
+    const date = new Date(at);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${localDayKey(date)} ساعت ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  private boolFa(value: boolean, on: string, off: string): string {
+    return value ? on : off;
+  }
+
+  private async buildItemUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const itemId = asText(args.itemId);
+    const item = await this.itemRepository.findOwnedItemById(userId, itemId);
+    if (!item) throw new NotFoundException('menu.item_not_found');
+    const supplied = [
+      'name',
+      'description',
+      'price',
+      'available',
+      'image',
+    ].filter((key) => args[key] !== undefined && args[key] !== null);
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const current = item as unknown as Record<string, unknown>;
+    const changes = [
+      changeRow(ASSISTANT_CARD_LABELS.name, current.name, args.name),
+      changeRow(
+        ASSISTANT_CARD_LABELS.description,
+        current.description,
+        args.description,
+      ),
+      changeRow(
+        ASSISTANT_CARD_LABELS.price,
+        current.price === undefined
+          ? undefined
+          : this.fmt(asNumber(current.price)),
+        args.price === undefined ? undefined : this.fmt(asNumber(args.price)),
+      ),
+      args.available === undefined
+        ? undefined
+        : {
+            label: 'وضعیت نمایش',
+            from: this.boolFa(
+              current.available === true,
+              'قابل سفارش',
+              'پنهان',
+            ),
+            to: this.boolFa(
+              args.available === true,
+              'قابل سفارش',
+              'پنهان (بدون حذف)',
+            ),
+          },
+      changeRow('تصویر', current.image, args.image),
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'item_update',
+      title: ASSISTANT_CARD_LABELS.itemUpdated,
+      description: `پس از تأیید شما، این فیلدهای «${asText(current.name)}» به‌روز می‌شود. پنهان‌کردن آیتم آن را حذف نمی‌کند.`,
+      changes,
+      args,
+    });
+  }
+
+  private async buildMenuUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const menu = await this.requireOwnedMenu(userId, asText(args.menuId));
+    const supplied = ['name', 'theme', 'description', 'defaultLanguage'].filter(
+      (key) => args[key] !== undefined && args[key] !== null,
+    );
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const changes = [
+      changeRow(ASSISTANT_CARD_LABELS.name, menu.name, args.name),
+      args.theme === undefined
+        ? undefined
+        : changeRow(
+            ASSISTANT_CARD_LABELS.theme,
+            themeLabelOf(menu.theme),
+            themeLabelOf(args.theme),
+          ),
+      changeRow(
+        ASSISTANT_CARD_LABELS.description,
+        menu.description,
+        args.description,
+      ),
+      changeRow(
+        ASSISTANT_CARD_LABELS.language,
+        menu.defaultLanguage,
+        args.defaultLanguage,
+      ),
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'menu_update',
+      title: ASSISTANT_CARD_LABELS.menuUpdated,
+      description: `پس از تأیید شما، منوی «${asText(menu.name)}» به‌روز می‌شود.`,
+      changes,
+      args,
+    });
+  }
+
+  private async buildCategoryUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const category = await this.requireOwnedCategory(
+      userId,
+      asText(args.categoryId),
+    );
+    const row = changeRow(ASSISTANT_CARD_LABELS.name, category.name, args.name);
+    return simpleAction({
+      tool: 'category_update',
+      title: ASSISTANT_CARD_LABELS.categoryUpdated,
+      description: 'پس از تأیید شما، نام این دسته‌بندی تغییر می‌کند.',
+      changes: row ? [row] : [],
+      args,
+    });
+  }
+
+  private async buildRecipeUpsertDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const menuItemId = asText(args.menuItemId);
+    const item = await this.itemRepository.findOwnedItemById(
+      userId,
+      menuItemId,
+    );
+    if (!item) throw new NotFoundException('menu.item_not_found');
+    const proposed = this.readProposedRecipe(args);
+    if (!proposed) throw new BadRequestException('assistant.invalid_tool_args');
+    const resolved = await this.resolveProposedIngredients(
+      userId,
+      proposed.ingredients,
+    );
+    let currentCost: string | undefined;
+    try {
+      const stored = await this.recipeService.getRecipeByMenuItem(
+        userId,
+        menuItemId,
+      );
+      if (stored) {
+        const cost = await this.recipeService.getRecipeCost(
+          userId,
+          menuItemId,
+          1,
+        );
+        currentCost = `${this.fmt(asNumber(cost.totalCost))} تومان`;
+      }
+    } catch {
+      // No recorded recipe yet: the cost row stays absent, never invented.
+    }
+    return simpleAction({
+      tool: 'recipe_upsert',
+      title: ASSISTANT_CARD_LABELS.recipeUpdated,
+      description: `پس از تأیید شما، رسپی «${asText(item.name)}» با مواد انتخاب‌شده ثبت می‌شود. موادی که در انبار نیستند فقط با تیک صریح شما ساخته می‌شوند.`,
+      changes: [
+        { label: ASSISTANT_CARD_LABELS.name, to: asText(item.name) },
+        {
+          label: ASSISTANT_CARD_LABELS.ingredientCount,
+          to: this.fmt(proposed.ingredients.length),
+        },
+        ...(currentCost
+          ? [
+              {
+                label: 'هزینهٔ فعلی یک پرس',
+                from: currentCost,
+                to: 'پس از ثبت دوباره محاسبه می‌شود',
+              },
+            ]
+          : []),
+      ],
+      args,
+      recipe: {
+        suggested: proposed.suggested,
+        reason: proposed.reason,
+        ingredients: resolved,
+      },
+    });
+  }
+
+  private async buildOrderStatusDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const detail = (await this.orderService.getOrderDetail(
+      userId,
+      asText(args.orderId),
+    )) as unknown as Record<string, unknown>;
+    const from = asText(detail.status);
+    const to = asText(args.status);
+    if (from === to) {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    const effect =
+      from === 'pending' && to === 'confirmed'
+        ? 'تأیید سفارش، موجودی مواد رسپی را از انبار کم می‌کند.'
+        : 'وضعیت سفارش در پنل و فید به‌روز می‌شود.';
+    return simpleAction({
+      tool: 'order_status',
+      title: ASSISTANT_CARD_LABELS.orderAdvanced,
+      description: `پس از تأیید شما، وضعیت این سفارش پیش می‌رود. ${effect} لغو سفارش از گفتگو انجام نمی‌شود.`,
+      changes: [
+        {
+          label: `سفارش ${asText(detail.orderNumber)}`,
+          from,
+          to,
+        },
+        ...(args.note != null
+          ? [{ label: ASSISTANT_CARD_LABELS.notes, to: asText(args.note) }]
+          : []),
+        ...(typeof args.etaMinutes === 'number'
+          ? [
+              {
+                label: 'زمان تقریبی آماده‌سازی',
+                to: `${this.fmt(args.etaMinutes)} دقیقه`,
+              },
+            ]
+          : []),
+      ],
+      args,
+    });
+  }
+
+  private async buildTableCreateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const floorSectionId = asText(args.floorSectionId).trim();
+    if (floorSectionId) {
+      const sections = await this.tableService.listFloorSections(userId, {
+        page: 1,
+        limit: 100,
+      } as never);
+      const found = (
+        (sections.items ?? []) as unknown as Record<string, unknown>[]
+      ).some((row) => (asId(row._id) || asId(row.id)) === floorSectionId);
+      if (!found) throw new NotFoundException('assistant.target_not_found');
+    }
+    return simpleAction({
+      tool: 'table_create',
+      title: ASSISTANT_CARD_LABELS.tableCreated,
+      description: 'پس از تأیید شما، این میز به نقشهٔ میزها اضافه می‌شود.',
+      changes: [
+        { label: ASSISTANT_CARD_LABELS.name, to: asText(args.label) },
+        { label: 'ظرفیت', to: this.fmt(asNumber(args.capacity)) },
+        ...(args.isActive !== undefined
+          ? [
+              {
+                label: 'وضعیت',
+                to: this.boolFa(args.isActive === true, 'فعال', 'غیرفعال'),
+              },
+            ]
+          : []),
+      ],
+      args,
+    });
+  }
+
+  private async buildTableUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const table = (await this.tableService.getById(
+      userId,
+      asText(args.tableId),
+    )) as unknown as Record<string, unknown>;
+    const supplied = ['label', 'capacity', 'isActive'].filter(
+      (key) => args[key] !== undefined && args[key] !== null,
+    );
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const changes = [
+      changeRow(ASSISTANT_CARD_LABELS.name, table.label, args.label),
+      changeRow(
+        'ظرفیت',
+        table.capacity === undefined
+          ? undefined
+          : this.fmt(asNumber(table.capacity)),
+        args.capacity === undefined
+          ? undefined
+          : this.fmt(asNumber(args.capacity)),
+      ),
+      args.isActive === undefined
+        ? undefined
+        : {
+            label: 'وضعیت',
+            from: this.boolFa(table.isActive !== false, 'فعال', 'غیرفعال'),
+            to: this.boolFa(
+              args.isActive === true,
+              'فعال',
+              'غیرفعال (قابل برگشت، نه حذف)',
+            ),
+          },
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'table_update',
+      title: ASSISTANT_CARD_LABELS.tableUpdated,
+      description: `پس از تأیید شما، میز «${asText(table.label)}» به‌روز می‌شود.`,
+      changes,
+      args,
+    });
+  }
+
+  private async buildReservationCreateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const table = (await this.tableService.getById(
+      userId,
+      asText(args.tableId),
+    )) as unknown as Record<string, unknown>;
+    return simpleAction({
+      tool: 'reservation_create',
+      title: ASSISTANT_CARD_LABELS.reservationCreated,
+      description:
+        'پس از تأیید شما، این رزرو ثبت می‌شود. شماره تماس از گفتگو گرفته نمی‌شود؛ در صورت نیاز در پنل اضافه کنید.',
+      changes: [
+        { label: 'میز', to: asText(table.label) },
+        { label: 'مشتری', to: asText(args.customerName) },
+        { label: 'شروع', to: this.fmtDateTimeOf(args.startsAt) },
+        { label: 'پایان', to: this.fmtDateTimeOf(args.endsAt) },
+        { label: 'تعداد مهمان', to: this.fmt(asNumber(args.partySize)) },
+        ...(args.notes != null
+          ? [{ label: ASSISTANT_CARD_LABELS.notes, to: asText(args.notes) }]
+          : []),
+      ],
+      args,
+    });
+  }
+
+  private async buildReservationMoveDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.reservationService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const reservation = (await this.reservationService.getById(
+      userId,
+      asText(args.reservationId),
+    )) as unknown as Record<string, unknown>;
+    const supplied = [
+      'startsAt',
+      'endsAt',
+      'tableId',
+      'partySize',
+      'status',
+    ].filter((key) => args[key] !== undefined && args[key] !== null);
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    let nextTableLabel: string | undefined;
+    if (asText(args.tableId) && this.tableService) {
+      try {
+        const table = (await this.tableService.getById(
+          userId,
+          asText(args.tableId),
+        )) as unknown as Record<string, unknown>;
+        nextTableLabel = asText(table.label);
+      } catch {
+        nextTableLabel = undefined;
+      }
+    }
+    const changes = [
+      changeRow(
+        'شروع',
+        this.fmtDateTimeOf(reservation.startsAt),
+        args.startsAt === undefined
+          ? this.fmtDateTimeOf(reservation.startsAt)
+          : this.fmtDateTimeOf(args.startsAt),
+      ),
+      changeRow(
+        'پایان',
+        this.fmtDateTimeOf(reservation.endsAt),
+        args.endsAt === undefined
+          ? this.fmtDateTimeOf(reservation.endsAt)
+          : this.fmtDateTimeOf(args.endsAt),
+      ),
+      changeRow(
+        'تعداد مهمان',
+        this.fmt(asNumber(reservation.partySize)),
+        args.partySize === undefined
+          ? this.fmt(asNumber(reservation.partySize))
+          : this.fmt(asNumber(args.partySize)),
+      ),
+      changeRow(
+        ASSISTANT_CARD_LABELS.statusLabel,
+        reservation.status,
+        args.status,
+      ),
+      ...(nextTableLabel
+        ? [
+            {
+              label: 'میز',
+              from: asText(reservation.tableId),
+              to: nextTableLabel,
+            },
+          ]
+        : []),
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'reservation_move',
+      title: ASSISTANT_CARD_LABELS.reservationUpdated,
+      description: `پس از تأیید شما، رزرو ${asText(reservation.customerName)} تغییر می‌کند. لغو رزرو از گفتگو انجام نمی‌شود.`,
+      changes,
+      args,
+    });
+  }
+
+  /** Purchase lines with every name resolved to an owned inventory id. */
+  private async resolvePurchaseItems(
+    userId: string,
+    rawItems: unknown,
+  ): Promise<{
+    items: { itemId: string; qty: number; unit: string; unitPrice: number }[];
+    names: string[];
+  }> {
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const items: {
+      itemId: string;
+      qty: number;
+      unit: string;
+      unitPrice: number;
+    }[] = [];
+    const names: string[] = [];
+    for (const raw of rawItems as Record<string, unknown>[]) {
+      const name = asText(raw.itemName).trim();
+      let itemId = asText(raw.itemId);
+      if (name && !itemId) {
+        itemId = await this.resolveInventoryItemId(
+          userId,
+          name,
+          undefined,
+          true,
+        );
+      }
+      const detail = await this.requireOwnedInventoryItem(userId, itemId);
+      names.push(asText(detail.item?.name) || name);
+      items.push({
+        itemId,
+        qty: asNumber(raw.qty),
+        unit: asText(raw.unit),
+        unitPrice: asNumber(raw.unitPrice),
+      });
+    }
+    return { items, names };
+  }
+
+  private async buildPurchaseCreateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.purchaseOrderService || !this.supplierService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const supplier = await this.supplierService.getById(
+      userId,
+      asText(args.supplierId),
+    );
+    const { items, names } = await this.resolvePurchaseItems(
+      userId,
+      args.items,
+    );
+    const total = items.reduce(
+      (sum, item) => sum + item.qty * item.unitPrice,
+      0,
+    );
+    const resolvedArgs: Record<string, unknown> = {
+      ...args,
+      supplierId: asText(args.supplierId),
+      items: items.map((item, index) => ({
+        itemId: item.itemId,
+        qty: item.qty,
+        unit: item.unit,
+        unitPrice: item.unitPrice,
+        ...(names[index] ? { itemName: names[index] } : {}),
+      })),
+    };
+    delete resolvedArgs.supplierName;
+    return simpleAction({
+      tool: 'purchase_order_create',
+      title: ASSISTANT_CARD_LABELS.purchaseCreated,
+      description: ASSISTANT_CARD_LABELS.purchaseCreatedBody,
+      changes: [
+        { label: 'تأمین‌کننده', to: asText(supplier.name) },
+        ...items.map((item, index) => ({
+          label: names[index] || item.itemId,
+          to: `${item.qty} ${item.unit} × ${this.fmt(item.unitPrice)} تومان`,
+        })),
+        {
+          label: ASSISTANT_CARD_LABELS.orderTotal,
+          to: `${this.fmt(total)} تومان (پیش‌نمایش)`,
+        },
+      ],
+      args: resolvedArgs,
+    });
+  }
+
+  private async buildPurchaseApproveDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const order = (await this.purchaseOrderService.getById(
+      userId,
+      asText(args.purchaseOrderId),
+    )) as unknown as Record<string, unknown>;
+    if (order.status !== 'draft') {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    return simpleAction({
+      tool: 'purchase_order_approve',
+      title: ASSISTANT_CARD_LABELS.purchaseApproved,
+      description:
+        'پس از تأیید شما، این سفارش خرید در وضعیت «تأییدشده» قرار می‌گیرد. چیزی برای تأمین‌کننده ارسال نمی‌شود.',
+      changes: [
+        {
+          label: 'تأمین‌کننده',
+          to: asText(order.supplierName),
+        },
+        {
+          label: ASSISTANT_CARD_LABELS.statusLabel,
+          from: 'draft',
+          to: 'approved',
+        },
+        {
+          label: ASSISTANT_CARD_LABELS.orderTotal,
+          to: `${this.fmt(asNumber(order.totalAmount))} تومان`,
+        },
+      ],
+      args,
+    });
+  }
+
+  private async buildPurchaseReceiveDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const order = (await this.purchaseOrderService.getById(
+      userId,
+      asText(args.purchaseOrderId),
+    )) as unknown as Record<string, unknown>;
+    if (order.status !== 'approved' && order.status !== 'partially_received') {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    const lines = (order.items ?? []) as Record<string, unknown>[];
+    const byId = new Map(lines.map((line) => [asId(line.id), line]));
+    const rawItems = Array.isArray(args.items)
+      ? (args.items as Record<string, unknown>[])
+      : [];
+    if (rawItems.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const changes: AssistantActionChange[] = [];
+    let receivedValue = 0;
+    for (const raw of rawItems) {
+      const line = byId.get(asText(raw.purchaseOrderItemId));
+      if (!line) throw new NotFoundException('assistant.target_not_found');
+      const qty = asNumber(raw.qty);
+      receivedValue += qty * asNumber(line.unitPrice);
+      changes.push({
+        label: asText(line.itemName),
+        from: `دریافت‌شده ${asNumber(line.receivedQty)} از ${asNumber(line.orderedQty)}`,
+        to: `دریافت ${qty} ${asText(line.unit)}`,
+      });
+    }
+    return simpleAction({
+      tool: 'purchase_receive',
+      title: ASSISTANT_CARD_LABELS.purchaseReceived,
+      description:
+        'پس از تأیید شما، این مقادیر به موجودی انبار اضافه می‌شود. ثبت دریافت تکراری با همان کلید انجام نمی‌شود.',
+      changes: [
+        ...changes,
+        {
+          label: 'ارزش دریافتی (پیش‌نمایش)',
+          to: `${this.fmt(receivedValue)} تومان`,
+        },
+      ],
+      // Server-stamped idempotency key: the model never sets it (§۶.۳).
+      args: { ...args, idempotencyKey: randomUUID() },
+    });
+  }
+
+  private async buildRegisterUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.cashRegisterService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const register = (await this.cashRegisterService.findById(
+      userId,
+      asText(args.registerId),
+    )) as unknown as Record<string, unknown>;
+    const supplied = ['name', 'location', 'isActive'].filter(
+      (key) => args[key] !== undefined && args[key] !== null,
+    );
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const changes = [
+      changeRow(ASSISTANT_CARD_LABELS.name, register.name, args.name),
+      changeRow('موقعیت', register.location, args.location),
+      args.isActive === undefined
+        ? undefined
+        : {
+            label: 'وضعیت',
+            from: this.boolFa(register.isActive !== false, 'فعال', 'غیرفعال'),
+            to: this.boolFa(
+              args.isActive === true,
+              'فعال',
+              'غیرفعال (قابل برگشت، نه حذف)',
+            ),
+          },
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'cash_register_update',
+      title: ASSISTANT_CARD_LABELS.registerUpdated,
+      description: `پس از تأیید شما، صندوق «${asText(register.name)}» به‌روز می‌شود.`,
+      changes,
+      args,
+    });
+  }
+
+  private async buildShiftStartDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.shiftService || !this.cashRegisterService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const register = (await this.cashRegisterService.findById(
+      userId,
+      asText(args.registerId),
+    )) as unknown as Record<string, unknown>;
+    const open = await this.shiftService.getOpenOwnerShift(userId);
+    if (open.shift) {
+      throw new BadRequestException('assistant.shift_already_open');
+    }
+    return simpleAction({
+      tool: 'shift_start',
+      title: ASSISTANT_CARD_LABELS.shiftStarted,
+      description:
+        'پس از تأیید شما، یک شیفت به نام مالک روی این صندوق باز می‌شود. این کار شیفتی برای کارمند باز نمی‌کند.',
+      changes: [
+        {
+          label: ASSISTANT_CARD_LABELS.registerCard,
+          to: asText(register.name),
+        },
+        {
+          label: 'نقد آغازین',
+          to: `${this.fmt(asNumber(args.openingCash))} تومان`,
+        },
+      ],
+      args,
+    });
+  }
+
+  private async buildShiftEndDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.shiftService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const open = await this.shiftService.getOpenOwnerShift(userId);
+    const shift = open.shift as Record<string, unknown> | null;
+    if (!shift) {
+      throw new NotFoundException('assistant.no_open_shift');
+    }
+    const expectedCash = asNumber(shift.expectedCash);
+    const closingCash = asNumber(args.closingCash);
+    return simpleAction({
+      tool: 'shift_end',
+      title: ASSISTANT_CARD_LABELS.shiftEnded,
+      description: ASSISTANT_CARD_LABELS.shiftEndBody,
+      changes: [
+        {
+          label: ASSISTANT_CARD_LABELS.expectedCash,
+          to: `${this.fmt(expectedCash)} تومان`,
+        },
+        {
+          label: 'نقد شمارش‌شدهٔ شما',
+          to: `${this.fmt(closingCash)} تومان`,
+        },
+        {
+          label: ASSISTANT_CARD_LABELS.discrepancy,
+          to: `${this.fmt(closingCash - expectedCash)} تومان (پیش‌نمایش)`,
+        },
+      ],
+      // Server-stamped live expectation: execute refuses when cash moved (§۶.۲).
+      args: { ...args, expectedCash },
+      risk: 3,
+    });
+  }
+
+  private async buildExpenseUpdateDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.expenseService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const expense = (await this.expenseService.getById(
+      userId,
+      asText(args.expenseId),
+    )) as unknown as Record<string, unknown>;
+    const supplied = ['category', 'amount', 'date', 'note'].filter(
+      (key) => args[key] !== undefined && args[key] !== null,
+    );
+    if (supplied.length === 0) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const changes = [
+      args.category === undefined
+        ? undefined
+        : changeRow(
+            'دسته',
+            this.expenseCategoryFa(asText(expense.category)),
+            this.expenseCategoryFa(asText(args.category)),
+          ),
+      args.amount === undefined
+        ? undefined
+        : changeRow(
+            'مبلغ',
+            `${this.fmt(asNumber(expense.amount))} تومان`,
+            `${this.fmt(asNumber(args.amount))} تومان`,
+          ),
+      changeRow(
+        'تاریخ',
+        asText(expense.date).slice(0, 10),
+        args.date === undefined ? undefined : asText(args.date).slice(0, 10),
+      ),
+      changeRow(ASSISTANT_CARD_LABELS.notes, expense.note, args.note),
+    ].filter((row): row is NonNullable<typeof row> => row !== undefined);
+    return simpleAction({
+      tool: 'expense_update',
+      title: ASSISTANT_CARD_LABELS.expenseUpdated,
+      description: 'پس از تأیید شما، این هزینه ویرایش می‌شود.',
+      changes,
+      args,
+    });
+  }
+
+  private async buildComplaintReplyDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.complaintService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const complaint = (await this.complaintService.getComplaintDetail(
+      userId,
+      asText(args.complaintId),
+    )) as unknown as Record<string, unknown>;
+    return simpleAction({
+      tool: 'complaint_reply',
+      title: ASSISTANT_CARD_LABELS.complaintReplied,
+      description:
+        'پس از تأیید شما، این پاسخ روی شکایت ثبت می‌شود. ارسال پیامک یا ایمیل به مشتری از گفتگو انجام نمی‌شود.',
+      changes: [
+        { label: 'نوع شکایت', to: asText(complaint.type) },
+        { label: 'پاسخ شما', to: asText(args.reply) },
+        ...(args.status != null
+          ? [
+              {
+                label: ASSISTANT_CARD_LABELS.statusLabel,
+                from: asText(complaint.status),
+                to: asText(args.status),
+              },
+            ]
+          : []),
+      ],
+      args,
+    });
+  }
+
+  /** The rating a visibility change names, with its item context for verify. */
+  private async resolveRatingContext(
+    userId: string,
+    args: Record<string, unknown>,
+    pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ): Promise<{
+    itemId: string;
+    rating: { id: string; stars: number; comment: string; visible: boolean };
+  }> {
+    if (!this.ratingsService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const wantedId = asText(args.ratingId).trim();
+    const itemId = asText(args.itemId).trim();
+    const readItem = async (id: string) => {
+      const aggregate = await this.ratingsService?.listOwnerRatings(
+        userId,
+        id,
+        {
+          pageNumber: 1,
+          pageSize: 100,
+        },
+      );
+      return aggregate;
+    };
+    if (itemId) {
+      const aggregate = await readItem(itemId);
+      const items = (aggregate?.items ?? []) as unknown as Record<
+        string,
+        unknown
+      >[];
+      if (wantedId) {
+        const found = items.find((row) => asId(row.id) === wantedId);
+        if (!found) throw new NotFoundException('assistant.target_not_found');
+        return {
+          itemId,
+          rating: {
+            id: wantedId,
+            stars: asNumber(found.stars),
+            comment: asText(found.comment),
+            visible: found.visible === true,
+          },
+        };
+      }
+      const stars = typeof args.stars === 'number' ? args.stars : undefined;
+      const candidates = items.filter(
+        (row) => stars === undefined || asNumber(row.stars) === stars,
+      );
+      const matches = candidates.map((row) => ({
+        id: asId(row.id),
+        label: `${asNumber(row.stars)} ستاره`,
+        hint: asText(row.createdAt),
+      }));
+      const id = this.oneTarget(matches, pending);
+      const found = candidates.find((row) => asId(row.id) === id) as Record<
+        string,
+        unknown
+      >;
+      return {
+        itemId,
+        rating: {
+          id,
+          stars: asNumber(found.stars),
+          comment: asText(found.comment),
+          visible: found.visible === true,
+        },
+      };
+    }
+    if (wantedId) {
+      // No item context: walk the owner's items (bounded) for the rating.
+      const trees = await this.ownedTrees(userId);
+      let walked = 0;
+      for (const tree of trees) {
+        for (const category of tree.categories ?? []) {
+          for (const item of category.items ?? []) {
+            if (++walked > 100) break;
+            const aggregate = await readItem(item.id);
+            const found = (
+              (aggregate?.items ?? []) as unknown as Record<string, unknown>[]
+            ).find((row) => asId(row.id) === wantedId);
+            if (found) {
+              return {
+                itemId: item.id,
+                rating: {
+                  id: wantedId,
+                  stars: asNumber(found.stars),
+                  comment: asText(found.comment),
+                  visible: found.visible === true,
+                },
+              };
+            }
+          }
+        }
+      }
+    }
+    throw new NotFoundException('assistant.target_not_found');
+  }
+
+  private async buildRatingVisibilityDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const { itemId, rating } = await this.resolveRatingContext(userId, args, {
+      tool: 'rating_visibility',
+      args: { ...args },
+      arg: 'ratingId',
+    });
+    const visible = args.visible === true;
+    return simpleAction({
+      tool: 'rating_visibility',
+      title: ASSISTANT_CARD_LABELS.ratingVisibility,
+      description:
+        'پس از تأیید شما، نمایش این امتیاز تغییر می‌کند. ستاره و متن نظر دست‌کاری نمی‌شود.',
+      changes: [
+        { label: 'امتیاز', to: `${rating.stars} ستاره` },
+        ...(rating.comment
+          ? [{ label: 'نظر مشتری', to: rating.comment.slice(0, 120) }]
+          : []),
+        {
+          label: 'نمایش',
+          from: rating.visible ? 'نمایش داده می‌شود' : 'پنهان است',
+          to: visible ? 'نمایش داده می‌شود' : 'پنهان می‌شود',
+        },
+      ],
+      args: { ...args, itemId, ratingId: rating.id },
+    });
+  }
+
+  private async buildEmployeeAssignDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    if (!this.employeeService || !this.cashRegisterService) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    const detail = await this.employeeService.get(
+      userId,
+      asText(args.employeeId),
+    );
+    const employee = (detail.employee ?? detail) as unknown as Record<
+      string,
+      unknown
+    >;
+    const registers = await this.cashRegisterService.list(userId);
+    const names = new Map<string, string>();
+    for (const row of (registers.items ?? []) as unknown as Record<
+      string,
+      unknown
+    >[]) {
+      names.set(asId(row._id) || asId(row.id), asText(row.name));
+    }
+    const beforeIds = Array.isArray(employee.cashRegisters)
+      ? (employee.cashRegisters as unknown[]).map((link) =>
+          typeof link === 'string'
+            ? link
+            : asText((link as Record<string, unknown>)?.cashRegisterId) ||
+              asId((link as Record<string, unknown>)?.id),
+        )
+      : [];
+    const afterIds = Array.isArray(args.registerIds)
+      ? (args.registerIds as string[])
+      : [];
+    const labelOf = (ids: string[]) =>
+      ids.map((id) => names.get(id) ?? id).join('، ') || 'هیچ‌کدام';
+    return simpleAction({
+      tool: 'employee_register_assign',
+      title: ASSISTANT_CARD_LABELS.employeeAssign,
+      description: ASSISTANT_CARD_LABELS.assignBody,
+      changes: [
+        { label: 'کارمند', to: asText(employee.name) },
+        { label: 'صندوق‌ها (قبل)', to: labelOf(beforeIds) },
+        { label: 'صندوق‌ها (بعد)', to: labelOf(afterIds) },
+      ],
+      args,
+      risk: 3,
+    });
+  }
+
+  private async buildDebtSettleDraft(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<AssistantActionProposal> {
+    const detail = (await this.orderService.getDebtDetail(
+      userId,
+      asText(args.orderId),
+    )) as unknown as Record<string, unknown>;
+    const debt = (detail.debt ?? {}) as Record<string, unknown>;
+    const order = (detail.order ?? {}) as Record<string, unknown>;
+    const balance = asNumber(debt.balance);
+    const amount = asNumber(args.amount);
+    if (balance <= 0) {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    if (amount <= 0 || amount > balance) {
+      throw new BadRequestException('assistant.invalid_tool_args');
+    }
+    return simpleAction({
+      tool: 'debt_settle',
+      title: ASSISTANT_CARD_LABELS.debtSettled,
+      description: ASSISTANT_CARD_LABELS.debtSettleBody,
+      changes: [
+        { label: 'مشتری', to: asText(order.customerName) },
+        { label: 'سفارش', to: asText(order.orderNumber) },
+        {
+          label: 'ماندهٔ قبل',
+          to: `${this.fmt(balance)} تومان`,
+        },
+        {
+          label: 'مبلغ تسویه',
+          to: `${this.fmt(amount)} تومان`,
+        },
+        {
+          label: 'ماندهٔ پس از تسویه',
+          to: `${this.fmt(balance - amount)} تومان`,
+        },
+      ],
+      // Server-stamped live balance: a changed balance forces a fresh preview.
+      args: { ...args, expectedBalance: balance },
+      risk: 3,
     });
   }
 
@@ -2577,6 +6208,1050 @@ export class AssistantService {
         },
       ],
       new Date().toISOString(),
+    );
+  }
+
+  // ------------------------------------------------ expansion writes (§۳/§۶)
+  // Every apply re-proves ownership/state, writes through the owning service,
+  // re-reads the row, and only then may report success. A committed write
+  // whose proof disagrees keeps its claim and audits (failedAfterCommit).
+
+  private proofFailedWrite(
+    audits: WriteAudit[],
+    verifiedAt: string,
+    before?: Record<string, unknown>,
+    after?: Record<string, unknown>,
+  ): WriteResult {
+    return {
+      ok: false,
+      message: this.i18n.t('assistant.post_verify_failed'),
+      audits,
+      verifiedAt,
+      ...(before ? { before } : {}),
+      ...(after ? { after } : {}),
+      failedAfterCommit: 'assistant.post_verify_failed',
+    };
+  }
+
+  private suppliedPatch(
+    args: Record<string, unknown>,
+    fields: string[],
+  ): Record<string, unknown> {
+    const patch: Record<string, unknown> = {};
+    for (const field of fields) {
+      if (args[field] !== undefined && args[field] !== null) {
+        patch[field] = args[field];
+      }
+    }
+    return patch;
+  }
+
+  private async applyItemUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    const itemId = asText(args.itemId);
+    const beforeRow = await this.itemRepository.findOwnedItemById(
+      userId,
+      itemId,
+    );
+    if (!beforeRow) throw new NotFoundException('menu.item_not_found');
+    const before = beforeRow as unknown as Record<string, unknown>;
+    const patch = this.suppliedPatch(args, [
+      'name',
+      'description',
+      'price',
+      'available',
+      'image',
+    ]);
+    await this.menuService.updateItem(userId, {
+      itemId,
+      ...patch,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const afterRow = await this.itemRepository.findOwnedItemById(
+      userId,
+      itemId,
+    );
+    const after = (afterRow ?? {}) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('item_update'),
+        targetType: 'item',
+        targetId: itemId,
+        before: {
+          name: before.name,
+          price: before.price,
+          available: before.available,
+        },
+        after: {
+          name: after.name,
+          price: after.price,
+          available: after.available,
+        },
+      },
+    ];
+    const mismatch =
+      !afterRow ||
+      ('name' in patch && asText(after.name) !== asText(patch.name)) ||
+      ('price' in patch && asNumber(after.price) !== asNumber(patch.price)) ||
+      ('available' in patch && after.available !== patch.available);
+    if (mismatch) {
+      return this.proofFailedWrite(audits, verifiedAt, { itemId }, { itemId });
+    }
+    return this.executed(audits, verifiedAt, { itemId }, { itemId });
+  }
+
+  private async applyMenuUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    const menuId = asText(args.menuId);
+    const beforeMenu = await this.requireOwnedMenu(userId, menuId);
+    const patch = this.suppliedPatch(args, [
+      'name',
+      'theme',
+      'description',
+      'defaultLanguage',
+    ]);
+    await this.menuService.updateMenu(userId, {
+      id: menuId,
+      ...patch,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const afterMenu = await this.requireOwnedMenu(userId, menuId);
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('menu_update'),
+        targetType: 'menu',
+        targetId: menuId,
+        before: { name: beforeMenu.name, theme: beforeMenu.theme },
+        after: { name: afterMenu.name, theme: afterMenu.theme },
+      },
+    ];
+    const mismatch =
+      ('name' in patch && afterMenu.name !== patch.name) ||
+      ('theme' in patch && afterMenu.theme !== patch.theme);
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, { menuId }, { menuId });
+  }
+
+  private async applyCategoryUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    const categoryId = asText(args.categoryId);
+    const before = await this.requireOwnedCategory(userId, categoryId);
+    await this.menuService.updateCategory(userId, {
+      categoryId,
+      name: asText(args.name).trim(),
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = await this.requireOwnedCategory(userId, categoryId);
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('category_update'),
+        targetType: 'category',
+        targetId: categoryId,
+        before: { name: before.name },
+        after: { name: after.name },
+      },
+    ];
+    if (after.name !== asText(args.name).trim()) {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(audits, verifiedAt, { categoryId }, { categoryId });
+  }
+
+  private async applyRecipeUpsert(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    const menuItemId = asText(args.menuItemId);
+    const item = await this.itemRepository.findOwnedItemById(
+      userId,
+      menuItemId,
+    );
+    if (!item) throw new NotFoundException('menu.item_not_found');
+    const recipe = this.readExecuteRecipe(args.recipe);
+    if (!recipe || recipe.create !== true || recipe.ingredients.length === 0) {
+      throw new BadRequestException('assistant.recipe_ingredient_missing');
+    }
+    const audits: WriteAudit[] = [];
+    const createdIngredientIds: string[] = [];
+    let ingredients: { inventoryItemId: string; qty: number; unit: string }[];
+    try {
+      ingredients = await this.resolveExecuteIngredients(
+        userId,
+        recipe,
+        audits,
+        createdIngredientIds,
+      );
+    } catch (error) {
+      for (const createdId of createdIngredientIds) {
+        try {
+          await this.inventoryService.deleteItem(userId, createdId);
+        } catch {
+          // Best-effort rollback, same as menu_item's recipe step.
+        }
+      }
+      throw error;
+    }
+    const written = await this.recipeService.upsertRecipe(userId, {
+      menuItemId,
+      ingredients,
+      notes: '',
+    });
+    const verifiedAt = new Date().toISOString();
+    audits.push({
+      action: assistantAuditAction('recipe_upsert'),
+      targetType: 'item',
+      targetId: menuItemId,
+      after: { ingredients: ingredients.length },
+    });
+    for (const createdId of createdIngredientIds) {
+      audits.push({
+        action: assistantAuditAction('inventory_create'),
+        targetType: 'inventory',
+        targetId: createdId,
+      });
+    }
+    if (!written?.recipeId) {
+      return this.proofFailedWrite(audits, verifiedAt, {}, {});
+    }
+    const stored = await this.recipeService.getRecipeByMenuItem(
+      userId,
+      menuItemId,
+    );
+    const storedCount = (stored?.recipe?.ingredients ?? []).length;
+    if (storedCount !== ingredients.length) {
+      return this.proofFailedWrite(audits, verifiedAt, {}, {});
+    }
+    return this.executed(
+      audits,
+      verifiedAt,
+      { menuItemId },
+      { menuItemId, ingredients: ingredients.length },
+    );
+  }
+
+  private async applyOrderStatus(
+    userId: string,
+    args: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<WriteResult> {
+    const orderId = asText(args.orderId);
+    const before = (await this.orderService.getOrderDetail(
+      userId,
+      orderId,
+    )) as unknown as Record<string, unknown>;
+    const to = asText(args.status);
+    if (asText(before.status) === to) {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    await this.orderService.changeStatus(
+      userId,
+      orderId,
+      to,
+      args.note !== undefined ? asText(args.note) : undefined,
+      undefined,
+      undefined,
+      typeof args.etaMinutes === 'number' ? args.etaMinutes : undefined,
+      requestId,
+    );
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.orderService.getOrderDetail(
+      userId,
+      orderId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('order_status'),
+        targetType: 'order',
+        targetId: orderId,
+        before: { status: before.status, orderNumber: before.orderNumber },
+        after: { status: after.status, orderNumber: after.orderNumber },
+      },
+    ];
+    if (asText(after.status) !== to) {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(
+      audits,
+      verifiedAt,
+      { orderId },
+      { orderId, status: to },
+    );
+  }
+
+  private async applyTableCreate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const created = (await this.tableService.create(userId, {
+      label: asText(args.label).trim(),
+      capacity: asNumber(args.capacity),
+      ...(args.isActive !== undefined
+        ? { isActive: args.isActive === true }
+        : {}),
+      ...(asText(args.floorSectionId).trim()
+        ? { floorSectionId: asText(args.floorSectionId) }
+        : {}),
+    } as never)) as unknown as Record<string, unknown>;
+    const tableId = asId(created._id) || asId(created.id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('table_create'),
+        targetType: 'table',
+        targetId: tableId,
+        after: { label: created.label, capacity: created.capacity },
+      },
+    ];
+    let verified = false;
+    if (tableId) {
+      try {
+        const reread = (await this.tableService.getById(
+          userId,
+          tableId,
+        )) as unknown as Record<string, unknown>;
+        verified =
+          asText(reread.label) === asText(created.label) &&
+          asNumber(reread.capacity) === asNumber(created.capacity);
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { tableId });
+  }
+
+  private async applyTableUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.tableService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const tableId = asText(args.tableId);
+    const before = (await this.tableService.getById(
+      userId,
+      tableId,
+    )) as unknown as Record<string, unknown>;
+    const patch = this.suppliedPatch(args, ['label', 'capacity', 'isActive']);
+    await this.tableService.update(userId, { id: tableId, ...patch } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.tableService.getById(
+      userId,
+      tableId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('table_update'),
+        targetType: 'table',
+        targetId: tableId,
+        before: { label: before.label, capacity: before.capacity },
+        after: { label: after.label, capacity: after.capacity },
+      },
+    ];
+    const mismatch =
+      ('label' in patch && asText(after.label) !== asText(patch.label)) ||
+      ('capacity' in patch &&
+        asNumber(after.capacity) !== asNumber(patch.capacity));
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, { tableId }, { tableId });
+  }
+
+  private async applyReservationCreate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.reservationService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const created = (await this.reservationService.create(userId, {
+      tableId: asText(args.tableId),
+      customerName: asText(args.customerName).trim(),
+      startsAt: asText(args.startsAt),
+      endsAt: asText(args.endsAt),
+      partySize: asNumber(args.partySize),
+      ...(args.notes != null ? { notes: asText(args.notes) } : {}),
+    } as never)) as unknown as Record<string, unknown>;
+    const reservationId = asId(created._id) || asId(created.id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('reservation_create'),
+        targetType: 'reservation',
+        targetId: reservationId,
+        after: {
+          tableId: args.tableId,
+          startsAt: args.startsAt,
+          endsAt: args.endsAt,
+          partySize: args.partySize,
+        },
+      },
+    ];
+    let verified = false;
+    if (reservationId) {
+      try {
+        const reread = (await this.reservationService.getById(
+          userId,
+          reservationId,
+        )) as unknown as Record<string, unknown>;
+        verified =
+          epochOf(reread.startsAt) === epochOf(args.startsAt) &&
+          asNumber(reread.partySize) === asNumber(args.partySize);
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { reservationId });
+  }
+
+  private async applyReservationMove(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.reservationService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const reservationId = asText(args.reservationId);
+    const before = (await this.reservationService.getById(
+      userId,
+      reservationId,
+    )) as unknown as Record<string, unknown>;
+    const patch = this.suppliedPatch(args, [
+      'startsAt',
+      'endsAt',
+      'tableId',
+      'partySize',
+      'status',
+    ]);
+    await this.reservationService.update(userId, {
+      id: reservationId,
+      ...patch,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.reservationService.getById(
+      userId,
+      reservationId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('reservation_move'),
+        targetType: 'reservation',
+        targetId: reservationId,
+        before: { startsAt: before.startsAt, status: before.status },
+        after: { startsAt: after.startsAt, status: after.status },
+      },
+    ];
+    const mismatch =
+      ('partySize' in patch &&
+        asNumber(after.partySize) !== asNumber(patch.partySize)) ||
+      ('status' in patch && asText(after.status) !== asText(patch.status)) ||
+      ('startsAt' in patch &&
+        epochOf(after.startsAt) !== epochOf(patch.startsAt));
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(
+      audits,
+      verifiedAt,
+      { reservationId },
+      { reservationId },
+    );
+  }
+
+  private async applyPurchaseCreate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const items = (Array.isArray(args.items) ? args.items : []) as Record<
+      string,
+      unknown
+    >[];
+    const created = (await this.purchaseOrderService.create(userId, {
+      supplierId: asText(args.supplierId),
+      items: items.map((item) => ({
+        itemId: asText(item.itemId),
+        qty: asNumber(item.qty),
+        unit: asText(item.unit),
+        unitPrice: asNumber(item.unitPrice),
+      })),
+      ...(args.notes != null ? { notes: asText(args.notes) } : {}),
+      ...(args.expectedAt != null
+        ? { expectedAt: asText(args.expectedAt) }
+        : {}),
+    } as never)) as unknown as Record<string, unknown>;
+    const purchaseOrderId = asId(created.id) || asId(created._id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('purchase_order_create'),
+        targetType: 'inventory',
+        targetId: purchaseOrderId,
+        after: { status: created.status, totalAmount: created.totalAmount },
+      },
+    ];
+    let verified = false;
+    if (purchaseOrderId) {
+      try {
+        const reread = (await this.purchaseOrderService.getById(
+          userId,
+          purchaseOrderId,
+        )) as unknown as Record<string, unknown>;
+        verified =
+          reread.status === 'draft' &&
+          ((reread.items ?? []) as unknown[]).length === items.length;
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { purchaseOrderId });
+  }
+
+  private async applyPurchaseApprove(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const purchaseOrderId = asText(args.purchaseOrderId);
+    // State re-proven at execute time (§۶.۲): an order approved meanwhile is
+    // a fresh-preview situation, not a silent second approval.
+    const before = (await this.purchaseOrderService.getById(
+      userId,
+      purchaseOrderId,
+    )) as unknown as Record<string, unknown>;
+    if (before.status !== 'draft') {
+      throw new BadRequestException('assistant.target_not_ready');
+    }
+    await this.purchaseOrderService.approve(userId, {
+      purchaseOrderId,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.purchaseOrderService.getById(
+      userId,
+      purchaseOrderId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('purchase_order_approve'),
+        targetType: 'inventory',
+        targetId: purchaseOrderId,
+        before: { status: before.status },
+        after: { status: after.status },
+      },
+    ];
+    if (after.status !== 'approved') {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(
+      audits,
+      verifiedAt,
+      { purchaseOrderId },
+      { purchaseOrderId },
+    );
+  }
+
+  private async applyPurchaseReceive(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.purchaseOrderService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const purchaseOrderId = asText(args.purchaseOrderId);
+    const before = (await this.purchaseOrderService.getById(
+      userId,
+      purchaseOrderId,
+    )) as unknown as Record<string, unknown>;
+    const beforeLines = new Map(
+      ((before.items ?? []) as Record<string, unknown>[]).map((line) => [
+        asId(line.id),
+        asNumber(line.receivedQty),
+      ]),
+    );
+    const items = (Array.isArray(args.items) ? args.items : []) as Record<
+      string,
+      unknown
+    >[];
+    await this.purchaseOrderService.receive(
+      userId,
+      {
+        purchaseOrderId,
+        idempotencyKey: asText(args.idempotencyKey),
+        items: items.map((item) => ({
+          purchaseOrderItemId: asText(item.purchaseOrderItemId),
+          qty: asNumber(item.qty),
+          ...(item.expiryDate != null
+            ? { expiryDate: asText(item.expiryDate) }
+            : {}),
+          ...(item.batchNumber != null
+            ? { batchNumber: asText(item.batchNumber) }
+            : {}),
+        })),
+      } as never,
+      userId,
+    );
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.purchaseOrderService.getById(
+      userId,
+      purchaseOrderId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('purchase_receive'),
+        targetType: 'inventory',
+        targetId: purchaseOrderId,
+        before: { status: before.status },
+        after: { status: after.status },
+      },
+    ];
+    const afterLines = new Map(
+      ((after.items ?? []) as Record<string, unknown>[]).map((line) => [
+        asId(line.id),
+        asNumber(line.receivedQty),
+      ]),
+    );
+    const mismatch = items.some((item) => {
+      const lineId = asText(item.purchaseOrderItemId);
+      const beforeQty = beforeLines.get(lineId) ?? 0;
+      const afterQty = afterLines.get(lineId) ?? 0;
+      return afterQty < beforeQty + asNumber(item.qty);
+    });
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(
+      audits,
+      verifiedAt,
+      { purchaseOrderId },
+      { purchaseOrderId },
+    );
+  }
+
+  private async applyRegisterCreate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.cashRegisterService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const created = (await this.cashRegisterService.create(userId, {
+      name: asText(args.name).trim(),
+      ...(args.location != null ? { location: asText(args.location) } : {}),
+    } as never)) as unknown as Record<string, unknown>;
+    const register = (created.cashRegister ?? created) as Record<
+      string,
+      unknown
+    >;
+    const registerId = asId(register._id) || asId(register.id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('cash_register_create'),
+        targetType: 'assistant',
+        targetId: registerId,
+        after: { name: register.name },
+      },
+    ];
+    let verified = false;
+    if (registerId) {
+      try {
+        const reread = (await this.cashRegisterService.findById(
+          userId,
+          registerId,
+        )) as unknown as Record<string, unknown>;
+        verified = asText(reread.name) === asText(args.name).trim();
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { registerId });
+  }
+
+  private async applyRegisterUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.cashRegisterService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const registerId = asText(args.registerId);
+    const before = (await this.cashRegisterService.findById(
+      userId,
+      registerId,
+    )) as unknown as Record<string, unknown>;
+    const patch = this.suppliedPatch(args, ['name', 'location', 'isActive']);
+    await this.cashRegisterService.update(userId, registerId, patch as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.cashRegisterService.findById(
+      userId,
+      registerId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('cash_register_update'),
+        targetType: 'assistant',
+        targetId: registerId,
+        before: { name: before.name, isActive: before.isActive },
+        after: { name: after.name, isActive: after.isActive },
+      },
+    ];
+    const mismatch =
+      ('name' in patch && asText(after.name) !== asText(patch.name)) ||
+      ('isActive' in patch && after.isActive !== patch.isActive);
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, { registerId }, { registerId });
+  }
+
+  private async applyShiftStart(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.shiftService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const registerId = asText(args.registerId);
+    const existing = await this.shiftService.getOpenOwnerShift(userId);
+    if (existing.shift) {
+      throw new BadRequestException('assistant.shift_already_open');
+    }
+    const opened = (await this.shiftService.clockIn(
+      userId,
+      null,
+      registerId,
+      typeof args.openingCash === 'number' ? args.openingCash : undefined,
+    )) as unknown as Record<string, unknown>;
+    const shift = (opened.shift ?? opened) as Record<string, unknown>;
+    const shiftId = asId(shift._id) || asId(shift.id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('shift_start'),
+        targetType: 'assistant',
+        targetId: shiftId,
+        after: {
+          cashRegisterId: registerId,
+          openingCash: args.openingCash ?? 0,
+        },
+      },
+    ];
+    const reread = await this.shiftService.getOpenOwnerShift(userId);
+    const rereadShift = reread.shift as Record<string, unknown> | null;
+    const verifiedId = rereadShift
+      ? asId(rereadShift._id) || asId(rereadShift.id)
+      : '';
+    if (!shiftId || verifiedId !== shiftId) {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(audits, verifiedAt, {}, { shiftId });
+  }
+
+  private async applyShiftEnd(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.shiftService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const open = await this.shiftService.getOpenOwnerShift(userId);
+    const shift = open.shift as Record<string, unknown> | null;
+    if (!shift) {
+      throw new BadRequestException('assistant.proposal_stale');
+    }
+    const liveExpected = asNumber(shift.expectedCash);
+    if (liveExpected !== asNumber(args.expectedCash)) {
+      // Cash moved between preview and confirm: fresh preview, fresh consent.
+      throw new BadRequestException('assistant.proposal_stale');
+    }
+    const shiftId = asId(shift._id) || asId(shift.id);
+    const closed = (await this.shiftService.clockOut(
+      userId,
+      shiftId,
+      null,
+      asNumber(args.closingCash),
+      args.notes != null ? asText(args.notes) : undefined,
+    )) as unknown as Record<string, unknown>;
+    const closedShift = (closed.shift ?? closed) as Record<string, unknown>;
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('shift_end'),
+        targetType: 'assistant',
+        targetId: shiftId,
+        before: { expectedCash: liveExpected, status: 'open' },
+        after: {
+          closingCash: closedShift.closingCash ?? args.closingCash,
+          discrepancy: closedShift.discrepancy,
+          status: closedShift.status ?? 'closed',
+        },
+      },
+    ];
+    if (closedShift.status !== undefined && closedShift.status !== 'closed') {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    const reread = await this.shiftService.getShift(userId, shiftId);
+    const rereadShift = (reread.shift ?? reread) as Record<string, unknown>;
+    if (asText(rereadShift.status) !== 'closed') {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(audits, verifiedAt, { shiftId }, { shiftId });
+  }
+
+  private async applyExpenseCreate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.expenseService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const created = (await this.expenseService.create(userId, {
+      category: asText(args.category),
+      amount: asNumber(args.amount),
+      date: asText(args.date),
+      ...(args.note != null ? { note: asText(args.note) } : {}),
+    } as never)) as unknown as Record<string, unknown>;
+    const expenseId = asId(created._id) || asId(created.id);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('expense_create'),
+        targetType: 'expense',
+        targetId: expenseId,
+        after: { category: args.category, amount: args.amount },
+      },
+    ];
+    let verified = false;
+    if (expenseId) {
+      try {
+        const reread = (await this.expenseService.getById(
+          userId,
+          expenseId,
+        )) as unknown as Record<string, unknown>;
+        verified =
+          asNumber(reread.amount) === asNumber(args.amount) &&
+          asText(reread.category) === asText(args.category);
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { expenseId });
+  }
+
+  private async applyExpenseUpdate(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.expenseService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const expenseId = asText(args.expenseId);
+    const before = (await this.expenseService.getById(
+      userId,
+      expenseId,
+    )) as unknown as Record<string, unknown>;
+    const patch = this.suppliedPatch(args, [
+      'category',
+      'amount',
+      'date',
+      'note',
+    ]);
+    await this.expenseService.update(userId, {
+      id: expenseId,
+      ...patch,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.expenseService.getById(
+      userId,
+      expenseId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('expense_update'),
+        targetType: 'expense',
+        targetId: expenseId,
+        before: { amount: before.amount, category: before.category },
+        after: { amount: after.amount, category: after.category },
+      },
+    ];
+    const mismatch =
+      ('amount' in patch &&
+        asNumber(after.amount) !== asNumber(patch.amount)) ||
+      ('category' in patch &&
+        asText(after.category) !== asText(patch.category));
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, { expenseId }, { expenseId });
+  }
+
+  private async applyComplaintReply(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.complaintService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const complaintId = asText(args.complaintId);
+    const before = (await this.complaintService.getComplaintDetail(
+      userId,
+      complaintId,
+    )) as unknown as Record<string, unknown>;
+    await this.complaintService.updateComplaint(userId, {
+      complaintId,
+      reply: asText(args.reply),
+      ...(args.status != null ? { status: asText(args.status) } : {}),
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const after = (await this.complaintService.getComplaintDetail(
+      userId,
+      complaintId,
+    )) as unknown as Record<string, unknown>;
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('complaint_reply'),
+        targetType: 'assistant',
+        targetId: complaintId,
+        before: { status: before.status },
+        after: {
+          status: after.status,
+          reply: asText(args.reply).slice(0, 200),
+        },
+      },
+    ];
+    if (asText(after.reply) !== asText(args.reply).trim()) {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(audits, verifiedAt, { complaintId }, { complaintId });
+  }
+
+  private async applyRatingVisibility(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    if (!this.ratingsService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const ratingId = asText(args.ratingId);
+    const itemId = asText(args.itemId);
+    const visible = args.visible === true;
+    await this.ratingsService.updateRating(userId, {
+      id: ratingId,
+      visible,
+    } as never);
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('rating_visibility'),
+        targetType: 'item',
+        targetId: itemId,
+        after: { ratingId, visible },
+      },
+    ];
+    let verified = false;
+    if (itemId) {
+      const aggregate = await this.ratingsService.listOwnerRatings(
+        userId,
+        itemId,
+        {
+          pageNumber: 1,
+          pageSize: 100,
+        },
+      );
+      const found = (
+        (aggregate?.items ?? []) as unknown as Record<string, unknown>[]
+      ).find((row) => asId(row.id) === ratingId);
+      verified = found !== undefined && found.visible === visible;
+    }
+    if (!verified) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, {}, { ratingId, visible });
+  }
+
+  private async applyEmployeeAssign(
+    userId: string,
+    args: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<WriteResult> {
+    if (!this.employeeService)
+      throw new BadRequestException('assistant.invalid_tool_args');
+    const employeeId = asText(args.employeeId);
+    const beforeDetail = await this.employeeService.get(userId, employeeId);
+    const before = (beforeDetail.employee ?? beforeDetail) as unknown as Record<
+      string,
+      unknown
+    >;
+    const registerIds = Array.isArray(args.registerIds)
+      ? (args.registerIds as string[])
+      : [];
+    await this.employeeService.update(
+      userId,
+      employeeId,
+      { cashRegisterIds: registerIds } as never,
+      requestId,
+    );
+    const verifiedAt = new Date().toISOString();
+    const afterDetail = await this.employeeService.get(userId, employeeId);
+    const after = (afterDetail.employee ?? afterDetail) as unknown as Record<
+      string,
+      unknown
+    >;
+    const afterIds = new Set(
+      (Array.isArray(after.cashRegisters) ? after.cashRegisters : []).map(
+        (link) =>
+          typeof link === 'string'
+            ? link
+            : asText((link as Record<string, unknown>)?.cashRegisterId) ||
+              asId((link as Record<string, unknown>)?.id),
+      ),
+    );
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('employee_register_assign'),
+        targetType: 'employee',
+        targetId: employeeId,
+        before: { cashRegisters: before.cashRegisters },
+        after: { cashRegisters: registerIds },
+      },
+    ];
+    const mismatch =
+      afterIds.size !== new Set(registerIds).size ||
+      registerIds.some((id) => !afterIds.has(id));
+    if (mismatch) return this.proofFailedWrite(audits, verifiedAt);
+    return this.executed(audits, verifiedAt, { employeeId }, { employeeId });
+  }
+
+  private async applyDebtSettle(
+    userId: string,
+    args: Record<string, unknown>,
+  ): Promise<WriteResult> {
+    const orderId = asText(args.orderId);
+    const beforeDetail = (await this.orderService.getDebtDetail(
+      userId,
+      orderId,
+    )) as unknown as Record<string, unknown>;
+    const beforeDebt = (beforeDetail.debt ?? {}) as Record<string, unknown>;
+    const balanceBefore = asNumber(beforeDebt.balance);
+    if (balanceBefore !== asNumber(args.expectedBalance)) {
+      // §۶.۲: the money changed between preview and confirm — fresh preview.
+      throw new BadRequestException('assistant.proposal_stale');
+    }
+    const amount = asNumber(args.amount);
+    const settled = (await this.orderService.settleDebt(
+      userId,
+      orderId,
+      amount,
+    )) as unknown as Record<string, unknown>;
+    const verifiedAt = new Date().toISOString();
+    const audits: WriteAudit[] = [
+      {
+        action: assistantAuditAction('debt_settle'),
+        targetType: 'order',
+        targetId: orderId,
+        before: { balance: balanceBefore },
+        after: { balance: settled.balance, settled: amount },
+      },
+    ];
+    if (asNumber(settled.balance) !== balanceBefore - amount) {
+      return this.proofFailedWrite(audits, verifiedAt);
+    }
+    return this.executed(
+      audits,
+      verifiedAt,
+      { orderId, balance: balanceBefore },
+      { orderId, balance: settled.balance },
     );
   }
 

@@ -36,11 +36,24 @@ function Metric({ metric }: { metric: ReportMetric }) {
  * column: one metric per row on a phone, two when there is room, three on a
  * desktop column — never two at 300px, which is the width with nothing to hide.
  */
+/** The card's computation instant in Persian, or `undefined` when unknown. */
+function formatGeneratedAt(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return undefined;
+  return new Intl.DateTimeFormat("fa-IR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Tehran",
+  }).format(new Date(timestamp));
+}
+
 export default function AssistantReportCard({
   report,
 }: {
   report: AssistantReport;
 }) {
+  const generatedAt = formatGeneratedAt(report.generatedAt);
   return (
     <Card className="mt-2 p-2.5 @md:p-3 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -77,6 +90,15 @@ export default function AssistantReportCard({
             </li>
           ))}
         </ul>
+      )}
+
+      {(generatedAt || report.truncated) && (
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+          {generatedAt ? `تهیه‌شده در ${generatedAt}` : ""}
+          {report.truncated
+            ? `${generatedAt ? " · " : ""}نمایش ناقص؛ همهٔ داده‌ها نشان داده نشده‌اند`
+            : ""}
+        </p>
       )}
 
       {report.footer && (

@@ -9,7 +9,7 @@ its TSDoc, `conversation-assistant.dto.ts` carries the conversation shapes, and
 `i18n/{fa,en}/assistant.json` carry the assistant keys. This document is the prose that
 those files do not state.
 
-## 1. The 15 tools
+## 1. The original 15 tools (§9 lists the expansion to 58)
 
 `ASSISTANT_TOOLS` in `execute-assistant.dto.ts` is the single source of truth, in this order:
 
@@ -437,3 +437,94 @@ were added — the assistant borrows those from their own namespaces.
   `AssistantModule` already imports it. The conversation model registers inside
   `assistant.module.ts` via
   `PrismaService` (the module is global; no model registration block).
+
+## 9. Expansion wave (product سند §۳): 58 tools, persisted grounding, resume
+
+The registry grew from 15 to 58 tools (28 reads, 30 writes) in
+`ASSISTANT_TOOLS` order. Everything in §1–§8 still holds unchanged for the
+original fifteen. The expansion adds:
+
+**Reads** — `list_menus`, `find_menu_items`, `orders_overview`, `order_lookup`,
+`tables_overview`, `reservations_overview`, `purchase_overview`,
+`stock_proposal_suggest`, `stock_proposal_list`, `reports_overview`,
+`expense_report`, `shift_report`, `cash_register_report`, `ratings_insight`,
+`complaint_insight`, `debt_report`, `employee_list`, `subscription_status`,
+`daily_briefing`, `app_help`, `capability_lookup`. All answer as `report`
+cards through the owning module's public service with the tenant id. Contact
+data never reaches a card or the model: no phone, email, address, complaint
+text, username or credential (enforced by builders + `redactForModel` on the
+model copy). `reports_overview` degrades per-section on a plan refusal
+(`sectionUnavailable` footer text) instead of failing the whole answer;
+`daily_briefing` degrades per-section the same way and distinguishes
+unavailable vs failed sections. `stock_proposal_suggest` prints its
+assumption (restore to twice the reorder point) and is an estimate, never a
+ledger number.
+
+**Writes** — `item_update`, `menu_update`, `category_update`, `recipe_upsert`
+(same §2a/§2b recipe pair as `menu_item`), `order_status` (forward statuses
+only — `cancelled` is not in the enum), `table_create`, `table_update`,
+`reservation_create`, `reservation_move` (no `cancelled`), `purchase_order_create`
+(creates a **draft**; nothing is sent to a supplier),
+`purchase_order_approve`, `purchase_receive`, `cash_register_create`,
+`cash_register_update`, `shift_start` (owner-self shift only),
+`shift_end` (risk 3), `expense_create`, `expense_update`, `complaint_reply`
+(never notifies the customer), `rating_visibility`, `employee_register_assign`
+(risk 3), `debt_settle` (risk 3). Every draft proves the target and reads live
+before-values; every execute re-proves ownership/state, writes through the
+owning service, re-reads, and only then reports success — the same
+`{ ok, requestId, auditId, result, partial?, replayed? }` shape as §5a.
+
+Two writes carry **server-stamped** args the model must never set (validated
+as optional keys, overwritten at propose): `purchase_receive.idempotencyKey`
+(random UUID), `shift_end.expectedCash` and `debt_settle.expectedBalance`
+(the live values at propose time). At execute, a moved cash/balance is
+`400 assistant.proposal_stale` — a fresh preview and fresh consent, never a
+silent write (§۶.۲). New error keys (both locales): `tool_disabled`,
+`proposal_stale`, `clarification_expired`, `shift_already_open`,
+`no_open_shift`, `target_not_ready`, `knowledge_unavailable`.
+
+**Deliberately not tools** (§۶.۴/§۶.۵): order/reservation/purchase cancel,
+refunds, campaign send/test-send/schedule, complaint notify, employee
+credentials/capabilities/deactivation, permanent deletes, subscription
+purchase/renewal, ownership and security changes. The system prompt points
+the owner at the official panel page for each.
+
+**Group offering + kill-switch (§۵/§۷).** Per request the model is offered a
+deterministic keyword grouping (≤24 tools, always-set first, reads before
+writes; history user turns classify too). No keyword match offers the full
+set. A call naming an unoffered or disabled tool returns an error tool
+result, never an execution. `ASSISTANT_DISABLED_TOOLS` (comma-separated)
+removes tools from both the offer and `/execute`
+(`400 assistant.tool_disabled`) without touching any other capability.
+
+**Clarification round-trip (§۵).** The clarification card, evidence,
+grounding and `truncated` now persist on the turn (migration
+`20261226000000_assistant_grounding_knowledge`), and the interrupted call's
+resume payload (`pendingIntent`: tool + original args + target arg, internal
+only — never on the wire) is stored beside it. `POST /assistant/message` gains
+an optional `clarification: { id, optionId }`: the service re-validates the
+stored card (same thread, unexpired, option offered, tool known/enabled),
+fills exactly that arg, drops the name key it came from, and runs the tool
+without a model round-trip. A write outcome still only proposes. Stale or
+foreign picks are `400 assistant.clarification_expired`. The conversation
+routes expose `clarification`/`evidence`/`grounding`/`truncated` on turns;
+`pendingIntent` never leaves the server.
+
+**Knowledge base (§۲).** `backend/src/knowledge/` holds public product docs
+only (`KnowledgeDocument`/`KnowledgeChunk`; embeddings are a plain `Float[]`
+column — no pgvector image change — and retrieval degrades to keyword-only
+when `EMBEDDINGS_BASE_URL` is empty). Ingest offline with
+`npm run knowledge:ingest -- <docs-root>` (or the bind-mounted container
+command in the CLI header); documents that leave the tree are retired.
+`app_help` answers from retrieved chunks plus the capability catalog
+(`knowledge-catalog.ts`: web/mobile paths and published state per topic —
+campaigns are honestly unpublished) with `kind: 'document'` evidence
+carrying `sourcePath`/`chunkId`; with no chunk and no catalog row it abstains
+(«تأیید نشد») instead of inventing a path. Tenant data is never ingested.
+
+**Telemetry (§۷).** Each assistant turn stores `requestId`, `modelName`,
+`toolName`, token counts and `latencyMs` (no raw prompts).
+`GET /assistant/admin/metrics?days=N` (`@Roles('admin')`) aggregates turns,
+tokens, average latency, grounding failures (`numericCheck === 'failed'`,
+counted — never as success) and per-tool volumes over a bounded scan; the
+admin panel renders it at `/assistant-metrics`.

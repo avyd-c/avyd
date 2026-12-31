@@ -36,6 +36,11 @@ interface TurnRow {
   recipeHash?: string | null;
   riskLevel?: number | null;
   expiresAt?: Date | null;
+  clarification?: unknown;
+  evidence?: unknown;
+  grounding?: unknown;
+  truncated?: boolean | null;
+  pendingIntent?: unknown;
 }
 
 function turn(overrides: Partial<TurnRow> = {}): TurnRow {
@@ -119,6 +124,7 @@ function setup(
     create: jest.fn(),
     updateMany: jest.fn(),
     aggregate: jest.fn(),
+    findMany: jest.fn(),
   };
   // The callback form runs against the same delegates: a nested write and the
   // conversation's own `updatedAt` touch are one unit of work.
@@ -145,6 +151,7 @@ function setup(
   turnDelegate.create.mockResolvedValue({ id: randomUUID() });
   turnDelegate.updateMany.mockResolvedValue({ count: 1 });
   turnDelegate.aggregate.mockResolvedValue({ _max: { sortOrder: null } });
+  turnDelegate.findMany.mockResolvedValue([]);
 
   const service = new AssistantConversationService(prisma as never);
   return { service, prisma, conversation, turnDelegate, row };
@@ -957,6 +964,129 @@ describe('AssistantConversationService', () => {
           where: { id: conversationId, userId: ownerId },
         }),
       );
+    });
+  });
+
+  describe('clarification persistence (سند §۵)', () => {
+    const clarificationId = randomUUID();
+    const clarification = {
+      id: clarificationId,
+      question: 'کدام چای؟',
+      options: [{ id: itemId, label: 'چای' }],
+      expiresAt: '2026-12-27T10:00:00.000Z',
+    };
+    const pendingIntent = {
+      tool: 'stock_adjust',
+      args: { itemName: 'چای', delta: -2, unit: 'kg' },
+      arg: 'itemId',
+    };
+
+    it('exposes the clarification card on reload but never the pending intent', async () => {
+      const t = setup({
+        row: conversationRow({
+          messages: [
+            turn({
+              role: 'assistant',
+              clarification,
+              evidence: [{ id: 'e1', kind: 'tool' }],
+              grounding: { status: 'verified' },
+              truncated: true,
+              pendingIntent,
+            }),
+          ],
+        }),
+      });
+
+      const found = await t.service.findOwned(ownerId, conversationId);
+
+      expect(found.messages[0].clarification).toEqual(clarification);
+      expect(found.messages[0].evidence).toEqual([{ id: 'e1', kind: 'tool' }]);
+      expect(found.messages[0].truncated).toBe(true);
+      expect(found.messages[0]).not.toHaveProperty('pendingIntent');
+    });
+
+    it('finds the stored clarification with its resume payload', async () => {
+      const t = setup({
+        row: conversationRow({
+          messages: [turn({ role: 'assistant', clarification, pendingIntent })],
+        }),
+      });
+
+      await expect(
+        t.service.findClarification(ownerId, conversationId, clarificationId),
+      ).resolves.toEqual({
+        clarification,
+        pendingIntent,
+      });
+      await expect(
+        t.service.findClarification(ownerId, conversationId, randomUUID()),
+      ).resolves.toBeNull();
+    });
+
+    it('writes the grounded fields and telemetry onto the turn row', async () => {
+      const t = setup();
+      await t.service.appendTurn(ownerId, conversationId, {
+        role: 'assistant',
+        text: 'کدام چای؟',
+        clarification,
+        evidence: [{ id: 'e1' }],
+        grounding: { status: 'partial' },
+        pendingIntent,
+        requestId: 'req-1',
+        modelName: 'gapgpt-agent',
+        toolName: 'stock_adjust',
+        promptTokens: 12,
+        completionTokens: 5,
+        latencyMs: 240,
+      });
+
+      expect(t.turnDelegate.create).toHaveBeenCalledWith(
+        objectContaining({
+          data: objectContaining({
+            clarification,
+            pendingIntent,
+            requestId: 'req-1',
+            toolName: 'stock_adjust',
+            promptTokens: 12,
+            latencyMs: 240,
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('metrics (سند §۷)', () => {
+    it('aggregates turns, tokens, latency and grounding failures', async () => {
+      const t = setup();
+      t.prisma.assistantConversationTurn.findMany = jest
+        .fn()
+        .mockResolvedValue([
+          {
+            toolName: 'sales_report',
+            promptTokens: 10,
+            completionTokens: 4,
+            latencyMs: 100,
+            grounding: { numericCheck: 'passed' },
+            truncated: false,
+          },
+          {
+            toolName: 'sales_report',
+            promptTokens: 20,
+            completionTokens: 6,
+            latencyMs: 300,
+            grounding: { numericCheck: 'failed' },
+            truncated: true,
+          },
+        ]);
+
+      const result = await t.service.metrics(7);
+
+      expect(result.turns).toBe(2);
+      expect(result.promptTokens).toBe(30);
+      expect(result.avgLatencyMs).toBe(200);
+      expect(result.groundingFailed).toBe(1);
+      expect(result.truncatedTurns).toBe(1);
+      expect(result.byTool).toEqual([{ tool: 'sales_report', turns: 2 }]);
     });
   });
 });

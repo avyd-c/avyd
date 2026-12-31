@@ -54,7 +54,21 @@ export const ASSISTANT_CLARIFICATION_MAX_OPTIONS = 5;
  * would not translate an arbitrary Error anyway).
  */
 export class AssistantAmbiguousTargetError extends Error {
-  constructor(readonly matches: AssistantClarificationOption[]) {
+  constructor(
+    readonly matches: AssistantClarificationOption[],
+    /**
+     * The interrupted call, so the owner's choice can RESUME it (سند §۵)
+     * instead of asking them to retype an exact name. `arg` names the
+     * argument the chosen option's id fills (`menuItemId`, `categoryId`, …);
+     * `appendToItemIds` covers `price_update`'s name→`itemIds` resolution.
+     */
+    readonly pending?: {
+      tool: string;
+      args: Record<string, unknown>;
+      arg: string;
+      appendToItemIds?: boolean;
+    },
+  ) {
     super('assistant.ambiguous_target');
     this.name = 'AssistantAmbiguousTargetError';
   }

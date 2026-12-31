@@ -2002,10 +2002,79 @@ model AssistantConversationTurn {
   riskLevel  Int?
   expiresAt  DateTime? @db.Timestamptz(3)
 
+  // Grounded-answer persistence (سند §۵): the clarification card, evidence and
+  // grounding verdict exactly as shown, so a reloaded thread renders the same
+  // choices and sources — only the question text survived before.
+  clarification Json?
+  evidence      Json?
+  grounding     Json?
+  truncated     Boolean @default(false)
+
+  // Resume payload of an ambiguous name (سند §۵): the tool and its resolved
+  // args the clarification interrupted, plus which arg the chosen option ids.
+  // Internal only — never mapped onto the wire.
+  pendingIntent Json?
+
+  // Per-turn telemetry (سند §۷): one row per model answer, read back by the
+  // admin metrics query. No raw prompt is stored.
+  requestId        String @default("")
+  modelName        String @default("")
+  toolName         String @default("")
+  promptTokens     Int    @default(0)
+  completionTokens Int    @default(0)
+  latencyMs        Int    @default(0)
+
   @@unique([conversationId, sortOrder])
   @@index([conversationId])
   @@index([actionStatus, claimedAt])
   @@map("assistant_conversation_turns")
+}
+
+// ─── Product knowledge base (سند §۲) ────────────────────────────────────────
+// Public product documentation ONLY — never tenant business rows, chats,
+// complaint text or financial data (§۲/§۷). `embedding` is a plain float list
+// (no pgvector extension): the corpus is small, cosine runs in the retrieval
+// layer, and an unset embeddings service leaves it empty (keyword-only).
+
+model KnowledgeDocument {
+  id          String   @id @default(uuid()) @db.Uuid
+  sourcePath  String   @unique
+  sourceType  String   @default("doc")
+  lang        String   @default("fa")
+  contentHash String   @unique
+  version     Int      @default(1)
+  commitSha   String   @default("")
+  isDeleted   Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  chunks KnowledgeChunk[]
+
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id           String   @id @default(uuid()) @db.Uuid
+  documentId   String   @db.Uuid
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  ord          Int      @default(0)
+  heading      String   @default("")
+  content      String
+  contentNorm  String
+  lang         String   @default("fa")
+  audience     String[] @default([])
+  feature      String[] @default([])
+  route        String?
+  planGate     String?
+  embedding    Float[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([documentId, ord])
+  @@index([documentId])
+  @@index([lang])
+  @@map("knowledge_chunks")
 }
 
 // ─── Cross-cutting ──────────────────────────────────────────────────────────

@@ -95,13 +95,31 @@ export type AskAssistantResult = AssistantReply & {
  * rejects with a clear Persian message; everything else (including 404 and
  * 502/504 in a default build) goes through `handleError` and stays retryable.
  */
+/**
+ * What one ask carries: either the plain prompt text, or a prompt plus a
+ * clarification pick (سند §۵) that resumes the interrupted call server-side.
+ */
+export type AskAssistantArg =
+  | string
+  | {
+      prompt: string;
+      clarification?: { id: string; optionId: string };
+    };
+
+/** The user-visible text of an ask, whichever shape it arrived in. */
+export function askPromptText(arg: AskAssistantArg): string {
+  return typeof arg === "string" ? arg : arg.prompt;
+}
+
 export const askAssistant = createAsyncThunk<
   AskAssistantResult,
-  string,
+  AskAssistantArg,
   AssistantThunkConfig
 >(
   "assistant/ask",
-  async (prompt, thunkAPI) => {
+  async (arg, thunkAPI) => {
+    const prompt = askPromptText(arg);
+    const pick = typeof arg === "string" ? undefined : arg.clarification;
     const trimmed = prompt.trim();
     // Direct property access (not a computed key) so Next inlines the value at
     // build time: a default build cannot be switched on from the browser.
@@ -129,6 +147,7 @@ export const askAssistant = createAsyncThunk<
           // on the first turn of a conversation.
           ...(history.length > 0 ? { history } : {}),
           ...(activeConversationId ? { conversationId: activeConversationId } : {}),
+          ...(pick ? { clarification: pick } : {}),
         }
       );
 

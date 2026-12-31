@@ -14,12 +14,12 @@ import {
  * both the upstream OpenAI tool definitions and `args` validation from this
  * array, so the fifteen names are declared once.
  *
- * Seven are read-only (`sales_report`, `stock_audit`, `customer_insight`,
- * `inventory_search`, `recipe_lookup`, `theme_suggest`, `menu_engineering`) and
- * answer inside `POST /assistant/message` as a `report`. Eight write
- * (`price_update`, `menu_item`, `menu_create`, `category_create`, `theme_apply`,
- * `inventory_create`, `stock_in`, `stock_adjust`) and only ever return a draft.
- * {@link ASSISTANT_EXECUTABLE_TOOLS} is the second group.
+ * The first group is read-only and answers inside `POST /assistant/message`
+ * as a `report`; the second group writes and only ever returns a draft.
+ * {@link ASSISTANT_EXECUTABLE_TOOLS} is the second group. Sensitive executions
+ * (سند §۶.۴/§۶.۵) are not tools at all: cancel, refund, campaign send,
+ * credential changes, permanent deletes and subscription purchase stay
+ * panel-only, and the system prompt says so.
  */
 export const ASSISTANT_TOOLS = [
   'sales_report',
@@ -29,6 +29,29 @@ export const ASSISTANT_TOOLS = [
   'recipe_lookup',
   'theme_suggest',
   'menu_engineering',
+  // سند §۳ expansion reads (wave 3): every domain the owner can already see
+  // in the panel is readable here with the same numbers, tenant-scoped.
+  'list_menus',
+  'find_menu_items',
+  'orders_overview',
+  'order_lookup',
+  'tables_overview',
+  'reservations_overview',
+  'purchase_overview',
+  'stock_proposal_suggest',
+  'stock_proposal_list',
+  'reports_overview',
+  'expense_report',
+  'shift_report',
+  'cash_register_report',
+  'ratings_insight',
+  'complaint_insight',
+  'debt_report',
+  'employee_list',
+  'subscription_status',
+  'daily_briefing',
+  'app_help',
+  'capability_lookup',
   'price_update',
   'menu_item',
   'menu_create',
@@ -37,6 +60,32 @@ export const ASSISTANT_TOOLS = [
   'inventory_create',
   'stock_in',
   'stock_adjust',
+  // سند §۳ expansion writes: daily operations only, all propose-then-confirm.
+  // Sensitive executions (§۶.۴/§۶.۵) are deliberately absent — order/reservation
+  // cancel, refunds, campaign sends, credential/access changes beyond register
+  // assignment, deletes, subscription purchase: guide-only via the panel.
+  'item_update',
+  'menu_update',
+  'category_update',
+  'recipe_upsert',
+  'order_status',
+  'table_create',
+  'table_update',
+  'reservation_create',
+  'reservation_move',
+  'purchase_order_create',
+  'purchase_order_approve',
+  'purchase_receive',
+  'cash_register_create',
+  'cash_register_update',
+  'shift_start',
+  'shift_end',
+  'expense_create',
+  'expense_update',
+  'complaint_reply',
+  'rating_visibility',
+  'employee_register_assign',
+  'debt_settle',
 ] as const;
 export type AssistantToolName = (typeof ASSISTANT_TOOLS)[number];
 
@@ -309,6 +358,44 @@ export const ASSISTANT_RECIPE_NAME_MAX_LENGTH = 120;
  * `delta` is signed: positive adds stock, negative removes it. An unknown or
  * foreign `itemId` is a 404 `assistant.inventory_item_not_found` for all three
  * inventory tools.
+ *
+ * ## Expansion tools (سند §۳, wave 3)
+ *
+ * Reads (`list_menus`, `find_menu_items`, `orders_overview`, `order_lookup`,
+ * `tables_overview`, `reservations_overview`, `purchase_overview`,
+ * `stock_proposal_suggest`, `stock_proposal_list`, `reports_overview`,
+ * `expense_report`, `shift_report`, `cash_register_report`, `ratings_insight`,
+ * `complaint_insight`, `debt_report`, `employee_list`, `subscription_status`,
+ * `daily_briefing`, `app_help`, `capability_lookup`) take only the optional
+ * filters their `TOOL_SPECS` entries declare (`days`/`from`/`to` windows,
+ * `status`, name-or-id selectors). Every name selector resolves to an owned
+ * id before any card exists, exactly like the first wave; ambiguous names
+ * answer with a clarification, never a guess. Contact data never reaches a
+ * card or the model: no phone, email, address, complaint text or login name.
+ *
+ * Writes add the daily operations the panel already allows the owner, each
+ * propose-then-confirm with before/after rows:
+ * `item_update`/`menu_update`/`category_update` (live before-values),
+ * `recipe_upsert` (the same §2a/§2b recipe pair as `menu_item`),
+ * `order_status` (forward transitions only — `cancelled` is NOT offered),
+ * `table_create`/`table_update`, `reservation_create`/`reservation_move`
+ * (no `customerPhone` collected in chat; `cancelled` NOT offered),
+ * `purchase_order_create` (creates a DRAFT order — nothing is sent to a
+ * supplier), `purchase_order_approve`, `purchase_receive` (the server stamps
+ * `idempotencyKey` into the draft args at propose time; the model never sets
+ * it), `cash_register_create`/`cash_register_update`, `shift_start`
+ * (owner-self shift only),
+ * `shift_end` (risk 3; the server stamps the live `expectedCash` at propose
+ * time and execute refuses a stale proposal whose cash moved),
+ * `expense_create`/`expense_update`, `complaint_reply` (reply text is the
+ * owner's approved words; the SMS notify is NOT offered),
+ * `rating_visibility` (stars/comment are immutable — visibility only),
+ * `employee_register_assign` (risk 3, an access change; capabilities and
+ * credentials are NOT offered), and `debt_settle` (risk 3; records a payment
+ * the owner received — it moves no money and the server stamps
+ * `expectedBalance` at propose time so a changed balance forces a fresh
+ * preview, سند §۶.۲). `shift_end`/`debt_settle` `expected*` args are
+ * server-stamped: a model payload carrying them is overwritten at propose.
  */
 export const ASSISTANT_EXECUTABLE_TOOLS = [
   'price_update',
@@ -319,6 +406,28 @@ export const ASSISTANT_EXECUTABLE_TOOLS = [
   'inventory_create',
   'stock_in',
   'stock_adjust',
+  'item_update',
+  'menu_update',
+  'category_update',
+  'recipe_upsert',
+  'order_status',
+  'table_create',
+  'table_update',
+  'reservation_create',
+  'reservation_move',
+  'purchase_order_create',
+  'purchase_order_approve',
+  'purchase_receive',
+  'cash_register_create',
+  'cash_register_update',
+  'shift_start',
+  'shift_end',
+  'expense_create',
+  'expense_update',
+  'complaint_reply',
+  'rating_visibility',
+  'employee_register_assign',
+  'debt_settle',
 ] as const;
 export type AssistantExecutableToolName =
   (typeof ASSISTANT_EXECUTABLE_TOOLS)[number];
