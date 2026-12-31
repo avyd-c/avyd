@@ -676,6 +676,24 @@ Wire types live in `features/assistant/wire.ts`; domain types in
   rely on RTL rather than hard-coded left/right; they need `min-w-0` plus
   `break-words` or a long word widens the column. The report and action cards use
   `<h2>` because the page's single `<h1>` is the chat header.
+- **Focused mobile chat (redesign §2–§4).** On `/dashboard/assistant` the shell
+  hides the mobile tab bar (`shouldHideMobileTabBar` in `libs/shell.ts`) and its
+  in-flow reserve (`dashboard/template.tsx`); the page is a
+  `grid-rows-[auto_minmax(0,1fr)_auto]` shell bleeding past the mobile gutters
+  (a card again from `md`). History is a `Modal` bottom sheet
+  (`AssistantConversationList` is sheet content, fetched on mount), delete lives
+  in the header options menu with the conversation name in the confirm, and
+  Back closes sheet → menu → page (`features/assistant/mobile-chat.ts`, pure and
+  spec'd). Only the transcript scrolls: it follows the tail only while near it
+  (`isNearBottom`), else «رفتن به آخر گفتگو» appears; starters render inside an
+  untouched transcript and follow-ups under the answer they came from
+  (`followUpPrompts`), merged into — never replacing — a draft. Assistant turns
+  are full-width with no avatar/bubble; the report card
+  (`features/assistant/report-view.ts`) owns Jalali period, money suffix
+  (تومان, money labels only), zero/no-data/truncated states and the low-stock
+  weekend caveat behind «جزئیات گزارش». A late ask attaches only to its origin
+  conversation (`pendingConversationId` in the slice); a network-quiet execute
+  is «نامشخص» (`classifyExecuteFailure`, recover then retry same `actionId`).
 - Accent: the assistant surface is **espresso-tinted stone** (dashboard neutral,
   §0.2), with espresso reserved for the send/confirm CTA and caramel for report
   highlights. The dashboard home hero is a flat `Card` and deliberately does

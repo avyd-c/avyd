@@ -7,9 +7,11 @@ import {
   declaredNavHrefs,
   groupSections,
   isActiveLink,
+  isAssistantChatPath,
   mobileTabActive,
   moreTabActive,
   resolveTitle,
+  shouldHideMobileTabBar,
   sidebarToggleLabel,
   unownedHrefs,
 } from "./shell";
@@ -425,6 +427,18 @@ describe("mobile nav coverage", () => {
     }
     expect(new Set(moreHrefs).size).toBe(moreHrefs.length);
     expect(new Set(tabHrefs).size).toBe(tabHrefs.length);
+  });
+});
+
+describe("focused assistant chat (mobile tab bar)", () => {
+  it("hides the bottom bar only on the assistant route", () => {
+    expect(isAssistantChatPath("/dashboard/assistant")).toBe(true);
+    expect(isAssistantChatPath("/dashboard/assistant/")).toBe(true);
+    expect(shouldHideMobileTabBar("/dashboard/assistant")).toBe(true);
+    expect(shouldHideMobileTabBar("/dashboard")).toBe(false);
+    expect(shouldHideMobileTabBar("/dashboard/orders")).toBe(false);
+    // A sibling prefix is not the chat.
+    expect(shouldHideMobileTabBar("/dashboard/assistant-tools")).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
-import { ChevronDown, Info, RotateCcw, Sparkles } from "lucide-react";
+import { ChevronDown, Info, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { formatNumber } from "@/libs/price";
 import AssistantActionCard from "./AssistantActionCard";
@@ -15,19 +15,18 @@ import {
   groundingBadge,
   truncationNotice,
 } from "@/features/assistant/grounding";
+import { formatPeriodLabel } from "@/features/assistant/report-view";
 import type { AssistantMessage } from "@/features/assistant/types";
 
 /**
- * One turn of the conversation. The owner's messages sit at the start (right) and
- * the assistant's at the end (left), which `justify-start` / `justify-end`
- * already resolve in RTL — no manual left/right needed.
+ * One turn of the conversation. The owner's messages are a bubble at the
+ * start (right in RTL); the assistant's answer takes the full width with
+ * no avatar and no outer bubble — the brand already sits in the chat
+ * header, and the answer text and its report/action card are peers, not a
+ * card nested inside a bubble inside a card (§1/§3.1).
  *
- * The assistant's bubble comes before the avatar in the DOM because the first
- * item of an RTL `flex-row` is the rightmost: the avatar then lands on the outer
- * left edge of the group instead of between the bubble and the column edge.
- *
- * Sized with container queries, not viewport ones: at a 1024px window the chat
- * column is still ~330px wide, so `md:` breakpoints would size these bubbles
+ * Sized with container queries, not viewport ones: at a 1024px window the
+ * chat column is still ~330px wide, so `md:` breakpoints would size these
  * against a width they never have.
  */
 export default function AssistantMessageItem({
@@ -68,9 +67,9 @@ export default function AssistantMessageItem({
             onClick={() => onRetry(message)}
             aria-label="ارسال مجدد پیام"
             title="ارسال مجدد"
-            className="shrink-0 w-8 h-8 grid place-items-center rounded-lg text-stone-400 dark:text-stone-500 hover:text-ember-600 dark:hover:text-ember-200 hover:bg-ember-500/10 transition-colors motion-reduce:transition-none cursor-pointer"
+            className="shrink-0 w-11 h-11 grid place-items-center rounded-lg text-stone-400 dark:text-stone-500 hover:text-ember-600 dark:hover:text-ember-200 hover:bg-ember-500/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 transition-colors motion-reduce:transition-none cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-4 h-4" />
           </button>
         )}
         {/* min-w-0 plus break-words: a long unbroken word (a price, a code) would
@@ -78,7 +77,7 @@ export default function AssistantMessageItem({
             as plain text on purpose — the owner's own words are not markdown, so
             an asterisk they typed stays an asterisk. */}
         <p
-          className={`min-w-0 max-w-full @md:max-w-[85%] rounded-2xl bg-ember-100 dark:bg-ember-500/15 text-stone-900 dark:text-stone-100 px-3 py-2.5 text-sm leading-relaxed shadow-sm break-words whitespace-pre-wrap ${
+          className={`min-w-0 max-w-[85%] rounded-2xl bg-ember-100 dark:bg-ember-500/15 text-stone-900 dark:text-stone-100 px-3 py-2.5 text-base leading-relaxed shadow-sm break-words whitespace-pre-wrap ${
             message.failed ? "opacity-70" : ""
           }`}
         >
@@ -89,7 +88,10 @@ export default function AssistantMessageItem({
   }
 
   const chips = clarificationChips(message.clarification);
-  const badge = groundingBadge(message.grounding);
+  const badge = groundingBadge(
+    message.grounding,
+    Boolean(message.report || message.action)
+  );
   const clarificationExpired =
     message.clarification !== undefined &&
     isActionExpired(message.clarification.expiresAt);
@@ -102,8 +104,8 @@ export default function AssistantMessageItem({
   );
 
   return (
-    <motion.div {...enter} className="flex justify-end gap-2">
-      <div className="min-w-0 max-w-full @md:max-w-[85%] rounded-2xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 px-3 py-2.5 shadow-sm">
+    <motion.div {...enter} className="min-w-0 w-full">
+      <div className="min-w-0">
         {message.demo && (
           <Badge tone="neutral" className="mb-1.5">
             نسخه نمایشی — اعداد واقعی نیست
@@ -135,7 +137,7 @@ export default function AssistantMessageItem({
                     }
                     disabled={pending || clarificationExpired}
                     aria-label={chip.ariaLabel}
-                    className="max-w-full flex items-center gap-1.5 rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1.5 text-xs text-stone-700 dark:text-stone-300 hover:border-ember-500 hover:bg-ember-50 dark:hover:bg-ember-500/10 focus:outline-none focus:ring-2 focus:ring-ember-500 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="max-w-full min-h-11 flex items-center gap-1.5 rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:border-ember-500 hover:bg-ember-50 dark:hover:bg-ember-500/10 focus:outline-none focus:ring-2 focus:ring-ember-500 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <span className="min-w-0 truncate font-medium">
                       {chip.label}
@@ -207,10 +209,11 @@ export default function AssistantMessageItem({
                   {source.window && (
                     <p className="flex flex-wrap items-center gap-1">
                       <span>بازه:</span>
-                      <span>از</span>
-                      <span dir="ltr">{source.window.from}</span>
-                      <span>تا</span>
-                      <span dir="ltr">{source.window.to}</span>
+                      <bdi>
+                        {formatPeriodLabel(
+                          `${source.window.from} تا ${source.window.to}`
+                        )}
+                      </bdi>
                     </p>
                   )}
 
@@ -269,12 +272,6 @@ export default function AssistantMessageItem({
           </p>
         )}
       </div>
-
-      {/* The avatar costs 44px of a 300px column, which is a lot for decoration —
-          it earns its place only once the column is wide enough to spare it. */}
-      <span className="hidden @sm:grid shrink-0 w-8 h-8 rounded-xl bg-ember-500 dark:bg-ember-600 text-white place-items-center">
-        <Sparkles className="w-4 h-4" />
-      </span>
     </motion.div>
   );
 }

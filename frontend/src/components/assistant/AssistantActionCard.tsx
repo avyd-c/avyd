@@ -13,16 +13,22 @@ import {
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
-import { useAppDispatch } from "@/store/hooks";
-import { executeAssistant } from "@/store/assistant/action";
+import { formatNumber } from "@/libs/price";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import {
+  executeAssistant,
+  loadAssistantConversation,
+} from "@/store/assistant/action";
 import {
   actionConfirmed,
   actionDismissed,
   actionFailed,
+  conversationSelected,
 } from "@/store/assistant/assistantSlice";
 import { getApiFieldErrors } from "@/libs/api-errors";
 import { notifyError, notifySuccess } from "@/libs/toast";
 import {
+  classifyExecuteFailure,
   formatActionExpiry,
   initialRecipeSelection,
   isActionExpired,
@@ -89,8 +95,15 @@ export default function AssistantActionCard({
   action: ProposedAction;
 }) {
   const dispatch = useAppDispatch();
+  const activeConversationId = useAppSelector(
+    (state) => state.assistant.activeConversationId
+  );
+  const askInFlight = useAppSelector((state) => state.assistant.pending);
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState("");
+  // The wire went quiet mid-execute: the write may or may not have landed.
+  // Shown until a retry (same `actionId`) or a reload settles it (§3.3).
+  const [unknownResult, setUnknownResult] = useState(false);
 
   const recipe = action.recipe;
   // Level 3 is a deliberate second act: the server put an exact Persian phrase
@@ -140,6 +153,7 @@ export default function AssistantActionCard({
       return;
     }
     setBusy(true);
+    setUnknownResult(false);
 
     // `args.recipe` arrives in its PROPOSE shape (`suggested` / `reason` /
     // `matched`), which the execute validator rejects — an unknown key at any
@@ -175,15 +189,49 @@ export default function AssistantActionCard({
       }
       dispatch(actionConfirmed(action.id));
     } catch (err) {
-      notifyError(
-        err,
-        isRecipeRejection(err)
-          ? RECIPE_REJECTED
-          : "اجرای این تغییر انجام نشد. دوباره تلاش کن."
-      );
-      // Keep the proposal — a failed execute is a retryable turn, not a
-      // decision by the owner. Retrying reuses this same actionId and args.
-      dispatch(actionFailed(action.id));
+      if (classifyExecuteFailure(err) === "unknown-result") {
+        // No answer arrived: the change may already stand. Say so plainly,
+        // recover the server-side state of this conversation first (§3.3),
+        // and keep the same `actionId` for any retry — the server replays
+        // it instead of writing twice.
+        setUnknownResult(true);
+        notifyError(
+          err,
+          "نتیجهٔ اجرا مشخص نیست؛ اتصال هنگام اجرا قطع شد. وضعیت گفتگو را بررسی می‌کنیم."
+        );
+        dispatch(actionFailed(action.id));
+        // Recovery rewrites the transcript from the server, so it must not
+        // run while another question is in flight — its user turn would be
+        // wiped before its reply arrives. The note stays until then.
+        if (activeConversationId && !askInFlight) {
+          try {
+            const res = await dispatch(
+              loadAssistantConversation(activeConversationId)
+            ).unwrap();
+            if (res.data) {
+              dispatch(
+                conversationSelected({
+                  id: res.data.id,
+                  turns: res.data.messages,
+                })
+              );
+            }
+          } catch {
+            // Recovery failed too: the unknown-result note stays on the
+            // card, and a reload re-reads `actionStatus` from the server.
+          }
+        }
+      } else {
+        notifyError(
+          err,
+          isRecipeRejection(err)
+            ? RECIPE_REJECTED
+            : "اجرای این تغییر انجام نشد. دوباره تلاش کن."
+        );
+        // Keep the proposal — a failed execute is a retryable turn, not a
+        // decision by the owner. Retrying reuses this same actionId and args.
+        dispatch(actionFailed(action.id));
+      }
     } finally {
       setBusy(false);
     }
@@ -194,7 +242,15 @@ export default function AssistantActionCard({
   };
 
   return (
-    <Card className="mt-2 p-2.5 @md:p-3 shadow-sm">
+    <Card padded={false} className="mt-3 p-3 shadow-sm">
+      {(action.status === "pending" || action.status === "failed") && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+          <Badge tone="neutral">پیش‌نویس؛ هنوز اجرا نشده</Badge>
+          <Badge tone="neutral">
+            سطح ریسک: {formatNumber(action.risk)}
+          </Badge>
+        </div>
+      )}
       <div className="flex items-center gap-2 min-w-0">
         <span className="w-8 h-8 rounded-xl bg-ember-500 dark:bg-ember-600 text-white grid place-items-center shrink-0">
           <Wand2 className="w-4 h-4" />
@@ -367,6 +423,16 @@ export default function AssistantActionCard({
               <XCircle className="w-4 h-4 shrink-0" />
               <span>اجرای تغییر انجام نشد؛ پیشنهاد هنوز روی میز است.</span>
             </Badge>
+          )}
+          {unknownResult && action.status === "failed" && (
+            <p
+              role="status"
+              className="mt-2 rounded-xl bg-amber-100 dark:bg-amber-500/15 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-300 break-words"
+            >
+              نتیجهٔ اجرا نامعلوم است؛ ممکن است تغییر اعمال شده باشد. آخرین
+              وضعیت گفتگو از سرور خوانده شده است و تلاش دوباره با همان
+              شناسهٔ پیشنهاد انجام می‌شود، نه با یک تغییر تازه.
+            </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5 mt-3">
             {executable ? (

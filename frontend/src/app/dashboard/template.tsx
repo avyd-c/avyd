@@ -8,6 +8,7 @@ import {
   scrollerScrollKey,
   scrollTopForNavigation,
 } from "@/features/dashboard/scroll-restoration";
+import { shouldHideMobileTabBar } from "@/libs/shell";
 
 /**
  * Bottom reserve for the fixed mobile tab bar (`min-h-14` + safe-area).
@@ -166,7 +167,11 @@ export default function DashboardTemplate({
     };
   }, [pathname]);
 
-  if (reduceMotion) return <>{children}{tabBarSpacer}</>;
+  // The focused assistant chat hides the mobile tab bar, so it also drops
+  // the bar's in-flow reserve: the chat owns the full visible height.
+  const spacer = shouldHideMobileTabBar(pathname ?? "") ? null : tabBarSpacer;
+
+  if (reduceMotion) return <>{children}{spacer}</>;
 
   return (
     <motion.div
@@ -176,7 +181,7 @@ export default function DashboardTemplate({
       transition={{ duration: 0.22, ease: "easeOut" }}
     >
       {children}
-      {tabBarSpacer}
+      {spacer}
     </motion.div>
   );
 }

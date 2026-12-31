@@ -1,8 +1,17 @@
-import { Lightbulb } from "lucide-react";
+import { ChevronDown, Lightbulb } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { Card } from "@/components/Card";
 import type { DsTone } from "@/libs/ds";
 import type { ReportMetric, AssistantReport } from "@/features/assistant/types";
+import {
+  displayMetricValue,
+  displayReportValue,
+  formatPeriodLabel,
+  formatReportDateTime,
+  reportDataState,
+  stockThresholdLimitation,
+  truncationSummary,
+} from "@/features/assistant/report-view";
 
 /** Delta tones: up is good news, down is not, flat is neutral. */
 const METRIC_TONE: Record<NonNullable<ReportMetric["tone"]>, DsTone> = {
@@ -17,8 +26,8 @@ function Metric({ metric }: { metric: ReportMetric }) {
       <p className="text-xs text-stone-500 dark:text-stone-400 break-words">
         {metric.label}
       </p>
-      <p className="text-sm @md:text-base font-bold text-stone-900 dark:text-stone-100 mt-1 break-words">
-        {metric.value}
+      <p className="text-base font-bold text-stone-900 dark:text-stone-100 mt-1 break-words">
+        {displayMetricValue(metric)}
       </p>
       {metric.delta && (
         <Badge tone={METRIC_TONE[metric.tone ?? "flat"]} className="mt-1">
@@ -30,82 +39,142 @@ function Metric({ metric }: { metric: ReportMetric }) {
 }
 
 /**
- * Structured report the assistant renders inside its answer.
+ * Structured report inside its answer (§3): peer to the answer text, not a
+ * box inside a box.
  *
- * Grid widths are container queries because this card renders inside the chat
- * column: one metric per row on a phone, two when there is room, three on a
- * desktop column — never two at 300px, which is the width with nothing to hide.
+ * Numbers come from `report` — never re-derived from the model's prose:
+ * Persian digits, the product currency on money metrics, the Jalali
+ * period the tool actually measured, and `generatedAt` labelled as the
+ * time the card was prepared (a different fact from the period). Zero,
+ * no-data and truncated are three different lines, and the running-out
+ * threshold never pretends to size a weekend purchase. Detail rows sit
+ * behind «جزئیات گزارش»; a single row is shown inline as a name and a
+ * value, which reads better than one full-width bar.
+ *
+ * Grid widths are container queries because this card renders inside the
+ * chat column — never viewport breakpoints.
  */
-/** The card's computation instant in Persian, or `undefined` when unknown. */
-function formatGeneratedAt(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return undefined;
-  return new Intl.DateTimeFormat("fa-IR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Tehran",
-  }).format(new Date(timestamp));
-}
-
 export default function AssistantReportCard({
   report,
 }: {
   report: AssistantReport;
 }) {
-  const generatedAt = formatGeneratedAt(report.generatedAt);
+  const generatedAt = formatReportDateTime(report.generatedAt);
+  const state = reportDataState(report);
+  const limitation = stockThresholdLimitation(report);
+  const truncation = truncationSummary(report);
+  const rows = report.rows ?? [];
+  const singleRow = rows.length === 1 ? rows[0] : undefined;
+  // The limitation already says what the stock footer states (§3.2); when
+  // both are present the footer would only repeat it, expiring count aside.
+  const showFooter =
+    report.footer &&
+    !(limitation && report.footer.includes("رو به اتمام نیست"));
+
   return (
-    <Card className="mt-2 p-2.5 @md:p-3 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100 break-words">
-          {report.title}
-        </h2>
-        <span className="text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
-          {report.period}
-        </span>
-      </div>
+    <Card padded={false} className="mt-3 p-3 shadow-sm">
+      <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 break-words">
+        {report.title}
+      </h2>
+      <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+        بازهٔ گزارش: <bdi>{formatPeriodLabel(report.period)}</bdi>
+      </p>
 
-      <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 gap-2 mt-3">
-        {report.metrics.map((metric, index) => (
-          <Metric key={`${metric.label}-${index}`} metric={metric} />
-        ))}
-      </div>
+      {state === "empty" ? (
+        <>
+          <p className="text-sm text-stone-600 dark:text-stone-300 mt-3">
+            برای این بازه داده‌ای پیدا نشد.
+          </p>
+          {report.footer && (
+            <p className="flex items-start gap-2 text-sm text-stone-600 dark:text-stone-300 mt-3 break-words">
+              <Lightbulb className="w-4 h-4 shrink-0 mt-0.5 text-ember-600 dark:text-ember-200" />
+              <span className="break-words">{report.footer}</span>
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          {state === "zero" && (
+            <p className="text-sm text-stone-600 dark:text-stone-300 mt-3">
+              مقدار ثبت‌شده برای این بازه صفر است.
+            </p>
+          )}
 
-      {report.rows && report.rows.length > 0 && (
-        <ul className="space-y-2 mt-3">
-          {report.rows.map((row, index) => (
-            <li key={`${row.label}-${index}`}>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-stone-600 dark:text-stone-300">
-                <span className="min-w-0 break-words">{row.label}</span>
-                <span className="text-stone-500 dark:text-stone-400">
-                  {row.value}
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-stone-200 dark:bg-white/10 rounded-full mt-1.5 overflow-hidden">
-                <div
-                  className="h-full bg-ember-500 dark:bg-ember-600 rounded-full"
-                  style={{ width: `${Math.min(Math.max(row.share, 0), 100)}%` }}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
+          {report.metrics.length > 0 && (
+            <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 gap-2 mt-3">
+              {report.metrics.map((metric, index) => (
+                <Metric key={`${metric.label}-${index}`} metric={metric} />
+              ))}
+            </div>
+          )}
+
+          {singleRow && (
+            <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm mt-3">
+              <span className="min-w-0 break-words text-stone-700 dark:text-stone-200">
+                {singleRow.label}
+              </span>
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                {displayReportValue(singleRow.value)}
+              </span>
+            </p>
+          )}
+
+          {limitation && (
+            <p className="text-sm text-stone-700 dark:text-stone-200 mt-3 break-words">
+              {limitation}
+            </p>
+          )}
+
+          {showFooter && (
+            <p className="flex items-start gap-2 text-sm text-stone-600 dark:text-stone-300 mt-3 break-words">
+              <Lightbulb className="w-4 h-4 shrink-0 mt-0.5 text-ember-600 dark:text-ember-200" />
+              <span className="break-words">{report.footer}</span>
+            </p>
+          )}
+        </>
       )}
 
-      {(generatedAt || report.truncated) && (
-        <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
-          {generatedAt ? `تهیه‌شده در ${generatedAt}` : ""}
-          {report.truncated
-            ? `${generatedAt ? " · " : ""}نمایش ناقص؛ همهٔ داده‌ها نشان داده نشده‌اند`
-            : ""}
-        </p>
-      )}
+      {(rows.length > 1 || truncation || generatedAt) && (
+        <details className="group mt-3 rounded-xl border border-stone-200 dark:border-white/10">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-3 text-sm font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ember-500 rounded-xl transition-colors motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="w-4 h-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+            جزئیات گزارش
+          </summary>
 
-      {report.footer && (
-        <p className="flex items-start gap-2 text-xs text-stone-600 dark:text-stone-300 bg-ember-50 dark:bg-ember-500/10 rounded-xl p-2.5 mt-3">
-          <Lightbulb className="w-4 h-4 shrink-0 mt-0.5 text-ember-600 dark:text-ember-200" />
-          <span className="break-words">{report.footer}</span>
-        </p>
+          <div className="px-3 pb-3 space-y-3">
+            {rows.length > 1 && (
+              <ul className="space-y-2">
+                {rows.map((row, index) => (
+                  <li key={`${row.label}-${index}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-stone-600 dark:text-stone-300">
+                      <span className="min-w-0 break-words">{row.label}</span>
+                      <span className="text-stone-500 dark:text-stone-400">
+                        {displayReportValue(row.value)}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-stone-200 dark:bg-white/10 rounded-full mt-1.5 overflow-hidden">
+                      <div
+                        className="h-full bg-ember-500 dark:bg-ember-600 rounded-full"
+                        style={{ width: `${Math.min(Math.max(row.share, 0), 100)}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {generatedAt && (
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                زمان تهیهٔ گزارش: <bdi>{generatedAt}</bdi>
+              </p>
+            )}
+            {truncation && (
+              <p className="text-xs text-stone-600 dark:text-stone-300">
+                {truncation}
+              </p>
+            )}
+          </div>
+        </details>
       )}
     </Card>
   );

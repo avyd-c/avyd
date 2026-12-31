@@ -453,6 +453,12 @@ describe('AssistantTools', () => {
       expect(ASSISTANT_SYSTEM_PROMPT).toContain('createIfMissing');
       expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/MUST NOT/);
     });
+
+    it('forbids turning a threshold reading into a purchase quantity', () => {
+      expect(ASSISTANT_SYSTEM_PROMPT).toContain('low-stock (threshold)');
+      expect(ASSISTANT_SYSTEM_PROMPT).toContain('never invent a quantity');
+      expect(ASSISTANT_SYSTEM_PROMPT).toContain('رو به اتمام نیست');
+    });
   });
 
   describe('validateToolArgs', () => {
@@ -1216,6 +1222,18 @@ describe('AssistantTools', () => {
         itemCount: 0,
       });
       expect(report.rows).toBeUndefined();
+    });
+
+    it('never turns an empty low-stock list into a do-not-order answer', () => {
+      const report = buildStockReport({
+        lowStock: [],
+        expiring: 2,
+        totalValue: 0,
+        itemCount: 5,
+      });
+      expect(report.footer).toContain('هیچ ماده اولیه‌ای رو به اتمام نیست');
+      expect(report.footer).toContain('برای آخر هفته چه مقدار لازم دارید');
+      expect(report.footer).toContain('2 مورد');
     });
   });
 

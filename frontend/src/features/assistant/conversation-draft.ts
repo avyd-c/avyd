@@ -455,6 +455,44 @@ export function turnsToMessages(
   return { messages, nextId };
 }
 
+// ------------------------------------------------------------- execute failure
+
+export type ExecuteFailureKind = "unknown-result" | "rejected";
+
+/**
+ * Did the server answer, or did the wire go quiet mid-execute (§3.3)?
+ *
+ * Thunks reject with the bare envelope (`handleError`), so a numeric
+ * `statusCode` means the server responded and refused — the change is
+ * known not to stand. Anything else (the fallback string, a network
+ * `Error`, `undefined`) means no answer arrived: the write may or may not
+ * have landed, so the card must say «نامشخص», recover the conversation
+ * state first, and only retry with the same `actionId`.
+ */
+export function classifyExecuteFailure(err: unknown): ExecuteFailureKind {
+  if (typeof err === "object" && err !== null) {
+    const record = err as Record<string, unknown>;
+    if (typeof record.statusCode === "number" && Number.isFinite(record.statusCode)) {
+      return "rejected";
+    }
+    const response = record.response;
+    if (typeof response === "object" && response !== null) {
+      const data = (response as Record<string, unknown>).data;
+      if (typeof data === "object" && data !== null) {
+        const statusCode = (data as Record<string, unknown>).statusCode;
+        if (typeof statusCode === "number" && Number.isFinite(statusCode)) {
+          return "rejected";
+        }
+      }
+      const status = (response as Record<string, unknown>).status;
+      if (typeof status === "number" && Number.isFinite(status)) {
+        return "rejected";
+      }
+    }
+  }
+  return "unknown-result";
+}
+
 // -------------------------------------------------------------------- recipe UI
 
 /** Which materials the owner wants created, keyed by position in the array. */

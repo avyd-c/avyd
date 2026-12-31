@@ -12,6 +12,7 @@ import {
 import type {
   AssistantClarification,
   AssistantEvidence,
+  AssistantGrounding,
 } from "./types";
 
 /**
@@ -244,5 +245,19 @@ describe("evidence dashboard link and grounding badge (سند §۴/§۵)", () =>
       })
     ).toBeUndefined();
     expect(groundingBadge(undefined)).toBeUndefined();
+  });
+
+  it("warns on an unverified answer only when it carries structured data", () => {
+    const unverified: AssistantGrounding = {
+      status: "unverified",
+      numericCheck: "n/a",
+      citationCheck: "n/a",
+      evidenceCount: 0,
+    };
+    expect(groundingBadge(unverified)).toBeUndefined();
+    expect(groundingBadge(unverified, true)?.tone).toBe("warning");
+    expect(groundingBadge(unverified, true)?.label).toContain("تأیید نشده");
+    // Prose-only answers stay unbadged at the call site that passes false.
+    expect(groundingBadge(unverified, false)).toBeUndefined();
   });
 });

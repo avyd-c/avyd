@@ -41,6 +41,13 @@ export interface AssistantState {
   conversationsPending: boolean;
   loadingConversation: boolean;
   pending: boolean;
+  /**
+   * The conversation the in-flight ask was sent from (`null` = it will open
+   * one). A late reply attaches only when this still matches the open
+   * conversation — switching threads mid-flight must not park the answer
+   * (or its error) in the thread the owner is now reading (§4).
+   */
+  pendingConversationId: string | null;
   error: SerializedError | null;
 }
 
@@ -54,6 +61,7 @@ const initialState: AssistantState = {
   conversationsPending: false,
   loadingConversation: false,
   pending: false,
+  pendingConversationId: null,
   error: null,
 };
 
@@ -130,6 +138,7 @@ const assistantSlice = createSlice({
       // emptied and reappear the next time they load it.
       state.activeConversationId = null;
       state.pending = false;
+      state.pendingConversationId = null;
       state.error = null;
     },
     messageRemoved(state, action: PayloadAction<string>) {
@@ -147,6 +156,7 @@ const assistantSlice = createSlice({
   extraReducers(builder) {
     builder.addCase(askAssistant.pending, (state, action) => {
       state.pending = true;
+      state.pendingConversationId = state.activeConversationId;
       state.error = null;
       state.messages.push({
         id: takeId(state),
@@ -156,8 +166,16 @@ const assistantSlice = createSlice({
     });
 
     builder.addCase(askAssistant.fulfilled, (state, action) => {
+      const originConversationId = state.pendingConversationId;
       state.pending = false;
+      state.pendingConversationId = null;
       state.error = null;
+
+      // A late reply lands only in the conversation it was asked from. If
+      // the owner switched threads (or cleared) mid-flight, the reply
+      // belongs to the origin thread — discoverable in the picker — and
+      // must not hijack the one now open.
+      if (originConversationId !== state.activeConversationId) return;
 
       // The owner may have cleared the conversation while the assistant was
       // thinking; that reply belongs to a conversation that no longer exists.
@@ -212,7 +230,16 @@ const assistantSlice = createSlice({
     });
 
     builder.addCase(askAssistant.rejected, (state, action) => {
+      const originConversationId = state.pendingConversationId;
       state.pending = false;
+      state.pendingConversationId = null;
+      // The failure belongs to the thread it was asked from; a thread the
+      // owner switched to mid-flight shows neither the error nor the
+      // failed-turn mark.
+      if (originConversationId !== state.activeConversationId) {
+        state.error = null;
+        return;
+      }
       // `rejectWithValue` carries the envelope (or a locally generated one for
       // 503); RTK leaves `action.error.message` empty in that case, so lift the
       // display string into `error` — that is what the footer renders.

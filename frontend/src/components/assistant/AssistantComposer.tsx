@@ -1,6 +1,12 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useEffect, useRef } from "react";
+import {
+  FormEvent,
+  KeyboardEvent,
+  RefObject,
+  useEffect,
+  useRef,
+} from "react";
 import { Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/Button";
 import { ASSISTANT_PROMPT_MAX_LENGTH } from "@/features/assistant/wire";
@@ -15,6 +21,8 @@ interface AssistantComposerProps {
   onDraftChange: (value: string) => void;
   onSend: (prompt: string) => void;
   pending: boolean;
+  /** Lets the page return focus to the field after a starter pick (§2). */
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 /**
@@ -22,17 +30,22 @@ interface AssistantComposerProps {
  *
  * A textarea rather than an input: an assistant answer is a paragraph, so the
  * owner writes one too. It grows to five rows and then scrolls, because a box
- * that keeps growing eats the conversation on a 360px screen. Enter sends,
- * Shift+Enter breaks the line, and the send button keeps a 44px touch target so
- * it is tappable with a thumb.
+ * that keeps growing eats the conversation on a 360px screen. Enter sends on a
+ * desktop keyboard and breaks the line on a phone (§2); Shift+Enter always
+ * breaks the line. The field stays editable while a reply is in flight — the
+ * next draft can be typed, just not sent — and the send button keeps a 44px
+ * touch target so it is tappable with a thumb. Body text is 16px (`text-base`)
+ * so phones do not zoom the page on focus.
  */
 export default function AssistantComposer({
   draft,
   onDraftChange,
   onSend,
   pending,
+  inputRef,
 }: AssistantComposerProps) {
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const ownFieldRef = useRef<HTMLTextAreaElement>(null);
+  const fieldRef = inputRef ?? ownFieldRef;
   const canSend = draft.trim().length > 0 && !pending;
 
   // Grow with the text, then hold at five rows and scroll inside the field.
@@ -45,7 +58,7 @@ export default function AssistantComposer({
     const wanted = field.scrollHeight;
     field.style.height = `${Math.min(wanted, limit)}px`;
     field.style.overflowY = wanted > limit ? "auto" : "hidden";
-  }, [draft]);
+  }, [draft, fieldRef]);
 
   const send = () => {
     if (!canSend) return;
@@ -61,6 +74,15 @@ export default function AssistantComposer({
     if (event.key !== "Enter" || event.shiftKey) return;
     // Mid-composition the Enter belongs to the IME, not to us.
     if (event.nativeEvent.isComposing) return;
+    // On a phone Enter is a newline, not a send (§2): the soft keyboard's
+    // return key breaking the line is the behaviour thumbs expect. A fine
+    // pointer (desktop keyboard) keeps Enter-to-send.
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(pointer: coarse)").matches
+    ) {
+      return;
+    }
 
     event.preventDefault();
     send();
@@ -81,7 +103,7 @@ export default function AssistantComposer({
             maxLength={ASSISTANT_PROMPT_MAX_LENGTH}
             placeholder="مثلاً: گزارش فروش هفته گذشته را بده"
             aria-label="پیام به دستیار هوشمند"
-            className="w-full min-h-11 max-h-30 resize-none rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 ps-9 pe-3 py-2 text-sm leading-6 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-ember-500 dark:focus:ring-ember-400 transition motion-reduce:transition-none overflow-y-auto"
+            className="w-full min-h-11 max-h-30 resize-none rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 ps-9 pe-3 py-2 text-base leading-6 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-ember-500 dark:focus:ring-ember-400 transition motion-reduce:transition-none overflow-y-auto"
           />
         </div>
 

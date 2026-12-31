@@ -238,7 +238,8 @@ export interface GroundingBadge {
  * sees that a check did not fully pass (§۷: failure is never success).
  */
 export function groundingBadge(
-  grounding: AssistantGrounding | undefined
+  grounding: AssistantGrounding | undefined,
+  hasStructured = false
 ): GroundingBadge | undefined {
   if (!grounding) return undefined;
   if (grounding.status === "partial" || grounding.numericCheck === "failed") {
@@ -246,6 +247,11 @@ export function groundingBadge(
   }
   if (grounding.status === "verified") {
     return { label: "مستند به دادهٔ واقعی", tone: "success" };
+  }
+  // An unverified answer that still carries a report/action must not read
+  // as a settled result (§3.3); a prose-only chat answer stays unbadged.
+  if (grounding.status === "unverified" && hasStructured) {
+    return { label: "این پاسخ از دادهٔ واقعی تأیید نشده است", tone: "warning" };
   }
   return undefined;
 }
