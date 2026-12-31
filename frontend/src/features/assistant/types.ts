@@ -269,6 +269,18 @@ export interface AssistantTurn {
    * until the first write settles (#15).
    */
   actionStatus?: "executing" | "applied" | "dismissed";
+  /**
+   * The clarification card exactly as shown, persisted so a reloaded thread
+   * re-offers the same choices with the same expiry (سند §۵). Narrowed by
+   * `conversation-draft.ts` before rendering, like `report`/`action`.
+   */
+  clarification?: unknown;
+  /** The evidence entries behind this answer, as shown. */
+  evidence?: unknown;
+  /** The grounding self-check of this answer, as shown. */
+  grounding?: unknown;
+  /** True when the answer was truncated (step cap or cut tool result). */
+  truncated?: boolean;
 }
 
 /** A row of `GET /assistant/conversations`. `messageCount` counts stored turns. */

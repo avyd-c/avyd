@@ -46,9 +46,9 @@ export const ASSISTANT_HISTORY_TEXT_MAX_LENGTH = 4000;
 export const ASSISTANT_CONVERSATIONS_PAGE_SIZE = 50;
 
 /**
- * All fourteen tools, in the order `ASSISTANT_TOOLS` declares them in
- * `execute-assistant.dto.ts`. The first six answer inside `/assistant/message`;
- * the last eight are the ones `/assistant/execute` will run.
+ * Every tool, in the order `ASSISTANT_TOOLS` declares them in
+ * `execute-assistant.dto.ts`: the reads answer inside `/assistant/message`;
+ * the executable ones are the only ones `/assistant/execute` will run.
  */
 export const ASSISTANT_TOOL_IDS = [
   "sales_report",
@@ -57,6 +57,28 @@ export const ASSISTANT_TOOL_IDS = [
   "inventory_search",
   "recipe_lookup",
   "theme_suggest",
+  "menu_engineering",
+  "list_menus",
+  "find_menu_items",
+  "orders_overview",
+  "order_lookup",
+  "tables_overview",
+  "reservations_overview",
+  "purchase_overview",
+  "stock_proposal_suggest",
+  "stock_proposal_list",
+  "reports_overview",
+  "expense_report",
+  "shift_report",
+  "cash_register_report",
+  "ratings_insight",
+  "complaint_insight",
+  "debt_report",
+  "employee_list",
+  "subscription_status",
+  "daily_briefing",
+  "app_help",
+  "capability_lookup",
   "price_update",
   "menu_item",
   "menu_create",
@@ -65,6 +87,28 @@ export const ASSISTANT_TOOL_IDS = [
   "inventory_create",
   "stock_in",
   "stock_adjust",
+  "item_update",
+  "menu_update",
+  "category_update",
+  "recipe_upsert",
+  "order_status",
+  "table_create",
+  "table_update",
+  "reservation_create",
+  "reservation_move",
+  "purchase_order_create",
+  "purchase_order_approve",
+  "purchase_receive",
+  "cash_register_create",
+  "cash_register_update",
+  "shift_start",
+  "shift_end",
+  "expense_create",
+  "expense_update",
+  "complaint_reply",
+  "rating_visibility",
+  "employee_register_assign",
+  "debt_settle",
 ] as const;
 export type AssistantToolId = (typeof ASSISTANT_TOOL_IDS)[number];
 
@@ -81,6 +125,28 @@ export const ASSISTANT_EXECUTABLE_TOOL_IDS = [
   "inventory_create",
   "stock_in",
   "stock_adjust",
+  "item_update",
+  "menu_update",
+  "category_update",
+  "recipe_upsert",
+  "order_status",
+  "table_create",
+  "table_update",
+  "reservation_create",
+  "reservation_move",
+  "purchase_order_create",
+  "purchase_order_approve",
+  "purchase_receive",
+  "cash_register_create",
+  "cash_register_update",
+  "shift_start",
+  "shift_end",
+  "expense_create",
+  "expense_update",
+  "complaint_reply",
+  "rating_visibility",
+  "employee_register_assign",
+  "debt_settle",
 ] as const;
 export type AssistantExecutableToolId =
   (typeof ASSISTANT_EXECUTABLE_TOOL_IDS)[number];
@@ -100,6 +166,12 @@ export interface MessageAssistantRequest {
    * returns its id on the reply. Never sent as `null` or `''`.
    */
   conversationId?: string;
+  /**
+   * The owner's pick on a clarification card (سند §۵): the server resumes the
+   * interrupted call with exactly this resolved row — the label text in
+   * `prompt` alone never decides it.
+   */
+  clarification?: { id: string; optionId: string };
 }
 
 /** Upstream token counts, re-mapped to camelCase like the rest of the wire. */

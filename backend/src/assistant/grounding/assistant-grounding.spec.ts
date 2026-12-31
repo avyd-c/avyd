@@ -8,6 +8,7 @@ import {
   extractNumbers,
   groundedFallback,
   normalizeDigits,
+  redactForModel,
   type AssistantEvidence,
 } from './assistant-grounding';
 
@@ -207,6 +208,40 @@ describe('assistant grounding', () => {
       expect(groundedFallback([{ title: 'پیشنهاد قالب', metrics: [] }])).toBe(
         'پیشنهاد قالب',
       );
+    });
+  });
+
+  describe('redactForModel (سند §۷/D1)', () => {
+    it('strips contact and credential keys at any depth, keeping display data', () => {
+      const payload = {
+        title: 'بدهی‌ها',
+        rows: [
+          {
+            customerName: 'علی',
+            customerPhone: '09120000000',
+            balance: 8000,
+            nested: { email: 'a@b.c', token: 'secret', keep: 1 },
+          },
+        ],
+        contact: '0912',
+        passwordHash: '$2b$10$xyz',
+      };
+      const redacted = redactForModel(payload) as Record<string, unknown>;
+      const printed = JSON.stringify(redacted);
+      expect(printed).not.toContain('09120000000');
+      expect(printed).not.toContain('secret');
+      expect(printed).toContain('علی');
+      expect(redacted.rows).toEqual([
+        { customerName: 'علی', balance: 8000, nested: { keep: 1 } },
+      ]);
+    });
+
+    it('complaint mode also drops free text, comment and reply fields', () => {
+      const redacted = redactForModel(
+        { type: 'service', text: 'متن حساس', comment: 'نظر', reply: 'پاسخ' },
+        { forComplaints: true },
+      );
+      expect(redacted).toEqual({ type: 'service' });
     });
   });
 });

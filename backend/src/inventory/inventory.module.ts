@@ -57,6 +57,12 @@ import { InventoryCountController } from './controller/inventory-count.controlle
     PurchaseOrderController,
     InventoryCountController,
   ],
-  exports: [InventoryService, RecipeService],
+  // PurchaseOrderService/SupplierService exported for the owner assistant.
+  exports: [
+    InventoryService,
+    RecipeService,
+    PurchaseOrderService,
+    SupplierService,
+  ],
 })
 export class InventoryModule {}

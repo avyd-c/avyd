@@ -12,6 +12,7 @@ import LoginPage from "./pages/LoginPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
 import AuditPage from "./pages/AuditPage";
+import AssistantMetricsPage from "./pages/AssistantMetricsPage";
 
 /**
  * Routes mirror frontend/src/app/dashboard/admin/* so migration is 1:1.
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="/plans" element={<PlansPage />} />
           <Route path="/coupons" element={<CouponsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/assistant-metrics" element={<AssistantMetricsPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route
             path="/content"

@@ -123,6 +123,22 @@ export class AssistantController {
     );
   }
 
+  /**
+   * Platform-admin quality aggregates (سند §۷): turn counts, token use,
+   * latency, grounding failures and per-tool volumes. Admin role only —
+   * an owner token never reads cross-tenant telemetry.
+   */
+  @Get('/admin/metrics')
+  @Roles('admin')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  async adminMetrics(@Query('days') days?: string) {
+    const parsed = Number(days);
+    const window = Number.isInteger(parsed)
+      ? Math.min(Math.max(parsed, 1), 90)
+      : 30;
+    return this.results.data(await this.conversationService.metrics(window));
+  }
+
   @Delete('/conversations/:id')
   @Roles('user', 'admin')
   @UseGuards(JwtAuthGuard, OwnerOnlyGuard, RolesGuard, ThrottlerGuard)

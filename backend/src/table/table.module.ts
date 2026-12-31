@@ -36,6 +36,7 @@ import { WaitlistService } from './services/waitlist.service';
     WaitlistController,
   ],
   // The order flow validates a submitted table against the tenant's map.
-  exports: [TableService],
+  // ReservationService exported for the owner assistant (سند §۳).
+  exports: [TableService, ReservationService],
 })
 export class TableModule {}

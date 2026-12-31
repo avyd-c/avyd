@@ -84,6 +84,20 @@ export interface AssistantTurnInput {
   recipeHash?: string;
   riskLevel?: number;
   expiresAt?: Date;
+  /** Grounded-answer persistence (سند §۵): shown exactly as rendered. */
+  clarification?: Record<string, unknown>;
+  evidence?: unknown[];
+  grounding?: Record<string, unknown>;
+  truncated?: boolean;
+  /** Internal resume payload; never mapped onto the wire. */
+  pendingIntent?: Record<string, unknown>;
+  /** Per-turn telemetry (سند §۷). */
+  requestId?: string;
+  modelName?: string;
+  toolName?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  latencyMs?: number;
 }
 
 /** One stored turn, as far as the response mapper reads it. */
@@ -98,6 +112,11 @@ interface StoredTurn {
   recipeHash?: string | null;
   riskLevel?: number | null;
   expiresAt?: Date | null;
+  clarification?: Prisma.JsonValue;
+  evidence?: Prisma.JsonValue;
+  grounding?: Prisma.JsonValue;
+  truncated?: boolean | null;
+  pendingIntent?: Prisma.JsonValue;
 }
 
 /** The stored half of a proposal, used to check a confirmation before claiming it. */
@@ -241,6 +260,37 @@ export class AssistantConversationService {
             : {}),
           ...(turn.expiresAt !== undefined
             ? { expiresAt: turn.expiresAt }
+            : {}),
+          ...(turn.clarification !== undefined
+            ? { clarification: turn.clarification as Prisma.InputJsonValue }
+            : {}),
+          ...(turn.evidence !== undefined
+            ? { evidence: turn.evidence as Prisma.InputJsonValue }
+            : {}),
+          ...(turn.grounding !== undefined
+            ? { grounding: turn.grounding as Prisma.InputJsonValue }
+            : {}),
+          ...(turn.truncated !== undefined
+            ? { truncated: turn.truncated }
+            : {}),
+          ...(turn.pendingIntent !== undefined
+            ? { pendingIntent: turn.pendingIntent as Prisma.InputJsonValue }
+            : {}),
+          ...(turn.requestId !== undefined
+            ? { requestId: turn.requestId }
+            : {}),
+          ...(turn.modelName !== undefined
+            ? { modelName: turn.modelName }
+            : {}),
+          ...(turn.toolName !== undefined ? { toolName: turn.toolName } : {}),
+          ...(turn.promptTokens !== undefined
+            ? { promptTokens: turn.promptTokens }
+            : {}),
+          ...(turn.completionTokens !== undefined
+            ? { completionTokens: turn.completionTokens }
+            : {}),
+          ...(turn.latencyMs !== undefined
+            ? { latencyMs: turn.latencyMs }
             : {}),
           // Written last, after the position is chosen by the caller.
           sortOrder,
@@ -622,6 +672,123 @@ export class AssistantConversationService {
       ...(turn.report ? { report: turn.report } : {}),
       ...(turn.action ? { action: turn.action } : {}),
       ...(turn.actionStatus ? { actionStatus: turn.actionStatus } : {}),
+      // The pending intent is internal resume state and never leaves the server.
+      ...(turn.clarification ? { clarification: turn.clarification } : {}),
+      ...(turn.evidence ? { evidence: turn.evidence } : {}),
+      ...(turn.grounding ? { grounding: turn.grounding } : {}),
+      ...(turn.truncated ? { truncated: true } : {}),
+    };
+  }
+
+  /**
+   * The stored clarification a pick names, with its resume payload (سند §۵).
+   *
+   * Newest match wins: a card id is a UUID, so duplicates cannot occur across
+   * turns, but scanning newest-first keeps a replayed thread deterministic.
+   * Returns `null` when no turn in THIS owner's thread carries that id — a
+   * foreign or invented id reads exactly like an absent one.
+   */
+  async findClarification(
+    userId: string,
+    conversationId: string,
+    clarificationId: string,
+  ): Promise<{
+    clarification: Record<string, unknown>;
+    pendingIntent: Record<string, unknown> | null;
+  } | null> {
+    const conversation = await this.ownedConversation(userId, conversationId);
+    for (let index = conversation.messages.length - 1; index >= 0; index--) {
+      const turn = conversation.messages[index];
+      const raw = turn.clarification;
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        continue;
+      }
+      const record = raw as Record<string, unknown>;
+      if (record.id !== clarificationId) continue;
+      const pending =
+        typeof turn.pendingIntent === 'object' &&
+        turn.pendingIntent !== null &&
+        !Array.isArray(turn.pendingIntent)
+          ? (turn.pendingIntent as Record<string, unknown>)
+          : null;
+      return { clarification: record, pendingIntent: pending };
+    }
+    return null;
+  }
+
+  /**
+   * Assistant-quality aggregates for the platform admin (سند §۷).
+   *
+   * Bounded scan of the newest turns across all owners — this is platform
+   * telemetry, `@Roles('admin')` only at the controller. `groundingFailed`
+   * counts answers whose numeric check failed (a failed suggestion must never
+   * be counted as success, §۷). The scan cap is stated in the result.
+   */
+  async metrics(days = 30): Promise<{
+    days: number;
+    turns: number;
+    scanned: number;
+    scanCapped: boolean;
+    promptTokens: number;
+    completionTokens: number;
+    avgLatencyMs: number;
+    groundingFailed: number;
+    truncatedTurns: number;
+    byTool: { tool: string; turns: number }[];
+  }> {
+    const since = new Date(Date.now() - Math.max(1, days) * 86_400_000);
+    const SCAN = 5_000;
+    const rows = await this.prisma.assistantConversationTurn.findMany({
+      where: { role: 'assistant', createdAt: { gte: since } },
+      select: {
+        toolName: true,
+        promptTokens: true,
+        completionTokens: true,
+        latencyMs: true,
+        grounding: true,
+        truncated: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: SCAN + 1,
+    });
+    const scannedRows = rows.slice(0, SCAN);
+    const byTool = new Map<string, number>();
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let latencyTotal = 0;
+    let groundingFailed = 0;
+    let truncatedTurns = 0;
+    for (const row of scannedRows) {
+      if (row.toolName)
+        byTool.set(row.toolName, (byTool.get(row.toolName) ?? 0) + 1);
+      promptTokens += row.promptTokens ?? 0;
+      completionTokens += row.completionTokens ?? 0;
+      latencyTotal += row.latencyMs ?? 0;
+      if (row.truncated) truncatedTurns++;
+      const grounding = row.grounding;
+      if (
+        typeof grounding === 'object' &&
+        grounding !== null &&
+        (grounding as Record<string, unknown>).numericCheck === 'failed'
+      ) {
+        groundingFailed++;
+      }
+    }
+    return {
+      days,
+      turns: scannedRows.length,
+      scanned: scannedRows.length,
+      scanCapped: rows.length > SCAN,
+      promptTokens,
+      completionTokens,
+      avgLatencyMs: scannedRows.length
+        ? Math.round(latencyTotal / scannedRows.length)
+        : 0,
+      groundingFailed,
+      truncatedTurns,
+      byTool: [...byTool.entries()]
+        .map(([tool, turns]) => ({ tool, turns }))
+        .sort((a, b) => b.turns - a.turns),
     };
   }
 

@@ -1,11 +1,17 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from 'src/audit/audit.module';
 import { CommonModule } from 'src/common/Common.module';
+import { ComplaintModule } from 'src/complaint/complaint.module';
+import { EmployeeModule } from 'src/employee/employee.module';
+import { ExpenseModule } from 'src/expense/expense.module';
 import { InventoryModule } from 'src/inventory/inventory.module';
+import { KnowledgeModule } from 'src/knowledge/knowledge.module';
 import { menuModule } from 'src/menu/menu.module';
 import { OrderModule } from 'src/order/order.module';
+import { RatingsModule } from 'src/ratings/ratings.module';
 import { ReportsModule } from 'src/reports/reports.module';
 import { SubscriptionModule } from 'src/subscription/subscription.module';
+import { TableModule } from 'src/table/table.module';
 import { AssistantController } from './controllers/assistant.controller';
 import { AssistantConversationService } from './services/assistant-conversation.service';
 import { AssistantContextService } from './services/assistant-context.service';
@@ -49,6 +55,15 @@ import { AssistantService } from './services/assistant.service';
     // W0-04: confirmed writes append their own audit rows. AuditModule only
     // imports CommonModule, so this adds no cycle back into the assistant.
     AuditModule,
+    // سند §۳ expansion domains. None of these import AssistantModule, so no
+    // cycle: table/reservation, employee+register+shift, expense ledger,
+    // complaint, ratings, and the product knowledge base (سند §۲).
+    TableModule,
+    EmployeeModule,
+    ExpenseModule,
+    ComplaintModule,
+    RatingsModule,
+    KnowledgeModule,
   ],
   controllers: [AssistantController],
   providers: [

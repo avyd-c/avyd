@@ -84,6 +84,51 @@ describe("turnsToMessages", () => {
     expect(messages[0].id).toBe("2026-10-15T10:00:00.000Z");
   });
 
+  it("re-attaches clarification, evidence, grounding and truncation (سند §۵)", () => {
+    const { messages } = turnsToMessages([
+      turn({
+        clarification: {
+          id: "cl1",
+          question: "کدام چای؟",
+          options: [
+            { id: "o1", label: "چای", hint: "منوی کافه" },
+            { id: "o2", label: "چای" },
+          ],
+          expiresAt: "2026-10-15T10:05:00.000Z",
+        },
+        evidence: [
+          {
+            id: "e1",
+            kind: "document",
+            tool: "app_help",
+            sourcePath: "docs/x.md",
+            generatedAt: "2026-10-15T10:00:00.000Z",
+          },
+        ],
+        grounding: {
+          status: "verified",
+          numericCheck: "passed",
+          citationCheck: "passed",
+          evidenceCount: 1,
+        },
+        truncated: true,
+      }),
+    ]);
+
+    expect(messages[0].clarification?.options).toHaveLength(2);
+    expect(messages[0].clarification?.options[0].id).toBe("o1");
+    expect(messages[0].evidence?.[0].sourcePath).toBe("docs/x.md");
+    expect(messages[0].grounding?.status).toBe("verified");
+    expect(messages[0].truncated).toBe(true);
+  });
+
+  it("drops a malformed clarification instead of half-rendering it", () => {
+    const { messages } = turnsToMessages([
+      turn({ clarification: { id: "cl1", options: "nope" } }),
+    ]);
+    expect(messages[0].clarification).toBeUndefined();
+  });
+
   it("re-attaches a stored proposal as a pending, executable-shaped action", () => {
     const { messages } = turnsToMessages([
       turn({

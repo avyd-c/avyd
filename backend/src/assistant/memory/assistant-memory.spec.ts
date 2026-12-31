@@ -44,7 +44,7 @@ describe('assistant memory', () => {
       const memory = readMemoryValue({
         entities: [
           { kind: 'item', id: itemId, label: 'لاته' },
-          { kind: 'order', id: randomUUID(), label: 'سفارش' },
+          { kind: 'galaxy', id: randomUUID(), label: 'سفارش' },
           { kind: 'item', id: '', label: 'بی‌شناسه' },
         ],
       });

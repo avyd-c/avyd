@@ -5,6 +5,7 @@ import {
   Layers,
   Ticket,
   BarChart3,
+  BotMessageSquare,
   FileText,
   Settings,
   LayoutDashboard,
@@ -72,6 +73,13 @@ export const ADMIN_LINKS: AdminNavLink[] = [
     description: "رویدادهای ثبت‌شده سیستم",
     section: "سیستم",
     icon: ScrollText,
+  },
+  {
+    href: "/assistant-metrics",
+    label: "کیفیت دستیار",
+    description: "مصرف، تأخیر و خطای مستندسازی دستیار",
+    section: "سیستم",
+    icon: BotMessageSquare,
   },
   {
     href: "/content",

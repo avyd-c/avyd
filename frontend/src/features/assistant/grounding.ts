@@ -2,6 +2,7 @@ import { formatNumber } from "@/libs/price";
 import type {
   AssistantClarification,
   AssistantEvidence,
+  AssistantGrounding,
 } from "./types";
 
 /**
@@ -81,7 +82,46 @@ export interface EvidenceSummary {
   window?: { from: string; to: string };
   /** Ids the tool output contained, deduplicated and non-empty. */
   sourceIds: string[];
+  /** `tool` | `document` | `computed` as the server reported it. */
+  kind?: string;
+  /** Citation source path for a document chunk (سند §۲). */
+  sourcePath?: string;
+  /** The dashboard page that shows the same numbers, when the tool has one. */
+  dashboardPath?: string;
 }
+
+/**
+ * Where each read tool's numbers live in the panel (سند §۴: مسیر همان صفحه).
+ * A tool absent here has no single page; the expander then shows no link
+ * instead of inventing a route.
+ */
+export const TOOL_DASHBOARD_PATHS: Record<string, string> = {
+  sales_report: "/dashboard/reports",
+  reports_overview: "/dashboard/reports",
+  customer_insight: "/dashboard/analytics",
+  menu_engineering: "/dashboard/analytics",
+  ratings_insight: "/dashboard/ratings",
+  complaint_insight: "/dashboard/complaints",
+  debt_report: "/dashboard/debts",
+  expense_report: "/dashboard/expenses",
+  shift_report: "/dashboard/shifts",
+  cash_register_report: "/dashboard/cash-registers",
+  orders_overview: "/dashboard/orders",
+  order_lookup: "/dashboard/orders",
+  tables_overview: "/dashboard/tables",
+  reservations_overview: "/dashboard/reservations",
+  purchase_overview: "/dashboard/purchases",
+  stock_proposal_list: "/dashboard/stock-proposals",
+  stock_proposal_suggest: "/dashboard/stock-proposals",
+  inventory_search: "/dashboard/inventory",
+  stock_audit: "/dashboard/inventory",
+  list_menus: "/dashboard/menus",
+  find_menu_items: "/dashboard/menus",
+  recipe_lookup: "/dashboard/recipes",
+  employee_list: "/dashboard/employees",
+  subscription_status: "/dashboard/settings/billing",
+  daily_briefing: "/dashboard",
+};
 
 /**
  * One argument value as text.
@@ -159,6 +199,7 @@ export function evidenceSummaries(
     const from = entry.window?.from;
     const to = entry.window?.to;
 
+    const dashboardPath = tool ? TOOL_DASHBOARD_PATHS[tool] : undefined;
     return {
       id:
         typeof entry.id === "string" && entry.id ? entry.id : `e${index + 1}`,
@@ -170,8 +211,43 @@ export function evidenceSummaries(
         : {}),
       ...(from && to ? { window: { from, to } } : {}),
       sourceIds,
+      ...(typeof entry.kind === "string" && entry.kind
+        ? { kind: entry.kind }
+        : {}),
+      ...(typeof entry.sourcePath === "string" && entry.sourcePath
+        ? { sourcePath: entry.sourcePath }
+        : {}),
+      ...(dashboardPath ? { dashboardPath } : {}),
     };
   });
+}
+
+// ------------------------------------------------------------------- grounding
+
+/** The badge under an answer: verified data, or a partial-check warning. */
+export interface GroundingBadge {
+  label: string;
+  tone: "success" | "warning";
+}
+
+/**
+ * The grounding verdict as a badge, or `undefined` for a prose-only answer.
+ *
+ * `partial` means the model printed a number no tool reported — the answer
+ * was already replaced with card fields server-side, but the owner still
+ * sees that a check did not fully pass (§۷: failure is never success).
+ */
+export function groundingBadge(
+  grounding: AssistantGrounding | undefined
+): GroundingBadge | undefined {
+  if (!grounding) return undefined;
+  if (grounding.status === "partial" || grounding.numericCheck === "failed") {
+    return { label: "بخشی از پاسخ نیازمند بررسی است", tone: "warning" };
+  }
+  if (grounding.status === "verified") {
+    return { label: "مستند به دادهٔ واقعی", tone: "success" };
+  }
+  return undefined;
 }
 
 // ------------------------------------------------------------------- truncation

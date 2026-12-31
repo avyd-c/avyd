@@ -6,6 +6,7 @@ import {
   classifyTruncation,
   evidenceArgs,
   evidenceSummaries,
+  groundingBadge,
   truncationNotice,
 } from "./grounding";
 import type {
@@ -190,5 +191,58 @@ describe("truncation", () => {
   it("stays quiet when the report's own footer already says it", () => {
     expect(truncationNotice(true, true)).toBeUndefined();
     expect(truncationNotice(true, false)).toBe(ASSISTANT_TRUNCATION_NOTICE);
+  });
+});
+
+describe("evidence dashboard link and grounding badge (سند §۴/§۵)", () => {
+  it("maps a tool to its dashboard page and keeps document citations", () => {
+    const [sales, doc] = evidenceSummaries([
+      {
+        id: "e1",
+        kind: "tool",
+        tool: "sales_report",
+        generatedAt: "2026-12-27T10:00:00.000Z",
+      },
+      {
+        id: "e2",
+        kind: "document",
+        tool: "app_help",
+        sourcePath: "docs/03-backend/menu-and-content.md",
+        chunkId: "c9",
+        generatedAt: "2026-12-27T10:00:00.000Z",
+      },
+    ]);
+    expect(sales.dashboardPath).toBe("/dashboard/reports");
+    expect(doc.sourcePath).toBe("docs/03-backend/menu-and-content.md");
+    expect(doc.dashboardPath).toBeUndefined();
+    expect(doc.kind).toBe("document");
+  });
+
+  it("badges verified answers and warns on partial ones", () => {
+    expect(
+      groundingBadge({
+        status: "verified",
+        numericCheck: "passed",
+        citationCheck: "passed",
+        evidenceCount: 1,
+      })?.tone
+    ).toBe("success");
+    expect(
+      groundingBadge({
+        status: "partial",
+        numericCheck: "failed",
+        citationCheck: "passed",
+        evidenceCount: 1,
+      })?.tone
+    ).toBe("warning");
+    expect(
+      groundingBadge({
+        status: "unverified",
+        numericCheck: "n/a",
+        citationCheck: "n/a",
+        evidenceCount: 0,
+      })
+    ).toBeUndefined();
+    expect(groundingBadge(undefined)).toBeUndefined();
   });
 });

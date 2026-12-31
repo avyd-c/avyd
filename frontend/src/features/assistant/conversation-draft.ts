@@ -1,4 +1,7 @@
 import type {
+  AssistantClarification,
+  AssistantEvidence,
+  AssistantGrounding,
   AssistantMessage,
   AssistantRecipeBlock,
   AssistantRecipeIngredient,
@@ -261,6 +264,101 @@ export function formatActionExpiry(expiresAt: string | undefined): string {
   return EXPIRY_TIME.format(new Date(timestamp));
 }
 
+// ------------------------------------------------------- clarification/evidence
+
+/** A stored clarification card, or `undefined` — malformed options are dropped. */
+export function toClarification(
+  value: unknown
+): AssistantClarification | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = asString(value.id);
+  const question = asString(value.question);
+  const expiresAt = asString(value.expiresAt);
+  if (id === undefined || question === undefined || expiresAt === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value.options)) return undefined;
+  const options = value.options.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const optionId = asString(entry.id);
+    const label = asString(entry.label);
+    if (optionId === undefined || label === undefined) return [];
+    const hint = asString(entry.hint);
+    return [{ id: optionId, label, ...(hint !== undefined ? { hint } : {}) }];
+  });
+  if (options.length === 0) return undefined;
+  return { id, question, options, expiresAt };
+}
+
+/** Stored evidence entries, each narrowed field by field. */
+export function toEvidenceList(value: unknown): AssistantEvidence[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const id = asString(entry.id);
+    const generatedAt = asString(entry.generatedAt);
+    if (id === undefined || generatedAt === undefined) return [];
+    const kind = entry.kind;
+    const tool = asString(entry.tool);
+    const sourcePath = asString(entry.sourcePath);
+    const chunkId = asString(entry.chunkId);
+    const rowCount = asNumber(entry.rowCount);
+    const sourceIds = Array.isArray(entry.sourceIds)
+      ? entry.sourceIds.filter(
+          (item): item is string => typeof item === "string"
+        )
+      : undefined;
+    const windowFrom = isRecord(entry.window)
+      ? asString(entry.window.from)
+      : undefined;
+    const windowTo = isRecord(entry.window)
+      ? asString(entry.window.to)
+      : undefined;
+    return [
+      {
+        id,
+        generatedAt,
+        kind:
+          kind === "document" || kind === "computed" || kind === "tool"
+            ? kind
+            : "tool",
+        ...(tool !== undefined ? { tool } : {}),
+        ...(isRecord(entry.args) ? { args: entry.args } : {}),
+        ...(windowFrom !== undefined && windowTo !== undefined
+          ? { window: { from: windowFrom, to: windowTo } }
+          : {}),
+        ...(rowCount !== undefined ? { rowCount } : {}),
+        ...(sourcePath !== undefined ? { sourcePath } : {}),
+        ...(chunkId !== undefined ? { chunkId } : {}),
+        ...(sourceIds && sourceIds.length > 0 ? { sourceIds } : {}),
+      } satisfies AssistantEvidence,
+    ];
+  });
+  return entries.length > 0 ? entries : undefined;
+}
+
+/** A stored grounding verdict, or `undefined` when any field is malformed. */
+export function toGrounding(value: unknown): AssistantGrounding | undefined {
+  if (!isRecord(value)) return undefined;
+  const status = value.status;
+  const numericCheck = value.numericCheck;
+  const citationCheck = value.citationCheck;
+  const evidenceCount = asNumber(value.evidenceCount);
+  if (
+    (status !== "verified" && status !== "partial" && status !== "unverified") ||
+    (numericCheck !== "passed" &&
+      numericCheck !== "failed" &&
+      numericCheck !== "n/a") ||
+    (citationCheck !== "passed" &&
+      citationCheck !== "failed" &&
+      citationCheck !== "n/a") ||
+    evidenceCount === undefined
+  ) {
+    return undefined;
+  }
+  return { status, numericCheck, citationCheck, evidenceCount };
+}
+
 // ---------------------------------------------------------------------- turns
 
 /**
@@ -310,6 +408,17 @@ export function turnsToMessages(
     const report = raw.report === undefined ? undefined : toReport(raw.report);
     const draft =
       raw.action === undefined ? undefined : toActionDraft(raw.action);
+    // Persisted grounded-answer fields (سند §۵): a reload re-renders the same
+    // clarification choices, sources and verdict the owner saw live.
+    const clarification =
+      raw.clarification === undefined
+        ? undefined
+        : toClarification(raw.clarification);
+    const evidence =
+      raw.evidence === undefined ? undefined : toEvidenceList(raw.evidence);
+    const grounding =
+      raw.grounding === undefined ? undefined : toGrounding(raw.grounding);
+    const truncated = raw.truncated === true ? true : undefined;
     // The decision lives beside the draft on the stored turn, not inside it.
     // Absence means undecided, so a reload never re-offers «تأیید و اجرا» for a
     // change that was already applied or dismissed (W0-07).
@@ -322,6 +431,10 @@ export function turnsToMessages(
       role,
       text,
       ...(report ? { report } : {}),
+      ...(clarification ? { clarification } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(grounding ? { grounding } : {}),
+      ...(truncated ? { truncated } : {}),
       ...(draft
         ? {
             action: {

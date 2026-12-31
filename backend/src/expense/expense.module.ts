@@ -16,5 +16,7 @@ import { ExpenseService } from './services/expense.service';
   imports: [CommonModule, AuditModule],
   providers: [ExpenseService, ExpenseRepository],
   controllers: [ExpenseController],
+  // Exported for the owner assistant's expense tools (سند §۳).
+  exports: [ExpenseService],
 })
 export class ExpenseModule {}

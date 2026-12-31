@@ -18,6 +18,15 @@ export const ASSISTANT_MEMORY_ENTITY_KINDS = [
   'category',
   'item',
   'inventory',
+  'order',
+  'table',
+  'reservation',
+  'purchase',
+  'supplier',
+  'register',
+  'employee',
+  'complaint',
+  'expense',
 ] as const;
 
 export type AssistantMemoryEntityKind =
@@ -305,6 +314,21 @@ export function memoryEntitiesFromArgs(
     const value = text(id);
     if (value) candidates.push({ kind, id: value, label: text(label) });
   };
+  if (proposed.orderNumber)
+    add('order', resolved.orderId, proposed.orderNumber);
+  if (proposed.tableLabel) add('table', resolved.tableId, proposed.tableLabel);
+  if (proposed.registerName)
+    add('register', resolved.registerId, proposed.registerName);
+  if (proposed.employeeName)
+    add('employee', resolved.employeeId, proposed.employeeName);
+  if (proposed.supplierName)
+    add('supplier', resolved.supplierId, proposed.supplierName);
+  if (proposed.customerName) {
+    add('reservation', resolved.reservationId, proposed.customerName);
+    add('order', resolved.orderId, proposed.customerName);
+  }
+  if (proposed.complaintType)
+    add('complaint', resolved.complaintId, proposed.complaintType);
   if (proposed.menuName) add('menu', resolved.menuId, proposed.menuName);
   if (proposed.categoryName)
     add('category', resolved.categoryId, proposed.categoryName);

@@ -46,6 +46,62 @@ export interface AssistantGrounding {
   evidenceCount: number;
 }
 
+/**
+ * Keys that must never reach the model (سند §۷, docs/10-assistant D1).
+ *
+ * A panel may show the owner a phone number; that does not make it model
+ * input. Display names, amounts and counts stay — contact details, login
+ * material and free complaint text never cross. Matched case-insensitively
+ * on the key name, at any depth.
+ */
+export const ASSISTANT_MODEL_FORBIDDEN_KEYS = [
+  'customerphone',
+  'phone',
+  'phonenumber',
+  'mobile',
+  'email',
+  'address',
+  'contact',
+  'password',
+  'passwordhash',
+  'accesstoken',
+  'refreshtoken',
+  'token',
+  'secret',
+  'canceltoken',
+  'lookuptoken',
+  'lookuptokenhash',
+] as const;
+
+/**
+ * A deep copy of a tool payload with every forbidden key removed.
+ *
+ * Applied to everything a tool hands back to the model in the loop; the card
+ * the OWNER sees is built from the unredacted rows and keeps display names.
+ * Free-text complaint bodies are excluded by their builders and additionally
+ * by `forComplaints`, which also drops the `text`/`comment`/`reply` fields a
+ * complaint payload would carry.
+ */
+export function redactForModel(
+  value: unknown,
+  options: { forComplaints?: boolean } = {},
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => redactForModel(entry, options));
+  }
+  if (value === null || typeof value !== 'object') return value;
+  const forbidden = new Set<string>(ASSISTANT_MODEL_FORBIDDEN_KEYS);
+  if (options.forComplaints) {
+    for (const key of ['text', 'comment', 'reply']) forbidden.add(key);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (forbidden.has(key.toLowerCase())) continue;
+    out[key] = redactForModel(entry, options);
+  }
+  return out;
+}
+
 /** One answer cites at most this many tool runs; the rest are counted only. */
 export const ASSISTANT_EVIDENCE_MAX = 8;
 
@@ -61,6 +117,11 @@ export interface EvidenceInput {
   rowCount?: number;
   window?: { from: string; to: string };
   now?: Date;
+  /** `document` for knowledge chunks, `computed` for server-side merges. */
+  kind?: 'tool' | 'document' | 'computed';
+  /** Citation source path for a document chunk (سند §۲). */
+  sourcePath?: string;
+  chunkId?: string;
 }
 
 /**
@@ -83,8 +144,10 @@ export function buildEvidence(input: EvidenceInput): AssistantEvidence {
   const args = input.args ?? {};
   return {
     id: `e${input.index + 1}`,
-    kind: 'tool',
+    kind: input.kind ?? 'tool',
     tool: input.tool,
+    ...(input.sourcePath ? { sourcePath: input.sourcePath } : {}),
+    ...(input.chunkId ? { chunkId: input.chunkId } : {}),
     ...(Object.keys(args).length ? { args } : {}),
     ...(input.window ? { window: input.window } : {}),
     ...(input.rowCount !== undefined ? { rowCount: input.rowCount } : {}),

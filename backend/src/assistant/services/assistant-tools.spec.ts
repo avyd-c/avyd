@@ -33,6 +33,9 @@ import {
   buildThemeApplyAction,
   buildThemeSuggestionReport,
   buildUpstreamMessages,
+  parseDisabledTools,
+  selectToolsForPrompt,
+  simpleAction,
   isAssistantTool,
   isExecutableAssistantTool,
   parseToolCall,
@@ -196,7 +199,7 @@ const RESOLVED_INGREDIENT = {
 
 describe('AssistantTools', () => {
   describe('tool registry', () => {
-    it('advertises exactly the fifteen DTO tools to the upstream model', () => {
+    it('advertises exactly the DTO tools to the upstream model', () => {
       expect(ASSISTANT_UPSTREAM_TOOLS.map((t) => t.function.name)).toEqual([
         ...ASSISTANT_TOOLS,
       ]);
@@ -337,14 +340,15 @@ describe('AssistantTools', () => {
       }
     });
 
-    it('separates the seven read-only tools from the eight that may be executed', () => {
+    it('separates the read-only tools from the ones that may be executed', () => {
       for (const tool of ASSISTANT_EXECUTABLE_TOOLS) {
         expect(isExecutableAssistantTool(tool)).toBe(true);
       }
       const reads = ASSISTANT_TOOLS.filter(
         (name) => !isExecutableAssistantTool(name),
       );
-      expect(reads).toHaveLength(7);
+      expect(reads).toHaveLength(28);
+      expect(ASSISTANT_EXECUTABLE_TOOLS).toHaveLength(30);
       for (const tool of reads) {
         expect(isExecutableAssistantTool(tool)).toBe(false);
       }
@@ -359,15 +363,15 @@ describe('AssistantTools', () => {
       );
     });
 
-    it('declares exactly seven reads and eight writes, each with its risk', () => {
+    it('declares exactly 28 reads and 30 writes, each with its risk', () => {
       const reads = ASSISTANT_TOOLS.filter(
         (tool) => ASSISTANT_TOOL_HANDLERS[tool].kind === 'read',
       );
       const writes = ASSISTANT_TOOLS.filter(
         (tool) => ASSISTANT_TOOL_HANDLERS[tool].kind === 'write',
       );
-      expect(reads).toHaveLength(7);
-      expect(writes).toHaveLength(8);
+      expect(reads).toHaveLength(28);
+      expect(writes).toHaveLength(30);
       expect([...ASSISTANT_READ_TOOLS]).toEqual(reads);
       for (const tool of reads) {
         expect(ASSISTANT_TOOL_HANDLERS[tool].risk).toBe(0);
@@ -382,24 +386,59 @@ describe('AssistantTools', () => {
         expect(ASSISTANT_TOOL_HANDLERS[tool].kind).toBe('read');
         expect(ASSISTANT_EXECUTABLE_TOOLS).not.toContain(tool);
       }
-      expect(ASSISTANT_READ_TOOLS).toHaveLength(7);
+      expect(ASSISTANT_READ_TOOLS).toHaveLength(28);
     });
 
-    it('sets stock_adjust apart as the only risk-3 write', () => {
+    it('reserves risk 3 for the sensitive writes only', () => {
       expect(ASSISTANT_TOOL_HANDLERS.stock_adjust.risk).toBe(3);
-      const writes = ASSISTANT_TOOLS.filter(
+      const risk3 = ASSISTANT_TOOLS.filter(
         (tool) =>
           ASSISTANT_TOOL_HANDLERS[tool].kind === 'write' &&
-          tool !== 'stock_adjust',
+          ASSISTANT_TOOL_HANDLERS[tool].risk === 3,
       );
-      for (const tool of writes) {
-        expect(ASSISTANT_TOOL_HANDLERS[tool].risk).toBeLessThan(3);
-      }
+      expect([...risk3].sort()).toEqual([
+        'debt_settle',
+        'employee_register_assign',
+        'shift_end',
+        'stock_adjust',
+      ]);
+    });
+  });
+
+  describe('selectToolsForPrompt (سند §۵ grouping)', () => {
+    it('offers the menu group for a price question, not the ordering tools', () => {
+      const tools = selectToolsForPrompt('قیمت لاته را ببر بالا');
+      expect(tools).toContain('price_update');
+      expect(tools).toContain('app_help');
+      expect(tools).not.toContain('order_status');
+    });
+
+    it('keeps both reads of a combined recipe + inventory question', () => {
+      const tools = selectToolsForPrompt('رسپی برگر و انبار را ببین');
+      expect(tools).toContain('recipe_lookup');
+      expect(tools).toContain('inventory_search');
+    });
+
+    it('falls back to the full set when nothing matches', () => {
+      const tools = selectToolsForPrompt('...');
+      expect(tools).toEqual([...ASSISTANT_TOOLS]);
+    });
+
+    it('never offers a disabled tool, and unknown disable names are ignored', () => {
+      const disabled = parseDisabledTools('price_update, nope_tool');
+      expect(disabled.has('price_update')).toBe(true);
+      expect(disabled.has('nope_tool')).toBe(false);
+      expect(selectToolsForPrompt('قیمت را عوض کن', disabled)).not.toContain(
+        'price_update',
+      );
+      expect(selectToolsForPrompt('...', disabled)).not.toContain(
+        'price_update',
+      );
     });
   });
 
   describe('ASSISTANT_SYSTEM_PROMPT', () => {
-    it('names all fifteen tools, so no tool is invisible to the model', () => {
+    it('names every tool, so no tool is invisible to the model', () => {
       for (const tool of ASSISTANT_TOOLS) {
         expect(ASSISTANT_SYSTEM_PROMPT).toContain(tool);
       }
@@ -1674,6 +1713,95 @@ describe('AssistantTools', () => {
           args: adjustArgs,
           build: () => buildStockAdjustAction({ args: adjustArgs, now }),
         },
+        // سند §۳ expansion writes, built through the shared simpleAction.
+        ...(
+          [
+            ['item_update', { itemId: 'i1', price: 70000 }],
+            ['menu_update', { menuId: 'm1', name: 'منوی جدید' }],
+            ['category_update', { categoryId: 'c1', name: 'دسرها' }],
+            [
+              'recipe_upsert',
+              {
+                menuItemId: 'i1',
+                recipe: {
+                  suggested: true,
+                  reason: 'رسپی استاندارد',
+                  ingredients: [{ name: 'شیر', qty: 200, unit: 'ml' }],
+                },
+              },
+            ],
+            ['order_status', { orderId: 'o1', status: 'preparing' }],
+            ['table_create', { label: 'میز ۱', capacity: 4 }],
+            ['table_update', { tableId: 't1', capacity: 6 }],
+            [
+              'reservation_create',
+              {
+                tableId: 't1',
+                customerName: 'علی',
+                startsAt: '2026-12-27T19:00:00',
+                endsAt: '2026-12-27T21:00:00',
+                partySize: 2,
+              },
+            ],
+            ['reservation_move', { reservationId: 'r1', partySize: 3 }],
+            [
+              'purchase_order_create',
+              {
+                supplierId: 's1',
+                items: [{ itemId: 'i1', qty: 2, unit: 'kg', unitPrice: 1000 }],
+              },
+            ],
+            ['purchase_order_approve', { purchaseOrderId: 'p1' }],
+            [
+              'purchase_receive',
+              {
+                purchaseOrderId: 'p1',
+                idempotencyKey: 'k1',
+                items: [{ purchaseOrderItemId: 'l1', qty: 1 }],
+              },
+            ],
+            ['cash_register_create', { name: 'صندوق ۱' }],
+            ['cash_register_update', { registerId: 'cr1', name: 'صندوق جدید' }],
+            ['shift_start', { registerId: 'cr1', openingCash: 100000 }],
+            ['shift_end', { closingCash: 90000, expectedCash: 100000 }],
+            [
+              'expense_create',
+              { category: 'rent', amount: 1000, date: '2026-12-01' },
+            ],
+            ['expense_update', { expenseId: 'e1', amount: 2000 }],
+            [
+              'complaint_reply',
+              { complaintId: 'cp1', reply: 'ممنون که گفتید' },
+            ],
+            [
+              'rating_visibility',
+              { ratingId: 'rt1', itemId: 'i1', visible: false },
+            ],
+            [
+              'employee_register_assign',
+              { employeeId: 'emp1', registerIds: ['cr1'] },
+            ],
+            [
+              'debt_settle',
+              { orderId: 'o1', amount: 5000, expectedBalance: 8000 },
+            ],
+          ] as [
+            (typeof ASSISTANT_EXECUTABLE_TOOLS)[number],
+            Record<string, unknown>,
+          ][]
+        ).map(([tool, args]) => ({
+          tool,
+          args,
+          build: () =>
+            simpleAction({
+              tool,
+              title: 'عنوان',
+              description: 'شرح',
+              changes: [{ label: 'نام', to: 'مقدار' }],
+              args,
+              now,
+            }),
+        })),
       ];
     }
 
@@ -1695,9 +1823,14 @@ describe('AssistantTools', () => {
         }
         expect(proposal.risk).toBeGreaterThanOrEqual(1);
         expect(proposal.expiresAt).toBe(expiresAt);
-        // Risk 1/2 never asks for the typed phrase; the negative stock_adjust
-        // case below is the only one that does.
-        expect(proposal.confirmationText).toBeUndefined();
+        // Risk 1/2 never asks for the typed phrase; risk-3 proposals (the
+        // negative stock_adjust below and the sensitive expansion writes)
+        // always carry it.
+        if (proposal.risk === 3) {
+          expect(proposal.confirmationText).toBe(ASSISTANT_CONFIRMATION_TEXT);
+        } else {
+          expect(proposal.confirmationText).toBeUndefined();
+        }
         expect(undefinedKeys(proposal)).toEqual([]);
       }
     });

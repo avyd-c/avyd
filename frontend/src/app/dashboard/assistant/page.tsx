@@ -92,12 +92,29 @@ export default function AssistantPage() {
 
   /**
    * A clarification chip is a direct answer, not a draft: send it without
-   * clearing whatever the owner was typing in the composer.
+   * clearing whatever the owner was typing in the composer. The structured
+   * pick (ids) rides along so the server resumes the interrupted call.
    */
-  const sendClarification = (prompt: string) => {
-    const trimmed = prompt.trim();
+  const sendClarification = (pick: {
+    text: string;
+    clarificationId: string;
+    optionId: string;
+  }) => {
+    const trimmed = pick.text.trim();
     if (!trimmed || pending) return;
-    dispatch(askAssistant(trimmed));
+    dispatch(
+      askAssistant({
+        prompt: trimmed,
+        ...(pick.clarificationId && pick.optionId
+          ? {
+              clarification: {
+                id: pick.clarificationId,
+                optionId: pick.optionId,
+              },
+            }
+          : {}),
+      })
+    );
   };
 
   /** Picking a prompt fills the composer — the owner can reword it before sending. */

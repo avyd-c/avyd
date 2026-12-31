@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, Info, RotateCcw, Sparkles } from "lucide-react";
 import { Badge } from "@/components/Badge";
@@ -11,6 +12,7 @@ import { isActionExpired } from "@/features/assistant/conversation-draft";
 import {
   clarificationChips,
   evidenceSummaries,
+  groundingBadge,
   truncationNotice,
 } from "@/features/assistant/grounding";
 import type { AssistantMessage } from "@/features/assistant/types";
@@ -36,8 +38,15 @@ export default function AssistantMessageItem({
 }: {
   message: AssistantMessage;
   onRetry?: (message: AssistantMessage) => void;
-  /** Sends the picked option's label as the next message. */
-  onClarificationPick?: (message: string) => void;
+  /**
+   * Sends the structured pick (سند §۵): the label text for the transcript
+   * plus the clarification/option ids the server resumes the call with.
+   */
+  onClarificationPick?: (pick: {
+    text: string;
+    clarificationId: string;
+    optionId: string;
+  }) => void;
   /** Disables the clarification chips while the assistant is thinking. */
   pending?: boolean;
 }) {
@@ -80,6 +89,7 @@ export default function AssistantMessageItem({
   }
 
   const chips = clarificationChips(message.clarification);
+  const badge = groundingBadge(message.grounding);
   const clarificationExpired =
     message.clarification !== undefined &&
     isActionExpired(message.clarification.expiresAt);
@@ -100,11 +110,15 @@ export default function AssistantMessageItem({
           </Badge>
         )}
         <AssistantMarkdown text={message.text} />
+        {badge && (
+          <Badge tone={badge.tone} className="mt-1.5 mb-0.5">
+            {badge.label}
+          </Badge>
+        )}
 
         {/* Clarification: the ambiguous name resolves to one of these owned
-            rows. A chip sends its label back (the wire has no option-id field
-            yet), so the next turn is an ordinary message the owner could also
-            have typed. */}
+            rows. A chip sends the structured pick (clarification id + option
+            id) so the server resumes the exact interrupted call (سند §۵). */}
         {chips.length > 0 && (
           <div className="mt-2">
             <ul className="flex flex-wrap gap-1.5">
@@ -112,7 +126,13 @@ export default function AssistantMessageItem({
                 <li key={chip.id} className="min-w-0">
                   <button
                     type="button"
-                    onClick={() => onClarificationPick?.(chip.message)}
+                    onClick={() =>
+                      onClarificationPick?.({
+                        text: chip.message,
+                        clarificationId: message.clarification?.id ?? "",
+                        optionId: chip.id,
+                      })
+                    }
                     disabled={pending || clarificationExpired}
                     aria-label={chip.ariaLabel}
                     className="max-w-full flex items-center gap-1.5 rounded-full border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1.5 text-xs text-stone-700 dark:text-stone-300 hover:border-ember-500 hover:bg-ember-50 dark:hover:bg-ember-500/10 focus:outline-none focus:ring-2 focus:ring-ember-500 transition-colors motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -191,6 +211,28 @@ export default function AssistantMessageItem({
                       <span dir="ltr">{source.window.from}</span>
                       <span>تا</span>
                       <span dir="ltr">{source.window.to}</span>
+                    </p>
+                  )}
+
+                  {source.sourcePath && (
+                    <p className="flex flex-wrap items-center gap-1">
+                      <span className="text-stone-500 dark:text-stone-400">
+                        منبع راهنما:
+                      </span>
+                      <span dir="ltr" className="break-all">
+                        {source.sourcePath}
+                      </span>
+                    </p>
+                  )}
+
+                  {source.dashboardPath && (
+                    <p>
+                      <Link
+                        href={source.dashboardPath}
+                        className="text-ember-700 dark:text-ember-300 hover:underline font-medium transition-colors motion-reduce:transition-none"
+                      >
+                        مشاهده در داشبورد
+                      </Link>
                     </p>
                   )}
 

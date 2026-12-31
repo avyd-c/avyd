@@ -9,6 +9,7 @@ import type {
 import type { AssistantTurnResponse } from "@/features/assistant/wire";
 import {
   askAssistant,
+  askPromptText,
   deleteAssistantConversation,
   loadAssistantConversation,
   loadAssistantConversations,
@@ -150,7 +151,7 @@ const assistantSlice = createSlice({
       state.messages.push({
         id: takeId(state),
         role: "user",
-        text: action.meta.arg,
+        text: askPromptText(action.meta.arg),
       });
     });
 
@@ -161,7 +162,7 @@ const assistantSlice = createSlice({
       // The owner may have cleared the conversation while the assistant was
       // thinking; that reply belongs to a conversation that no longer exists.
       const last = state.messages[state.messages.length - 1];
-      if (!last || last.role !== "user" || last.text !== action.meta.arg) return;
+      if (!last || last.role !== "user" || last.text !== askPromptText(action.meta.arg)) return;
 
       const {
         text,
@@ -222,7 +223,7 @@ const assistantSlice = createSlice({
 
       // Mark the turn that just failed so the bubble can offer a retry. Match on
       // the prompt that was sent; the fallback engine never reaches this branch.
-      const prompt = action.meta.arg;
+      const prompt = askPromptText(action.meta.arg);
       for (let i = state.messages.length - 1; i >= 0; i--) {
         const message = state.messages[i];
         if (message.role === "user" && message.text === prompt) {
