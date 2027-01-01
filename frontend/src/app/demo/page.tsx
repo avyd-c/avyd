@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { noindexMetadata } from "@/features/seo/policy";
 import { PublicStringsProvider } from "@/features/i18n/public-strings-context";
 import DemoMenuClient from "./DemoMenuClient";
 
@@ -10,10 +10,11 @@ import DemoMenuClient from "./DemoMenuClient";
  * and no order submission. The banner above the menu is the only honest
  * framing it needs: everything below it behaves like a live menu.
  */
-export const metadata: Metadata = {
+export const metadata = noindexMetadata({
   title: "منوی نمونه آوید — تجربه مشتری بدون ثبت‌نام",
-  robots: { index: false, follow: false },
-};
+  description: "تجربهٔ منوی دیجیتال آوید از دید مشتری؛ بدون ثبت‌نام و بدون نصب اپلیکیشن.",
+  follow: true,
+});
 
 export default function DemoPage() {
   return (

@@ -33,11 +33,13 @@ import Auth from "@/hooks/Auth";
 import { JSX } from "react";
 import { UserType } from "@/store/user/userSlice";
 import type { EmployeeCapability } from "@/features/employee/capabilities";
+import { noindexMetadata } from "@/features/seo/policy";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = noindexMetadata({
   title: "داشبورد",
   description: "منوی دیجیتال آوید",
-};
+  follow: false,
+});
 
 const links: {
   href: string;

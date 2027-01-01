@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { indexableMetadata } from "@/features/seo/policy";
 import {
   Smartphone,
   Zap,
@@ -20,17 +20,13 @@ import MainFooter from "@/components/MainFooter";
 import AuthCtaLink from "@/components/AuthCtaLink";
 import { helpArticleById, helpHref } from "@/features/help/registry";
 
-export const metadata: Metadata = {
-  title: "امکانات منوی دیجیتال آوید",
+export const metadata = indexableMetadata({
+  title: "امکانات منوی دیجیتال و سفارش‌گیری",
   description:
     "منوی QR بدون اپلیکیشن، سفارش آنلاین، صندوق و شیفت، گزارش فروش، مدیریت شعبه و پرسنل و سفارشی‌سازی کامل ظاهر — همه امکانات آوید برای رستوران، کافه و فست‌فود.",
-  alternates: { canonical: "/features" },
-  openGraph: {
-    title: "امکانات منوی دیجیتال آوید",
-    description: "از QR روی میز تا صندوق و گزارش فروش؛ همه‌چیز برای فروش بیشتر.",
-    url: "/features",
-  },
-};
+  path: "/features",
+  ogDescription: "از QR روی میز تا صندوق و گزارش فروش؛ همه‌چیز برای فروش بیشتر.",
+});
 
 /** Registry-derived so a help slug rename cannot strand this CTA. */
 const gettingStartedArticle = helpArticleById("getting-started");

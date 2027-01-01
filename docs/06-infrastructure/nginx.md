@@ -34,9 +34,14 @@
 ## TLS (اختیاری) — #214
 
 تصمیم: TLS در همان Nginx و با گواهی Let's Encrypt تمام می‌شود (بدون load balancer
-جداگانه). HTTP کامل سرو می‌شود و هیچ redirect اجباری وجود ندارد تا smoke دیپلوی
-روی HTTP سبز بماند؛ HSTS فقط بعد از اولین پاسخ HTTPS مرورگر را به HTTPS ارتقا می‌دهد
-(`Strict-Transport-Security` روی server ‏443).
+جداگانه). سرور catch-all روی HTTP (میزبان‌های localhost/IP) همچنان کامل سرو می‌شود
+تا smoke دیپلوی روی HTTP سبز بماند؛ HSTS فقط بعد از اولین پاسخ HTTPS مرورگر را به
+HTTPS ارتقا می‌دهد (`Strict-Transport-Security` روی server ‏443). فقط میزبان‌های
+کانونی ریدایرکت می‌شوند (سئو): در `nginx-tls.conf`،‏ `avyd.ir` روی پورت 80 و
+`www.avyd.ir` روی هر دو پورت با `308` به `https://avyd.ir` با حفظ مسیر و query
+می‌روند؛ در `nginx.conf` (بدون TLS) فقط `www` با `301` و همان scheme به apex
+می‌رود. پنل ادمین (`/admin/`) هدر `X-Robots-Tag: noindex, nofollow` را از سرویس
+ادمین (`admin/nginx-admin.conf`) می‌گیرد؛ حفاظت داده در گاردهای بک‌اند است.
 
 `trustProxy` روی ۱ می‌ماند (`src/fastify-options.ts`): Nginx همان یک hop است، با یا
 بدون TLS؛ آن را تغییر ندهید.

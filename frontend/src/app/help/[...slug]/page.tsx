@@ -18,6 +18,7 @@ import {
 } from "@/features/help/registry";
 import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber } from "@/libs/price";
+import { canonicalUrl, indexableMetadata } from "@/features/seo/policy";
 
 /** Only published articles exist; every other slug is a real 404. */
 export const dynamicParams = false;
@@ -61,16 +62,11 @@ export async function generateMetadata({
   const article = publishedArticle(slug.join("/"));
   if (!article) return {};
   const href = helpHref(article);
-  return {
+  return indexableMetadata({
     title: article.title,
     description: article.summary,
-    alternates: { canonical: href },
-    openGraph: {
-      title: article.title,
-      description: article.summary,
-      url: href,
-    },
-  };
+    path: href,
+  });
 }
 
 export default async function HelpArticlePage({
@@ -99,15 +95,20 @@ export default async function HelpArticlePage({
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: "خانه", item: "/" },
-      { "@type": "ListItem", position: 2, name: "راهنما", item: "/help" },
+      { "@type": "ListItem", position: 1, name: "خانه", item: canonicalUrl("/") },
+      {
+        "@type": "ListItem",
+        position: 2,
+        name: "راهنما",
+        item: canonicalUrl("/help"),
+      },
       ...(section
         ? [
             {
               "@type": "ListItem",
               position: 3,
               name: section.title,
-              item: `/help#${section.id}`,
+              item: canonicalUrl(`/help#${section.id}`),
             },
           ]
         : []),
@@ -115,7 +116,7 @@ export default async function HelpArticlePage({
         "@type": "ListItem",
         position: section ? 4 : 3,
         name: article.title,
-        item: helpHref(article),
+        item: canonicalUrl(helpHref(article)),
       },
     ],
   };

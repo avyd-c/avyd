@@ -392,14 +392,6 @@ export default function HomePage() {
         inLanguage: "fa-IR",
         offers: { "@type": "Offer", price: "0", priceCurrency: "IRR" },
       },
-      {
-        "@type": "FAQPage",
-        mainEntity: faqs.map((f) => ({
-          "@type": "Question",
-          name: f.q,
-          acceptedAnswer: { "@type": "Answer", text: f.a },
-        })),
-      },
     ],
   };
 

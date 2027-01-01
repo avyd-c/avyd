@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { indexableMetadata } from "@/features/seo/policy";
 import {
   ArrowLeft,
   BookOpen,
@@ -17,16 +17,11 @@ import {
 const description =
   "راهنمای قدم‌به‌قدم آوید برای مالک کسب‌وکار، کارکنان و مشتریان؛ از ساخت اولین منو و QR تا سفارش، صندوق و شیفت.";
 
-export const metadata: Metadata = {
-  title: "راهنمای آوید",
+export const metadata = indexableMetadata({
+  title: "راهنمای قدم‌به‌قدم و آموزش پنل",
   description,
-  alternates: { canonical: "/help" },
-  openGraph: {
-    title: "راهنمای آوید",
-    description,
-    url: "/help",
-  },
-};
+  path: "/help",
+});
 
 /** Registry-derived hrefs, so a slug rename can never strand the hero links. */
 function hrefOf(id: string): string {

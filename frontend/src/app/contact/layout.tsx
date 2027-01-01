@@ -1,9 +1,11 @@
-import type { Metadata } from "next";
+import { indexableMetadata } from "@/features/seo/policy";
 
-export const metadata: Metadata = {
-  alternates: { canonical: "/contact" },
-  openGraph: { url: "/contact" },
-};
+export const metadata = indexableMetadata({
+  title: "تماس با آوید و راه‌های پشتیبانی",
+  description:
+    "راه‌های تماس با تیم آوید برای پرسش دربارهٔ تعرفه، راه‌اندازی و پشتیبانی؛ ایمیل و تلفن پشتیبانی فارسی.",
+  path: "/contact",
+});
 
 export default function ContactLayout({
   children,
