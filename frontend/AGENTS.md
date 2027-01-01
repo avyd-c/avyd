@@ -358,7 +358,11 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   `state.auth.isAuthenticated` is true the header shows a single
   «داشبورد من» filled pill linking to `/dashboard` instead of the
   auth/start pills (desktop and mobile alike), and `MainFooter` collapses its
-  login/register entries into the same «داشبورد من» link in «خدمات».
+  login/register entries into the same «داشبورد من» link in «خدمات». The nav
+  also carries a plain «راهنما» link to the public help center (`/help`,
+  desktop and mobile alike, plus «راهنمای استفاده» in `MainFooter`'s quick
+  links); it is neither role- nor plan-gated because the help center is public
+  and its content/routes live in `src/features/help/registry.ts`.
 - `DashboardHeader`: a desktop-only (`hidden md:block`) sticky-look bar outside
   the scrolling column —
   `<header class="mx-3 mt-3 hidden md:block">` wrapping
@@ -371,7 +375,12 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   espresso «پ» tile. End cluster: messages bell with unread badge, `ThemeToggle`
   (`hidden sm:block`), a `hidden lg:flex` profile chip (`truncate max-w-40`)
   linking to `/dashboard/settings/profile`, assistant shortcut (`hidden lg:flex`),
-  and `Button variant="destructive" size="sm"` with `LogOut w-4 h-4` (logical `ms-1`)
+  a contextual help icon-button (`BookOpen`, first in the end cluster, new tab
+  + `rel="noreferrer"`) whose target resolves from the current route via
+  `helpArticleForDashboardPath` in `src/features/help/registry.ts` — used only
+  when the resolved nav entry is visible to this session (`canSeeLink` +
+  `navEntryVisible`), otherwise the public `/help` — and
+  `Button variant="destructive" size="sm"` with `LogOut w-4 h-4` (logical `ms-1`)
   whose «خروج» label is `hidden md:inline`. There is **no hamburger** below `md`:
   the bottom tab bar links to the «بیشتر» page. The dashboard shell is
   `h-dvh overflow-hidden` with `main` as `flex-1 min-h-0 overflow-y-auto`.
@@ -390,7 +399,8 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   and this page; while the plan is unknown nothing is hidden.
   `/dashboard/more` (`dashboard/more/page.tsx`) is the phone's
   drawer as a page: profile card → settings/profile, prominent messages entry
-  with the unread badge, role-filtered nav grouped by section (everything the
+  with the unread badge, an unconditional «راهنما» card to the public `/help`
+  (new tab), role-filtered nav grouped by section (everything the
   tab bar does not own), theme row with `ThemeToggle`, and a full-width
   destructive logout — one column, everything truncates, holds at 300px.
   `main` keeps `pb-0 md:pb-6` on purpose: the tab-bar reserve is an in-flow

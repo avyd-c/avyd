@@ -96,6 +96,7 @@ export default function MainFooter() {
                 {[
                   { href: "/", label: "صفحه اصلی" },
                   { href: "/features", label: "امکانات" },
+                  { href: "/help", label: "راهنمای استفاده" },
                   { href: "/pricing", label: "تعرفه‌ها" },
                   { href: "/contact", label: "تماس با ما" },
                   { href: "/about", label: "درباره ما" },
@@ -103,7 +104,7 @@ export default function MainFooter() {
                   <li key={link.href}>
                     <Link
                       href={link.href}
-                      className="text-sm text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 transition-colors motion-reduce:transition-none"
+                      className="text-sm text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 rounded-full px-1"
                     >
                       {link.label}
                     </Link>
@@ -122,7 +123,7 @@ export default function MainFooter() {
                   <li key={link.label}>
                     <Link
                       href={link.href}
-                      className="text-sm text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 transition-colors motion-reduce:transition-none"
+                      className="text-sm text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 rounded-full px-1"
                     >
                       {link.label}
                     </Link>

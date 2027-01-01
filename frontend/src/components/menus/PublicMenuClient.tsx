@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { History, MessageSquareWarning, WifiOff } from "lucide-react";
+import { BookOpen, History, MessageSquareWarning, WifiOff } from "lucide-react";
 import type { ItemOptionGroupType, menuType } from "@/store/menu/menuSlice";
 import { getPublicMenu } from "@/store/menu/action";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -277,6 +277,24 @@ export default function PublicMenuClient({
         menu={displayMenu}
         cart={orderingEnabled ? themeCart : null}
       />
+
+      {/*
+        Ordering-guide link (public help center): a constant public URL —
+        no slug, table, token or language suffix — styled from the inherited
+        theme chrome (currentColor at reduced opacity), so it sits quietly
+        under all six themes without bringing its own surface.
+      */}
+      <div className="px-4 pt-6 pb-2 text-center">
+        <Link
+          href="/help/customers"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium opacity-70 transition-opacity motion-reduce:transition-none hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+        >
+          <BookOpen size={16} />
+          {s.menu_help_guide}
+        </Link>
+      </div>
 
       {/*
         One fixed dock for everything that floats at the bottom. The language

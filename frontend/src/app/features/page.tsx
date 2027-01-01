@@ -18,6 +18,7 @@ import {
 import MainHeader from "@/components/MainHeader";
 import MainFooter from "@/components/MainFooter";
 import AuthCtaLink from "@/components/AuthCtaLink";
+import { helpArticleById, helpHref } from "@/features/help/registry";
 
 export const metadata: Metadata = {
   title: "امکانات منوی دیجیتال آوید",
@@ -30,6 +31,12 @@ export const metadata: Metadata = {
     url: "/features",
   },
 };
+
+/** Registry-derived so a help slug rename cannot strand this CTA. */
+const gettingStartedArticle = helpArticleById("getting-started");
+const gettingStartedHref = gettingStartedArticle
+  ? helpHref(gettingStartedArticle)
+  : "/help/getting-started";
 
 const features = [
   {
@@ -155,6 +162,12 @@ export default function FeaturesPage() {
                 className="px-8 py-3 rounded-full border border-ember-500 text-ember-700 dark:text-ember-200 font-semibold hover:bg-ember-500/10 transition-all active:scale-[0.98] motion-reduce:transform-none"
               >
                 دیدن تعرفه‌ها
+              </Link>
+              <Link
+                href={gettingStartedHref}
+                className="px-8 py-3 rounded-full border border-ember-500 text-ember-700 dark:text-ember-200 font-semibold hover:bg-ember-500/10 transition-all active:scale-[0.98] motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+              >
+                راهنمای شروع کار
               </Link>
             </div>
           </section>

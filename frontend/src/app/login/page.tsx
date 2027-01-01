@@ -547,6 +547,17 @@ export default function LoginPage() {
             ورود کارمند
           </Link>
         </p>
+
+        <p className="mt-2 text-center text-sm text-stone-500 dark:text-stone-400">
+          <Link
+            href="/help/getting-started#step-1"
+            target="_blank"
+            rel="noreferrer"
+            className="text-stone-700 hover:text-ember-600 dark:text-stone-200 dark:hover:text-ember-400 underline underline-offset-4 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 rounded-full px-1"
+          >
+            راهنمای ورود
+          </Link>
+        </p>
       </div>
     </main>
   );
