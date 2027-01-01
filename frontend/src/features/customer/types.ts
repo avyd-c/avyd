@@ -5,6 +5,24 @@
  * `backend/src/common/utils/wire.ts`): both always describe the same row, so
  * links and store keys use `_id` and nothing else has to know about the pair.
  */
+/** Aggregated one-glance numbers the CRM list/profile render per customer. */
+export interface CustomerStats {
+  ordersCount: number;
+  totalSpent: number;
+  /** Open balance across live debts (`paid < total` rows drive the badge). */
+  debtBalance: number;
+  openDebtsCount: number;
+  lastOrderAt: string | null;
+}
+
+export const EMPTY_CUSTOMER_STATS: CustomerStats = {
+  ordersCount: 0,
+  totalSpent: 0,
+  debtBalance: 0,
+  openDebtsCount: 0,
+  lastOrderAt: null,
+};
+
 export interface CustomerType {
   _id: string;
   id: string;
@@ -17,6 +35,11 @@ export interface CustomerType {
   marketingOptOut: boolean;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Server-aggregated stats (list/detail reads). Absent on write echoes —
+   * read as zeros via `EMPTY_CUSTOMER_STATS` fallbacks in `normalizeCustomer`.
+   */
+  stats: CustomerStats;
 }
 
 /**

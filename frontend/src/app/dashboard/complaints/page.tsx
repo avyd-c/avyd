@@ -25,6 +25,7 @@ import {
   complaintTypeLabel,
   type ComplaintNotification,
 } from "@/features/complaint/schemas";
+import { COMPLAINTS_SEARCH_STORAGE_KEY } from "@/features/customer/detail";
 import { notifySuccess, notifyError, notifyWarning } from "@/libs/toast";
 import { formatFaDateTime } from "@/features/order/constants";
 import { notifyOutcome } from "@/features/complaint/notify-outcome";
@@ -65,8 +66,27 @@ export default function ComplaintsPage() {
 
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
+  // A customer profile lands here pre-searched by phone — handed over via
+  // session storage (never the URL). Read + removed once below as the
+  // initial search; the effect (not the initializer) reads it so server
+  // and first client paint agree.
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    try {
+      const handedOff = window.sessionStorage.getItem(
+        COMPLAINTS_SEARCH_STORAGE_KEY,
+      );
+      window.sessionStorage.removeItem(COMPLAINTS_SEARCH_STORAGE_KEY);
+      if (handedOff) {
+        setSearch(handedOff);
+        setDebouncedSearch(handedOff);
+      }
+    } catch {
+      // Storage unavailable: land unfiltered.
+    }
+  }, []);
   const [page, setPage] = useState(1);
   const [pageState, setPageState] = useState<PageState>("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);

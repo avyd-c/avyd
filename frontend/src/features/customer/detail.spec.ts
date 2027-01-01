@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  COMPLAINTS_SEARCH_STORAGE_KEY,
   CUSTOMER_DETAIL_ERROR_FALLBACK,
   CUSTOMER_TABS,
   buildCustomerNotesPayload,
@@ -77,18 +78,29 @@ describe("customerDetailErrorMessage", () => {
 });
 
 describe("customerTabLink", () => {
-  it("points each related tab at the existing page", () => {
-    expect(customerTabLink("orders").href).toBe("/dashboard/orders");
-    expect(customerTabLink("debts").href).toBe("/dashboard/debts");
-    expect(customerTabLink("complaints").href).toBe("/dashboard/complaints");
+  it("never carries the phone in the URL — it travels via session storage", () => {
+    expect(COMPLAINTS_SEARCH_STORAGE_KEY).toBe("avyd:complaints-search");
+    expect(customerTabLink("complaints", "09123456789").href).toBe(
+      "/dashboard/complaints",
+    );
+    expect(customerTabLink("complaints", "09123456789").href).not.toContain(
+      "09123456789",
+    );
   });
 
-  it("says the target page does not read a URL filter", () => {
-    for (const tab of ["orders", "debts", "complaints"] as const) {
-      const link = customerTabLink(tab);
-      expect(link.title).not.toBe("");
-      expect(link.description).toContain("آدرس");
-    }
+  it("points at the plain page when the customer has no phone", () => {
+    expect(customerTabLink("complaints", "").href).toBe(
+      "/dashboard/complaints",
+    );
+    expect(customerTabLink("complaints", "   ").href).toBe(
+      "/dashboard/complaints",
+    );
+  });
+
+  it("carries a title and a description", () => {
+    const link = customerTabLink("complaints", "0912");
+    expect(link.title).not.toBe("");
+    expect(link.description).not.toBe("");
   });
 });
 

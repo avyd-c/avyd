@@ -9,6 +9,7 @@ import type { CustomerDebtItemType } from "./schemas";
 
 const row = (orderId: string): CustomerDebtItemType => ({
   orderId,
+  customerId: null,
   customerPhone: "09120000000",
   customerName: "مشتری",
   orderNumber: orderId,
@@ -16,9 +17,20 @@ const row = (orderId: string): CustomerDebtItemType => ({
   total: 100,
   paid: 0,
   balance: 100,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  orderCreatedAt: null,
 });
 
-const totals = { count: 25, total: 2500, paid: 0, balance: 2500 };
+const totals = {
+  count: 25,
+  total: 2500,
+  paid: 0,
+  balance: 2500,
+  openCount: 20,
+  debtorsCount: 3,
+  unlinkedOpenCount: 2,
+  unlinkedDebtorsCount: 1,
+};
 
 describe("buildDebtQuery", () => {
   it("sends page and limit with a trimmed search", () => {
@@ -35,6 +47,27 @@ describe("buildDebtQuery", () => {
       limit: DEBT_PAGE_SIZE,
     });
     expect(buildDebtQuery({ page: 1, search: "   " })).toEqual({
+      page: 1,
+      limit: DEBT_PAGE_SIZE,
+    });
+  });
+
+  it("forwards one customer's id and a non-«all» status filter", () => {
+    expect(
+      buildDebtQuery({ customerId: "c-1", status: "open" }),
+    ).toEqual({
+      page: 1,
+      limit: DEBT_PAGE_SIZE,
+      customerId: "c-1",
+      status: "open",
+    });
+    expect(buildDebtQuery({ status: "settled" })).toEqual({
+      page: 1,
+      limit: DEBT_PAGE_SIZE,
+      status: "settled",
+    });
+    // «all» is the absence of a filter, never a sent param.
+    expect(buildDebtQuery({ status: "all" })).toEqual({
       page: 1,
       limit: DEBT_PAGE_SIZE,
     });
@@ -67,6 +100,14 @@ describe("readDebtPage", () => {
   it("does not truncate the server page", () => {
     const items = Array.from({ length: 100 }, (_, i) => row(`row-${i}`));
     expect(readDebtPage({ data: { items, total: 250, totals } }).items).toHaveLength(100);
+  });
+
+  it("defaults the unlinked counters to zero when the server omits them", () => {
+    const legacy = { ...totals, unlinkedOpenCount: undefined, unlinkedDebtorsCount: undefined };
+    delete (legacy as Record<string, unknown>).unlinkedOpenCount;
+    delete (legacy as Record<string, unknown>).unlinkedDebtorsCount;
+    expect(readDebtPage({ data: { items: [], total: 0, totals: legacy } }).totals)
+      .toMatchObject({ unlinkedOpenCount: 0, unlinkedDebtorsCount: 0 });
   });
 
   it("tolerates a missing or malformed payload", () => {

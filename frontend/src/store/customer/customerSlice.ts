@@ -1,6 +1,6 @@
 import { createSlice, SerializedError } from "@reduxjs/toolkit";
 import type { CustomerType } from "@/features/customer/types";
-import { readCustomerPage } from "@/features/customer/list";
+import { normalizeCustomer, readCustomerPage } from "@/features/customer/list";
 import {
   POINTS_PAGE_SIZE,
   readCustomerPoints,
@@ -158,7 +158,9 @@ const customerSlice = createSlice({
     builder.addCase(getCustomer.fulfilled, (state, action) => {
       if (state.currentRequestId !== action.meta.requestId) return;
       setDone(state);
-      state.current = dataOf<CustomerType | null>(action.payload);
+      state.current =
+        normalizeCustomer(dataOf<CustomerType | null>(action.payload)) ??
+        null;
     });
 
     builder.addCase(getCustomer.rejected, (state, action) => {

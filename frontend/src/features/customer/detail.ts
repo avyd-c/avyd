@@ -72,41 +72,37 @@ export interface CustomerTabLink {
 }
 
 /**
- * The orders / debts / complaints tabs are links, not embedded lists: there is
- * no order-by-customer or complaint-by-customer endpoint, and the three target
- * pages keep their filters in local state (they read no query params from the
- * URL), so a `?search=` link would silently not filter anything. The
- * description says exactly that and points at each page's own search box.
+ * Where the profile hands the customer's phone to the complaints page.
+ * The phone must not travel in the URL (it would leak into logs, history
+ * and shared links), so the profile writes the normalized number under
+ * this sessionStorage key and the complaints page reads + removes it once
+ * as its initial search.
+ */
+export const COMPLAINTS_SEARCH_STORAGE_KEY = "avyd:complaints-search";
+
+/**
+ * The complaints tab is the one remaining link: orders and debts render
+ * inline now (the server filters both by `customerId`, phone fallback
+ * included), but complaints have no by-customer endpoint, so the tab hands
+ * the complaints page the customer's phone through session storage (see
+ * `COMPLAINTS_SEARCH_STORAGE_KEY`) — one click lands on exactly this
+ * customer's complaints without the number in the URL.
  *
- * `notes` and `points` render inline (their forms and ledger read the customer
- * id directly), so they are not part of this map.
+ * `notes` and `points` render inline, as do `orders` and `debts`, so they
+ * are not part of this map.
  */
 export function customerTabLink(
-  tab: Exclude<CustomerTab, "notes" | "points">,
+  tab: "complaints",
+  phone: string,
 ): CustomerTabLink {
-  switch (tab) {
-    case "orders":
-      return {
-        href: "/dashboard/orders",
-        title: "سفارش‌های این مشتری",
-        description:
-          "صفحه سفارش‌ات فیلتر را از آدرس نمی‌خواند؛ پس از باز شدن، شماره مشتری را در کادر جستجو وارد کنید (جستجو شماره تلفن را پشتیبانی می‌کند).",
-      };
-    case "debts":
-      return {
-        href: "/dashboard/debts",
-        title: "بدهی‌های این مشتری",
-        description:
-          "صفحه بدهی‌ها فیلتر را از آدرس نمی‌خواند؛ پس از باز شدن، شماره مشتری را در کادر جستجو وارد کنید (جستجو نام و شماره تلفن را پشتیبانی می‌کند).",
-      };
-    case "complaints":
-      return {
-        href: "/dashboard/complaints",
-        title: "شکایت‌های این مشتری",
-        description:
-          "صفحه شکایت‌ها فیلتر را از آدرس نمی‌خواند؛ پس از باز شدن، شماره یا نام مشتری را جستجو کنید (جستجو متن، راه ارتباطی و آدرس منو را می‌گردد).",
-      };
-  }
+  void tab;
+  void phone;
+  return {
+    href: "/dashboard/complaints",
+    title: "شکایت‌های این مشتری",
+    description:
+      "شکایت‌های مرتبط با این مشتری در صفحه شکایت‌ها با شماره او جستجو می‌شود؛ با یک کلیک همان فهرست فیلترشده باز می‌شود.",
+  };
 }
 
 export type CustomerNotesPayload =

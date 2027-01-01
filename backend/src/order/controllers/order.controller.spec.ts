@@ -329,9 +329,41 @@ describe('OrderController', () => {
       orderId,
       50000,
       undefined,
+      { method: undefined, idempotencyKey: undefined },
     );
     expect(result).toBeInstanceOf(MessageResult);
     expect(result.messageKey).toBe('order.debt_settled');
+  });
+
+  it('forwards an optional settle method and idempotency key to the service', async () => {
+    const { controller, orderService } = setup();
+    orderService.settleDebt.mockResolvedValue({
+      orderId,
+      customerPhone: '09123456789',
+      total: 360000,
+      paid: 50000,
+      balance: 310000,
+      paymentId: randomUUID(),
+      method: 'card',
+    });
+
+    await controller.settleDebt(
+      {
+        orderId,
+        amount: 50000,
+        method: 'card',
+        idempotencyKey: 'settle-1',
+      } as never,
+      { userId: ownerId } as never,
+    );
+
+    expect(orderService.settleDebt).toHaveBeenCalledWith(
+      ownerId,
+      orderId,
+      50000,
+      undefined,
+      { method: 'card', idempotencyKey: 'settle-1' },
+    );
   });
 
   it('derives the owner from an employee caller for the settle', async () => {
@@ -359,6 +391,7 @@ describe('OrderController', () => {
       orderId,
       1000,
       employeeId,
+      { method: undefined, idempotencyKey: undefined },
     );
   });
 
@@ -895,6 +928,7 @@ describe('OrderController capability enforcement (#258)', () => {
       orderId,
       1000,
       employeeId,
+      { method: undefined, idempotencyKey: undefined },
     );
   });
 

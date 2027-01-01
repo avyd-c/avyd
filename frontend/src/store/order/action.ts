@@ -355,6 +355,8 @@ export interface OrdersListParams {
   search?: string;
   from?: string;
   to?: string;
+  /** One CRM customer's orders (the customer profile's orders tab). */
+  customerId?: string;
   page?: number;
   limit?: number;
 }

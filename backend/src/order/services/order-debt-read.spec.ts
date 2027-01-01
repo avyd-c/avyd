@@ -9,6 +9,15 @@ function setup() {
     findDebtByOrderId: jest.fn(),
     listDebts: jest.fn(),
     incrementDebtPaid: jest.fn(),
+    findDebtPaymentByKey: jest.fn().mockResolvedValue(null),
+    createDebtPayment: jest.fn(),
+    listDebtPayments: jest.fn().mockResolvedValue([]),
+  };
+  const customerService = {
+    requireOwned: jest.fn(),
+    resolveOrCreateByPhone: jest.fn(),
+    linkDebtsByPhone: jest.fn(),
+    list: jest.fn(),
   };
   const service = new OrderService(
     orderRepository as never,
@@ -24,11 +33,7 @@ function setup() {
     {
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
     } as never,
-    {
-      requireOwned: jest.fn(),
-      resolveOrCreateByPhone: jest.fn(),
-      linkDebtsByPhone: jest.fn(),
-    } as never,
+    customerService as never,
     { record: jest.fn() } as never,
     // #277: these tests read debts, never create an order.
     { resolveOrderTable: jest.fn() } as never,
@@ -39,7 +44,7 @@ function setup() {
       restoreRedemption: jest.fn(),
     } as never,
   );
-  return { service, orderRepository };
+  return { service, orderRepository, customerService };
 }
 
 const ownerId = randomUUID();
@@ -51,6 +56,7 @@ function debtRow(orderId: string, phone: string, total: number, paid: number) {
     id: randomUUID(),
     userId: ownerId,
     orderId,
+    customerId: null as string | null,
     customerPhone: phone,
     total,
     paid,
@@ -146,20 +152,68 @@ describe('OrderService debt read (#153)', () => {
     expect(byName.items[0].customerPhone).toBe('09120000002');
   });
 
-  it('returns debt detail with the order history and a computed balance', async () => {
+  it('returns debt detail with the order history, a computed balance and the payment ledger', async () => {
     const ctx = setup();
-    ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
-      debtRow(orderA, '09120000001', 100, 40),
-    );
+    const debt = debtRow(orderA, '09120000001', 100, 40);
+    ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
     ctx.orderRepository.findOwnedById.mockResolvedValue(
       orderRow(orderA, { customerName: 'رضا', total: 100 }),
     );
+    const firstAt = new Date('2026-01-01T10:00:00.000Z');
+    const secondAt = new Date('2026-01-02T10:00:00.000Z');
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    ctx.orderRepository.listDebtPayments.mockResolvedValue([
+      {
+        id: firstId,
+        amount: 25,
+        method: 'cash',
+        paidAfter: 25,
+        balanceAfter: 75,
+        createdAt: firstAt,
+        actorId: ownerId,
+      },
+      {
+        id: secondId,
+        amount: 15,
+        method: null,
+        paidAfter: 40,
+        balanceAfter: 60,
+        createdAt: secondAt,
+        actorId: null,
+      },
+    ]);
 
     const res = await ctx.service.getDebtDetail(ownerId, orderA);
     expect(res.debt.balance).toBe(60);
     expect(res.order.customerName).toBe('رضا');
     expect(Array.isArray(res.history)).toBe(true);
     expect(res.history).toHaveLength(1);
+    // The ledger rides along oldest-first; the legacy keys above are untouched.
+    expect(ctx.orderRepository.listDebtPayments).toHaveBeenCalledWith(
+      ownerId,
+      debt.id,
+    );
+    expect(res.payments).toEqual([
+      {
+        id: firstId,
+        amount: 25,
+        method: 'cash',
+        paidAfter: 25,
+        balanceAfter: 75,
+        createdAt: firstAt,
+        actorId: ownerId,
+      },
+      {
+        id: secondId,
+        amount: 15,
+        method: null,
+        paidAfter: 40,
+        balanceAfter: 60,
+        createdAt: secondAt,
+        actorId: null,
+      },
+    ]);
     // The order read is owner-scoped: the foreign id is part of the `where`
     // instead of a read followed by a comparison.
     expect(ctx.orderRepository.findOwnedById).toHaveBeenCalledWith(
@@ -218,6 +272,81 @@ describe('OrderService debt read (#153)', () => {
     expect((err as NotFoundException).message).toBe('order.debt_not_found');
   });
 
+  it('forwards one customer by id only (never the resolved phone) and the status filter', async () => {
+    const ctx = setup();
+    const customerId = randomUUID();
+    ctx.customerService.requireOwned.mockResolvedValue({
+      id: customerId,
+      phone: '09120000001',
+    });
+    ctx.orderRepository.listDebts.mockResolvedValue({
+      debts: [
+        {
+          ...debtRow(orderA, '09120000001', 100, 30),
+          customerId,
+          order: orderRow(orderA, { createdAt: new Date() }),
+        },
+      ],
+      total: 1,
+      totals: {
+        count: 1,
+        total: 100,
+        paid: 30,
+        balance: 70,
+        openCount: 1,
+        debtorsCount: 1,
+        unlinkedOpenCount: 0,
+        unlinkedDebtorsCount: 0,
+      },
+    });
+
+    const res = await ctx.service.listDebts(ownerId, {
+      customerId,
+      status: 'open',
+    });
+
+    expect(ctx.customerService.requireOwned).toHaveBeenCalledWith(
+      ownerId,
+      customerId,
+    );
+    expect(ctx.orderRepository.listDebts).toHaveBeenCalledWith(
+      ownerId,
+      expect.objectContaining({
+        customerId,
+        status: 'open',
+      }),
+    );
+    // Id-only matching: the phone the customer row carries never reaches the
+    // repository, so a legacy phone-only row cannot leak into this ledger.
+    const opts = (
+      ctx.orderRepository.listDebts.mock.calls[0] as unknown as unknown[]
+    )[1] as Record<string, unknown>;
+    expect(opts).not.toHaveProperty('customerPhone');
+    expect(res.items[0].customerId).toBe(customerId);
+    expect(res.items[0].createdAt).toBeInstanceOf(Date);
+    expect(res.totals.openCount).toBe(1);
+    expect(res.totals.debtorsCount).toBe(1);
+    expect(res.totals.unlinkedOpenCount).toBe(0);
+    expect(res.totals.unlinkedDebtorsCount).toBe(0);
+  });
+
+  it('reports a foreign customer id as not found before reading debts', async () => {
+    const ctx = setup();
+    ctx.customerService.requireOwned.mockRejectedValue(
+      new NotFoundException('customer.customer_not_found'),
+    );
+
+    const err = await ctx.service
+      .listDebts(ownerId, { customerId: randomUUID() })
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(NotFoundException);
+    expect((err as NotFoundException).message).toBe(
+      'customer.customer_not_found',
+    );
+    expect(ctx.orderRepository.listDebts).not.toHaveBeenCalled();
+  });
+
   it('refuses to settle a cancelled order and writes nothing (#198)', async () => {
     const ctx = setup();
     ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
@@ -234,5 +363,6 @@ describe('OrderService debt read (#153)', () => {
     expect(err).toBeInstanceOf(BadRequestException);
     expect((err as BadRequestException).message).toBe('order.debt_voided');
     expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+    expect(ctx.orderRepository.createDebtPayment).not.toHaveBeenCalled();
   });
 });

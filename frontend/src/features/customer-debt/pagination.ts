@@ -26,15 +26,21 @@ export interface DebtQueryArgs {
   page?: number;
   limit?: number;
   search?: string;
+  /** One CRM customer's debts (the profile's debts tab / prefiltered page). */
+  customerId?: string;
+  /** `open` = still collectable, `settled` = fully paid, `all` = both. */
+  status?: "open" | "settled" | "all";
 }
 
 /** Exact query params for the list request — no undeclared fields. */
-export function buildDebtQuery({ page, limit, search }: DebtQueryArgs) {
+export function buildDebtQuery({ page, limit, search, customerId, status }: DebtQueryArgs) {
   const trimmed = search?.trim();
   return {
     page: positiveInt(page, 1),
     limit: Math.min(MAX_DEBT_PAGE_SIZE, positiveInt(limit, DEBT_PAGE_SIZE)),
     ...(trimmed ? { search: trimmed } : {}),
+    ...(customerId ? { customerId } : {}),
+    ...(status && status !== "all" ? { status } : {}),
   };
 }
 
@@ -60,7 +66,27 @@ export function readDebtPage(payload: unknown): DebtPageData {
         : 0,
     totals:
       rawTotals && typeof rawTotals === "object"
-        ? (rawTotals as CustomerDebtTotalsType)
+        ? {
+            ...(rawTotals as CustomerDebtTotalsType),
+            openCount:
+              typeof (rawTotals as CustomerDebtTotalsType).openCount === "number"
+                ? (rawTotals as CustomerDebtTotalsType).openCount
+                : 0,
+            debtorsCount:
+              typeof (rawTotals as CustomerDebtTotalsType).debtorsCount === "number"
+                ? (rawTotals as CustomerDebtTotalsType).debtorsCount
+                : 0,
+            unlinkedOpenCount:
+              typeof (rawTotals as CustomerDebtTotalsType).unlinkedOpenCount ===
+              "number"
+                ? (rawTotals as CustomerDebtTotalsType).unlinkedOpenCount
+                : 0,
+            unlinkedDebtorsCount:
+              typeof (rawTotals as CustomerDebtTotalsType).unlinkedDebtorsCount ===
+              "number"
+                ? (rawTotals as CustomerDebtTotalsType).unlinkedDebtorsCount
+                : 0,
+          }
         : null,
   };
 }

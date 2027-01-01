@@ -246,6 +246,7 @@ export class OrderController {
       dto.orderId,
       dto.amount,
       employeeId,
+      { method: dto.method, idempotencyKey: dto.idempotencyKey },
     );
     return this.results.message(data, 'order.debt_settled');
   }

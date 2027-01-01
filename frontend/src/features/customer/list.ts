@@ -1,10 +1,15 @@
 import type { PaginationMeta } from "@/types/api";
+import { normalizeIranPhone } from "@/libs/phone";
 import {
   classifyLoad,
   loadErrorMessage,
   type LoadState,
 } from "@/features/dashboard/load-state";
-import type { CustomerType } from "./types";
+import {
+  EMPTY_CUSTOMER_STATS,
+  type CustomerStats,
+  type CustomerType,
+} from "./types";
 
 /**
  * Server-side paging for `GET /customer` (#195).
@@ -16,6 +21,14 @@ import type { CustomerType } from "./types";
  * of every matching customer, independent of the page, so it — never
  * `items.length` — governs the page count (closed #30: no 20-row client slice).
  */
+/**
+ * Where a debts row hands an unlinked customer's phone to this list. The
+ * phone must not travel in the URL (logs/history/shared links), so the
+ * debts page stashes the normalized number under this sessionStorage key
+ * and the customers page reads + removes it once as its initial search.
+ */
+export const CUSTOMERS_SEARCH_STORAGE_KEY = "avyd:customers-search";
+
 export const CUSTOMER_PAGE_SIZE = 10;
 const MAX_CUSTOMER_PAGE_SIZE = 100;
 /** `ListCustomersDto.search` is `@MaxLength(80)`; a longer term is a 400. */
@@ -30,12 +43,35 @@ export interface CustomerListArgs {
   search?: string;
   page?: number;
   limit?: number;
+  /** «فقط بدهکارها» — server-side open-balance filter. */
+  hasDebt?: boolean;
+  /** Archived (soft-deleted) customers only; absent reads the active list. */
+  archived?: boolean;
 }
 
 export interface CustomerListQuery {
   page: number;
   limit: number;
   search?: string;
+  hasDebt?: boolean;
+  archived?: boolean;
+}
+
+/**
+ * A search term that is only phone characters (digits incl. Persian ones,
+ * `+`, spaces, dashes, parentheses) is folded to the canonical stored form
+ * before dispatch, so «+98 912…» and «۰۹۱۲…» find the same row the name
+ * search would miss. Anything with letters keeps the name search untouched.
+ */
+const PHONE_LIKE = /^[+\d\s\-()۰-۹٠-٩]+$/;
+const HAS_DIGIT = /[\d۰-۹٠-٩]/;
+
+export function normalizeCustomerSearch(term: string): string {
+  const trimmed = term.trim();
+  if (trimmed && PHONE_LIKE.test(trimmed) && HAS_DIGIT.test(trimmed)) {
+    return normalizeIranPhone(trimmed);
+  }
+  return trimmed;
 }
 
 /** Exact query params for the list request — no undeclared fields. */
@@ -43,8 +79,13 @@ export function buildCustomerListQuery({
   search,
   page,
   limit,
+  hasDebt,
+  archived,
 }: CustomerListArgs = {}): CustomerListQuery {
-  const trimmed = search?.trim().slice(0, CUSTOMER_SEARCH_MAX);
+  const trimmed = normalizeCustomerSearch(search ?? "").slice(
+    0,
+    CUSTOMER_SEARCH_MAX,
+  );
   return {
     page: positiveInt(page, 1),
     limit: Math.min(
@@ -52,6 +93,29 @@ export function buildCustomerListQuery({
       positiveInt(limit, CUSTOMER_PAGE_SIZE),
     ),
     ...(trimmed ? { search: trimmed } : {}),
+    ...(hasDebt ? { hasDebt: true } : {}),
+    ...(archived ? { archived: true } : {}),
+  };
+}
+
+const nonNegativeInt = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.trunc(value))
+    : 0;
+
+/** The wire `stats` block → UI stats; a missing block reads as zeros. */
+export function normalizeCustomerStats(raw: unknown): CustomerStats {
+  if (!raw || typeof raw !== "object") return { ...EMPTY_CUSTOMER_STATS };
+  const stats = raw as Partial<CustomerStats>;
+  return {
+    ordersCount: nonNegativeInt(stats.ordersCount),
+    totalSpent: nonNegativeInt(stats.totalSpent),
+    debtBalance: nonNegativeInt(stats.debtBalance),
+    openDebtsCount: nonNegativeInt(stats.openDebtsCount),
+    lastOrderAt:
+      typeof stats.lastOrderAt === "string" && stats.lastOrderAt
+        ? stats.lastOrderAt
+        : null,
   };
 }
 
@@ -90,6 +154,7 @@ export function normalizeCustomer(raw: unknown): CustomerType | null {
     createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
     updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
     marketingOptOut: row.marketingOptOut === true,
+    stats: normalizeCustomerStats(row.stats),
   };
 }
 

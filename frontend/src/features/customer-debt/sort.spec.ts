@@ -4,6 +4,7 @@ import type { CustomerDebtItemType } from "./schemas";
 
 const row = (orderId: string, balance: number): CustomerDebtItemType => ({
   orderId,
+  customerId: null,
   customerPhone: "09120000000",
   customerName: "مشتری",
   orderNumber: orderId,
@@ -11,6 +12,8 @@ const row = (orderId: string, balance: number): CustomerDebtItemType => ({
   total: balance,
   paid: 0,
   balance,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  orderCreatedAt: null,
 });
 
 describe("sortDebtsByBalanceDesc", () => {

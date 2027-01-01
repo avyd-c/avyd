@@ -20,6 +20,13 @@ const customer = (id: string, overrides: Partial<CustomerType> = {}): CustomerTy
   marketingOptOut: false,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
+  stats: {
+    ordersCount: 0,
+    totalSpent: 0,
+    debtBalance: 0,
+    openDebtsCount: 0,
+    lastOrderAt: null,
+  },
   ...overrides,
 });
 

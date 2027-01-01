@@ -71,6 +71,15 @@ export class ListOrdersDto extends PaginationQueryDto {
   )
   search?: string;
 
+  /**
+   * The CRM customer whose orders to list (the customer profile's orders
+   * tab). Matched by customer id only; an unknown or foreign id is a 404,
+   * never another tenant's orders.
+   */
+  @IsOptional()
+  @IsUUID('all')
+  customerId?: string;
+
   @IsOptional()
   @IsUUID('all')
   cashRegisterId?: string;
