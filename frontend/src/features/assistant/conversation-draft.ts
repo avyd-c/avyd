@@ -131,8 +131,10 @@ export function toReport(value: unknown): AssistantReport | undefined {
   if (!isRecord(value)) return undefined;
 
   const title = asString(value.title);
+  // `period` is optional since guide reports stopped carrying one: a missing
+  // (or non-string) period drops only the period, never the whole card.
   const period = asString(value.period);
-  if (title === undefined || period === undefined) return undefined;
+  if (title === undefined) return undefined;
   if (!Array.isArray(value.metrics)) return undefined;
 
   const metrics: ReportMetric[] = [];
@@ -175,7 +177,7 @@ export function toReport(value: unknown): AssistantReport | undefined {
 
   return {
     title,
-    period,
+    ...(period !== undefined ? { period } : {}),
     metrics,
     ...(rows ? { rows } : {}),
     ...(footer !== undefined ? { footer } : {}),

@@ -68,6 +68,58 @@ describe("assistantSlice late replies", () => {
     expect(done.pending).toBe(false);
   });
 
+  it("does not synthesize report/evidence/grounding for a prose-only reply", () => {
+    // Seed a turn that carries the full structured payload (hydrated through
+    // `turnsToMessages`), then answer the next question with bare prose —
+    // the suppressed-guide shape. The new message must inherit nothing.
+    const opened = reducer(
+      undefined,
+      conversationSelected({
+        id: "conv-a",
+        turns: [
+          {
+            role: "assistant",
+            text: "گزارش فروش این است.",
+            createdAt: "2026-12-27T10:00:00.000Z",
+            report: {
+              title: "گزارش فروش",
+              period: "امروز",
+              metrics: [{ label: "فروش کل", value: "100" }],
+            },
+            evidence: [
+              {
+                id: "e1",
+                kind: "tool",
+                tool: "sales_report",
+                generatedAt: "2026-12-27T10:00:00.000Z",
+              },
+            ],
+            grounding: {
+              status: "verified",
+              numericCheck: "passed",
+              citationCheck: "passed",
+              evidenceCount: 1,
+            },
+          },
+        ],
+      })
+    );
+    const prior = opened.messages.find((message) => message.report);
+    expect(prior?.report?.title).toBe("گزارش فروش");
+    expect(prior?.evidence).toHaveLength(1);
+    expect(prior?.grounding?.status).toBe("verified");
+
+    const sent = reducer(opened, pending("سؤال بعدی"));
+    const done = reducer(sent, fulfilled("سؤال بعدی", "پاسخ متنی بدون کارت"));
+
+    const fresh = done.messages[done.messages.length - 1];
+    expect(fresh.role).toBe("assistant");
+    expect(fresh.text).toBe("پاسخ متنی بدون کارت");
+    expect(fresh.report).toBeUndefined();
+    expect(fresh.evidence).toBeUndefined();
+    expect(fresh.grounding).toBeUndefined();
+  });
+
   it("does not surface a rejection in a different open conversation", () => {
     const opened = reducer(
       undefined,

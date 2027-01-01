@@ -1575,7 +1575,12 @@ export interface AssistantReportRow {
 
 export interface AssistantReport {
   title: string;
-  period: string;
+  /**
+   * The business window the card was computed over. Business reports always
+   * carry one; help/capability guide cards omit it entirely — a guide is not
+   * "today's" anything and must never print «امروز» as if it were a window.
+   */
+  period?: string;
   metrics: AssistantReportMetric[];
   rows?: AssistantReportRow[];
   footer?: string;
@@ -1873,6 +1878,19 @@ const LABEL = {
   onMobile: 'در موبایل',
   guideUnavailable:
     'مسیر را نمی‌توانم از راهنمای آوید تأیید کنم؛ از صفحهٔ اصلی پنل یا پشتیبانی آوید پیگیری کنید.',
+  /**
+   * Shown when a help lookup found no relevant guide and the model wrote no
+   * prose of its own: say so and ask which section was meant, instead of
+   * showing an unrelated card as if it answered the question.
+   */
+  noRelevantGuideClarify:
+    'برای این موضوع راهنمای مشخصی در راهنمای آوید پیدا نکردم. منظورتان کدام بخش است؟',
+  /**
+   * The instruction handed to the model (as tool-result data) when a help
+   * lookup is suppressed: never invent a path, access, role or plan state.
+   */
+  noRelevantGuideInstruction:
+    'راهنمای مرتبط و قطعی برای این پرسش در کاتالوگ یا اسناد آوید پیدا نشد. مسیر، دسترسی، نقش یا وضعیت پلن را اختراع نکنید. اگر منظور کاربر مبهم است فقط یک پرسش روشن‌کننده بپرسید؛ اگر منظور روشن است صریحاً بگویید که برای این موضوع راهنمای تأییدشده‌ای پیدا نکردید.',
   sectionUnavailable: 'خوانده نشد (در پلن فعال نیست یا دسترسی نیست)',
   sectionFailed: 'استعلام ناموفق بود',
   noRecords: 'داده‌ای ثبت نشده است.',
@@ -2921,7 +2939,8 @@ export function buildStockAdjustAction(
  */
 export interface SimpleReportInput {
   title: string;
-  period: string;
+  /** Omit for guide cards: only business windows carry a period. */
+  period?: string;
   metrics: AssistantReportMetric[];
   rows?: { label: string; value: string; share?: number }[];
   footer?: string;
@@ -2940,7 +2959,7 @@ export function simpleReport(input: SimpleReportInput): AssistantReport {
     : undefined;
   return {
     title: input.title,
-    period: input.period,
+    ...(input.period ? { period: input.period } : {}),
     metrics: input.metrics,
     ...(rows ? { rows } : {}),
     ...(input.footer ? { footer: input.footer } : {}),

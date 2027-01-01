@@ -37,7 +37,12 @@ export interface ReportRow {
 
 export interface AssistantReport {
   title: string;
-  period: string;
+  /**
+   * The measured window, in the backend's own words («امروز», an ISO range).
+   * Absent on guide reports — a help answer measured nothing, so the card
+   * prints no period line for it. Business reports still carry it.
+   */
+  period?: string;
   metrics: ReportMetric[];
   rows?: ReportRow[];
   footer?: string;

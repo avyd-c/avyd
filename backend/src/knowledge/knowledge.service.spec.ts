@@ -115,4 +115,53 @@ describe('KnowledgeService.searchCatalog', () => {
     );
     expect(service.searchCatalog('موجودی انبار')[0]?.topic).toBe('inventory');
   });
+
+  it('a general employees question resolves to employees, not orders-pos (stopwords do not vote)', () => {
+    const { service } = setup();
+    const question = 'مدیریت کارکنان به چه صورت است در این سیستم؟';
+    expect(service.searchCatalog(question)[0]?.topic).toBe('employees');
+    expect(service.resolveCatalog(question)?.topic).toBe('employees');
+    expect(service.resolveCatalog(question)?.topic).not.toBe('orders-pos');
+  });
+
+  it('an explicit in-person order question strictly resolves to orders-pos', () => {
+    const { service } = setup();
+    expect(
+      service.resolveCatalog('سفارش حضوری را از کجا ثبت کنم؟')?.topic,
+    ).toBe('orders-pos');
+    const ranked = service.rankCatalog('سفارش حضوری را از کجا ثبت کنم؟');
+    expect(ranked[0].capability.topic).toBe('orders-pos');
+    expect(ranked[0].score).toBeGreaterThan(ranked[1]?.score ?? 0);
+  });
+
+  it('a tied distinctive token resolves to nothing (صندوق is orders, register and employees)', () => {
+    const { service } = setup();
+    const ranked = service.rankCatalog('صندوق');
+    expect(ranked.map((row) => row.capability.topic)).toEqual(
+      expect.arrayContaining([
+        'orders-pos',
+        'cash-register-shift',
+        'employees',
+      ]),
+    );
+    expect(ranked[0].score).toBe(1);
+    expect(ranked[1]?.score).toBe(1);
+    expect(service.resolveCatalog('صندوق')).toBeUndefined();
+  });
+
+  it('a stopword-only or empty query matches no capability at all', () => {
+    const { service } = setup();
+    expect(service.searchCatalog('در به از است چه چرا؟')).toEqual([]);
+    expect(service.searchCatalog('در این به آن است')).toEqual([]);
+    expect(service.searchCatalog('')).toEqual([]);
+    expect(service.rankCatalog('در به از است')).toEqual([]);
+    expect(service.resolveCatalog('در به از است')).toBeUndefined();
+    expect(service.resolveCatalog('')).toBeUndefined();
+  });
+
+  it('an exact topic id still wins outright', () => {
+    const { service } = setup();
+    expect(service.resolveCatalog('campaigns')?.topic).toBe('campaigns');
+    expect(service.resolveCatalog('orders-pos')?.topic).toBe('orders-pos');
+  });
 });

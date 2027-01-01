@@ -678,11 +678,18 @@ Wire types live in `features/assistant/wire.ts`; domain types in
   spec'd). Only the transcript scrolls: it follows the tail only while near it
   (`isNearBottom`), else «رفتن به آخر گفتگو» appears; starters render inside an
   untouched transcript and follow-ups under the answer they came from
-  (`followUpPrompts`), merged into — never replacing — a draft. Assistant turns
+  (`followUpPrompts`: sales/stock business reports only — guide and unknown
+  reports deliberately get none, never a generic detail prompt), merged into
+  — never replacing — a draft. Assistant turns
   are full-width with no avatar/bubble; the report card
   (`features/assistant/report-view.ts`) owns Jalali period, money suffix
   (تومان, money labels only), zero/no-data/truncated states and the low-stock
-  weekend caveat behind «جزئیات گزارش». A late ask attaches only to its origin
+  weekend caveat behind «جزئیات گزارش». A guide card (help/capability titles,
+  or a message whose evidence is only help tools/documents) is the exception:
+  single-column and compact, with no period line, no «جزئیات گزارش» expander
+  and no real-data badge — the «مستند به دادهٔ واقعی» badge shows only for a
+  business report/action with `verified` grounding backed by business
+  evidence (`grounding.ts`). A late ask attaches only to its origin
   conversation (`pendingConversationId` in the slice); a network-quiet execute
   is «نامشخص» (`classifyExecuteFailure`, recover then retry same `actionId`).
 - Accent: the assistant surface is **espresso-tinted stone** (dashboard neutral,

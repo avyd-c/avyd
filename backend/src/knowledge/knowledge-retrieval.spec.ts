@@ -23,6 +23,12 @@ describe('keywordScore', () => {
   it('scores zero when nothing matches (abstention material)', () => {
     expect(keywordScore('صندوق', chunk('a', 'رسپی', 'متن'))).toBe(0);
   });
+
+  it('a stopword-only query scores zero even when the chunk is full of stopwords', () => {
+    const stopwordChunk = chunk('a', 'در است به', 'در این به آن است چه چرا');
+    expect(keywordScore('در به از است چه چرا', stopwordChunk)).toBe(0);
+    expect(keywordScore('در این سیستم به چه صورت است', stopwordChunk)).toBe(0);
+  });
 });
 
 describe('cosineSimilarity', () => {

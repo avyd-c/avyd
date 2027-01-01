@@ -133,6 +133,76 @@ describe("followUpPrompts", () => {
     expect(prompts).toEqual([]);
   });
 
+  it("stays quiet for a stored guide turn (capability_lookup, old period)", () => {
+    const prompts = followUpPrompts(
+      assistant({
+        report: report({
+          title: "قابلیت آوید · سفارش و صندوق فروش (POS)",
+          metrics: [{ label: "مسیر صفحه", value: "/dashboard/pos" }],
+        }),
+        evidence: [
+          {
+            id: "e1",
+            kind: "tool",
+            tool: "capability_lookup",
+            generatedAt: "2026-10-15T10:00:00.000Z",
+          },
+        ],
+      })
+    );
+    expect(prompts).toEqual([]);
+  });
+
+  it("stays quiet for a valid POS guide (app_help evidence, no period)", () => {
+    const prompts = followUpPrompts(
+      assistant({
+        report: {
+          title: "قابلیت آوید · سفارش و صندوق فروش (POS)",
+          metrics: [{ label: "مسیر صفحه", value: "/dashboard/pos" }],
+        },
+        evidence: [
+          {
+            id: "e1",
+            kind: "tool",
+            tool: "app_help",
+            generatedAt: "2026-10-15T10:00:00.000Z",
+          },
+        ],
+      })
+    );
+    expect(prompts).toEqual([]);
+  });
+
+  it("stays quiet for unknown reports — never the generic detail prompt", () => {
+    const prompts = followUpPrompts(
+      assistant({
+        report: report({
+          title: "گزارش مشتریان",
+          metrics: [{ label: "تعداد مشتری", value: "3" }],
+        }),
+      })
+    );
+    expect(prompts).toEqual([]);
+  });
+
+  it("keeps sales follow-ups when business evidence backs the report", () => {
+    const prompts = followUpPrompts(
+      assistant({
+        report: report({}),
+        evidence: [
+          {
+            id: "e1",
+            kind: "tool",
+            tool: "sales_report",
+            generatedAt: "2026-10-15T10:00:00.000Z",
+          },
+        ],
+      })
+    );
+    expect(prompts.length).toBeGreaterThan(0);
+    expect(prompts.join(" ")).toContain("فروش");
+  });
+
   it("stays quiet for user turns, prose answers and clarifications", () => {
     expect(
       followUpPrompts({ id: "u1", role: "user", text: "سلام" })

@@ -13,6 +13,7 @@ import {
   clarificationChips,
   evidenceSummaries,
   groundingBadge,
+  isGuideMessage,
   truncationNotice,
 } from "@/features/assistant/grounding";
 import { formatPeriodLabel } from "@/features/assistant/report-view";
@@ -88,10 +89,15 @@ export default function AssistantMessageItem({
   }
 
   const chips = clarificationChips(message.clarification);
-  const badge = groundingBadge(
-    message.grounding,
-    Boolean(message.report || message.action)
-  );
+  // The badge needs the turn's evidence/report/action, not the verdict
+  // alone: a verified help-only answer measured no business data and gets
+  // no success mark (see `groundingBadge`).
+  const badge = groundingBadge(message.grounding, {
+    evidence: message.evidence,
+    report: message.report,
+    action: message.action,
+  });
+  const guide = isGuideMessage(message);
   const clarificationExpired =
     message.clarification !== undefined &&
     isActionExpired(message.clarification.expiresAt);
@@ -159,7 +165,9 @@ export default function AssistantMessageItem({
           </div>
         )}
 
-        {message.report && <AssistantReportCard report={message.report} />}
+        {message.report && (
+          <AssistantReportCard report={message.report} guide={guide} />
+        )}
 
         {message.action && <AssistantActionCard action={message.action} />}
 
