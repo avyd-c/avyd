@@ -923,6 +923,60 @@ describe('OrderRepository', () => {
       expect(ctx.order.count).toHaveBeenCalledWith({ where });
     });
 
+    it('filters by several statuses with one `in` list on page and count alike', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, {
+        statuses: ['pending', 'confirmed'],
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where.status).toEqual({ in: ['pending', 'confirmed'] });
+      expect(where.userId).toBe(ownerId);
+      // The count must use the same filter, or the page metadata lies.
+      expect(ctx.order.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('lets a non-empty statuses list override the single status', async () => {
+      const ctx = setup();
+
+      // POS scope presets send exactly one of the two; when both arrive the
+      // multi-status list wins instead of silently AND-ing into a narrower set.
+      await ctx.repository.findByUser(ownerId, {
+        status: 'completed',
+        statuses: ['pending', 'confirmed'],
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where.status).toEqual({ in: ['pending', 'confirmed'] });
+      expect(ctx.order.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('keeps the single-status equality when statuses is absent or empty', async () => {
+      const ctx = setup();
+
+      await ctx.repository.findByUser(ownerId, {
+        status: 'pending',
+        statuses: [],
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+      expect(where.status).toBe('pending');
+      expect(ctx.order.count).toHaveBeenCalledWith({ where });
+    });
+
     it('filters by cash register, employee and payment method', async () => {
       const ctx = setup();
       const cashRegisterId = randomUUID();

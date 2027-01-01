@@ -349,8 +349,12 @@ export interface RefundOrderBody {
 
 export interface OrdersListParams {
   status?: string;
+  /** Multi-status filter (POS review scopes); sent comma-joined as `statuses`. */
+  statuses?: string[];
   type?: string;
   search?: string;
+  from?: string;
+  to?: string;
   page?: number;
   limit?: number;
 }
@@ -434,7 +438,18 @@ export const getOrders = createAsyncThunk(
   "order/getOrders",
   async (params: OrdersListParams, ThunkAPI) => {
     try {
-      const response = await api.get("/orders", { params });
+      // `statuses` travels comma-joined, so the client never depends on an
+      // axios bracket format (`statuses[]=…`) the backend query parser would
+      // keep as a literal `statuses[]` key. Empty/absent is omitted.
+      const { statuses, ...rest } = params;
+      const response = await api.get("/orders", {
+        params: {
+          ...rest,
+          ...(statuses && statuses.length > 0
+            ? { statuses: statuses.join(",") }
+            : {}),
+        },
+      });
       return response.data;
     } catch (error) {
       return handleError(error as ErrorResponse, ThunkAPI);

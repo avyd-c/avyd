@@ -3280,6 +3280,30 @@ describe('OrderService', () => {
         limit: 20,
       });
     });
+
+    it('passes the multi-status filter through to the repository', async () => {
+      const ctx = setup();
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [],
+        total: 0,
+      });
+
+      await ctx.service.listOrders(ownerId, {
+        pageNumber: 1,
+        pageSize: 20,
+        status: 'completed',
+        statuses: ['pending', 'confirmed'],
+      } as never);
+
+      // Both reach the repository; the override itself is applied there.
+      expect(ctx.orderRepository.findByUser).toHaveBeenCalledWith(
+        ownerId,
+        expect.objectContaining({
+          status: 'completed',
+          statuses: ['pending', 'confirmed'],
+        }),
+      );
+    });
   });
 
   describe('getFeed', () => {
@@ -4945,6 +4969,71 @@ describe('OrderService', () => {
         ctx.orderRepository.listDebts.mock.calls[0] as unknown as unknown[]
       )[1] as Record<string, unknown>;
       expect(opts.cashRegisterIds).toBeUndefined();
+    });
+
+    it('attaches the credit debt to the single-order detail', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 360000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 360000, paid: 100000 }),
+      );
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(ctx.orderRepository.findDebtByOrderId).toHaveBeenCalledWith(
+        base.id,
+      );
+      expect(detail.debt).toEqual({
+        total: 360000,
+        paid: 100000,
+        remaining: 260000,
+      });
+    });
+
+    it('clamps the detail debt remaining at zero when paid exceeds total', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 100000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 100000, paid: 150000 }),
+      );
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(detail.debt).toEqual({
+        total: 100000,
+        paid: 150000,
+        remaining: 0,
+      });
+    });
+
+    it('leaves debt off the detail (and off list rows) when there is no debt row', async () => {
+      const ctx = setup();
+      const base = orderRow({ total: 360000 });
+      ctx.orderRepository.findOwnedById.mockResolvedValue(base);
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(null);
+
+      const detail = await ctx.service.getOrderDetail(ownerId, base.id);
+
+      expect(detail).not.toHaveProperty('debt');
+
+      // List rows never gain debt either: one lookup per row would be N+1.
+      ctx.orderRepository.findDebtByOrderId.mockClear();
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(
+        debtRow({ orderId: base.id, total: 360000, paid: 100000 }),
+      );
+      ctx.orderRepository.findByUser.mockResolvedValue({
+        orders: [base],
+        total: 1,
+      });
+      const listed = await ctx.service.listOrders(ownerId, {
+        pageNumber: 1,
+        pageSize: 20,
+      } as never);
+
+      expect(ctx.orderRepository.findDebtByOrderId).not.toHaveBeenCalled();
+      expect(listed.items[0]).not.toHaveProperty('debt');
     });
   });
 

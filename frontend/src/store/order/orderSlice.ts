@@ -90,6 +90,8 @@ export type OrderType = {
   isPaid?: boolean;
   /** Every tender of this order, oldest first. Detail payload only. */
   tenders?: OrderTenderType[];
+  /** Credit-debt row (detail payload only, when a credit debt exists). */
+  debt?: { total: number; paid: number; remaining: number };
   /**
    * Refund ledger totals carried by the detail payload (#198): how much has
    * already been refunded and how much is still refundable. The server owns

@@ -57,6 +57,19 @@ import {
 } from "@/features/order/payment";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { canUseCapability } from "@/features/employee/capabilities";
+import {
+  canTenderCredit,
+  creditDebtView,
+  FINANCIAL_STATUS_FA,
+  financialStatusOf,
+} from "@/features/order/pos-review";
+
+/** POS/detail tender labels (local: credit reads «نسیه», never «اعتباری»). */
+const TENDER_LABELS_LOCAL: Record<string, string> = {
+  cash: "نقدی",
+  card: "کارت",
+  credit: "نسیه",
+};
 
 interface OrderDetailModalProps {
   orderId: string | null;
@@ -118,6 +131,7 @@ export default function OrderDetailModal({
   const [payMethod, setPayMethod] = useState<ManualTenderMethod>("cash");
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [payUncertain, setPayUncertain] = useState(false);
   const paySubmitKeyRef = useRef<SubmitKey | null>(null);
   const payMethodInitForRef = useRef<string | null>(null);
 
@@ -136,6 +150,7 @@ export default function OrderDetailModal({
     setRefundError(null);
     setPayBusy(false);
     setPayError(null);
+    setPayUncertain(false);
     paySubmitKeyRef.current = null;
 
     if (orderId) {
@@ -158,14 +173,9 @@ export default function OrderDetailModal({
   const registerName = detail?.cashRegisterId
     ? registers.find((r) => r._id === detail.cashRegisterId)?.name
     : undefined;
-  const paymentLabel =
-    detail?.paymentMethod === "cash"
-      ? "نقدی"
-      : detail?.paymentMethod === "card"
-        ? "کارت"
-        : detail?.paymentMethod === "credit"
-          ? "نسیه"
-          : undefined;
+  const paymentLabel = detail?.paymentMethod
+    ? (TENDER_LABELS_LOCAL[detail.paymentMethod] ?? detail.paymentMethod)
+    : undefined;
 
   useEffect(() => {
     setEtaInput(detail?.etaMinutes != null ? String(detail.etaMinutes) : "");
@@ -199,6 +209,7 @@ export default function OrderDetailModal({
     setConfirmCancel(false);
     setCancelReason("");
     setEtaInput("");
+    setPayUncertain(false);
     resetRefund();
     onClose();
   };
@@ -296,6 +307,7 @@ export default function OrderDetailModal({
    * so honestly and reloads the detail instead of claiming success.
    */
   const payFull = async (complete: boolean) => {
+    if (payUncertain) return;
     if (!detail || payBusy || pendingAction !== null) return;
     if (!canWriteOrders || detail.status === "cancelled") return;
     const targetId = detail.id;
@@ -330,6 +342,7 @@ export default function OrderDetailModal({
           const kind = classifyTenderError(orderErrorInput(err));
           const message = TENDER_ERROR_MESSAGES[kind];
           setPayError(message);
+          if (kind === "transient") setPayUncertain(true);
           notifyError(err, message);
           return;
         }
@@ -374,6 +387,25 @@ export default function OrderDetailModal({
       );
       dispatch(getOrder(targetId));
       onChanged();
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
+  /**
+   * A transient tender failure may still have landed server-side: re-read
+   * the order before any retry, so the cashier never pays twice. Success
+   * (whatever it reports) clears the uncertain state; failure keeps it.
+   */
+  const checkPayStatus = async () => {
+    if (!detail || payBusy) return;
+    setPayBusy(true);
+    try {
+      await dispatch(getOrder(detail.id)).unwrap();
+      setPayUncertain(false);
+      setPayError(null);
+    } catch (err) {
+      notifyError(err, "بررسی وضعیت انجام نشد");
     } finally {
       setPayBusy(false);
     }
@@ -447,6 +479,29 @@ export default function OrderDetailModal({
     detail.status !== "cancelled" &&
     (payRemaining > 0 ||
       (payCompletionSteps.length > 0 && detail.status !== "completed"));
+  const financialStatus = detail ? financialStatusOf(detail) : "unknown";
+  const debtView = detail
+    ? creditDebtView({
+        paymentMethod: detail.paymentMethod,
+        total: detail.total,
+        tenders: detail.tenders,
+        debt: detail.debt,
+      })
+    : null;
+  const canCreditTender = detail ? canTenderCredit(detail) : false;
+  const detailReceiptLines = detail
+    ? receiptLines({
+        subtotal: detail.subtotal,
+        discount: detail.discount,
+        serviceCharge: detail.serviceCharge,
+        tax: detail.tax,
+        tip: detail.tip,
+        total: detail.total,
+        paidAmount: detail.paidAmount,
+        remaining: detail.remaining,
+        isPaid: detail.isPaid,
+      })
+    : [];
 
   return (
     <>
@@ -459,6 +514,7 @@ export default function OrderDetailModal({
             : "جزئیات سفارش"
         }
         maxWidth="max-w-2xl"
+        mobileFullPage
       >
         {detailFailed && !detailPending && !detail ? (
           <div className="space-y-4">
@@ -500,80 +556,185 @@ export default function OrderDetailModal({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <p className="text-stone-600 dark:text-stone-300">
-                مشتری:{" "}
-                <span className="font-medium text-stone-900 dark:text-stone-100">
-                  {detail.customerName?.trim() || "—"}
+            <div className="rounded-xl border border-stone-200 dark:border-white/10 p-3 space-y-1 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-stone-500 dark:text-stone-400">مبلغ کل</span>
+                <span className="font-semibold text-stone-900 dark:text-stone-100">
+                  {formatPrice(detail.total)}
                 </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-stone-500 dark:text-stone-400">
+                  پرداخت ثبت‌شده
+                </span>
+                <span className="text-stone-900 dark:text-stone-100">
+                  {typeof detail.paidAmount === "number"
+                    ? formatPrice(detail.paidAmount)
+                    : "نامشخص"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-stone-500 dark:text-stone-400">
+                  ماندهٔ سفارش
+                </span>
+                <span className="text-stone-900 dark:text-stone-100">
+                  {typeof detail.remaining === "number"
+                    ? formatPrice(detail.remaining)
+                    : "نامشخص"}
+                </span>
+              </div>
+              <p className="font-semibold text-stone-900 dark:text-stone-100">
+                {FINANCIAL_STATUS_FA[financialStatus]}
               </p>
-              <p className="text-stone-600 dark:text-stone-300" dir="ltr">
-                {detail.customerPhone || "—"}
-              </p>
-              <p className="text-stone-600 dark:text-stone-300">
-                منبع: {detail.source === "qr" ? "QR" : "ثبت توسط رستوران"}
-              </p>
-              <p className="text-stone-600 dark:text-stone-300">
-                صندوق: {registerName || "—"}
-              </p>
-              <p className="text-stone-600 dark:text-stone-300">
-                پرداخت: {paymentLabel || "—"}
-              </p>
-              <p className="text-stone-600 dark:text-stone-300">
-                زبان: {detail.lang}
-              </p>
+              {debtView?.hasCredit && debtView.outstanding != null ? (
+                <p className="text-stone-700 dark:text-stone-200">
+                  بدهی مشتری: {formatPrice(debtView.outstanding)}
+                </p>
+              ) : debtView && debtView.creditRecorded > 0 ? (
+                <p className="text-stone-700 dark:text-stone-200">
+                  مبلغ ثبت‌شده به‌عنوان نسیه:{" "}
+                  {formatPrice(debtView.creditRecorded)}
+                </p>
+              ) : null}
             </div>
 
-            {detail.notes && (
-              <p className="text-sm text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/5 rounded-xl p-3">
-                یادداشت: {detail.notes}
-              </p>
-            )}
-
-            {(canWriteOrders || detail.etaMinutes != null) && (
-              <div className="flex flex-col gap-1">
-                {canWriteOrders && (
-                  <>
-                    <label
-                      htmlFor="order-eta-minutes"
-                      className="text-sm font-medium text-stone-700 dark:text-stone-300"
+            {showPaymentActions && (
+              <div className="space-y-3">
+                <h4 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex flex-wrap items-center gap-2">
+                  <CreditCard
+                    size={16}
+                    className="text-ember-600 dark:text-ember-200"
+                  />
+                  پرداخت سفارش
+                </h4>
+                {payUncertain && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-300/60 bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 p-3 space-y-2 text-sm"
+                  >
+                    <p>
+                      نتیجهٔ ثبت پرداخت مشخص نیست؛ ممکن است پرداخت ثبت شده
+                      باشد. ابتدا وضعیت را بررسی کنید و دوباره وجه دریافت
+                      نکنید.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void checkPayStatus()}
+                      disabled={payBusy}
                     >
-                      زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
-                    </label>
-                    <input
-                      id="order-eta-minutes"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={480}
-                      step={1}
-                      dir="ltr"
-                      value={etaInput}
-                      onChange={(e) => setEtaInput(e.target.value)}
-                      placeholder={
-                        detail.etaMinutes != null
-                          ? String(detail.etaMinutes)
-                          : "مثلاً ۲۵"
-                      }
-                      className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
-                    />
+                      بررسی وضعیت پرداخت
+                    </Button>
+                  </div>
+                )}
+                {payRemaining > 0 && (
+                  <>
+                    <div
+                      role="radiogroup"
+                      aria-label="روش پرداخت"
+                      className="flex flex-wrap gap-2"
+                    >
+                      {MANUAL_TENDER_METHODS.map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          role="radio"
+                          aria-checked={payMethod === method}
+                          onClick={() => setPayMethod(method)}
+                          disabled={
+                            payBusy ||
+                            payUncertain ||
+                            (method === "credit" && !canCreditTender)
+                          }
+                          className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                            payMethod === method
+                              ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
+                              : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
+                          }`}
+                        >
+                          {TENDER_LABELS_LOCAL[method]}
+                        </button>
+                      ))}
+                    </div>
+                    {payMethod === "card" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        پس از تأیید دریافت وجه روی کارت‌خوان، ثبت کنید.
+                      </p>
+                    )}
+                    {payMethod === "credit" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        این مبلغ به بدهی مشتری اضافه می‌شود؛ وجه دریافتی
+                        نیست.
+                      </p>
+                    )}
+                    {!canCreditTender && payMethod !== "credit" && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        نسیه فقط برای سفارشی ممکن است که هنگام ثبت، «نسیه»
+                        انتخاب شده باشد.
+                      </p>
+                    )}
                   </>
                 )}
-                {canWriteOrders && etaInvalid ? (
-                  <p className="text-red-500 dark:text-red-400 text-sm">
-                    عدد صحیح ۱ تا ۴۸۰ وارد کنید
+                <div className="flex flex-wrap gap-2">
+                  {payRemaining > 0 ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="min-h-9"
+                        disabled={payBusy || payUncertain}
+                        onClick={() => void payFull(false)}
+                      >
+                        {payBusy
+                          ? "در حال ثبت…"
+                          : `ثبت پرداخت ${formatPrice(payRemaining)}`}
+                      </Button>
+                      {payCompletionSteps.length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="min-h-9"
+                          disabled={payBusy || payUncertain}
+                          onClick={() => void payFull(true)}
+                        >
+                          {payBusy ? "در حال ثبت…" : "ثبت پرداخت و تکمیل سفارش"}
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="min-h-9"
+                      disabled={payBusy || payUncertain}
+                      onClick={() => void payFull(true)}
+                    >
+                      {payBusy ? "در حال ثبت…" : "تکمیل سفارش"}
+                    </Button>
+                  )}
+                </div>
+                {payRemaining > 0 && payCompletionSteps.length > 0 && (
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    پرداخت ثبت می‌شود و وضعیت سفارش تا تکمیل پیش می‌رود. اگر
+                    تغییر وضعیت شکست بخورد، پرداخت ثبت‌شده سر جایش می‌ماند و
+                    می‌توانید تکمیل را دوباره تلاش کنید.
                   </p>
-                ) : (
-                  detail.etaMinutes != null && (
-                    <p className="text-xs text-stone-500 dark:text-stone-400">
-                      زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
-                    </p>
-                  )
+                )}
+                {payError && (
+                  <p
+                    role="alert"
+                    className="text-sm text-red-600 dark:text-red-400"
+                  >
+                    {payError}
+                  </p>
                 )}
               </div>
             )}
 
-            <div className="rounded-xl border border-stone-200 dark:border-white/10 overflow-hidden">
+            <div className="hidden sm:block rounded-xl border border-stone-200 dark:border-white/10 overflow-hidden">
               <table className="w-full text-sm text-right">
                 <thead className="text-xs uppercase text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5">
                   <tr>
@@ -611,17 +772,7 @@ export default function OrderDetailModal({
                     the detail payload. Zero-valued extras (no service charge,
                     no tip) are absent, never printed as «0».
                   */}
-                  {receiptLines({
-                    subtotal: detail.subtotal,
-                    discount: detail.discount,
-                    serviceCharge: detail.serviceCharge,
-                    tax: detail.tax,
-                    tip: detail.tip,
-                    total: detail.total,
-                    paidAmount: detail.paidAmount,
-                    remaining: detail.remaining,
-                    isPaid: detail.isPaid,
-                  }).map((line) => (
+                  {detailReceiptLines.map((line) => (
                     <tr
                       key={line.key}
                       className={
@@ -659,6 +810,49 @@ export default function OrderDetailModal({
               </table>
             </div>
 
+            <div className="sm:hidden space-y-2 rounded-xl border border-stone-200 dark:border-white/10 p-3 divide-y divide-stone-200 dark:divide-white/10">
+              {detail.items.map((item) => (
+                <div
+                  key={item.menuItemId}
+                  className="flex items-start justify-between gap-2 py-2"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm text-stone-900 dark:text-stone-100">
+                      {item.nameSnapshot}
+                    </span>
+                    <span className="block text-xs text-stone-500 dark:text-stone-400">
+                      {formatPrice(item.unitPriceSnapshot)} ×{" "}
+                      {formatNumber(item.qty)}
+                    </span>
+                  </span>
+                  <span className="font-semibold text-stone-900 dark:text-stone-100">
+                    {formatPrice(item.lineTotal)}
+                  </span>
+                </div>
+              ))}
+              {detailReceiptLines.map((line) => (
+                <div
+                  key={line.key}
+                  className="flex items-center justify-between gap-2 py-1 text-sm"
+                >
+                  <span className="text-stone-600 dark:text-stone-300">
+                    {RECEIPT_LABELS_FA[line.key]}
+                    {line.key === "discount" && detail.discountCode && (
+                      <span
+                        dir="ltr"
+                        className="ms-2 text-xs text-stone-500 dark:text-stone-400"
+                      >
+                        ({detail.discountCode})
+                      </span>
+                    )}
+                  </span>
+                  <span className={RECEIPT_TONE_CLASS[line.tone]}>
+                    {formatPrice(line.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
             {/*
               #312: the tenders behind paidAmount, and the settled badge. The
               detail payload is the only place they exist.
@@ -673,6 +867,14 @@ export default function OrderDetailModal({
                   پرداخت‌ها
                   {detail.isPaid && <Badge tone="success">تسویه‌شده</Badge>}
                 </h4>
+                {(detail.tenders ?? []).some(
+                  (tender) => tender.method === "credit"
+                ) && (
+                  <p className="mb-2 text-xs text-stone-500 dark:text-stone-400">
+                    مبالغ نسیه وجه دریافتی نیستند و به‌عنوان بدهی مشتری ثبت
+                    شده‌اند.
+                  </p>
+                )}
                 {(detail.tenders?.length ?? 0) > 0 && (
                   <ul className="space-y-1 text-sm">
                     {(detail.tenders ?? []).map((tender, index) => (
@@ -681,9 +883,11 @@ export default function OrderDetailModal({
                         className="flex items-center justify-between gap-2 text-stone-600 dark:text-stone-300"
                       >
                         <span>
-                          {isTenderMethod(tender.method)
-                            ? TENDER_METHOD_FA[tender.method]
-                            : tender.method}
+                          {tender.method === "credit"
+                            ? "نسیه"
+                            : isTenderMethod(tender.method)
+                              ? TENDER_METHOD_FA[tender.method]
+                              : tender.method}
                           {tender.paidAt && (
                             <span className="ms-2 text-xs text-stone-500 dark:text-stone-400">
                               {formatFaDateTime(tender.paidAt)}
@@ -696,97 +900,6 @@ export default function OrderDetailModal({
                       </li>
                     ))}
                   </ul>
-                )}
-              </div>
-            )}
-
-            {/*
-              One-click settle (#312): full remaining in one tender, with the
-              completion chain on request. Rendered independently of the
-              tenders ledger above, so an unpaid order with no tenders yet
-              still shows it.
-            */}
-            {showPaymentActions && (
-              <div className="space-y-3">
-                <h4 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex flex-wrap items-center gap-2">
-                  <CreditCard
-                    size={16}
-                    className="text-ember-600 dark:text-ember-200"
-                  />
-                  پرداخت سفارش
-                </h4>
-                {payRemaining > 0 && (
-                  <div
-                    role="radiogroup"
-                    aria-label="روش پرداخت"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {MANUAL_TENDER_METHODS.map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        role="radio"
-                        aria-checked={payMethod === method}
-                        onClick={() => setPayMethod(method)}
-                        disabled={payBusy}
-                        className={`px-4 py-2 text-sm rounded-xl border transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                          payMethod === method
-                            ? "border-ember-500 bg-ember-500/10 dark:bg-ember-500/20 text-ember-700 dark:text-ember-200 font-medium"
-                            : "border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:border-ember-500"
-                        }`}
-                      >
-                        {TENDER_METHOD_FA[method]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {payRemaining > 0 ? (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="min-h-9"
-                        disabled={payBusy}
-                        onClick={() => void payFull(false)}
-                      >
-                        {payBusy
-                          ? "لطفا صبر کنید..."
-                          : `پرداخت کامل ${formatPrice(payRemaining)}`}
-                      </Button>
-                      {payCompletionSteps.length > 0 && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="min-h-9"
-                          disabled={payBusy}
-                          onClick={() => void payFull(true)}
-                        >
-                          {payBusy ? "لطفا صبر کنید..." : "پرداخت و تکمیل سفارش"}
-                        </Button>
-                      )}
-                    </>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="min-h-9"
-                      disabled={payBusy}
-                      onClick={() => void payFull(true)}
-                    >
-                      {payBusy ? "لطفا صبر کنید..." : "تکمیل کامل سفارش"}
-                    </Button>
-                  )}
-                </div>
-                {payError && (
-                  <p
-                    role="alert"
-                    className="text-sm text-red-600 dark:text-red-400"
-                  >
-                    {payError}
-                  </p>
                 )}
               </div>
             )}
@@ -816,6 +929,64 @@ export default function OrderDetailModal({
               </div>
             )}
 
+            {detail.notes && (
+              <p className="text-sm text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/5 rounded-xl p-3">
+                یادداشت: {detail.notes}
+              </p>
+            )}
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {(detail.customerName?.trim() || detail.customerPhone) && (
+                <div className="text-stone-600 dark:text-stone-300">
+                  <dt className="inline">مشتری: </dt>
+                  <dd className="inline">
+                    {detail.customerName?.trim() && (
+                      <span className="font-medium text-stone-900 dark:text-stone-100">
+                        {detail.customerName.trim()}
+                      </span>
+                    )}{" "}
+                    {detail.customerPhone && (
+                      <span dir="ltr">{detail.customerPhone}</span>
+                    )}
+                  </dd>
+                </div>
+              )}
+              {detail.source && (
+                <div className="text-stone-600 dark:text-stone-300">
+                  <dt className="inline">منبع: </dt>
+                  <dd className="inline">
+                    {detail.source === "qr"
+                      ? "QR (منوی مشتریان)"
+                      : detail.source === "owner"
+                        ? "ثبت توسط رستوران"
+                        : detail.source === "pos"
+                          ? "صندوق"
+                          : detail.source}
+                  </dd>
+                </div>
+              )}
+              {registerName && (
+                <div className="text-stone-600 dark:text-stone-300">
+                  <dt className="inline">صندوق: </dt>
+                  <dd className="inline">{registerName}</dd>
+                </div>
+              )}
+              {paymentLabel && (
+                <div className="text-stone-600 dark:text-stone-300">
+                  <dt className="inline">روش انتخاب‌شده هنگام ثبت: </dt>
+                  <dd className="inline">{paymentLabel}</dd>
+                </div>
+              )}
+              {detail.etaMinutes != null && (
+                <div className="text-stone-600 dark:text-stone-300">
+                  <dt className="inline">زمان تقریبی آماده‌سازی: </dt>
+                  <dd className="inline">
+                    {formatNumber(detail.etaMinutes)} دقیقه
+                  </dd>
+                </div>
+              )}
+            </dl>
+
             {detail.cancelReason && (
               <p className="text-sm text-red-600 dark:text-red-400">
                 دلیل لغو: {detail.cancelReason}
@@ -826,7 +997,46 @@ export default function OrderDetailModal({
               (advanceSteps.length > 0 ||
                 canCancel ||
                 (detail.refundable ?? 0) > 0) && (
-              <div className="flex flex-wrap gap-2 justify-end">
+              <div className="space-y-3">
+                {advanceLabel && advanceSteps.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="order-eta-minutes"
+                      className="text-sm font-medium text-stone-700 dark:text-stone-300"
+                    >
+                      زمان تقریبی آماده‌سازی (دقیقه، اختیاری)
+                    </label>
+                    <input
+                      id="order-eta-minutes"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={480}
+                      step={1}
+                      dir="ltr"
+                      value={etaInput}
+                      onChange={(e) => setEtaInput(e.target.value)}
+                      placeholder={
+                        detail.etaMinutes != null
+                          ? String(detail.etaMinutes)
+                          : "مثلاً ۲۵"
+                      }
+                      className="w-full sm:w-48 py-2 px-3 rounded-lg border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none transition motion-reduce:transition-none text-sm text-stone-800 dark:text-stone-100"
+                    />
+                    {etaInvalid ? (
+                      <p className="text-red-500 dark:text-red-400 text-sm">
+                        عدد صحیح ۱ تا ۴۸۰ وارد کنید
+                      </p>
+                    ) : (
+                      detail.etaMinutes != null && (
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          زمان فعلی: {formatNumber(detail.etaMinutes)} دقیقه
+                        </p>
+                      )
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 justify-end">
                 {(detail.refundable ?? 0) > 0 && (
                   <Button
                     variant="outline"
@@ -862,6 +1072,7 @@ export default function OrderDetailModal({
                     {STATUS_ACTION_LABEL.cancelled}
                   </Button>
                 )}
+                </div>
               </div>
             )}
           </div>

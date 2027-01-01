@@ -16,6 +16,11 @@ import { isUniqueViolation } from '../../common/prisma/prisma-errors';
 
 export interface OrderListFilter {
   status?: string;
+  /**
+   * Multi-status filter. A non-empty list OVERRIDES `status` (never ANDs
+   * with it); an empty list is absent and the single status applies.
+   */
+  statuses?: string[];
   type?: string;
   search?: string;
   userId?: string;
@@ -1020,7 +1025,14 @@ export class OrderRepository {
   ): Prisma.OrderWhereInput {
     const where: Prisma.OrderWhereInput = {};
     if (userId) where.userId = userId;
-    if (filter.status) where.status = filter.status as OrderStatus;
+    // A non-empty `statuses` overrides the single `status` (the POS presets
+    // send exactly one of them); this one builder feeds both the page query
+    // and the count query in `page`, so both readings always agree.
+    if (filter.statuses && filter.statuses.length > 0) {
+      where.status = { in: filter.statuses as OrderStatus[] };
+    } else if (filter.status) {
+      where.status = filter.status as OrderStatus;
+    }
     if (filter.type) where.type = filter.type as OrderType;
     if (filter.paymentMethod) {
       where.paymentMethod = filter.paymentMethod as OrderPaymentMethod;

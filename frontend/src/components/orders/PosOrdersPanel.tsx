@@ -16,31 +16,24 @@ import {
 import { orderStatusToTone, paginate } from "@/features/order/board";
 import {
   formatFaDateTime,
-  ORDER_STATUSES,
   orderStatusLabel,
   orderTypeLabel,
 } from "@/features/order/constants";
 import {
-  completionSteps,
   ownerAdvanceLabel,
   ownerFlowSteps,
 } from "@/features/order/flow";
-import { newIdempotencyKey } from "@/features/order/offline-queue";
 import {
-  classifyTenderError,
-  orderErrorInput,
-  resolveFullTenderMethod,
-  stableSubmitKey,
-  TENDER_ERROR_MESSAGES,
-  type SubmitKey,
-} from "@/features/order/payment";
+  FINANCIAL_STATUS_FA,
+  financialStatusOf,
+  scopeListParams,
+  type PosScope,
+} from "@/features/order/pos-review";
 import { useOrdersLive } from "@/features/order/use-orders-live";
 import {
   changeOrderStatus,
-  getOrder,
   getOrders,
   getOrdersSummary,
-  registerTender,
   type ChangeOrderStatusBody,
 } from "@/store/order/action";
 import type { OrderType } from "@/store/order/orderSlice";
@@ -51,20 +44,24 @@ import { canUseCapability } from "@/features/employee/capabilities";
 
 const PAGE_SIZE = 10;
 
-const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: "", label: "همه وضعیت‌ها" },
-  ...ORDER_STATUSES.map((status) => ({
-    value: status,
-    label: orderStatusLabel(status),
-  })),
-];
-
 const TYPE_FILTERS: { value: string; label: string }[] = [
   { value: "", label: "همه انواع" },
   { value: "dine_in", label: "حضوری" },
   { value: "takeaway", label: "بیرون‌بر" },
   { value: "delivery", label: "ارسال" },
 ];
+
+const SCOPE_OPTIONS: { value: PosScope; label: string }[] = [
+  { value: "active", label: "در جریان" },
+  { value: "today", label: "امروز" },
+  { value: "all", label: "همه" },
+];
+
+const SCOPE_LABELS: Record<PosScope, string> = {
+  active: "نمایش: سفارش‌های در جریان از همهٔ روزها",
+  today: "نمایش: سفارش‌های امروز",
+  all: "نمایش: همهٔ سفارش‌ها",
+};
 
 interface PosOrdersPanelProps {
   /** Bumped by the POS after a create/replay so the panel reloads list + summary. */
@@ -85,7 +82,7 @@ export default function PosOrdersPanel({
   const canReadOrders = canUseCapability(user, "orders:read");
   const canWriteOrders = canUseCapability(user, "orders:write");
 
-  const [status, setStatus] = useState("");
+  const [scope, setScope] = useState<PosScope>("active");
   const [type, setType] = useState("");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -95,13 +92,9 @@ export default function PosOrdersPanel({
   // including the POS create and the detail modal, and must not drive the panel.
   const [loadError, setLoadError] = useState<unknown>(undefined);
   const [advancingId, setAdvancingId] = useState<string | null>(null);
-  const [settlingId, setSettlingId] = useState<string | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
-  // One replay key per order's one-click tender: a retry after a lost
-  // response replays the same attempt instead of writing a second tender.
-  const settleSubmitKeysRef = useRef<Map<string, SubmitKey>>(new Map());
 
   useEffect(() => {
     if (search === debouncedSearch) return;
@@ -118,7 +111,7 @@ export default function PosOrdersPanel({
     const requestId = ++requestSeqRef.current;
     dispatch(
       getOrders({
-        status: status || undefined,
+        ...scopeListParams(scope, new Date()),
         type: type || undefined,
         search: debouncedSearch || undefined,
         page,
@@ -143,7 +136,7 @@ export default function PosOrdersPanel({
       .finally(() => {
         if (requestSeqRef.current === requestId) setFetching(false);
       });
-  }, [dispatch, status, type, debouncedSearch, page, canReadOrders]);
+  }, [dispatch, scope, type, debouncedSearch, page, canReadOrders]);
 
   const refresh = useCallback(() => {
     if (!canReadOrders) return;
@@ -215,125 +208,7 @@ export default function PosOrdersPanel({
     }
   };
 
-  /**
-   * One-click settle from the list: re-read the order first (the row may be
-   * stale), tender the full fresh remaining when there is one, and — for
-   * `payComplete` — walk the whole server-valid completion chain. A tender
-   * failure never proceeds to status steps; a status failure after the money
-   * landed says so honestly and refreshes instead of claiming success.
-   */
-  const settleOrder = async (
-    order: OrderType,
-    mode: "pay" | "payComplete"
-  ) => {
-    if (!canWriteOrders || settlingId !== null || advancingId !== null) return;
-    setSettlingId(order.id);
-    let tenderLanded = false;
-    try {
-      let freshStatus = order.status;
-      let freshRemaining: number | undefined = order.remaining;
-      let freshPaymentMethod = order.paymentMethod;
-      try {
-        const res = await dispatch(getOrder(order.id)).unwrap();
-        const data = (res as { data?: OrderType })?.data;
-        if (data) {
-          if (typeof data.status === "string" && data.status.trim()) {
-            freshStatus = data.status;
-          }
-          if (typeof data.remaining === "number") {
-            freshRemaining = data.remaining;
-          } else if (typeof data.isPaid === "boolean") {
-            freshRemaining = data.isPaid ? 0 : freshRemaining;
-          }
-          if (typeof data.paymentMethod === "string" && data.paymentMethod) {
-            freshPaymentMethod = data.paymentMethod;
-          }
-        }
-      } catch (err) {
-        notifyError(err, "دریافت سفارش انجام نشد");
-        return;
-      }
-
-      if (freshStatus === "cancelled") {
-        notifyError(undefined, TENDER_ERROR_MESSAGES.cancelled);
-        refresh();
-        return;
-      }
-
-      const amount =
-        typeof freshRemaining === "number" && freshRemaining > 0
-          ? freshRemaining
-          : 0;
-      if (amount > 0) {
-        const method = resolveFullTenderMethod(
-          freshPaymentMethod ?? order.paymentMethod
-        );
-        const fingerprint = `${order.id}|${method}|${amount}`;
-        const nextKey = stableSubmitKey(
-          settleSubmitKeysRef.current.get(order.id) ?? null,
-          fingerprint,
-          newIdempotencyKey
-        );
-        settleSubmitKeysRef.current.set(order.id, nextKey);
-        try {
-          await dispatch(
-            registerTender({
-              orderId: order.id,
-              method,
-              amount,
-              idempotencyKey: nextKey.key,
-            })
-          ).unwrap();
-          settleSubmitKeysRef.current.delete(order.id);
-          tenderLanded = true;
-        } catch (err) {
-          const kind = classifyTenderError(orderErrorInput(err));
-          notifyError(err, TENDER_ERROR_MESSAGES[kind]);
-          return;
-        }
-      }
-
-      if (mode === "payComplete") {
-        const steps = completionSteps(freshStatus);
-        for (const step of steps) {
-          try {
-            await dispatch(
-              changeOrderStatus({ orderId: order.id, to: step })
-            ).unwrap();
-          } catch (err) {
-            notifyError(
-              err,
-              tenderLanded
-                ? "پرداخت ثبت شد اما تکمیل سفارش انجام نشد؛ دوباره تلاش کنید"
-                : "تغییر وضعیت انجام نشد"
-            );
-            refresh();
-            return;
-          }
-        }
-        if (!tenderLanded && steps.length === 0) {
-          notifySuccess("این سفارش کاملاً پرداخت شده است.");
-          refresh();
-          return;
-        }
-        notifySuccess("پرداخت و تکمیل سفارش انجام شد");
-        refresh();
-        return;
-      }
-
-      if (!tenderLanded) {
-        notifySuccess("این سفارش کاملاً پرداخت شده است.");
-        refresh();
-        return;
-      }
-      notifySuccess("پرداخت کامل ثبت شد");
-      refresh();
-    } finally {
-      setSettlingId(null);
-    }
-  };
-
-  const busy = advancingId !== null || settlingId !== null;
+  const busy = advancingId !== null;
 
   // Reading the order list is `orders:read`, while the POS page itself is
   // `orders:write`: an employee with only write must not see this panel fire a
@@ -355,8 +230,11 @@ export default function PosOrdersPanel({
               مدیریت سفارش‌ها
             </h2>
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-              امروز: {summary ? formatNumber(summary.today) : "—"} سفارش · در
-              جریان: {summary ? formatNumber(summary.active) : "—"}
+              آمار امروز: {summary ? formatNumber(summary.today) : "—"} سفارش ·
+              در جریان: {summary ? formatNumber(summary.active) : "—"}
+            </p>
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              {SCOPE_LABELS[scope]}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -380,48 +258,41 @@ export default function PosOrdersPanel({
               href="/dashboard/orders"
               className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 hover:border-ember-500 transition-all motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100 focus:outline-none focus:ring-2 focus:ring-ember-500/50 cursor-pointer"
             >
-              تاریخچه کامل سفارش‌ها
+              تاریخچه سفارش‌ها
               <ArrowLeft size={14} aria-hidden="true" />
             </Link>
           </div>
         </div>
 
+        <div
+          role="group"
+          aria-label="محدوده نمایش سفارش‌ها"
+          className="flex gap-1 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-1"
+        >
+          {SCOPE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={scope === option.value}
+              onClick={() => {
+                setFetching(true);
+                setLoadError(undefined);
+                setScope(option.value);
+                setPage(1);
+              }}
+              className={`flex-1 min-h-11 rounded-lg text-sm font-semibold transition motion-reduce:transition-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-ember-500/50 active:scale-[0.97] motion-reduce:active:scale-100 ${
+                scope === option.value
+                  ? "bg-ember-500 text-white shadow-sm"
+                  : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap gap-2">
-          <select
-            value={status}
-            onChange={(e) => {
-              setFetching(true);
-              setLoadError(undefined);
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-            aria-label="فیلتر وضعیت"
-            className="w-full sm:w-40 py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
-          >
-            {STATUS_FILTERS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <select
-            value={type}
-            onChange={(e) => {
-              setFetching(true);
-              setLoadError(undefined);
-              setType(e.target.value);
-              setPage(1);
-            }}
-            aria-label="فیلتر نوع سفارش"
-            className="w-full sm:w-36 py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
-          >
-            {TYPE_FILTERS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <div className="relative w-full sm:flex-1 sm:min-w-48">
+          <div className="relative flex-1 min-w-48">
             <Search
               size={18}
               aria-hidden="true"
@@ -439,6 +310,40 @@ export default function PosOrdersPanel({
               className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
             />
           </div>
+          <select
+            value={type}
+            onChange={(e) => {
+              setFetching(true);
+              setLoadError(undefined);
+              setType(e.target.value);
+              setPage(1);
+            }}
+            aria-label="فیلتر نوع سفارش"
+            className="w-full sm:w-36 py-2 px-3 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
+          >
+            {TYPE_FILTERS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {(search || type || scope !== "active") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setSearch("");
+                setType("");
+                setScope("active");
+                setPage(1);
+                setFetching(true);
+                setLoadError(undefined);
+              }}
+            >
+              پاک‌کردن فیلترها
+            </Button>
+          )}
         </div>
 
         {loadState === "stale" && (
@@ -469,32 +374,7 @@ export default function PosOrdersPanel({
               const advanceLabel = ownerAdvanceLabel(order.status);
               const advanceSteps = ownerFlowSteps(order.status);
               const isAdvancing = advancingId === order.id;
-              const isSettling = settlingId === order.id;
-              // Paid when either real signal says so: `isPaid === true` wins
-              // over a stale positive `remaining`, and `remaining === 0` is
-              // paid even if `isPaid` lags. Legacy rows missing both fields
-              // stay payable here; the click re-reads the order and skips the
-              // tender when it is already paid.
-              const rowIsPaid =
-                order.isPaid === true ||
-                (typeof order.remaining === "number" &&
-                  order.remaining === 0);
-              const rowHasRemaining = !rowIsPaid;
-              let settleLabel: string | null = null;
-              let settleMode: "pay" | "payComplete" | null = null;
-              if (canWriteOrders && order.status !== "cancelled") {
-                if (order.status === "completed") {
-                  if (rowHasRemaining) {
-                    settleLabel = "پرداخت کامل";
-                    settleMode = "pay";
-                  }
-                } else {
-                  settleLabel = rowHasRemaining
-                    ? "پرداخت و تکمیل"
-                    : "تکمیل سفارش";
-                  settleMode = "payComplete";
-                }
-              }
+              const fs = financialStatusOf(order);
               return (
                 <li
                   key={order.id}
@@ -511,6 +391,20 @@ export default function PosOrdersPanel({
                       <Badge tone={orderStatusToTone(order.status)}>
                         {orderStatusLabel(order.status)}
                       </Badge>
+                      {fs !== "unknown" && (
+                        <span
+                          className={`text-xs font-medium ${
+                            fs === "paid"
+                              ? "text-stone-500 dark:text-stone-400"
+                              : "text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {FINANCIAL_STATUS_FA[fs]}
+                          {typeof order.remaining === "number" &&
+                            order.remaining > 0 &&
+                            ` · مانده ${formatPrice(order.remaining)}`}
+                        </span>
+                      )}
                       <span className="text-sm font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
                         {formatPrice(order.total)}
                       </span>
@@ -529,43 +423,30 @@ export default function PosOrdersPanel({
                       <span className="whitespace-nowrap">
                         {formatFaDateTime(order.createdAt)}
                       </span>
-                      {typeof order.remaining === "number" &&
-                        order.remaining > 0 &&
-                        rowHasRemaining && (
-                          <span className="whitespace-nowrap text-xs text-amber-700 dark:text-amber-300">
-                            مانده: {formatPrice(order.remaining)}
-                          </span>
-                        )}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {settleLabel && settleMode && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="min-h-9"
-                        disabled={busy}
-                        onClick={() => {
-                          if (settleMode) void settleOrder(order, settleMode);
-                        }}
-                      >
-                        {isSettling && (
-                          <Loader2
-                            size={14}
-                            aria-hidden="true"
-                            className="ms-1 animate-spin motion-reduce:animate-none"
-                          />
-                        )}
-                        {isSettling ? "در حال ثبت..." : settleLabel}
-                      </Button>
-                    )}
+                    {canWriteOrders &&
+                      order.status !== "cancelled" &&
+                      fs !== "paid" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="min-h-9"
+                          disabled={busy}
+                          onClick={() => setSelectedOrderId(order.id)}
+                        >
+                          ثبت پرداخت
+                        </Button>
+                      )}
                     {canWriteOrders &&
                       advanceLabel &&
                       advanceSteps.length > 0 && (
                       <Button
                         type="button"
                         size="sm"
+                        variant="outline"
                         disabled={busy}
                         onClick={() => void advanceOrder(order)}
                       >
