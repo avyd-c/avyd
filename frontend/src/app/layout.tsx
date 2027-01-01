@@ -8,11 +8,12 @@ import "react-toastify/dist/ReactToastify.css";
 import { Vazirmatn } from "next/font/google";
 import StoreProvider from "./StoreProvider";
 import ServiceWorkerRegistrar from "@/components/pwa/ServiceWorkerRegistrar";
+import { OG_IMAGES, SITE_NAME, SITE_URL } from "@/features/seo/policy";
 
 const vazirmatn = Vazirmatn({ subsets: ["arabic"], display: "swap" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://avyd.ir"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "آوید | منوی دیجیتال رستوران و کافه با QR، سفارش و گزارش فروش",
     template: "%s | آوید",
@@ -30,21 +31,21 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "آوید" }],
   creator: "آوید",
-  alternates: { canonical: "/" },
-  robots: { index: true, follow: true },
   openGraph: {
     type: "website",
     locale: "fa_IR",
     url: "/",
-    siteName: "آوید",
+    siteName: SITE_NAME,
     title: "آوید | منوی دیجیتال رستوران و کافه",
     description:
       "منوی دیجیتال فارسی با QR اختصاصی، سفارش آنلاین و گزارش فروش. در چند دقیقه بسازید.",
+    images: OG_IMAGES,
   },
   twitter: {
     card: "summary_large_image",
     title: "آوید | منوی دیجیتال رستوران و کافه",
     description: "ساخت منوی دیجیتال با QR، سفارش آنلاین و گزارش فروش.",
+    images: OG_IMAGES.map((image) => image.url),
   },
   manifest: "/manifest.json",
   appleWebApp: { capable: true, title: "آوید", statusBarStyle: "default" },

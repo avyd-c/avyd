@@ -216,18 +216,6 @@ export default function PricingPage() {
     <>
       <MainHeader />
       <main className="rtl bg-sand-50 dark:bg-night-900 text-right pt-32 pb-20">
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "Product",
-              name: "تعرفه‌های منوی دیجیتال آوید",
-              description:
-                "پلن رایگان، پلن پلاس و پلن پرو برای کافه و رستوران؛ پرداخت ماهانه، ۶ ماهه یا سالانه، بدون هزینه پنهان.",
-            }),
-          }}
-        />
         <div className="max-w-7xl mx-auto px-4 md:px-10">
           <section className="text-center mb-10">
             <span className="inline-flex items-center gap-2 rounded-full bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 px-4 py-1.5 text-sm font-medium mb-4">

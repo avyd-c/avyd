@@ -1,11 +1,11 @@
-import { Metadata } from "next";
+import { noindexMetadata } from "@/features/seo/policy";
 
-export const metadata: Metadata = {
-  title: "ورود - ثبت نام",
-  description: "منوی دیجیتال آوید",
-  alternates: { canonical: "/login" },
-  openGraph: { url: "/login" },
-};
+export const metadata = noindexMetadata({
+  title: "ورود و ثبت‌نام",
+  description:
+    "ورود به حساب آوید با شماره موبایل و کد تأیید، یا ثبت‌نام و ساخت اولین منوی دیجیتال.",
+  follow: true,
+});
 
 export default function LoginLayout({
   children,

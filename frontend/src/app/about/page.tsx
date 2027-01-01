@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { indexableMetadata } from "@/features/seo/policy";
 import {
   Heart,
   Lightbulb,
@@ -14,17 +14,13 @@ import MainHeader from "@/components/MainHeader";
 import MainFooter from "@/components/MainFooter";
 import AuthCtaLink from "@/components/AuthCtaLink";
 
-export const metadata: Metadata = {
-  title: "درباره آوید",
+export const metadata = indexableMetadata({
+  title: "درباره آوید و مأموریت ما",
   description:
     "آوید تیمی فارسی‌زبان است که منوی دیجیتال ساده و سریع برای رستوران، کافه و فست‌فود می‌سازد: بدون اپلیکیشن، با صندوق و گزارش فروش و پشتیبانی واقعی.",
-  alternates: { canonical: "/about" },
-  openGraph: {
-    title: "درباره آوید",
-    description: "چرا آوید؟ مأموریت، ارزش‌ها و مسیری که با کافه‌ها و رستوران‌ها می‌رویم.",
-    url: "/about",
-  },
-};
+  path: "/about",
+  ogDescription: "چرا آوید؟ مأموریت، ارزش‌ها و مسیری که با کافه‌ها و رستوران‌ها می‌رویم.",
+});
 
 const values = [
   {

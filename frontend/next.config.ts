@@ -10,6 +10,24 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: "/register", destination: "/login", permanent: false }];
   },
+  // Sensitive token/personal paths: never cache, and keep crawlers out of
+  // the index independently of robots. Referrer-Policy is deliberately NOT
+  // set here: the edge Nginx already sends `strict-origin-when-cross-origin`
+  // on every response (which strips token paths cross-origin), and two
+  // Referrer-Policy fields on one response have unspecified precedence.
+  async headers() {
+    const sensitiveHeaders = [
+      { key: "Cache-Control", value: "private, no-store" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+    ];
+    return [
+      "/order/track/:id",
+      "/complaint/:token",
+      "/subscription/callback",
+      "/menu/:slug/checkout",
+      "/menu/:slug/complaint",
+    ].map((source) => ({ source, headers: sensitiveHeaders }));
+  },
   images: {
     // Dev uploads are absolute (`http://localhost:5000/uploads/...`);
     // behind Nginx they are relative (`/api/uploads/...`) and need no entry.

@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import Link from "next/link";
+import {
+  noindexMetadata,
+  OG_IMAGES,
+  SITE_NAME,
+} from "@/features/seo/policy";
 import { getPublicMenuCached } from "@/libs/public-menu";
 import { DEFAULT_MENU_THEME } from "@/features/menu/themes";
 import { languageDir, DEFAULT_MENU_LANGUAGE } from "@/features/menu/languages";
@@ -33,8 +39,38 @@ export async function generateMetadata({
   const { slug } = await params;
   const { lang: searchLang } = await searchParams;
   const result = await getPublicMenuCached(slug, requestedLang(searchLang));
-  if (!result.ok) return {};
-  return { title: result.menu.name };
+  // Same boundary rule as the menu page: "not-found" is owned by
+  // [slug]/not-found.tsx (plus Next's automatic 404 noindex) — a checkout
+  // layout carrying robots here would duplicate that directive on the
+  // boundary, so this generateMetadata is the page's only robots source.
+  // follow stays false here and in the X-Robots-Tag header: layers agree.
+  if (!result.ok) {
+    return result.reason === "not-found" ? {} : noindexMetadata({ follow: false });
+  }
+  const description = result.menu.description?.trim()
+    ? result.menu.description
+    : undefined;
+  return {
+    ...noindexMetadata({
+      title: result.menu.name,
+      ...(description ? { description } : {}),
+      follow: false,
+    }),
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      images: OG_IMAGES,
+      title: result.menu.name,
+      ...(description ? { description } : {}),
+      url: `/menu/${slug}/checkout`,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: result.menu.name,
+      ...(description ? { description } : {}),
+      images: OG_IMAGES.map((image) => image.url),
+    },
+  };
 }
 
 export default async function CheckoutPage({ params, searchParams }: PageProps) {
@@ -57,30 +93,8 @@ export default async function CheckoutPage({ params, searchParams }: PageProps) 
   const fallbackTokens = orderThemeTokens(fallbackTheme);
 
   if (!result.ok) {
-    if (result.reason === "not-found") {
-      return (
-        <OrderThemeShell theme={fallbackTheme}>
-          <div
-            dir={fallbackDir}
-            className="min-h-dvh flex items-center justify-center p-4"
-          >
-            <div
-              className={`w-full max-w-md rounded-2xl ${fallbackTokens.surface} border ${fallbackTokens.surfaceBorder} shadow-lg p-8 text-center space-y-4`}
-            >
-              <h1 className={`text-xl font-bold ${fallbackTokens.heading}`}>
-                {fallbackStrings.menu_not_found_title}
-              </h1>
-              <Link
-                href="/"
-                className={`inline-flex items-center gap-2 px-5 py-2 rounded-xl ${fallbackTokens.accentSolid} text-sm transition`}
-              >
-                {fallbackStrings.common_back_home}
-              </Link>
-            </div>
-          </div>
-        </OrderThemeShell>
-      );
-    }
+    // Real 404: the [slug]/not-found.tsx boundary serves this branch.
+    if (result.reason === "not-found") notFound();
 
     return (
       <OrderThemeShell theme={fallbackTheme}>

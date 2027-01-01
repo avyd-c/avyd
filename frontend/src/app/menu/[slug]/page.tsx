@@ -1,6 +1,12 @@
 import type { Metadata } from "next";
-import { AlertTriangle, WifiOff, ArrowLeft, ArrowRight } from "lucide-react";
+import { notFound } from "next/navigation";
+import { WifiOff } from "lucide-react";
 import Link from "next/link";
+import {
+  noindexMetadata,
+  OG_IMAGES,
+  SITE_NAME,
+} from "@/features/seo/policy";
 import { getPublicMenuCached } from "@/libs/public-menu";
 import {
   languageDir,
@@ -40,13 +46,41 @@ export async function generateMetadata({
   const { slug } = await params;
   const { lang: searchLang } = await searchParams;
   const result = await getPublicMenuCached(slug, requestedLang(searchLang));
-  if (!result.ok) return {};
+  // "not-found" renders the [slug]/not-found boundary, which owns the
+  // metadata (Next also auto-emits noindex for 404s) — returning robots here
+  // too would duplicate the directive. The "error" branch renders this page
+  // with a 200, so it keeps its own noindex.
+  if (!result.ok) {
+    return result.reason === "not-found" ? {} : noindexMetadata({ follow: true });
+  }
   const menu = result.menu;
   const lang = menu.lang || menu.defaultLanguage || DEFAULT_MENU_LANGUAGE;
+  const title = formatString(publicStrings(lang).menu_page_title, {
+    name: menu.name,
+  });
+  const description = menu.description?.trim() ? menu.description : undefined;
   return {
-    title: formatString(publicStrings(lang).menu_page_title, {
-      name: menu.name,
+    ...noindexMetadata({
+      title,
+      ...(description ? { description } : {}),
+      follow: true,
     }),
+    // Public menus are shared (QR/link previews), so the OG/Twitter card
+    // must name this business — not inherit the home page's.
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      images: OG_IMAGES,
+      title,
+      ...(description ? { description } : {}),
+      url: `/menu/${slug}`,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      ...(description ? { description } : {}),
+      images: OG_IMAGES.map((image) => image.url),
+    },
   };
 }
 
@@ -68,40 +102,8 @@ export default async function PublicMenuPage({
   const fallbackDir = languageDir(fallbackLang);
 
   if (!result.ok) {
-    if (result.reason === "not-found") {
-      return (
-        <PublicStringsProvider lang={fallbackLang}>
-          <div
-            className="min-h-dvh flex items-center justify-center p-4 bg-amber-50"
-            dir={fallbackDir}
-          >
-            <div className="w-full max-w-md rounded-2xl bg-white border border-ember-100 shadow-lg p-8 text-center space-y-4">
-              <span className="w-14 h-14 rounded-full bg-ember-100 text-ember-500 flex items-center justify-center mx-auto">
-                <AlertTriangle size={24} />
-              </span>
-              <h1 className="text-xl font-bold text-stone-900">
-                {fallbackStrings.menu_not_found_title}
-              </h1>
-              <p className="text-sm text-stone-500 leading-relaxed">
-                {fallbackStrings.menu_not_found_body}
-              </p>
-              <Link
-                href="/"
-                className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-ember-500 text-white text-sm hover:bg-ember-600 transition"
-              >
-                {fallbackStrings.common_back_home}
-                {/* "Back to home" points back: `ArrowRight` in RTL, `ArrowLeft` in LTR. */}
-                {fallbackDir === "rtl" ? (
-                  <ArrowRight size={16} />
-                ) : (
-                  <ArrowLeft size={16} />
-                )}
-              </Link>
-            </div>
-          </div>
-        </PublicStringsProvider>
-      );
-    }
+    // Real 404: the [slug]/not-found.tsx boundary serves this branch.
+    if (result.reason === "not-found") notFound();
 
     return (
       <PublicStringsProvider lang={fallbackLang}>
