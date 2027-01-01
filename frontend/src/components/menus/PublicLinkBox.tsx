@@ -49,7 +49,7 @@ export function PublicLinkBox({ slug, compact = false }: PublicLinkBoxProps) {
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      notifyError("کپی لینک ناموفق بود");
+      notifyError("کپی انجام نشد؛ می‌توانید نشانی را انتخاب کنید.");
     }
   };
 

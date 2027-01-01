@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   emptyRecipeDraft,
   isRecipeDraftEmpty,
+  newRecipeIngredient,
   recipeDraftError,
+  recipeDraftRowErrors,
   recipeDraftsEqual,
   recipeFromWire,
   toRecipePayload,
@@ -65,6 +67,28 @@ describe("recipeFromWire", () => {
     expect(recipeFromWire(null)).toEqual(emptyRecipeDraft());
     expect(recipeFromWire(undefined)).toEqual(emptyRecipeDraft());
   });
+
+  it("normalises legacy unit spellings and keeps an unknown one unset", () => {
+    expect(
+      recipeFromWire({
+        ingredients: [
+          { inventoryItemId: "a", qty: 1, unit: "l" },
+          { inventoryItemId: "b", qty: 2, unit: "piece" },
+          { inventoryItemId: "c", qty: 3, unit: "pieces" },
+          { inventoryItemId: "d", qty: 4, unit: "mg" },
+        ],
+      }).ingredients.map((row) => row.unit)
+    ).toEqual(["liter", "عدد", "عدد", ""]);
+  });
+
+  it("starts a new row with no unit selected", () => {
+    expect(newRecipeIngredient()).toEqual({
+      inventoryItemId: "",
+      qty: "",
+      unit: "",
+      notes: "",
+    });
+  });
 });
 
 describe("unitForBaseUnit", () => {
@@ -112,6 +136,107 @@ describe("recipeDraftError", () => {
   it("accepts Persian digits", () => {
     expect(recipeDraftError(draft())).toBeNull();
   });
+
+  it("rejects a row whose unit was never selected", () => {
+    expect(
+      recipeDraftError({
+        ingredients: [{ inventoryItemId: "a", qty: "1", unit: "", notes: "" }],
+        notes: "",
+      })
+    ).toBe("واحد ردیف ۱ را انتخاب کنید");
+  });
+
+  it("names an incompatible unit only when the warehouse items are given", () => {
+    const rowDraft: RecipeDraft = {
+      ingredients: [
+        { inventoryItemId: "a", qty: "150", unit: "g", notes: "" },
+      ],
+      notes: "",
+    };
+    // Without the items there is nothing to check compatibility against.
+    expect(recipeDraftError(rowDraft)).toBeNull();
+    expect(recipeDraftError(rowDraft, { a: { baseUnit: "ml" } })).toBe(
+      "گرم برای این ماده مجاز نیست؛ واحد دیگری انتخاب کنید یا ماده را تغییر دهید"
+    );
+    expect(recipeDraftError(rowDraft, { a: { baseUnit: "kg" } })).toBeNull();
+  });
+});
+
+describe("recipeDraftRowErrors", () => {
+  const itemsById = new Map([
+    ["flour", { baseUnit: "kg" }],
+    ["milk", { baseUnit: "ml" }],
+    ["egg", { baseUnit: "pcs" }],
+  ]);
+
+  it("reports one message per row, in the existing wording where there was one", () => {
+    expect(
+      recipeDraftRowErrors(
+        {
+          ingredients: [
+            { inventoryItemId: "", qty: "1", unit: "g", notes: "" },
+            { inventoryItemId: "flour", qty: "0", unit: "g", notes: "" },
+            { inventoryItemId: "flour", qty: "1", unit: "", notes: "" },
+            { inventoryItemId: "flour", qty: "150", unit: "ml", notes: "" },
+            { inventoryItemId: "flour", qty: "150", unit: "g", notes: "" },
+            { inventoryItemId: "egg", qty: "2", unit: "عدد", notes: "" },
+          ],
+          notes: "",
+        },
+        itemsById
+      )
+    ).toEqual([
+      "ماده اولیه ردیف ۱ را انتخاب کنید.",
+      "مقدار ردیف ۲ باید بزرگ‌تر از صفر باشد.",
+      "واحد ردیف ۳ را انتخاب کنید",
+      "میلی‌لیتر برای این ماده مجاز نیست؛ واحد دیگری انتخاب کنید یا ماده را تغییر دهید",
+      null,
+      null,
+    ]);
+  });
+
+  it("also reads a plain record of items", () => {
+    expect(
+      recipeDraftRowErrors(
+        {
+          ingredients: [
+            { inventoryItemId: "milk", qty: "200", unit: "g", notes: "" },
+          ],
+          notes: "",
+        },
+        { milk: { baseUnit: "liter" } }
+      )
+    ).toEqual([
+      "گرم برای این ماده مجاز نیست؛ واحد دیگری انتخاب کنید یا ماده را تغییر دهید",
+    ]);
+  });
+
+  it("treats an id the warehouse no longer has as a missing material", () => {
+    expect(
+      recipeDraftRowErrors(
+        {
+          ingredients: [
+            { inventoryItemId: "gone", qty: "1", unit: "g", notes: "" },
+          ],
+          notes: "",
+        },
+        itemsById
+      )
+    ).toEqual(["ماده اولیه ردیف ۱ را انتخاب کنید."]);
+  });
+
+  it("keeps a legacy incompatible quantity visible instead of dropping the row", () => {
+    const [error] = recipeDraftRowErrors(
+      {
+        ingredients: [
+          { inventoryItemId: "milk", qty: "۷۵۰", unit: "g", notes: "" },
+        ],
+        notes: "",
+      },
+      itemsById
+    );
+    expect(error).toContain("گرم");
+  });
 });
 
 describe("toRecipePayload", () => {
@@ -125,6 +250,17 @@ describe("toRecipePayload", () => {
         { inventoryItemId: "item-1", qty: 150, unit: "g", notes: "رنده‌شده" },
       ],
     });
+  });
+
+  it("sends nothing while a row's unit is unset", () => {
+    expect(
+      toRecipePayload({
+        ingredients: [
+          { inventoryItemId: "item-1", qty: "150", unit: "", notes: "" },
+        ],
+        notes: "",
+      })
+    ).toBeUndefined();
   });
 
   it("keeps the recipe notes only when they carry text", () => {

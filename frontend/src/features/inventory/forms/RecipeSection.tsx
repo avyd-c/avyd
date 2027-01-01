@@ -13,14 +13,20 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { getInventoryItems } from "@/store/inventory/action";
 import {
   INVENTORY_UNIT_OPTIONS,
-  type InventoryUnit,
+  unitShortLabel,
 } from "@/features/inventory/schemas";
 import {
+  compatibleUnitsForBaseUnit,
+  isRecipeUnitCompatible,
+  recipeUnitShortLabel,
+  resolveRecipeUnitAfterMaterialChange,
+} from "@/features/inventory/recipe-units";
+import {
   newRecipeIngredient,
-  unitForBaseUnit,
+  recipeDraftRowErrors,
   type RecipeDraft,
 } from "@/features/inventory/recipe-draft";
-import { formatNumber } from "@/libs/price";
+import { formatNumber, parseNumericInput } from "@/libs/price";
 import { cn } from "@/libs/utils";
 
 interface RecipeSectionProps {
@@ -43,6 +49,11 @@ const inputClass =
  * already carries name/price/image/translations, and the recipe is optional
  * for most owners. The block stays collapsed until asked for, so the item form
  * does not look like a warehouse form.
+ *
+ * A row only ever offers the units of its material's family (see
+ * `recipe-units`): when exactly one unit fits it is shown as fixed text, and
+ * a stored row whose unit belongs to another family keeps its quantity but
+ * is named as an error instead of being silently rebased.
  */
 export function RecipeSection({
   value,
@@ -72,13 +83,47 @@ export function RecipeSection({
       items.map((item) => ({
         id: item._id,
         label: `${item.name} — موجودی ${formatNumber(item.currentStock)} ${
-          INVENTORY_UNIT_OPTIONS.find((u) => u.id === unitForBaseUnit(item.baseUnit))
-            ?.label.split(" ")[0] ?? item.baseUnit
+          recipeUnitShortLabel(item.baseUnit) || item.baseUnit
         }`,
         baseUnit: item.baseUnit,
       })),
     [items]
   );
+
+  const itemsById = useMemo(
+    () =>
+      new Map(
+        items.map((item) => [
+          item._id,
+          { baseUnit: String(item.baseUnit) },
+        ])
+      ),
+    [items]
+  );
+
+  const rowErrors = useMemo(
+    () => recipeDraftRowErrors(value, itemsById),
+    [value, itemsById]
+  );
+
+  // A stored row from before unit-safety can carry a unit from another
+  // family. Keep its quantity, but unset the unit: the row error then asks
+  // for a unit (and the parent form's `recipeDraftError` blocks the save on
+  // exactly that), instead of the incompatible unit reaching the wire.
+  useEffect(() => {
+    if (!enabled || items.length === 0) return;
+    let changed = false;
+    const ingredients = value.ingredients.map((row) => {
+      if (!row.unit || !row.inventoryItemId) return row;
+      const item = items.find((candidate) => candidate._id === row.inventoryItemId);
+      if (!item || isRecipeUnitCompatible(String(item.baseUnit), row.unit)) {
+        return row;
+      }
+      changed = true;
+      return { ...row, unit: "" as const };
+    });
+    if (changed) onChange({ ...value, ingredients });
+  }, [enabled, items, value, onChange]);
 
   if (!enabled) return null;
 
@@ -163,119 +208,160 @@ export function RecipeSection({
             </div>
           ) : (
             <>
-              {value.ingredients.map((row, index) => (
-                <div
-                  key={index}
-                  className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
-                      ماده {formatNumber(index + 1)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeRow(index)}
-                      disabled={disabled}
-                      aria-label={`حذف ماده ${formatNumber(index + 1)}`}
-                      className="w-9 h-9 grid place-items-center rounded-lg text-red-500 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-
-                  <label className="block space-y-1">
-                    <span className="text-xs text-stone-600 dark:text-stone-300">
-                      ماده اولیه
-                    </span>
-                    <select
-                      value={row.inventoryItemId}
-                      disabled={disabled}
-                      onChange={(event) => {
-                        const item = items.find(
-                          (candidate) => candidate._id === event.target.value
-                        );
-                        setRow(index, {
-                          inventoryItemId: event.target.value,
-                          // The warehouse unit is the safest default; the owner
-                          // can still switch to a compatible unit.
-                          unit: item
-                            ? unitForBaseUnit(item.baseUnit)
-                            : row.unit,
-                        });
-                      }}
-                      className={inputClass}
-                    >
-                      <option value="" disabled hidden>
-                        انتخاب از انبار
-                      </option>
-                      {options.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-stone-600 dark:text-stone-300">
-                        مقدار مصرف
+              {value.ingredients.map((row, index) => {
+                const selectedItem = items.find(
+                  (candidate) => candidate._id === row.inventoryItemId
+                );
+                const compatible = selectedItem
+                  ? compatibleUnitsForBaseUnit(selectedItem.baseUnit)
+                  : [];
+                const singleUnit =
+                  compatible.length === 1 && row.unit === compatible[0]
+                    ? compatible[0]
+                    : null;
+                const rowError = rowErrors[index] ?? null;
+                return (
+                  <div
+                    key={index}
+                    className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                        ماده {formatNumber(index + 1)}
                       </span>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        value={row.qty}
+                      <button
+                        type="button"
+                        onClick={() => removeRow(index)}
                         disabled={disabled}
-                        onChange={(event) =>
-                          setRow(index, { qty: event.target.value })
-                        }
-                        placeholder="مثلاً ۱۵۰"
-                        className={inputClass}
-                      />
-                    </label>
+                        aria-label={`حذف ماده ${formatNumber(index + 1)}`}
+                        className="w-11 h-11 grid place-items-center rounded-lg text-red-500 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+
                     <label className="block space-y-1">
                       <span className="text-xs text-stone-600 dark:text-stone-300">
-                        واحد
+                        ماده اولیه
                       </span>
                       <select
-                        value={row.unit}
+                        value={row.inventoryItemId}
                         disabled={disabled}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const item = items.find(
+                            (candidate) => candidate._id === event.target.value
+                          );
                           setRow(index, {
-                            unit: event.target.value as InventoryUnit,
-                          })
-                        }
+                            inventoryItemId: event.target.value,
+                            // Keep a compatible unit so a typed quantity keeps
+                            // its meaning; unset it rather than guessing a
+                            // conversion across families.
+                            unit: item
+                              ? resolveRecipeUnitAfterMaterialChange(
+                                  row.unit,
+                                  item.baseUnit,
+                                  parseNumericInput(row.qty) > 0
+                                )
+                              : row.unit,
+                          });
+                        }}
                         className={inputClass}
                       >
-                        {INVENTORY_UNIT_OPTIONS.map((unit) => (
-                          <option key={unit.id} value={unit.id}>
-                            {unit.label}
+                        <option value="" disabled hidden>
+                          انتخاب از انبار
+                        </option>
+                        {options.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
                           </option>
                         ))}
                       </select>
                     </label>
-                  </div>
 
-                  <input
-                    type="text"
-                    aria-label="توضیح ماده"
-                    value={row.notes}
-                    disabled={disabled}
-                    onChange={(event) =>
-                      setRow(index, { notes: event.target.value })
-                    }
-                    placeholder="توضیح این ماده (اختیاری)، مثلاً رنده‌شده"
-                    className={inputClass}
-                  />
-                </div>
-              ))}
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block space-y-1">
+                        <span className="text-xs text-stone-600 dark:text-stone-300">
+                          مقدار مصرف
+                        </span>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          inputMode="decimal"
+                          value={row.qty}
+                          disabled={disabled}
+                          onChange={(event) =>
+                            setRow(index, { qty: event.target.value })
+                          }
+                          placeholder="مثلاً ۱۵۰"
+                          className={inputClass}
+                        />
+                      </label>
+                      {singleUnit ? (
+                        <div className="space-y-1">
+                          <span className="text-xs text-stone-600 dark:text-stone-300">
+                            واحد مصرف
+                          </span>
+                          <div
+                            className={`${inputClass} flex items-center min-h-11`}
+                            aria-label={`واحد مصرف: ${unitShortLabel(singleUnit)}`}
+                          >
+                            {unitShortLabel(singleUnit)}
+                          </div>
+                        </div>
+                      ) : (
+                        <label className="block space-y-1">
+                          <span className="text-xs text-stone-600 dark:text-stone-300">
+                            واحد مصرف
+                          </span>
+                          <select
+                            value={row.unit}
+                            disabled={disabled}
+                            onChange={(event) =>
+                              setRow(index, {
+                                unit: event.target.value as RecipeDraft["ingredients"][number]["unit"],
+                              })
+                            }
+                            className={`${inputClass} cursor-pointer`}
+                          >
+                            <option value="" disabled hidden>
+                              انتخاب واحد
+                            </option>
+                            {compatible.map((unit) => (
+                              <option key={unit} value={unit}>
+                                {INVENTORY_UNIT_OPTIONS.find(
+                                  (option) => option.id === unit
+                                )?.label ?? unit}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+
+                    {rowError && (
+                      <p className="text-sm text-red-500">{rowError}</p>
+                    )}
+
+                    <input
+                      type="text"
+                      aria-label="توضیح ماده"
+                      value={row.notes}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        setRow(index, { notes: event.target.value })
+                      }
+                      placeholder="توضیح این ماده (اختیاری)، مثلاً رنده‌شده"
+                      className={inputClass}
+                    />
+                  </div>
+                );
+              })}
 
               <button
                 type="button"
                 onClick={addRow}
                 disabled={disabled}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 dark:border-white/15 px-3 py-2.5 text-sm text-stone-600 dark:text-stone-300 hover:border-ember-500 hover:text-ember-700 dark:hover:text-ember-200 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50"
+                className="w-full min-h-11 inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 dark:border-white/15 px-3 py-2.5 text-sm text-stone-600 dark:text-stone-300 hover:border-ember-500 hover:text-ember-700 dark:hover:text-ember-200 transition motion-reduce:transition-none cursor-pointer disabled:opacity-50"
               >
                 <Plus size={16} />
                 افزودن ماده اولیه
@@ -301,7 +387,7 @@ export function RecipeSection({
             </label>
           )}
 
-          {error && (
+          {error && !rowErrors.some(Boolean) && (
             <p role="alert" className="text-sm text-red-500">
               {error}
             </p>

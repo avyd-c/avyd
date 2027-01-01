@@ -33,7 +33,7 @@ export function ThemeGallery({
     <div
       role="radiogroup"
       aria-label={label}
-      className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+      className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-3"
     >
       {MENU_THEME_OPTIONS.map((theme) => {
         const selected = value === theme.id;
@@ -101,7 +101,7 @@ export function ThemeGallery({
 
             <span className="flex w-full min-w-0 items-start justify-between gap-1">
               <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold text-stone-900 dark:text-stone-100">
+                <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">
                   {theme.label}
                 </span>
                 {!compact && (

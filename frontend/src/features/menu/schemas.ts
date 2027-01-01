@@ -213,7 +213,13 @@ export const cerateItemSchema = z.object({
   // valid request. `.optional().default("")` keeps the parsed type `string`, so
   // `objectToFormData` always sends the key instead of silently dropping it.
   description: descriptionSchema.optional().default(""),
-  price: z.coerce.number().min(0, "قیمت معتبر نیست"),
+  // `@IsInt() @Min(0)` on the wire: a decimal typed on a Persian keyboard
+  // («۱۲٫۵») must fail here with a Persian message, not as a server 400 —
+  // `PriceField` already folds Persian/Arabic digits to a Latin number.
+  price: z
+    .coerce.number({ message: "قیمت معتبر نیست" })
+    .int("قیمت باید عدد صحیح باشد")
+    .min(0, "قیمت معتبر نیست"),
   available: z.boolean(),
   // ONE image per item. `CreateItemDto.image` is `@IsNotEmpty()`: a fresh
   // upload arrives here as a File (the multipart interceptor rewrites the file
@@ -234,7 +240,11 @@ export const updateItemSchema = z.object({
   // the update DTO carries no length limit, so capping it client-side would
   // refuse a value the server accepts.
   description: z.string().optional(),
-  price: z.coerce.number().min(0, "قیمت معتبر نیست").optional(),
+  price: z.coerce
+    .number({ message: "قیمت معتبر نیست" })
+    .int("قیمت باید عدد صحیح باشد")
+    .min(0, "قیمت معتبر نیست")
+    .optional(),
   available: z.boolean().optional(),
   // A union because the wire accepts three states, all of them legitimate:
   // a File replaces the image, the item's current path string keeps it as-is,

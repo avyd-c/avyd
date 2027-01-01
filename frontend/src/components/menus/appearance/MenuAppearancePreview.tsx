@@ -30,6 +30,12 @@ interface MenuAppearancePreviewProps {
   items?: MenuPreviewItem[];
   /** Tighter spacing for the review step. */
   compact?: boolean;
+  /**
+   * The «سفارش» pill. The wizard review shows it (ordering lives there);
+   * the menu editor's appearance tab hides it because ordering is a plan
+   * capability, not part of the appearance being previewed.
+   */
+  showOrderAction?: boolean;
   className?: string;
 }
 
@@ -50,6 +56,7 @@ export function MenuAppearancePreview({
   categoryName,
   items,
   compact = false,
+  showOrderAction = true,
   className,
 }: MenuAppearancePreviewProps) {
   const resolved = resolveMenuAppearance({ theme, accent, cardStyle });
@@ -193,15 +200,17 @@ export function MenuAppearancePreview({
             <p className="truncate text-sm font-bold">{menuName}</p>
             <p className="truncate text-xs opacity-70">منوی آنلاین</p>
           </div>
-          <span
-            className="shrink-0 rounded-full px-2 py-1 text-xs font-semibold"
-            style={{
-              backgroundColor: resolved.accentHex,
-              color: resolved.accentOnHex,
-            }}
-          >
-            سفارش
-          </span>
+          {showOrderAction && (
+            <span
+              className="shrink-0 rounded-full px-2 py-1 text-xs font-semibold"
+              style={{
+                backgroundColor: resolved.accentHex,
+                color: resolved.accentOnHex,
+              }}
+            >
+              سفارش
+            </span>
+          )}
         </div>
 
         <div className="space-y-1.5">

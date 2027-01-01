@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { cerateItemInput, cerateItemSchema, cerateItemValues } from "../schemas";
@@ -73,6 +73,15 @@ export function AddItemForm({
   const menuDefaultLanguage = useAppSelector(
     (state) => state.menu.menu?.defaultLanguage ?? DEFAULT_MENU_LANGUAGE
   );
+  // The row check needs each material's base unit, not just the section's
+  // unset-on-load normalization — submitting before the warehouse list
+  // settles must not leak a cross-family unit to the server.
+  const inventoryItems = useAppSelector((state) => state.inventory.items);
+  const itemsById = useMemo(
+    () =>
+      new Map(inventoryItems.map((item) => [item._id, { baseUnit: item.baseUnit }])),
+    [inventoryItems]
+  );
 
   // Upload progress is per-request, and the slice has one shared `pending`
   // flag — so it is local state, not a slice field (CONVENTIONS-frontend.md).
@@ -123,7 +132,9 @@ export function AddItemForm({
     // Recipe rows are not part of the zod schema, so they are validated here
     // and the first bad row is named before anything leaves the browser.
     const inlineRecipe = recipeEnabled ? toRecipePayload(recipe) : undefined;
-    const recipeProblem = recipeEnabled ? recipeDraftError(recipe) : null;
+    const recipeProblem = recipeEnabled
+      ? recipeDraftError(recipe, itemsById)
+      : null;
     if (recipeProblem) {
       setRecipeError(recipeProblem);
       return;

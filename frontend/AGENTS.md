@@ -757,3 +757,41 @@ copy this file's utilities (§§1–4), not the kit's CSS.
 - **Cafe/espresso validation.** Espresso + cream + caramel confirms §0.2:
   espresso CTA (`src/components/Button.tsx`), cream/beige surfaces, dark-roast
   dashboard neutrals (`#241811 / #1a110c`) and caramel data accents.
+
+## 11. Menu editor (`/dashboard/menus/[id]`) — mobile redesign
+
+The edit page is a tabbed shell, not one long form: **محتوا** (default),
+**ظاهر**, **زبان‌ها**, **تنظیمات** (`?tab=` on the same route, Back/Forward
+restores the tab). There is no global save: each section saves only its own
+fields (`POST /menu/update` partial bodies), the content tab writes
+categories/items immediately through their own thunks, and the item/recipe
+editors are full-page portal overlays (`MenuEditorShell`, focus-trapped,
+footer as a layout member) whose back action is dirty-guarded. The wizard
+(`/dashboard/menu/create`) keeps its modal + draft flow untouched and shares
+only the field components.
+
+- Dirty math per section lives in `features/menu/menu-editor-dirty.ts`
+  (normalized comparisons: language order is meaningless, blank translation
+  rows are not a change, an empty slug box means "keep"); the page seeds
+  each form once per menu and re-seeds only when clean or exactly submitted.
+- Content list (`components/menus/MenuContentList.tsx`): categories start
+  collapsed, search (`libs/search-text.ts`: ي/ك, ZWNJ, digit scripts,
+  tatweel) auto-opens matches, row body edits, «رسپی» is a text button,
+  deletes live in ops menus and apply only after the server confirms.
+- Item editor (`features/menu/forms/ItemEditor.tsx`): name → price
+  (تومان) → موجود در منو → description → image (current vs replacement is
+  stated, never an implicit delete — the wire has no remove-image action) →
+  translations accordion → station under «تنظیمات بیشتر».
+- Recipe (`features/inventory/forms/RecipeForm.tsx` + `recipe-units.ts`):
+  only same-family units are selectable (backend rejects cross-family with
+  `inventory.unit_mismatch`); a legacy incompatible row keeps its quantity,
+  shows the row error, and blocks the save; an unchanged recipe cannot be
+  re-saved (no duplicate version); a network-quiet save is «نامشخص» and
+  re-reads instead of retrying. Registered cost is the versions snapshot
+  (`totalCostAtSave`), never the live FIFO estimate.
+- Appearance preview is the dashboard-side `MenuAppearancePreview` with
+  `showOrderAction={false}` and a «پیش‌نمایش تغییرات ثبت‌نشده» badge while
+  dirty; the header «منوی عمومی» always opens the server slug. Bulk
+  translation (`TranslateMenuCard`) is a direct write of empty fields on
+  the server, so it confirms before run and is disabled while the
+  languages/settings sections hold unsaved edits.
