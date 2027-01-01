@@ -1,8 +1,17 @@
 import type { MetadataRoute } from "next";
 import { publishedHelpArticles, helpHref } from "@/features/help/registry";
 import { INDEXABLE_STATIC_PATHS, canonicalUrl } from "@/features/seo/policy";
+import { getBlogSitemapEntries } from "@/features/blog/server-api";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+/**
+ * The sitemap is generated per request: blog entries come live from the
+ * backend (force-dynamic, no cache). A backend outage throws
+ * `BlogUnavailableError` out of the sitemap route instead of emitting a
+ * partial 200 XML that would silently drop published articles.
+ */
+export const dynamic = "force-dynamic";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages: MetadataRoute.Sitemap = INDEXABLE_STATIC_PATHS.map(
     (p) => ({
       url: canonicalUrl(p),
@@ -29,5 +38,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
     })),
   ];
 
-  return [...staticPages, ...helpPages];
+  // Blog entries carry no priority/changeFrequency: freshness comes from
+  // the backend's lastmod alone. The /blog index itself joins only once
+  // there is indexable blog content (a disabled/empty blog lists nothing).
+  const blogEntries = await getBlogSitemapEntries();
+  const blogPages: MetadataRoute.Sitemap = [
+    ...(blogEntries.length > 0 ? [{ url: canonicalUrl("/blog") }] : []),
+    ...blogEntries.map((entry) => ({
+      url: canonicalUrl(entry.path),
+      lastModified: entry.lastmod ?? undefined,
+    })),
+  ];
+
+  return [...staticPages, ...helpPages, ...blogPages];
 }

@@ -285,6 +285,8 @@ enum AuditTarget {
   waitlist
   // #209: a marketing campaign's send.
   campaign
+  // Blog platform: editorial writes target the blog entities.
+  blog
 }
 
 // #229: the data-retention categories an owner can configure. One PostgreSQL
@@ -2281,4 +2283,206 @@ model Rating {
   @@unique([itemId, deviceId])
   @@index([itemId, visible])
   @@map("ratings")
+}
+
+// ─── Blog platform ──────────────────────────────────────────────────────────
+//
+// Platform-level editorial content (not tenant-scoped): posts move through
+// immutable revisions (draft → in_review → approved) and only an approved
+// revision can be published. `BlogPost` denormalises the published pointers
+// (`publishedRevisionId`, `publishedCategoryId`, `publishedIndexingPolicy`)
+// so the public list, counts and sitemap never have to join the revision
+// history. Slugs are first-class rows: exactly one `active` row per entity
+// serves it, and the `history` rows keep old URLs redirecting.
+
+enum BlogPostState {
+  draft
+  published
+}
+
+enum BlogRevisionReviewState {
+  draft
+  in_review
+  approved
+}
+
+enum BlogIndexingPolicy {
+  index
+  noindex
+}
+
+enum BlogCategoryState {
+  draft
+  published
+}
+
+enum BlogSlugScope {
+  article
+  category
+}
+
+enum BlogSlugKind {
+  active
+  history
+}
+
+enum BlogAssetState {
+  staged
+  active
+}
+
+model BlogPost {
+  id String @id @default(uuid()) @db.Uuid
+
+  state BlogPostState @default(draft)
+
+  workingRevisionId String?       @unique @db.Uuid
+  workingRevision   BlogRevision? @relation("BlogPostWorkingRevision", fields: [workingRevisionId], references: [id], onDelete: SetNull)
+
+  publishedRevisionId String?       @unique @db.Uuid
+  publishedRevision   BlogRevision? @relation("BlogPostPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: SetNull)
+
+  // Denormalised at publish/unpublish: counts and the sitemap read this,
+  // never the revision history.
+  publishedCategoryId String?       @db.Uuid
+  publishedCategory   BlogCategory? @relation("BlogPostPublishedCategory", fields: [publishedCategoryId], references: [id], onDelete: SetNull)
+
+  publishedIndexingPolicy BlogIndexingPolicy?
+
+  firstPublishedAt          DateTime? @db.Timestamptz(3)
+  lastPublicContentChangeAt DateTime? @db.Timestamptz(3)
+  version                   Int       @default(1)
+  lastPublishIdempotencyKey String?
+  // Plain column, no FK: the creating platform user may be removed while
+  // the published history stays readable.
+  createdBy                 String    @db.Uuid
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  revisions BlogRevision[] @relation("BlogRevisionPost")
+  slugs     BlogSlug[]
+
+  @@index([state, firstPublishedAt(sort: Desc), id(sort: Desc)])
+  @@index([publishedCategoryId, state])
+  @@map("blog_posts")
+}
+
+model BlogRevision {
+  id String @id @default(uuid()) @db.Uuid
+
+  postId String   @db.Uuid
+  post   BlogPost @relation("BlogRevisionPost", fields: [postId], references: [id], onDelete: Cascade)
+
+  revisionNo           Int
+  title                String
+  excerpt              String
+  bodyMarkdown         String
+  contentSchemaVersion Int    @default(1)
+
+  seoTitle       String?
+  seoDescription String?
+
+  indexingPolicy BlogIndexingPolicy @default(index)
+  noindexReason  String?
+
+  primaryCategoryId String       @db.Uuid
+  primaryCategory   BlogCategory @relation(fields: [primaryCategoryId], references: [id], onDelete: Restrict)
+
+  authorProfileId String            @db.Uuid
+  authorProfile   BlogAuthorProfile @relation(fields: [authorProfileId], references: [id], onDelete: Restrict)
+
+  coverAssetId String?    @db.Uuid
+  coverAsset   BlogAsset? @relation(fields: [coverAssetId], references: [id], onDelete: SetNull)
+  coverAlt     String     @default("")
+
+  reviewState BlogRevisionReviewState @default(draft)
+  approvedAt  DateTime?               @db.Timestamptz(3)
+  approvedBy  String?
+
+  createdBy String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  workingForPost   BlogPost? @relation("BlogPostWorkingRevision")
+  publishedForPost BlogPost? @relation("BlogPostPublishedRevision")
+
+  @@unique([postId, revisionNo])
+  @@index([primaryCategoryId])
+  @@index([authorProfileId])
+  @@index([coverAssetId])
+  @@map("blog_revisions")
+}
+
+model BlogCategory {
+  id String @id @default(uuid()) @db.Uuid
+
+  name        String
+  description String            @default("")
+  state       BlogCategoryState @default(draft)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  revisions BlogRevision[]
+  slugs     BlogSlug[]
+  posts     BlogPost[]     @relation("BlogPostPublishedCategory")
+
+  @@map("blog_categories")
+}
+
+model BlogAuthorProfile {
+  id String @id @default(uuid()) @db.Uuid
+
+  displayName   String
+  bio           String?
+  avatarAssetId String?    @db.Uuid
+  avatarAsset   BlogAsset? @relation("BlogAuthorAvatar", fields: [avatarAssetId], references: [id], onDelete: SetNull)
+  isActive      Boolean    @default(true)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  revisions BlogRevision[]
+
+  @@map("blog_author_profiles")
+}
+
+model BlogAsset {
+  id String @id @default(uuid()) @db.Uuid
+
+  state     BlogAssetState @default(staged)
+  objectKey String         @unique
+  mime      String
+  byteSize  Int
+  width     Int
+  height    Int
+  createdBy String         @db.Uuid
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  coverRevisions BlogRevision[]
+  avatarProfiles BlogAuthorProfile[] @relation("BlogAuthorAvatar")
+
+  @@map("blog_assets")
+}
+
+model BlogSlug {
+  id String @id @default(uuid()) @db.Uuid
+
+  scope BlogSlugScope
+  slug  String
+  kind  BlogSlugKind
+
+  postId     String?       @db.Uuid
+  post       BlogPost?     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  categoryId String?       @db.Uuid
+  category   BlogCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([scope, slug])
+  @@index([postId])
+  @@index([categoryId])
+  @@map("blog_slugs")
 }

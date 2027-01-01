@@ -116,6 +116,10 @@ services:
       S3_SECRET_KEY: minioadmin123
       S3_FORCE_PATH_STYLE: "true"
       MEDIA_MAX_BYTES_PER_OWNER: ${DEV_MEDIA_MAX_BYTES_PER_OWNER:-}
+      # Blog: private editorial assets (never under served /app/uploads).
+      BLOG_ASSET_DIR: /app/blog-uploads
+      BLOG_PUBLISHER_USER_IDS: ""
+      BLOG_PUBLIC_ENABLED: "true"
     volumes:
       # Live source; named volume keeps container deps intact across mounts.
       - ./backend:/app
@@ -129,6 +133,7 @@ services:
       # Uploads stay in a named volume (mirrors production `uploads-data` but
       # keeps dev bytes out of the production volume).
       - uploads-dev-data:/app/uploads
+      - blog-uploads-dev-data:/app/blog-uploads
     networks:
       - app
     depends_on:
@@ -295,4 +300,5 @@ volumes:
   frontend-dev-next:
   # Dev uploads (mirrors production `uploads-data`, kept separate).
   uploads-dev-data:
+  blog-uploads-dev-data:
   minio-dev-data:

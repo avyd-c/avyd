@@ -172,8 +172,17 @@ services:
       # Storage quota (bytes per owner). Empty = unlimited. The plan seeder
       # (subscription) overrides this with per-plan storageBytes when set.
       MEDIA_MAX_BYTES_PER_OWNER: ${MEDIA_MAX_BYTES_PER_OWNER:-}
+      # ── Blog (public editorial) ─────────────────────────────────────────
+      # Private asset dir: staged files must never sit under the publicly
+      # served /app/uploads tree. BLOG_PUBLISHER_USER_IDS (comma-separated
+      # platform-admin user ids) restricts approve/publish-class actions;
+      # empty = any platform admin (every action is audited).
+      BLOG_ASSET_DIR: /app/blog-uploads
+      BLOG_PUBLISHER_USER_IDS: ${BLOG_PUBLISHER_USER_IDS:-}
+      BLOG_PUBLIC_ENABLED: ${BLOG_PUBLIC_ENABLED:-true}
     volumes:
       - uploads-data:/app/uploads
+      - blog-uploads-data:/app/blog-uploads
     networks:
       - app
     depends_on:
@@ -203,6 +212,8 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
         # Build-time switch: false (default) never renders fabricated numbers.
         NEXT_PUBLIC_ASSISTANT_DEMO: ${NEXT_PUBLIC_ASSISTANT_DEMO:-false}
+        # Baked into the /blog-media rewrite at build time (see frontend/Dockerfile).
+        INTERNAL_API_URL: http://backend:${PORT:-5000}
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -347,4 +358,5 @@ volumes:
   postgres-data:
   redis-data:
   uploads-data:
+  blog-uploads-data:
   minio-data:

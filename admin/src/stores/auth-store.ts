@@ -6,6 +6,7 @@ import { useUsersStore } from "./users-store";
 import { useCouponsStore } from "./coupons-store";
 import { useSubscriptionsStore } from "./subscriptions-store";
 import { usePlansStore } from "./plans-store";
+import { useBlogStore } from "./blog-store";
 
 export interface AuthUser {
   _id: string;
@@ -79,6 +80,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       error: null,
     });
     usePlansStore.setState({ plans: [], pending: false, error: null });
+    useBlogStore.getState().resetBlog();
   },
 
   async logout() {

@@ -97,6 +97,7 @@ export default function MainFooter() {
                   { href: "/", label: "صفحه اصلی" },
                   { href: "/features", label: "امکانات" },
                   { href: "/help", label: "راهنمای استفاده" },
+                  { href: "/blog", label: "وبلاگ" },
                   { href: "/pricing", label: "تعرفه‌ها" },
                   { href: "/contact", label: "تماس با ما" },
                   { href: "/about", label: "درباره ما" },

@@ -83,8 +83,8 @@ export const ADMIN_LINKS: AdminNavLink[] = [
   },
   {
     href: "/content",
-    label: "محتوا",
-    description: "مدیریت اطلاعیه‌ها و بنرها",
+    label: "وبلاگ",
+    description: "مدیریت مقالات و محتوای وبلاگ",
     section: "سیستم",
     icon: FileText,
   },

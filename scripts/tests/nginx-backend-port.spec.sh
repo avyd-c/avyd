@@ -38,7 +38,7 @@ placeholders="$(grep -v '^[[:space:]]*#' "$SNIPPET" | grep -Fc '${' || true)"
 # 2. Per-request DNS and the `set`-before-`rewrite` ordering survive.
 grep -Fxq 'resolver 127.0.0.11 valid=10s ipv6=off;' "$CONF" \
   && ok 'per-request resolver preserved' || bad 'per-request resolver lost'
-[ "$(grep -Fc 'proxy_pass $upstream_backend;' "$SNIPPET")" -eq 3 ] \
+[ "$(grep -Fc 'proxy_pass $upstream_backend;' "$SNIPPET")" -eq 4 ] \
   && ok 'variable proxy_pass preserved on all backend locations' \
   || bad 'variable proxy_pass missing on a backend location'
 # A server-level `set` runs before every location's rewrite phase; it must be
@@ -145,8 +145,8 @@ else
     }
     { print }
   ' "$TMP/default-6000.conf" >"$TMP/effective-6000.conf"
-  [ "$(grep -Fc 'proxy_pass $upstream_backend;' "$TMP/effective-6000.conf")" -eq 3 ] \
-    && ok 'Nginx variables survive envsubst (3 backend proxy_pass in effective config)' \
+  [ "$(grep -Fc 'proxy_pass $upstream_backend;' "$TMP/effective-6000.conf")" -eq 4 ] \
+    && ok 'Nginx variables survive envsubst (4 backend proxy_pass in effective config)' \
     || bad 'envsubst ate Nginx variables'
   [ "$(grep -Fc 'set $upstream_backend http://backend:6000;' "$TMP/effective-6000.conf")" -eq 1 ] \
     && ok 'effective config has exactly one backend target' \
@@ -170,7 +170,7 @@ else
   grep -Fq 'http://backend:5000' "$TMP/tls-effective-6000.conf" \
     && bad 'hardcoded backend:5000 in TLS effective config' \
     || ok 'no hardcoded backend:5000 in TLS effective config'
-  [ "$(grep -Fc 'proxy_pass $upstream_backend;' "$TMP/tls-effective-6000.conf")" -eq 6 ] \
+  [ "$(grep -Fc 'proxy_pass $upstream_backend;' "$TMP/tls-effective-6000.conf")" -eq 8 ] \
     && ok 'TLS effective config proxies every backend location on both servers' \
     || bad 'TLS effective config lost a backend proxy_pass'
   [ "$(grep -Fc 'set $upstream_backend http://backend:6000;' "$TMP/tls-effective-6000.conf")" -eq 2 ] \

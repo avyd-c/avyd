@@ -38,6 +38,7 @@ const NAMESPACES = [
   'table',
   'kitchen',
   'campaign',
+  'blog',
 ] as const;
 
 const KEY_RE = new RegExp(

@@ -2,14 +2,14 @@
 
 <div dir="rtl">
 
-جدول کامل مسیرها، استخراج‌شده از **۳۹ کنترلر** در `backend/src/**/*.controller.ts`.
-آخرین بازبینی: **۲۰۲۶-۱۲-۳۰** — **۲۲۸ مسیر**.
+جدول کامل مسیرها، استخراج‌شده از **۴۱ کنترلر** در `backend/src/**/*.controller.ts`.
+آخرین بازبینی: **۲۰۲۷-۰۱-۰۱** — **۲۵۴ مسیر** (۲۲۹ مسیر پیشین + ۲۵ مسیر `blog`).
 
 > این جدول از خود کنترلرها بازسازی شده است و بخش‌های `audit`, `complaint`, `ratings`,
 > `recommendations`, `reports` و `messaging` را هم دارد. مرجع نهایی خود کنترلرهاست؛
 > اگر جایی اختلاف دیدید، کنترلر درست است. برای بازشماری:
 > `grep -rnoE '@(Get|Post|Put|Patch|Delete)\(' backend/src --include='*.controller.ts' | wc -l`
-> (خروجی امروز: ۲۲۸).
+> (خروجی امروز: ۲۵۴).
 
 > بخش `subscription` با کنترلر همگام است (تاریخچه، خرید/تأیید و اعتبارسنجی تخفیف؛
 > دوره‌های ۱/۶/۱۲ ماهه). مسیرهای `cancel` و `renew` طبق تصمیم محصول (2026-12-12) حذف
@@ -363,6 +363,7 @@
 | `/assistant/conversations` | POST | JWT · owner/admin | ۲۰/دقیقه |
 | `/assistant/conversations/:id` | GET | JWT · owner/admin | — |
 | `/assistant/conversations/:id` | DELETE | JWT · owner/admin | ۲۰/دقیقه |
+| `/assistant/admin/metrics` | GET | JWT (`admin`) | — |
 
 ## `employee` — `/employee`
 
@@ -599,6 +600,58 @@
 
 ---
 
+## `blog` — وبلاگ عمومی `/blog` روی فرانت + تحریریه در `/admin/blog`
+
+> وبلاگِ محتوای رسمی پلتفرم است (نه ابزار انتشار فروشندگان). نسخهٔ کاری و منتشرشده
+> مستقل‌اند: هر ذخیره یک `BlogRevision` تازه می‌سازد و فقط نسخهٔ تأییدشده
+> (`approved`) با انتشار عمومی می‌شود. خواندن عمومی فقط از نسخهٔ منتشرشده است؛
+> پیش‌نویس و آرشیو ۴۰۴ می‌گیرند. همهٔ مسیرهای ادمین `admin` پلتفرم می‌خواهند؛
+> عملیات publish-class (تأیید/انتشار/لغو انتشار/تغییر نامک/تغییر وضعیت دسته)
+> در صورت تنظیم `BLOG_PUBLISHER_USER_IDS` فقط برای شناسه‌های فهرست‌شده مجاز است
+> (پیش‌فرض خالی = هر ادمین پلتفرم، با ثبت audit). رسانهٔ تحریریه در مسیر خصوصی
+> جدا از `/uploads` ذخیره می‌شود و فقط‌وقتی عمومی است که در نسخهٔ منتشرشده
+> ارجاع شده باشد؛ از بیرون با `/blog-media/:id` (Nginx) سرو می‌شود.
+> فرانت این API را فقط سمت سرور (بدون کوکی) می‌خواند: `/blog`،
+> `/blog/articles/:slug` و `/blog/category/:slug`. با `BLOG_PUBLIC_ENABLED=false`
+> مسیرهای عمومی ۴۰۴ می‌دهند ولی API ادمین کار می‌کند.
+
+### عمومی — `/blog/public` (بدون گارد احراز؛ throttle فعال ۳۰۰/دقیقه)
+
+| مسیر | متد | گارد | یادداشت |
+| --- | --- | --- | --- |
+| `/blog/public/articles` | GET | عمومی | فهرست منتشرشده؛ صفحه‌بندی ثابت ۱۲تایی (`page`)؛ صفحهٔ خارج از بازه (غیر از صفحهٔ اول خالی) ۴۰۴ |
+| `/blog/public/articles/:slug` | GET | عمومی | `{kind:'article',...}` یا برای نامک تاریخی `{kind:'redirect',target}` (فرانت ۳۰۸ می‌سازد)؛ پیش‌نویس/ناموجود ۴۰۴ |
+| `/blog/public/categories` | GET | عمومی | فقط دسته‌های آماده: منتشرشده + دست‌کم ۳ مقالهٔ منتشرشده |
+| `/blog/public/categories/:slug` | GET | عمومی | جزئیات دسته + فهرست صفحه‌بندی‌شده + پرچم `indexable`؛ دستهٔ منتشرشدهٔ کم‌محتوا ۲۰۰ با `indexable:false`؛ دستهٔ پیش‌نویس/نامک تاریخی |
+| `/blog/public/sitemap` | GET | عمومی | projection سبک URLهای canonical قابل ایندکس (مقاله‌های index + دسته‌های آماده) با `lastmod` تغییر عمومی واقعی |
+| `/blog/public/media/:assetId` | GET | عمومی | استریم تصویر فقط اگر در نسخهٔ منتشرشده ارجاع شده باشد؛ وگرنه ۴۰۴ |
+
+### ادمین — `/admin/blog` (JWT + نقش `admin` + throttle در همهٔ مسیرها)
+
+| مسیر | متد | گارد | یادداشت |
+| --- | --- | --- | --- |
+| `/admin/blog/articles` | GET | JWT (`admin`) | فهرست تحریریه با جست‌وجو/فیلتر وضعیت؛ نسخهٔ کاری و عمومی جدا |
+| `/admin/blog/articles/:id` | GET | JWT (`admin`) | جزئیات کامل + تاریخچهٔ نسخه‌ها + وضعیت بازبینی هر نسخه |
+| `/admin/blog/articles/create` | POST | JWT (`admin`) | ساخت مقاله + نسخهٔ اول + نامک فعال (یکتایی فعال+تاریخی) |
+| `/admin/blog/articles/:id/update` | POST | JWT (`admin`) | ذخیرهٔ نسخهٔ کاری تازه با `expectedVersion` (تعارض → ۴۰۹)؛ نسخهٔ منتشرشده دست نمی‌خورد |
+| `/admin/blog/articles/:id/submit` | POST | JWT (`admin`) | `draft → in_review` برای یک `revisionId` مشخص |
+| `/admin/blog/articles/:id/approve` | POST | JWT (`admin`) + publish-class | `in_review → approved` |
+| `/admin/blog/articles/:id/publish` | POST | JWT (`admin`) + publish-class | انتشار نسخهٔ تأییدشده در تراکنش + audit؛ `idempotencyKey` اختیاری (تکرار همان کلید = پاسخ قبلی) |
+| `/admin/blog/articles/:id/unpublish` | POST | JWT (`admin`) + publish-class | خروج از انتشار با دلیل؛ وضعیت `draft` و pointers دسته/ایندکس پاک می‌شوند (خواندن عمومی state-gated است)، تاریخچهٔ نسخه‌ها و نامک‌ها می‌مانند |
+| `/admin/blog/articles/:id/change-slug` | POST | JWT (`admin`) + publish-class | نامک قبلی تاریخی می‌شود و به مقصد نهایی هدایت می‌شود (بدون زنجیره)؛ بازگشت به نامک تاریخیِ خود مقاله مجاز است |
+| `/admin/blog/articles/:id/restore` | POST | JWT (`admin`) | کپی یک نسخهٔ قدیمی به نسخهٔ کاری تازه (بازبینی/انتشار صریح لازم است) |
+| `/admin/blog/assets/upload` | POST | JWT (`admin`) | آپلود multipart محدود (JPEG/PNG/WebP، ≤۵MB، ≤۲۰MP، بازکدگذاری WebP و حذف EXIF) به فضای خصوصی |
+| `/admin/blog/assets/:id/preview` | GET | JWT (`admin`) | پیش‌نمایش خصوصی رسانهٔ staged با `Cache-Control: private, no-store` |
+| `/admin/blog/authors` | GET | JWT (`admin`) | نام‌های نمایشی نویسندگان (بدون هویت حساب) |
+| `/admin/blog/authors/create` | POST | JWT (`admin`) | ساخت نویسندهٔ نمایشی |
+| `/admin/blog/authors/:id/update` | POST | JWT (`admin`) | تغییر اطلاعات مؤثر روی مقالهٔ زنده publish-class است |
+| `/admin/blog/categories` | GET | JWT (`admin`) | دسته‌ها با وضعیت داخلی |
+| `/admin/blog/categories/create` | POST | JWT (`admin`) | ساخت دسته + نامک فعال |
+| `/admin/blog/categories/:id/update` | POST | JWT (`admin`) | تغییر نام/توضیح؛ انتشار دسته publish-class است |
+| `/admin/blog/categories/:id/change-slug` | POST | JWT (`admin`) + publish-class | همان قواعد نامک مقاله |
+
+---
+
 ## دسترسی کارمند بر پایهٔ Capability (#258)
 
 برای توکن کارمند، مسیرهای زیر capability می‌خواهند (مالک/ادمین همیشه مجاز است؛ scope صندوق هم
@@ -636,7 +689,7 @@
 | `purchase-order` | ۸ |
 | `inventory-count` | ۸ |
 | `media` | ۷ |
-| `assistant` | ۶ |
+| `assistant` | ۷ |
 | `employee` + `cash-register` + `shift` | ۱۷ |
 | `push` | ۳ |
 | `devices` | ۲ |
@@ -655,7 +708,11 @@
 | `campaign` | ۱۱ |
 | `reports` | ۳ |
 | healthcheck (`/`، `/health/ready` و `/health/metrics`) | ۳ |
-| **جمع** | **۲۲۸** |
+| `blog` | ۲۵ |
+| **جمع** | **۲۵۴** |
+>
+> جمع ردیف‌ها با خروجی دستور بازشماری یکی است (۲۵۴)؛ بازبینی ۲۰۲۷-۰۱-۰۱ ردیف
+> جاافتادهٔ `/assistant/admin/metrics` را هم اضافه کرد (۲۲۸ ← ۲۲۹ پیش از blog).
 
 ## به‌روزرسانی
 

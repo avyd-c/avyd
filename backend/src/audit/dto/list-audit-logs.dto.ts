@@ -92,6 +92,18 @@ export const AUDIT_ACTIONS = [
   // failed rows audits `campaign.send_failed` instead.
   'campaign.sent',
   'campaign.send_failed',
+  // Blog editorial writes. Like the tenant actions above, each code reuses
+  // an i18n message key (the publish/unpublish/slug/restore and
+  // category/author lifecycle messages) so both locales resolve it.
+  'blog.publish',
+  'blog.unpublish',
+  'blog.change_slug',
+  'blog.restore',
+  'blog.category_create',
+  'blog.category_update',
+  'blog.category_change_slug',
+  'blog.author_create',
+  'blog.author_update',
   `${ASSISTANT_ACTION_PREFIX}.price_update`,
   `${ASSISTANT_ACTION_PREFIX}.menu_item`,
   `${ASSISTANT_ACTION_PREFIX}.recipe_upsert`,
@@ -131,6 +143,8 @@ export const AUDIT_TARGETS = [
   'waitlist',
   // #209: a marketing campaign.
   'campaign',
+  // Blog platform editorial writes.
+  'blog',
 ] as const;
 export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 

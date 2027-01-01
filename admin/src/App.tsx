@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate } from "react-router-dom";
-import { FileText, LayoutDashboard, Settings } from "lucide-react";
+import { LayoutDashboard, Settings } from "lucide-react";
 import ToastContainer from "@/components/ToastContainer";
 import RequireAuth from "@/components/RequireAuth";
 import AdminLayout from "@/components/admin/AdminLayout";
@@ -13,13 +13,15 @@ import PlaceholderPage from "./pages/PlaceholderPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
 import AuditPage from "./pages/AuditPage";
 import AssistantMetricsPage from "./pages/AssistantMetricsPage";
+import BlogPage from "./pages/BlogPage";
+import BlogEditorPage from "./pages/BlogEditorPage";
 
 /**
  * Routes mirror frontend/src/app/dashboard/admin/* so migration is 1:1.
- * users/plans/subscriptions/coupons/analytics/audit are wired; dashboard is an
- * overview of links, content/settings stay clean placeholders until a
- * backend scope lands (see docs/TODO.md phase 2). /login is public;
- * every other route sits behind the admin role guard.
+ * users/plans/subscriptions/coupons/analytics/audit/blog are wired; dashboard
+ * and settings stay clean placeholders until a backend scope lands (see
+ * docs/TODO.md phase 2). /login is public; every other route sits behind the
+ * admin role guard.
  */
 export default function App() {
   return (
@@ -53,16 +55,9 @@ export default function App() {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/assistant-metrics" element={<AssistantMetricsPage />} />
           <Route path="/audit" element={<AuditPage />} />
-          <Route
-            path="/content"
-            element={
-              <PlaceholderPage
-                title="مدیریت محتوا"
-                description="بک‌اند مستقلی برای محتوای سراسری وجود ندارد؛ مدیای فعلی فروشنده‌محور است. وقتی اسکاپ محتوا مشخص شد، این بخش با فرم واقعی ساخته می‌شود — بدون ماک و عدد نمایشی."
-                icon={FileText}
-              />
-            }
-          />
+          <Route path="/content" element={<BlogPage />} />
+          <Route path="/content/new" element={<BlogEditorPage />} />
+          <Route path="/content/:id" element={<BlogEditorPage />} />
           <Route
             path="/settings"
             element={
