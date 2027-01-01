@@ -7,6 +7,7 @@ import {
   countCanDelete,
   countCanEdit,
   countCanSubmit,
+  countedLineCount,
   countIsComplete,
   countLineInputValue,
   countProgress,
@@ -71,7 +72,7 @@ const items = [
 describe("status vocabulary", () => {
   it("labels every status", () => {
     expect(inventoryCountStatusLabel("draft")).toBe("پیش‌نویس");
-    expect(inventoryCountStatusLabel("counted")).toBe("شمارش‌شده");
+    expect(inventoryCountStatusLabel("counted")).toBe("ارسال‌شده برای تأیید");
     expect(inventoryCountStatusLabel("approved")).toBe("تأییدشده");
     expect(inventoryCountStatusLabel("cancelled")).toBe("لغوشده");
     expect(inventoryCountStatusLabel("other")).toBe("other");
@@ -98,6 +99,18 @@ describe("progress and completeness", () => {
         })
       )
     ).toBe(100);
+  });
+
+  it("counts the lines carrying a quantity, zero included", () => {
+    expect(countedLineCount(count().lines)).toBe(0);
+    expect(countedLineCount([])).toBe(0);
+    expect(
+      countedLineCount([
+        countLine({ countedQty: 0, variance: 0 }),
+        countLine({ id: "cl2" }),
+        countLine({ id: "cl3", countedQty: 3, variance: 1 }),
+      ])
+    ).toBe(2);
   });
 
   it("is complete only when every line is counted", () => {
@@ -225,8 +238,8 @@ describe("buildCreateInventoryCountBody", () => {
     });
     expect(result.body).toBeNull();
     expect(result.lineErrors).toEqual({
-      1: "این آیتم در فهرست تکراری است",
-      2: "آیتم انتخاب‌شده در انبار پیدا نشد",
+      1: "این کالا در فهرست تکراری است",
+      2: "کالای انتخاب‌شده در انبار پیدا نشد",
       3: "مقدار شمارش‌شده معتبر نیست",
     });
     expect(result.generalError).toBe("ردیف‌های مشخص‌شده را اصلاح کنید");

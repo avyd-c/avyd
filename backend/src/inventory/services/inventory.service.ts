@@ -164,6 +164,26 @@ export interface ImportManyResult {
 const BARE_I18N_KEY = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+$/i;
 
 /**
+ * Normalizes an item-search term before it reaches the Prisma `contains`.
+ * Item names are stored with the Persian glyphs, but a search typed on an
+ * Arabic keyboard carries ي (U+064A) / ك (U+0643) instead of ی (U+06CC) /
+ * ک (U+06A9), and may carry tatweel (U+0640) or loose spacing. Mapping those
+ * variants onto the stored forms is what makes «يوسف كريمـ» find «یوسف کریم».
+ * An all-whitespace / all-tatweel term normalizes to `''`, which the caller
+ * treats as no filter at all.
+ */
+function normalizeItemSearch(term: string): string {
+  // Escapes pin the codepoints: the Arabic and Persian glyphs are visually
+  // near-identical, so literals here could silently match the wrong script.
+  return term
+    .replace(/\u064A/g, '\u06CC')
+    .replace(/\u0643/g, '\u06A9')
+    .replace(/\u0640/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * A failed import row carries a bare i18n key. HTTP exceptions already carry
  * one (`inventory.item_not_found`, …); unit-conversion failures map to their
  * own key so a mistyped unit is distinguishable from a bad quantity.
@@ -540,8 +560,11 @@ export class InventoryService {
       isDeleted: false,
     };
     if (!query.includeInactive) where.isActive = true;
-    if (query.search)
-      where.name = { contains: query.search.trim(), mode: 'insensitive' };
+    // The guard stays on the normalized value: a term that is only padding
+    // or tatweel normalizes to empty and applies no name filter, exactly
+    // like an omitted search.
+    const search = query.search ? normalizeItemSearch(query.search) : '';
+    if (search) where.name = { contains: search, mode: 'insensitive' };
     if (query.lowStock) {
       // Column-to-column comparison is not expressible through the query
       // builder without a schema preview flag, so the ids are selected with a
@@ -1914,9 +1937,17 @@ export class InventoryService {
         // stock would still surface in expiry alerts and reports (#24).
         item: { isDeleted: false },
       },
+      include: { item: { select: { name: true, baseUnit: true } } },
       orderBy: { expiryDate: 'asc' },
     });
-    return withWireIds(batches);
+    // Flatten the owning item to `itemName`/`itemBaseUnit` only: the nested
+    // `item` object must not leak onto the wire, and a batch whose item is
+    // somehow absent still surfaces with nulls instead of breaking the list.
+    return batches.map(({ item, ...rest }) => ({
+      ...withWireId(rest),
+      itemName: item?.name ?? null,
+      itemBaseUnit: item?.baseUnit ?? null,
+    }));
   }
 
   async getTransactions(

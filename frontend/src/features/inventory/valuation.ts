@@ -32,6 +32,11 @@ export function sortValuationLines(
   );
 }
 
+/** Whether a share bar is worth drawing at all: a real, positive total. */
+export function showValuationShare(total: number): boolean {
+  return Number.isFinite(total) && total > 0;
+}
+
 /** One row's share of the tenant total as a 0-100 integer bar width. */
 export function valuationShare(value: number, total: number): number {
   if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) return 0;

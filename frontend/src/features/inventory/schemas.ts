@@ -1,4 +1,5 @@
 import z from "zod";
+import { normalizeDigits } from "@/libs/price";
 
 export const INVENTORY_UNITS = ["kg", "g", "liter", "ml", "عدد"] as const;
 export type InventoryUnit = (typeof INVENTORY_UNITS)[number];
@@ -55,10 +56,10 @@ export const transactionTypeLabel = (type: string) =>
 const IMPORT_REASON_LABELS: Record<string, string> = {
   "inventory.invalid_quantity": "مقدار باید بزرگ‌تر از صفر باشد",
   "inventory.invalid_unit": "واحد انتخاب‌شده پشتیبانی نمی‌شود",
-  "inventory.unit_mismatch": "واحد با واحد این آیتم هم‌خوانی ندارد",
+  "inventory.unit_mismatch": "واحد با واحد این کالا هم‌خوانی ندارد",
   "inventory.invalid_price": "قیمت معتبر نیست",
   "inventory.invalid_date": "تاریخ معتبر نیست",
-  "inventory.item_not_found": "آیتم انبار پیدا نشد",
+  "inventory.item_not_found": "کالای انبار پیدا نشد",
   "inventory.no_fields_submitted": "داده‌ای برای ذخیره وجود نداشت",
 };
 
@@ -67,10 +68,34 @@ export const importReasonLabel = (reason?: string | null) =>
 
 // ------------------------------------------------------------ inventory item
 
+/**
+ * The create form's warning threshold: an untouched box (empty string,
+ * `null`, `undefined`, `NaN`) means «no threshold entered» and is omitted so
+ * the server applies its own default — while an entered `0` (Latin or
+ * Persian) stays an explicit zero. Entered text may be Persian digits with
+ * the Arabic decimal separator («۲٫۵»); `normalizeDigits` reduces it to a
+ * plain Latin number string first. `price.ts` only — importing `stock.ts`
+ * here would cycle (it imports the unit options from this module).
+ */
+const optionalMinStockSchema = z.preprocess(
+  (value: unknown) => {
+    if (value === null || value === undefined) return undefined;
+    if (typeof value === "number") {
+      return Number.isNaN(value) ? undefined : value;
+    }
+    if (typeof value === "string") {
+      const normalized = normalizeDigits(value);
+      return normalized === "" ? undefined : Number(normalized);
+    }
+    return value;
+  },
+  z.number().min(0, "حد هشدار موجودی منفی نباشد").optional(),
+);
+
 export const createInventoryItemSchema = z.object({
-  name: z.string().min(2, "نام آیتم حداقل ۲ حرف باشد").max(120),
+  name: z.string().trim().min(1, "نام کالا را وارد کنید").max(120),
   unit: z.enum(INVENTORY_UNITS, { message: "واحد معتبر انتخاب کنید" }),
-  minStock: z.coerce.number().min(0, "حداقل موجودی منفی نباشد").default(0),
+  minStock: optionalMinStockSchema,
   description: z.string().max(500).optional().default(""),
   allowNegative: z.boolean().default(false),
 });
@@ -80,7 +105,7 @@ export type CreateInventoryItemInput = z.input<typeof createInventoryItemSchema>
 
 export const updateInventoryItemSchema = z.object({
   itemId: z.string().min(1),
-  name: z.string().min(2, "نام آیتم حداقل ۲ حرف باشد").max(120).optional(),
+  name: z.string().trim().min(1, "نام کالا را وارد کنید").max(120).optional(),
   minStock: z.coerce.number().min(0).optional(),
   minStockUnit: z.enum(INVENTORY_UNITS).optional(),
   description: z.string().max(500).optional(),
@@ -189,9 +214,9 @@ export type SupplierInput = z.input<typeof supplierSchema>;
 
 export const importInventoryRowSchema = z.object({
   itemId: z.string().min(1).optional(),
-  name: z.string().min(2, "نام آیتم حداقل ۲ حرف باشد").max(120),
+  name: z.string().trim().min(1, "نام کالا را وارد کنید").max(120),
   unit: z.enum(INVENTORY_UNITS, { message: "واحد معتبر انتخاب کنید" }),
-  minStock: z.coerce.number().min(0, "حداقل موجودی منفی نباشد").optional(),
+  minStock: z.coerce.number().min(0, "حد هشدار موجودی منفی نباشد").optional(),
   minStockUnit: z.enum(INVENTORY_UNITS).optional(),
   description: z.string().max(500, "توضیحات حداکثر ۵۰۰ حرف باشد").optional(),
   allowNegative: z.boolean().optional(),

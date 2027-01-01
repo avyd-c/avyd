@@ -56,7 +56,7 @@ export const INVENTORY_COUNT_STATUS_OPTIONS: {
   label: string;
 }[] = [
   { id: "draft", label: "پیش‌نویس" },
-  { id: "counted", label: "شمارش‌شده" },
+  { id: "counted", label: "ارسال‌شده برای تأیید" },
   { id: "approved", label: "تأییدشده" },
   { id: "cancelled", label: "لغوشده" },
 ];
@@ -87,6 +87,13 @@ export function countProgress(count: InventoryCountType): number {
   if (total === 0) return 0;
   const done = count.lines.filter((line) => line.countedQty !== null).length;
   return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+}
+
+/** Lines that already carry a counted quantity (a counted `0` counts). */
+export function countedLineCount(
+  lines: readonly InventoryCountLineType[]
+): number {
+  return lines.filter((line) => line.countedQty !== null).length;
 }
 
 /** Whether every line has a counted quantity (what submit requires). */
@@ -241,17 +248,17 @@ export function buildCreateInventoryCountBody(input: {
 
   input.lines.forEach((line, index) => {
     if (!line.itemId) {
-      lineErrors[index] = "آیتم را انتخاب کنید";
+      lineErrors[index] = "کالا را انتخاب کنید";
       return;
     }
     if (seen.has(line.itemId)) {
-      lineErrors[index] = "این آیتم در فهرست تکراری است";
+      lineErrors[index] = "این کالا در فهرست تکراری است";
       return;
     }
     seen.add(line.itemId);
     const item = input.items.find((candidate) => candidate._id === line.itemId);
     if (!item) {
-      lineErrors[index] = "آیتم انتخاب‌شده در انبار پیدا نشد";
+      lineErrors[index] = "کالای انتخاب‌شده در انبار پیدا نشد";
       return;
     }
     const body: CreateInventoryCountLineBody = { itemId: line.itemId };

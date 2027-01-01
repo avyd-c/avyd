@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  showValuationShare,
   sortValuationLines,
   valuationShare,
   valuationTotal,
@@ -56,6 +57,17 @@ describe("valuationShare", () => {
     expect(valuationShare(200, 100)).toBe(100);
     expect(valuationShare(-5, 100)).toBe(0);
     expect(valuationShare(Number.NaN, 100)).toBe(0);
+  });
+});
+
+describe("showValuationShare", () => {
+  it("shows the share only for a finite, positive total", () => {
+    expect(showValuationShare(100)).toBe(true);
+    expect(showValuationShare(0.5)).toBe(true);
+    expect(showValuationShare(0)).toBe(false);
+    expect(showValuationShare(-5)).toBe(false);
+    expect(showValuationShare(Number.NaN)).toBe(false);
+    expect(showValuationShare(Infinity)).toBe(false);
   });
 });
 

@@ -4,17 +4,21 @@ import { unitShortLabel } from "./schemas";
 import {
   EXPIRY_SOON_DAYS,
   baseUnitLabel,
+  classifyStockSubmitFailure,
   daysUntilExpiry,
   expiryTone,
   formatBaseQuantity,
   formatFaDate,
   formatStockQty,
   fromBaseQuantity,
+  inventoryListHeading,
+  isStaleStockSnapshot,
   naturalUnitForBase,
+  nextBatchId,
   parseQtyInput,
   previewBaseQuantity,
   roundQty,
-  stockStatusLabel,
+  stockHealthBadge,
   stockTone,
   toBaseQuantity,
   unitCostForDisplay,
@@ -195,15 +199,6 @@ describe("unitCostForDisplay", () => {
   });
 });
 
-describe("stockStatusLabel", () => {
-  it("maps the tone to the Persian status word", () => {
-    expect(stockStatusLabel("danger")).toBe("ناموجود");
-    expect(stockStatusLabel("warning")).toBe("کم‌موجودی");
-    expect(stockStatusLabel("neutral")).toBe("مناسب");
-    expect(stockStatusLabel("success")).toBe("مناسب");
-  });
-});
-
 describe("unitShortLabel", () => {
   it("drops the Latin code from the input-unit label", () => {
     expect(unitShortLabel("kg")).toBe("کیلوگرم");
@@ -257,5 +252,151 @@ describe("formatFaDate", () => {
     expect(formatFaDate("2026-12-01T00:00:00.000Z")).toMatch(/[۰-۹]/);
     expect(formatFaDate(null)).toBe("—");
     expect(formatFaDate("not-a-date")).toBe("—");
+  });
+});
+
+describe("stockHealthBadge", () => {
+  it("flags negative stock with its own alarm, never the out badge", () => {
+    expect(stockHealthBadge({ currentStock: -1, minStock: 10 })).toEqual({
+      label: "موجودی منفی",
+      tone: "danger",
+    });
+    expect(stockHealthBadge({ currentStock: -0.5, minStock: 0 })).toEqual({
+      label: "موجودی منفی",
+      tone: "danger",
+    });
+  });
+
+  it("flags exactly zero as out, even when the minimum is zero", () => {
+    expect(stockHealthBadge({ currentStock: 0, minStock: 10 })).toEqual({
+      label: "ناموجود",
+      tone: "danger",
+    });
+    expect(stockHealthBadge({ currentStock: 0, minStock: 0 })).toEqual({
+      label: "ناموجود",
+      tone: "danger",
+    });
+  });
+
+  it("flags positive stock at or below the minimum as low", () => {
+    expect(stockHealthBadge({ currentStock: 4, minStock: 10 })).toEqual({
+      label: "کم‌موجودی",
+      tone: "warning",
+    });
+    expect(stockHealthBadge({ currentStock: 10, minStock: 10 })).toEqual({
+      label: "کم‌موجودی",
+      tone: "warning",
+    });
+  });
+
+  it("renders no badge above the minimum (never «مناسب»)", () => {
+    expect(stockHealthBadge({ currentStock: 11, minStock: 10 })).toBeNull();
+    expect(stockHealthBadge({ currentStock: 5, minStock: 0 })).toBeNull();
+  });
+
+  it("renders no badge for an unreadable quantity", () => {
+    expect(stockHealthBadge({ currentStock: Number.NaN, minStock: 10 })).toBeNull();
+    expect(stockHealthBadge({ currentStock: Infinity, minStock: 10 })).toBeNull();
+    expect(stockHealthBadge({ currentStock: -Infinity, minStock: 10 })).toBeNull();
+  });
+});
+
+describe("nextBatchId", () => {
+  const batch = (id: string, remainingQty: number, isDepleted = false) => ({
+    _id: id,
+    remainingQty,
+    isDepleted,
+  });
+
+  it("takes the first batch still holding stock", () => {
+    expect(nextBatchId([batch("a", 5), batch("b", 3)])).toBe("a");
+  });
+
+  it("skips depleted batches and emptied ones, in array order", () => {
+    expect(
+      nextBatchId([batch("a", 0, true), batch("b", 3), batch("c", 9)]),
+    ).toBe("b");
+    // A positive remainder behind the depleted flag is still spent.
+    expect(nextBatchId([batch("a", 3, true), batch("b", 2)])).toBe("b");
+    expect(nextBatchId([batch("a", 0, false), batch("b", 2)])).toBe("b");
+  });
+
+  it("is null when every batch is spent, and for no batches", () => {
+    expect(nextBatchId([batch("a", 0, true), batch("b", 0, true)])).toBeNull();
+    expect(nextBatchId([])).toBeNull();
+  });
+});
+
+describe("inventoryListHeading", () => {
+  it("names the low-stock view first, then the all-items view", () => {
+    expect(inventoryListHeading({ lowStock: true, includeInactive: false })).toBe(
+      "کالاهای کم‌موجود",
+    );
+    expect(inventoryListHeading({ lowStock: true, includeInactive: true })).toBe(
+      "کالاهای کم‌موجود",
+    );
+    expect(inventoryListHeading({ lowStock: false, includeInactive: true })).toBe(
+      "همه کالاها",
+    );
+    expect(inventoryListHeading({ lowStock: false, includeInactive: false })).toBe(
+      "کالاهای فعال",
+    );
+  });
+});
+
+describe("isStaleStockSnapshot", () => {
+  it("is fresh when the values agree, float noise included", () => {
+    expect(isStaleStockSnapshot(5, 5)).toBe(false);
+    expect(isStaleStockSnapshot(0.1 + 0.2, 0.3)).toBe(false);
+    expect(isStaleStockSnapshot(1, 1 + 1e-10)).toBe(false);
+  });
+
+  it("is stale once the change is real", () => {
+    expect(isStaleStockSnapshot(5, 6)).toBe(true);
+    expect(isStaleStockSnapshot(5, 4.5)).toBe(true);
+    expect(isStaleStockSnapshot(1, 1 + 1e-6)).toBe(true);
+  });
+
+  it("compares non-finite values as-is", () => {
+    expect(isStaleStockSnapshot(Infinity, Infinity)).toBe(false);
+    expect(isStaleStockSnapshot(Infinity, 5)).toBe(true);
+    expect(isStaleStockSnapshot(Number.NaN, Number.NaN)).toBe(true);
+  });
+});
+
+describe("classifyStockSubmitFailure", () => {
+  it("treats the bare-string network rejection as a lost response", () => {
+    expect(classifyStockSubmitFailure("خطای ناشناخته رخ داد.")).toBe("unknown");
+  });
+
+  it("treats an axios-like error with no usable response as lost", () => {
+    expect(classifyStockSubmitFailure({ response: {} })).toBe("unknown");
+    expect(classifyStockSubmitFailure(new Error("Network Error"))).toBe("unknown");
+    expect(classifyStockSubmitFailure({ request: {} })).toBe("unknown");
+  });
+
+  it("treats a server answer as a definite failure", () => {
+    expect(
+      classifyStockSubmitFailure({
+        response: { data: { message: "x", statusCode: 400 } },
+      }),
+    ).toBe("failed");
+    expect(
+      classifyStockSubmitFailure({
+        statusCode: 400,
+        success: false,
+        message: "نامعتبر",
+        data: null,
+      }),
+    ).toBe("failed");
+    expect(classifyStockSubmitFailure(null)).toBe("failed");
+    // A numeric HTTP status with no body still proves the server answered.
+    expect(classifyStockSubmitFailure({ response: { status: 500 } })).toBe(
+      "failed",
+    );
+  });
+
+  it("treats a bare axios-flagged error with no response as lost", () => {
+    expect(classifyStockSubmitFailure({ isAxiosError: true })).toBe("unknown");
   });
 });

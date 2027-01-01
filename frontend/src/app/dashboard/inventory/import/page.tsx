@@ -30,7 +30,10 @@ import { Card } from "@/components/Card";
 import PlanUpgradePrompt from "@/components/subscription/PlanUpgradePrompt";
 import Pagination from "@/components/dashboard/Pagination";
 import { notifySuccess, notifyError } from "@/libs/toast";
-import { canUseCapability } from "@/features/employee/capabilities";
+import {
+  canUseCapability,
+  isOwnerRole,
+} from "@/features/employee/capabilities";
 import { formatNumber } from "@/libs/price";
 
 const RESULT_PAGE_SIZE = 10;
@@ -54,7 +57,8 @@ export default function InventoryImportPage() {
   const plans = useAppSelector((state) => state.subscription.plans);
   const planPending = useAppSelector((state) => state.subscription.pending);
   const user = useAppSelector((state) => state.user.user);
-  const canWrite = canUseCapability(user, "inventory:write");
+  const owner = isOwnerRole(user?.role);
+  const canRead = canUseCapability(user, "inventory:read");
   const [draft, setDraft] = useState<ImportDraft>(emptyImportDraft);
   const [resultPage, setResultPage] = useState(1);
   const [exporting, setExporting] = useState(false);
@@ -111,7 +115,7 @@ export default function InventoryImportPage() {
   );
 
   const handleFile = async (file: File | undefined) => {
-    if (!file || !inventoryAllowed || !canWrite || importing) return;
+    if (!file || !inventoryAllowed || !owner || importing) return;
     try {
       const text = await file.text();
       const next = draftFromCsv(file.name, text);
@@ -131,7 +135,7 @@ export default function InventoryImportPage() {
   };
 
   const handleImport = () => {
-    if (!inventoryAllowed || !canWrite || draft.rows.length === 0 || importing)
+    if (!inventoryAllowed || !owner || draft.rows.length === 0 || importing)
       return;
     setImporting(true);
     dispatch(importInventory({ items: draft.rows }))
@@ -148,7 +152,7 @@ export default function InventoryImportPage() {
   };
 
   const handleExport = () => {
-    if (!inventoryAllowed) return;
+    if (!inventoryAllowed || !canRead) return;
     setExporting(true);
     dispatch(exportInventory())
       .unwrap()
@@ -184,7 +188,7 @@ export default function InventoryImportPage() {
   const pageTitle = (
     <h1 className="text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
       <FileText size={20} className="text-ember-600 dark:text-ember-200" />
-      درون‌ریزی و برون‌بری انبار
+      ابزارهای انبار
     </h1>
   );
 
@@ -251,7 +255,10 @@ export default function InventoryImportPage() {
             e.target.value = "";
           }}
         />
-        {canWrite && (
+        <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 mb-3">
+          ورود کالاها از فایل
+        </h2>
+        {owner ? (
           <div
             role="button"
             tabIndex={0}
@@ -276,9 +283,29 @@ export default function InventoryImportPage() {
               </p>
             )}
           </div>
+        ) : (
+          <p className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 p-4 text-sm text-stone-600 dark:text-stone-300">
+            ورود کالاها از فایل فقط برای مالک مجموعه است.
+          </p>
         )}
 
-        {canWrite && draft.rows.length > 0 && (
+        {owner && draft.invalidRows.length > 0 && (
+          <ul className="mt-4 space-y-1 text-sm text-red-600 dark:text-red-400">
+            {draft.invalidRows.slice(0, 5).map((invalid) => (
+              <li key={invalid.row}>
+                ردیف {formatNumber(invalid.row)}: {invalid.message}
+              </li>
+            ))}
+            {draft.invalidRows.length > 5 && (
+              <li>
+                و {formatNumber(draft.invalidRows.length - 5)} ردیف نامعتبر
+                دیگر
+              </li>
+            )}
+          </ul>
+        )}
+
+        {owner && draft.rows.length > 0 && (
           <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 p-4">
             <p className="text-sm text-stone-700 dark:text-stone-200">
               تعداد ردیف‌های آماده ارسال: {formatNumber(draft.rows.length)}
@@ -296,7 +323,7 @@ export default function InventoryImportPage() {
           </div>
         )}
 
-        {canWrite && importing && (
+        {owner && importing && (
           <div
             className="mt-4 h-2 overflow-hidden rounded-full bg-stone-100 dark:bg-white/10"
             role="progressbar"
@@ -306,26 +333,28 @@ export default function InventoryImportPage() {
           </div>
         )}
 
-        {canWrite && draft.fileName && draft.rows.length === 0 && !importing && (
+        {owner && draft.fileName && draft.rows.length === 0 && !importing && (
           <p className="mt-6 text-sm text-center text-stone-500 dark:text-stone-400 py-4">
             ردیفی برای ارسال پیدا نشد
           </p>
         )}
 
-        <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <p className="text-sm text-stone-500 dark:text-stone-400">
-            دریافت فایل موجودی فعلی انبار
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleExport}
-            disabled={exporting}
-          >
-            <Download size={18} className="ml-2" />
-            {exporting ? "لطفا صبر کنید..." : "دریافت خروجی"}
-          </Button>
-        </div>
+        {canRead && (
+          <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              خروجی شامل همه کالاهاست.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExport}
+              disabled={exporting}
+            >
+              <Download size={18} className="ml-2" />
+              {exporting ? "لطفا صبر کنید..." : "دریافت خروجی CSV"}
+            </Button>
+          </div>
+        )}
       </Card>
 
       {summary && (
@@ -356,7 +385,7 @@ export default function InventoryImportPage() {
                     className="border-b border-stone-100 dark:border-white/5 hover:bg-stone-50 dark:hover:bg-white/5 transition-colors motion-reduce:transition-none"
                   >
                     <td className="px-4 py-3 text-stone-600 dark:text-stone-300">
-                      {formatNumber(result.index)}
+                      {formatNumber(result.index + 1)}
                     </td>
                     <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100">
                       {result.name || "—"}

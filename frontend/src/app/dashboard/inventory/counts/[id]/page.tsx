@@ -81,7 +81,7 @@ export default function InventoryCountDetailPage() {
     try {
       if (confirmKind === "submit") {
         const res = await dispatch(submitInventoryCount(current.id)).unwrap();
-        notifySuccess(res.message, "شمارش ثبت نهایی شد");
+        notifySuccess(res.message, "شمارش برای تأیید ارسال شد");
       } else if (confirmKind === "approve") {
         const res = await dispatch(approveInventoryCount(current.id)).unwrap();
         notifySuccess(res.message, "شمارش تأیید و موجودی اصلاح شد");
@@ -125,15 +125,19 @@ export default function InventoryCountDetailPage() {
   }
 
   const breakdown = current ? countVarianceBreakdown(current.lines) : null;
+  const firstUncountedLine = current?.lines.find(
+    (line) => line.countedQty === null
+  );
 
   const confirmCopy: Record<
     ConfirmKind,
     { title: string; description: string; confirmText: string }
   > = {
     submit: {
-      title: "ثبت نهایی شمارش",
-      description:
-        "پس از ثبت نهایی، شمارش قابل ویرایش نیست و برای تأیید به مالک می‌رود. موجودی هنوز تغییر نمی‌کند. ادامه می‌دهید؟",
+      title: "ارسال شمارش برای تأیید",
+      description: `${formatStockQty(
+        (breakdown?.surplus ?? 0) + (breakdown?.shortage ?? 0)
+      )} ردیف اختلاف دارد و موجودی هنوز تغییر نمی‌کند. پس از ارسال، شمارش قابل ویرایش نیست و برای تأیید می‌رود. ادامه می‌دهید؟`,
       confirmText: "بله، ثبت کن",
     },
     approve: {
@@ -142,8 +146,8 @@ export default function InventoryCountDetailPage() {
         breakdown?.surplus ?? 0
       )} ردیف اضافه، ${formatStockQty(
         breakdown?.shortage ?? 0
-      )} ردیف کمبود). این عملیات قابل بازگشت نیست. ادامه می‌دهید؟`,
-      confirmText: "بله، تأیید و اصلاح کن",
+      )} ردیف کمبود). اختلاف نهایی بر اساس موجودی زنده هنگام تأیید محاسبه می‌شود. این عملیات قابل بازگشت نیست. ادامه می‌دهید؟`,
+      confirmText: "تأیید و اعمال اختلاف‌ها",
     },
     cancel: {
       title: "لغو شمارش",
@@ -225,7 +229,7 @@ export default function InventoryCountDetailPage() {
                         className="gap-1.5"
                       >
                         <Send size={16} />
-                        ثبت نهایی
+                        ارسال برای تأیید
                       </Button>
                     )}
                     {countCanApprove(current.status) && (
@@ -270,7 +274,31 @@ export default function InventoryCountDetailPage() {
 
               {canWrite && current.status === "draft" && !countIsComplete(current) && (
                 <p className="mt-3 text-sm text-amber-700 dark:text-amber-300">
-                  برای ثبت نهایی، مقدار شمارش همه ردیف‌ها را وارد و ذخیره کنید.
+                  برای ارسال برای تأیید، مقدار شمارش همه ردیف‌ها را وارد و ذخیره کنید.
+                  {firstUncountedLine && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Desktop table and phone cards render the same row
+                          // twice (one hidden); jump to the visible copy.
+                          const nodes = document.querySelectorAll<HTMLElement>(
+                            `[data-count-line="${firstUncountedLine.id}"]`
+                          );
+                          const el =
+                            Array.from(nodes).find(
+                              (n) => n.offsetParent !== null
+                            ) ?? nodes[0];
+                          el?.scrollIntoView({ block: "center" });
+                          el?.focus({ preventScroll: true });
+                        }}
+                        className="inline-flex min-h-11 items-center font-medium text-ember-700 dark:text-ember-200 underline underline-offset-4 transition motion-reduce:transition-none cursor-pointer"
+                      >
+                        رفتن به ردیف‌های شمارش‌نشده
+                      </button>
+                    </>
+                  )}
                 </p>
               )}
 

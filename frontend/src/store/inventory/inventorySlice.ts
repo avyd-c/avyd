@@ -36,6 +36,8 @@ export type InventoryItemType = {
 
 export type StockBatchType = {
   _id: string;
+  itemId: string;
+  itemName?: string | null;
   batchNumber: string;
   initialQty: number;
   remainingQty: number;
@@ -47,6 +49,8 @@ export type StockBatchType = {
   expiryDate: string | null;
   notes: string;
   isDepleted: boolean;
+  /** Owning item's base unit; only the expiring-alerts payload carries it. */
+  itemBaseUnit?: string | null;
 };
 
 export type InventoryTransactionType = {
@@ -144,6 +148,8 @@ export type ImportResultType = {
 export interface InventoryState {
   items: InventoryItemType[];
   itemsTotal: number;
+  /** Request id of the latest items query; stale responses are ignored. */
+  itemsRequestId: string | null;
   current: InventoryItemDetailType | null;
   transactions: InventoryTransactionType[];
   transactionsTotal: number;
@@ -174,6 +180,7 @@ export interface InventoryState {
 const initialState: InventoryState = {
   items: [],
   itemsTotal: 0,
+  itemsRequestId: null,
   current: null,
   transactions: [],
   transactionsTotal: 0,
@@ -228,6 +235,7 @@ const inventorySlice = createSlice({
       state.transactions = [];
       state.transactionsTotal = 0;
       state.transactionsRequestId = null;
+      state.itemsRequestId = null;
     },
     clearRecipe(state) {
       state.recipe = null;
@@ -243,7 +251,6 @@ const inventorySlice = createSlice({
       createInventoryItem,
       updateInventoryItem,
       deleteInventoryItem,
-      getInventoryItems,
       getInventoryItem,
       stockIn,
       consumeStock,
@@ -267,7 +274,18 @@ const inventorySlice = createSlice({
       );
     }
 
+    builder.addCase(getInventoryItems.pending, (state, action) => {
+      setPending(state);
+      state.itemsRequestId = action.meta.requestId;
+    });
+
+    builder.addCase(getInventoryItems.rejected, (state, action) => {
+      if (state.itemsRequestId !== action.meta.requestId) return;
+      setRejected(state, action);
+    });
+
     builder.addCase(getInventoryItems.fulfilled, (state, action) => {
+      if (state.itemsRequestId !== action.meta.requestId) return;
       setDone(state);
       const data = dataOf(action.payload) as InventoryItemType[];
       const meta = metaOf(action.payload);
