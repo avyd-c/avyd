@@ -57,6 +57,7 @@ export default function MainHeader() {
               { href: "/", label: "صفحه اصلی" },
               { href: "/features", label: "امکانات" },
               { href: "/help", label: "راهنما" },
+              { href: "/blog", label: "وبلاگ" },
               { href: "/pricing", label: "تعرفه‌ها" },
               { href: "/about", label: "درباره ما" },
               { href: "/contact", label: "تماس با ما" },
@@ -158,6 +159,12 @@ export default function MainHeader() {
               className="block py-2 text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 font-medium transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 rounded-lg"
             >
               راهنما
+            </Link>
+            <Link
+              href="/blog"
+              className="block py-2 text-stone-600 dark:text-stone-300 hover:text-ember-600 dark:hover:text-ember-200 font-medium transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 rounded-lg"
+            >
+              وبلاگ
             </Link>
             <Link
               href="/pricing"

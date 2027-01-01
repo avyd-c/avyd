@@ -40,6 +40,7 @@ import { ReportsModule } from './reports/reports.module';
 import { KitchenModule } from './kitchen/kitchen.module';
 // #209: marketing campaigns over the existing messaging adapters.
 import { CampaignModule } from './campaign/campaign.module';
+import { BlogModule } from './blog/blog.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -103,6 +104,7 @@ import { PrismaModule } from './prisma/prisma.module';
     KitchenModule,
     // #209: `/campaign` CRUD, preview, test send, schedule and dispatch.
     CampaignModule,
+    BlogModule,
     PrismaModule,
   ],
   controllers: [AppController],

@@ -39,6 +39,12 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 # chunk reachable only when this is literally `true` at build time (W0-08).
 ARG NEXT_PUBLIC_ASSISTANT_DEMO=false
 ENV NEXT_PUBLIC_ASSISTANT_DEMO=$NEXT_PUBLIC_ASSISTANT_DEMO
+# Baked into next.config rewrites (/blog-media/:id -> backend media route):
+# rewrites are serialized at build time, so the internal backend origin must
+# be present during `next build`. Compose passes http://backend:${PORT};
+# the runtime env of the same name still drives server-side data fetches.
+ARG INTERNAL_API_URL=http://localhost:5000
+ENV INTERNAL_API_URL=$INTERNAL_API_URL
 RUN npm run build
 
 # ─── Minimal standalone runtime ───────────────────────────────────────────────
