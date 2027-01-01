@@ -46,11 +46,16 @@ JSON
 node "$ROOT/scripts/tests/blog-schedule-mock.mjs" > "$TMP/mock.log" 2>&1 &
 MOCK_PID=$!
 PORT=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  PORT="$(sed -n 's/^MOCK_PORT=//p' "$TMP/mock.log" | head -1)"
-  [ -n "$PORT" ] && break
-  sleep 0.3
+# Generous startup budget: a cold CI runner can take >3s to boot node; poll
+# both the log line and real responsiveness instead of a fixed short sleep.
+for _ in $(seq 1 60); do
+  PORT="$(sed -n 's/^MOCK_PORT=//p' "$TMP/mock.log" 2>/dev/null | head -1)"
+  if [ -n "$PORT" ] && curl -s "http://127.0.0.1:$PORT/__stats" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
 done
+curl -s "http://127.0.0.1:${PORT:-0}/__stats" >/dev/null 2>&1 || PORT=""
 [ -n "$PORT" ] || { echo "FAIL  mock server did not start"; cat "$TMP/mock.log"; exit 1; }
 
 export AVYD_API_BASE="http://127.0.0.1:$PORT/api"
@@ -86,6 +91,16 @@ if AVYD_ADMIN_PASSWORD= AVYD_ADMIN_PHONE= node "$ROOT/scripts/blog-schedule.mjs"
 else
   ok "missing credentials refuses to run"
 fi
+[ ! -e "$TMP/state.json.lock" ] && ok "failed run leaves no stale lock" || bad "failed run leaves no stale lock"
+
+# 5) a rejected login also refuses, exits nonzero, and releases the lock
+#    (regression: process.exit inside try/finally used to orphan the lock)
+if AVYD_ADMIN_PASSWORD=wrong-password node "$ROOT/scripts/blog-schedule.mjs" > "$TMP/run4.log" 2>&1; then
+  bad "wrong password refuses to run"
+else
+  ok "wrong password refuses to run"
+fi
+[ ! -e "$TMP/state.json.lock" ] && ok "rejected login leaves no stale lock" || bad "rejected login leaves no stale lock"
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "FAILURES PRESENT"
 exit "$fail"

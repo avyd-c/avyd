@@ -93,22 +93,21 @@ async function publicStatus(slug) {
 }
 
 async function login() {
+  // Throws instead of process.exit: callers hold the lock file, and
+  // process.exit inside try/finally orphans it until the stale takeover.
   const phone = process.env.AVYD_ADMIN_PHONE;
   const password = process.env.AVYD_ADMIN_PASSWORD;
   if (!phone || !password) {
-    console.error("blog-schedule: AVYD_ADMIN_PHONE / AVYD_ADMIN_PASSWORD not set (refusing to publish)");
-    process.exit(2);
+    throw new Error("AVYD_ADMIN_PHONE / AVYD_ADMIN_PASSWORD not set (refusing to publish)");
   }
-  const { status, json } = await api("POST", "/auth/login-with-password", { phonenumber: phone, password });
+  const { status } = await api("POST", "/auth/login-with-password", { phonenumber: phone, password });
   if (!(status >= 200 && status < 300) || !cookie) {
-    console.error(`blog-schedule: login failed (HTTP ${status})`);
-    process.exit(1);
+    throw new Error(`login failed (HTTP ${status})`);
   }
   const me = await api("GET", "/auth/me");
   const role = me.json?.data?.user?.role ?? me.json?.data?.role;
   if (role !== "admin") {
-    console.error(`blog-schedule: login ok but role is not admin (refusing to publish)`);
-    process.exit(1);
+    throw new Error("login ok but role is not admin (refusing to publish)");
   }
 }
 
@@ -198,7 +197,10 @@ async function main() {
         console.error(`FAILED  ${item.content_id}: ${e.message}`);
       }
     }
-    if (failed > 0) process.exit(1);
+    if (failed > 0) process.exitCode = 1;
+  } catch (e) {
+    console.error(`blog-schedule: ${e.message}`);
+    process.exitCode = 1;
   } finally {
     try {
       unlinkSync(LOCK_FILE);
