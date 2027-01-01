@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "note": "صف انتشار وبلاگ آوید. زمان‌ها با آفست صریح Asia/Tehran (+03:30) ثبت شده‌اند. اسکریپت scripts/blog-schedule.mjs هر ۱۵ دقیقه اجرا می‌شود و فقط نسخه‌های approved را در موعد منتشر و URL عمومی را راستی‌آزمایی می‌کند. وضعیت اجرا در فایل بیرون از مخزن نگه داشته می‌شود (BLOG_STATE_FILE)، نه اینجا.",
+  "items": [
+    {
+      "content_id": "blog-2027-w01-cafe-qr-menu-setup",
+      "slug": "cafe-qr-menu-setup",
+      "articleId": "cc00f014-192b-4dee-8dce-b528e53ef20b",
+      "scheduledAt": "2027-01-05T11:00:00+03:30",
+      "timezone": "Asia/Tehran",
+      "status": "approved"
+    },
+    {
+      "content_id": "blog-2027-w02-paper-vs-digital-menu",
+      "slug": "paper-or-digital-menu",
+      "articleId": "dbdab38b-efad-4d24-9ccd-11c46cf3c88d",
+      "scheduledAt": "2027-01-12T11:00:00+03:30",
+      "timezone": "Asia/Tehran",
+      "status": "approved"
+    },
+    {
+      "content_id": "blog-2027-w03-update-menu-price-availability",
+      "slug": "update-menu-price-and-availability",
+      "articleId": "e66e64ff-7b38-431c-acad-4fb92716d19b",
+      "scheduledAt": "2027-01-19T11:00:00+03:30",
+      "timezone": "Asia/Tehran",
+      "status": "approved"
+    },
+    {
+      "content_id": "blog-2027-w04-qr-ordering-pos-explained",
+      "slug": "qr-menu-ordering-and-pos-explained",
+      "articleId": "6073c183-19d6-4d8a-a876-e38cfc46e312",
+      "scheduledAt": "2027-01-26T11:00:00+03:30",
+      "timezone": "Asia/Tehran",
+      "status": "approved"
+    }
+  ]
+}
