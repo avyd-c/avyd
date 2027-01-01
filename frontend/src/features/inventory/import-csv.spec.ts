@@ -88,7 +88,7 @@ describe("parseInventoryCsv", () => {
 describe("importReasonLabel", () => {
   it("turns a backend i18n key into a Persian reason", () => {
     expect(importReasonLabel("inventory.unit_mismatch")).toBe(
-      "واحد با واحد این آیتم هم‌خوانی ندارد"
+      "واحد با واحد این کالا هم‌خوانی ندارد"
     );
     expect(importReasonLabel("inventory.invalid_unit")).toBe(
       "واحد انتخاب‌شده پشتیبانی نمی‌شود"

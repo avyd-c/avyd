@@ -9,6 +9,7 @@ import { loadErrorMessage } from "@/features/dashboard/load-state";
 import { formatNumber, formatPrice } from "@/libs/price";
 import { formatBaseQuantity } from "./stock";
 import {
+  showValuationShare,
   sortValuationLines,
   valuationShare,
   valuationTotal,
@@ -42,14 +43,20 @@ export function ValuationSection({
     [valuation]
   );
   const total = valuationTotal(valuation);
+  const showShare = showValuationShare(total);
 
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-          <Wallet size={18} className="text-ember-600 dark:text-ember-200" />
-          ارزش موجودی به تفکیک کالا
-        </h2>
+        <div>
+          <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+            <Wallet size={18} className="text-ember-600 dark:text-ember-200" />
+            ارزش موجودی به تفکیک کالا
+          </h2>
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            مبالغ به تومان
+          </p>
+        </div>
         <span className="text-sm text-stone-500 dark:text-stone-400">
           جمع کل:{" "}
           <b className="text-base text-ember-700 dark:text-ember-200">
@@ -90,7 +97,7 @@ export function ValuationSection({
                 <tr>
                   <th className="px-4 py-3">کالا</th>
                   <th className="px-4 py-3 text-center">موجودی</th>
-                  <th className="px-4 py-3">سهم از ارزش</th>
+                  {showShare && <th className="px-4 py-3">سهم از ارزش</th>}
                   <th className="px-4 py-3 text-center">ارزش</th>
                 </tr>
               </thead>
@@ -113,40 +120,29 @@ export function ValuationSection({
                     <td className="px-4 py-3 text-center text-stone-600 dark:text-stone-300 whitespace-nowrap">
                       {formatBaseQuantity(line.qty, line.baseUnit)}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-full max-w-48 rounded-full bg-stone-200 dark:bg-white/10">
-                          <div
-                            className="h-full rounded-full bg-caramel-500"
-                            style={{
-                              width: `${valuationShare(line.value, total)}%`,
-                            }}
-                          />
+                    {showShare && (
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-full max-w-48 rounded-full bg-stone-200 dark:bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-caramel-500"
+                              style={{
+                                width: `${valuationShare(line.value, total)}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="shrink-0 text-xs text-stone-500 dark:text-stone-400">
+                            {formatNumber(valuationShare(line.value, total))}٪
+                          </span>
                         </div>
-                        <span className="shrink-0 text-xs text-stone-500 dark:text-stone-400">
-                          {formatNumber(valuationShare(line.value, total))}٪
-                        </span>
-                      </div>
-                    </td>
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-center font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
                       {formatPrice(line.value)}
                     </td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot>
-                <tr className="border-t border-stone-200 dark:border-white/10">
-                  <td
-                    colSpan={3}
-                    className="px-4 py-3 font-semibold text-stone-900 dark:text-stone-100"
-                  >
-                    جمع کل
-                  </td>
-                  <td className="px-4 py-3 text-center font-bold text-ember-700 dark:text-ember-200 whitespace-nowrap">
-                    {formatPrice(total)}
-                  </td>
-                </tr>
-              </tfoot>
             </table>
           </div>
 
@@ -169,20 +165,16 @@ export function ValuationSection({
                     {formatPrice(line.value)}
                   </span>
                 </div>
-                <div className="mt-2 h-1.5 w-full rounded-full bg-stone-200 dark:bg-white/10">
-                  <div
-                    className="h-full rounded-full bg-caramel-500"
-                    style={{ width: `${valuationShare(line.value, total)}%` }}
-                  />
-                </div>
+                {showShare && (
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-stone-200 dark:bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-caramel-500"
+                      style={{ width: `${valuationShare(line.value, total)}%` }}
+                    />
+                  </div>
+                )}
               </div>
             ))}
-            <div className="flex items-center justify-between rounded-xl bg-ember-50 dark:bg-ember-500/10 px-3 py-2 text-sm">
-              <span className="text-stone-600 dark:text-stone-300">جمع کل</span>
-              <b className="text-ember-700 dark:text-ember-200">
-                {formatPrice(total)}
-              </b>
-            </div>
           </div>
         </>
       )}

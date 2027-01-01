@@ -22,10 +22,32 @@ describe("draftFromCsv", () => {
   });
 
   it("drops schema-invalid rows instead of submitting them", () => {
-    // one-letter name and an unknown unit are both rejected by the schema
-    const draft = draftFromCsv("bad.csv", csv(["آ,kg,5", "شکر,جعبه,2"]));
+    // an unknown unit and a negative minStock are both rejected by the schema
+    const draft = draftFromCsv("bad.csv", csv(["آرد,جعبه,5", "شکر,kg,-2"]));
     expect(draft.rows).toHaveLength(0);
     expect(draft.invalidCount).toBe(2);
+    expect(draft.invalidRows).toEqual([
+      { row: 1, message: "واحد معتبر انتخاب کنید" },
+      { row: 2, message: "حد هشدار موجودی منفی نباشد" },
+    ]);
+  });
+
+  it("numbers invalid rows among the candidate rows, valid ones included", () => {
+    const draft = draftFromCsv(
+      "mixed.csv",
+      csv(["آرد,kg,5", "شکر,جعبه,2", "نمک,kg,1"])
+    );
+    expect(draft.rows).toHaveLength(2);
+    expect(draft.invalidCount).toBe(1);
+    expect(draft.invalidRows).toEqual([
+      { row: 2, message: "واحد معتبر انتخاب کنید" },
+    ]);
+  });
+
+  it("starts with no invalid rows on a clean file", () => {
+    const draft = draftFromCsv("انبار.csv", csv(["آرد,kg,5"]));
+    expect(draft.invalidRows).toEqual([]);
+    expect(emptyImportDraft().invalidRows).toEqual([]);
   });
 
   it("reports rows cut by the 40-row cap", () => {

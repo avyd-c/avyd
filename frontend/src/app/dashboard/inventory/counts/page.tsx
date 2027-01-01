@@ -221,7 +221,7 @@ export default function InventoryCountsPage() {
                       href={`/dashboard/inventory/counts/${count.id}`}
                       className="inline-flex px-3 py-1.5 rounded-lg text-sm text-ember-600 dark:text-ember-200 hover:bg-ember-500/10 transition motion-reduce:transition-none"
                     >
-                      مشاهده
+                      {count.status === "draft" ? "ادامه شمارش" : "مشاهده"}
                     </Link>
                   </td>
                 </tr>

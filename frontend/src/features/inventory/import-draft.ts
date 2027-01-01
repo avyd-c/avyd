@@ -12,6 +12,7 @@ import {
  */
 export interface ImportDraft {
   rows: ImportInventoryRowValues[];
+  invalidRows: { row: number; message: string }[];
   invalidCount: number;
   truncated: number;
   fileName: string;
@@ -19,6 +20,7 @@ export interface ImportDraft {
 
 export const emptyImportDraft = (): ImportDraft => ({
   rows: [],
+  invalidRows: [],
   invalidCount: 0,
   truncated: 0,
   fileName: "",
@@ -29,20 +31,27 @@ export const emptyImportDraft = (): ImportDraft => ({
  *
  * Schema-invalid rows are dropped and counted, never posted: the backend
  * pipe is whitelist + forbidNonWhitelisted, so one bad row would reject the
- * whole batch instead of just itself.
+ * whole batch instead of just itself. `invalidRows` keeps the first zod
+ * issue per dropped candidate (1-based among the parsed candidate rows) so
+ * the page can name the offending rows instead of only counting them.
  */
 export function draftFromCsv(fileName: string, text: string): ImportDraft {
   const report = parseInventoryCsvReport(text);
   const rows: ImportInventoryRowValues[] = [];
-  let invalidCount = 0;
-  for (const candidate of report.rows) {
+  const invalidRows: { row: number; message: string }[] = [];
+  report.rows.forEach((candidate, index) => {
     const parsed = importInventoryRowSchema.safeParse(candidate);
     if (parsed.success) rows.push(parsed.data);
-    else invalidCount += 1;
-  }
+    else
+      invalidRows.push({
+        row: index + 1,
+        message: parsed.error.issues[0]?.message ?? "ردیف نامعتبر است",
+      });
+  });
   return {
     rows,
-    invalidCount,
+    invalidRows,
+    invalidCount: invalidRows.length,
     truncated: report.truncated,
     fileName,
   };

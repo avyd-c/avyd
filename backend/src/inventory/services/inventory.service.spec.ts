@@ -1670,6 +1670,56 @@ describe('InventoryService', () => {
       expect(out.items[0]._id).toBe(item.id);
     });
 
+    it('normalizes Arabic keyboard variants in the item search before filtering', async () => {
+      const ctx = setup();
+      ctx.prisma.inventoryItem.findMany.mockResolvedValue([]);
+      ctx.prisma.inventoryItem.count.mockResolvedValue(0);
+
+      // يوسف كريمـ — Arabic ي (U+064A) / ك (U+0643) plus a trailing tatweel
+      // (U+0640). Stored names use the Persian forms, so the term reaches
+      // Prisma as یوسف کریم, never with the Arabic glyphs or the tatweel.
+      // Escapes pin the exact codepoints the literals would blur.
+      await ctx.service.listItems(userId, {
+        search: '\u064A\u0648\u0633\u0641 \u0643\u0631\u064A\u0645\u0640',
+      });
+
+      const first = (
+        ctx.prisma.inventoryItem.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { name: { contains: string; mode: string } } };
+      expect(first.where.name).toEqual({
+        contains: '\u06CC\u0648\u0633\u0641 \u06A9\u0631\u06CC\u0645',
+        mode: 'insensitive',
+      });
+      expect(first.where.name.contains).not.toContain('\u0640');
+
+      // Leading/trailing padding and internal whitespace runs collapse too.
+      await ctx.service.listItems(userId, {
+        search: '  \u064A\u0648\u0633\u0641   \u0643\u0631\u064A\u0645\u0640  ',
+      });
+      const second = (
+        ctx.prisma.inventoryItem.findMany.mock.calls[1] as unknown as unknown[]
+      )[0] as { where: { name: { contains: string; mode: string } } };
+      expect(second.where.name.contains).toBe(
+        '\u06CC\u0648\u0633\u0641 \u06A9\u0631\u06CC\u0645',
+      );
+    });
+
+    it('applies no name filter when the search normalizes to empty', async () => {
+      const ctx = setup();
+      ctx.prisma.inventoryItem.findMany.mockResolvedValue([]);
+      ctx.prisma.inventoryItem.count.mockResolvedValue(0);
+
+      // Padding plus a tatweel normalizes away to nothing: the empty-search
+      // behaviour (no name filter at all) must survive normalization.
+      await ctx.service.listItems(userId, { search: '  \u0640  ' });
+
+      const query = (
+        ctx.prisma.inventoryItem.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: Record<string, unknown> };
+      expect(query.where.name).toBeUndefined();
+      expect('name' in query.where).toBe(false);
+    });
+
     it('values only the remaining batches and flags the low lines', async () => {
       const ctx = setup();
       const flour = itemRow({ name: 'Flour', minStock: 0, currentStock: 500 });
@@ -1853,6 +1903,36 @@ describe('InventoryService', () => {
       // A soft-deleted item's batches must not surface in expiry alerts.
       expect(query.where.item).toEqual({ isDeleted: false });
       expect(query.orderBy).toEqual({ expiryDate: 'asc' });
+    });
+
+    it('flattens the owning item name onto each expiring batch without a nested item', async () => {
+      const ctx = setup();
+      const named = batchRow({ item: { name: 'Flour', baseUnit: 'g' } });
+      const orphan = batchRow({ item: null });
+      ctx.prisma.stockBatch.findMany.mockResolvedValue([named, orphan]);
+
+      const out = (await ctx.service.getExpiring(
+        userId,
+        7,
+      )) as unknown as Record<string, unknown>[];
+
+      expect(out[0].itemName).toBe('Flour');
+      expect(out[0].itemBaseUnit).toBe('g');
+      expect(out[0]._id).toBe(named.id);
+      // The join is flattened to `itemName`/`itemBaseUnit` only: the nested
+      // item object must never leak onto the wire.
+      expect('item' in out[0]).toBe(false);
+      // A batch whose item is somehow absent still surfaces, with nulls.
+      expect(out[1].itemName).toBeNull();
+      expect(out[1].itemBaseUnit).toBeNull();
+      expect('item' in out[1]).toBe(false);
+
+      const query = (
+        ctx.prisma.stockBatch.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { include: unknown };
+      expect(query.include).toEqual({
+        item: { select: { name: true, baseUnit: true } },
+      });
     });
 
     it('returns the item detail with wire ids and the remaining-stock valuation', async () => {

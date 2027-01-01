@@ -1,4 +1,5 @@
 import { formatNumber, normalizeDigits } from "@/libs/price";
+import { isBareEnvelope } from "@/libs/api-errors";
 import type { DsTone } from "@/libs/ds";
 import {
   INVENTORY_UNIT_OPTIONS,
@@ -47,6 +48,25 @@ export function stockTone(qty: number, min: number): DsTone {
   if (qty <= 0) return "danger";
   if (qty <= min) return "warning";
   return "neutral";
+}
+
+/**
+ * The health badge for a list/detail row, or `null` when there is nothing to
+ * warn about — healthy stock renders no badge, never a «مناسب» pill. Negative
+ * stock is its own alarm («موجودی منفی»), exactly zero is out («ناموجود»),
+ * and positive stock at or below the minimum is low («کم‌موجودی»). An
+ * unreadable quantity (NaN/Infinity) badges nothing rather than alarming.
+ */
+export function stockHealthBadge(item: {
+  currentStock: number;
+  minStock: number;
+}): { label: string; tone: DsTone } | null {
+  const { currentStock, minStock } = item;
+  if (!Number.isFinite(currentStock)) return null;
+  if (currentStock < 0) return { label: "موجودی منفی", tone: "danger" };
+  if (currentStock === 0) return { label: "ناموجود", tone: "danger" };
+  if (currentStock <= minStock) return { label: "کم‌موجودی", tone: "warning" };
+  return null;
 }
 
 /**
@@ -249,9 +269,76 @@ export function unitCostForDisplay(
   };
 }
 
-/** The Persian label for a stock tone, shared by the list and detail pages. */
-export function stockStatusLabel(tone: DsTone): string {
-  if (tone === "danger") return "ناموجود";
-  if (tone === "warning") return "کم‌موجودی";
-  return "مناسب";
+/**
+ * The next batch FIFO consumption draws from: batches arrive ordered by
+ * `receivedAt` ascending, so the first one still holding stock (and not
+ * flagged depleted) is next. `null` when every batch is spent.
+ */
+export function nextBatchId(
+  batches: readonly { _id: string; remainingQty: number; isDepleted: boolean }[],
+): string | null {
+  for (const batch of batches) {
+    if (batch.remainingQty > 0 && !batch.isDepleted) return batch._id;
+  }
+  return null;
+}
+
+/** The list heading for the active filter combination. */
+export function inventoryListHeading(filters: {
+  lowStock: boolean;
+  includeInactive: boolean;
+}): string {
+  if (filters.lowStock) return "کالاهای کم‌موجود";
+  if (filters.includeInactive) return "همه کالاها";
+  return "کالاهای فعال";
+}
+
+/**
+ * Whether a stock snapshot captured before a mutation no longer matches the
+ * fresh value, beyond float noise (quantities are stored to 6 decimals, so
+ * `1e-9` of slack absorbs representation jitter without hiding a real
+ * change). With a non-finite input there is no distance to measure, so the
+ * values are compared as-is: equal sentinels are not stale, anything else is.
+ */
+export function isStaleStockSnapshot(captured: number, fresh: number): boolean {
+  if (!Number.isFinite(captured) || !Number.isFinite(fresh)) {
+    return captured !== fresh;
+  }
+  return Math.abs(captured - fresh) > 1e-9;
+}
+
+/**
+ * Did a stock mutation definitively fail (`"failed"`), or may its response
+ * have been lost on the wire (`"unknown"` — the write might have landed)?
+ *
+ * Thunks reject with the bare envelope when the server answered, and with the
+ * bare string «خطای ناشناخته رخ داد.» (`handleError`) when it did not, so a
+ * string rejection is unknown. An axios-like error carrying no usable
+ * response — no `response` at all, an empty one, or one with neither `data`
+ * nor `status` — also proves nothing either way. A bare envelope, a response
+ * carrying `data`/`status`, and anything unrecognised are treated as failed:
+ * only the shapes that demonstrably never reached (or never returned from)
+ * the server earn the benefit of the doubt.
+ */
+export function classifyStockSubmitFailure(err: unknown): "unknown" | "failed" {
+  if (typeof err === "string") return "unknown";
+  if (typeof err !== "object" || err === null) return "failed";
+  const record = err as Record<string, unknown>;
+  if ("response" in record) {
+    const response = record.response;
+    if (typeof response === "object" && response !== null) {
+      const res = response as Record<string, unknown>;
+      if (res.data !== undefined) return "failed";
+      if (typeof res.status === "number" && Number.isFinite(res.status)) {
+        return "failed";
+      }
+    }
+    return "unknown";
+  }
+  // An `Error` also satisfies `isBareEnvelope` (a string `message`, no
+  // `response`), so the network-error shapes are ruled out before it.
+  if (err instanceof Error) return "unknown";
+  if ("request" in record || record.isAxiosError === true) return "unknown";
+  if (isBareEnvelope(err)) return "failed";
+  return "failed";
 }
