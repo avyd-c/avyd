@@ -74,6 +74,10 @@ import {
 import { AssistantContextService } from './assistant-context.service';
 import { KnowledgeService } from '../../knowledge/knowledge.service';
 import { capabilityPlatforms } from '../../knowledge/knowledge-catalog';
+import {
+  distinctiveKnowledgeTokens,
+  knowledgeTokens,
+} from '../../knowledge/knowledge-chunking';
 import { TableService } from '../../table/services/table.service';
 import { ReservationService } from '../../table/services/reservation.service';
 import { EmployeeService } from '../../employee/services/employee.service';
@@ -564,6 +568,10 @@ export class AssistantService {
     let capReached = false;
     let budgetSpent = false;
     let truncated = false;
+    // A help/capability lookup with no strictly-relevant guide (tie or zero
+    // distinctive-token score) is suppressed: it produces no card and no
+    // evidence, which must never be mistaken for an empty upstream answer.
+    let suppressedGuide = false;
 
     while (true) {
       if (toolSteps >= maxSteps) {
@@ -594,8 +602,10 @@ export class AssistantService {
       if (calls.length === 0) {
         // An empty answer is a broken upstream only when nothing was attached
         // either: after a read, the card itself is a renderable answer and the
-        // report title below is its text.
-        if (!draft.text && reports.length === 0) {
+        // report title below is its text. A suppressed guide attached nothing
+        // either, but that is an honest abstention (template below), not a
+        // broken upstream.
+        if (!draft.text && reports.length === 0 && !suppressedGuide) {
           throw new BadGatewayException('assistant.ai_upstream_error');
         }
         break;
@@ -706,6 +716,25 @@ export class AssistantService {
           return draft;
         }
 
+        if (outcome.noRelevantGuide || !outcome.report) {
+          // No strictly-relevant guide: no card, no evidence, no grounding
+          // for this tool — an irrelevant guide must never become evidence.
+          // The model is told to ask one clarifying question (ambiguous
+          // intent) or state the limitation (clear intent, no source) and
+          // never invent a path/access/role/plan state. Other tools in the
+          // same turn are unaffected.
+          suppressedGuide = true;
+          executed.push({
+            call,
+            content: JSON.stringify({
+              error: 'no_relevant_guide',
+              instruction: ASSISTANT_CARD_LABELS.noRelevantGuideInstruction,
+            }),
+          });
+          toolSteps++;
+          continue;
+        }
+
         reports.push(outcome.report);
         if (outcome.report.truncated) truncated = true;
         const result = this.toolResultContent(outcome.report);
@@ -765,6 +794,12 @@ export class AssistantService {
       // One card per answer: the last read is the one the owner is looking at.
       draft.report = reports[reports.length - 1];
       if (!draft.text) draft.text = draft.report.title;
+    }
+    if (suppressedGuide && reports.length === 0 && !draft.text) {
+      // The suppressed guide was the only thing this turn read and the model
+      // wrote nothing: ask which section was meant instead of leaving the
+      // owner an empty answer. Model prose, when there is any, is kept.
+      draft.text = ASSISTANT_CARD_LABELS.noRelevantGuideClarify;
     }
     if (truncated) {
       draft.truncated = true;
@@ -1060,19 +1095,37 @@ export class AssistantService {
       );
       return draft;
     }
-    draft.report = outcome.report;
-    draft.text = outcome.report.title;
+    if (outcome.noRelevantGuide || !outcome.report) {
+      // Unreachable today: help tools never raise AssistantAmbiguousTargetError, so no clarification can resume into this branch; kept for type safety.
+      // A suppressed guide read nothing: no card and no evidence may be
+      // attached to this turn, only the clarifying question.
+      draft.text = ASSISTANT_CARD_LABELS.noRelevantGuideClarify;
+      await this.storeAssistantTurn(
+        userId,
+        conversationId,
+        draft,
+        {
+          lastIntent: tool,
+          entities: memoryEntitiesFromArgs(pendingArgs, resumedArgs),
+        },
+        telemetry,
+      );
+      return draft;
+    }
+    const report = outcome.report;
+    draft.report = report;
+    draft.text = report.title;
     evidence.push(
       buildEvidence({
         index: 0,
         tool,
         args: resumedArgs,
         sourceIds: outcome.sourceIds,
-        rowCount: outcome.report.totalRows ?? outcome.report.rows?.length ?? 0,
+        rowCount: report.totalRows ?? report.rows?.length ?? 0,
         window: this.evidenceWindow(resumedArgs),
       }),
     );
-    this.finalizeEvidence(draft, evidence, [outcome.report]);
+    this.finalizeEvidence(draft, evidence, [report]);
     await this.storeAssistantTurn(
       userId,
       conversationId,
@@ -1080,7 +1133,7 @@ export class AssistantService {
       {
         lastIntent: tool,
         entities: memoryEntitiesFromArgs(pendingArgs, resumedArgs),
-        numbers: memoryNumbersFromMetrics(outcome.report.metrics),
+        numbers: memoryNumbersFromMetrics(report.metrics),
       },
       telemetry,
     );
@@ -1707,7 +1760,7 @@ export class AssistantService {
   ): string {
     const parts: string[] = [];
     for (const report of reports) {
-      parts.push(report.title, report.period, report.footer ?? '');
+      parts.push(report.title, report.period ?? '', report.footer ?? '');
       for (const metric of report.metrics) {
         parts.push(metric.label, metric.value, metric.delta ?? '');
       }
@@ -1785,9 +1838,11 @@ export class AssistantService {
   ): Promise<
     | {
         kind: 'read';
-        report: AssistantReport;
+        /** Absent only when `noRelevantGuide` is set (suppressed help tool). */
+        report?: AssistantReport;
         sourceIds: string[];
         documentHits?: { sourcePath: string; chunkId: string }[];
+        noRelevantGuide?: boolean;
       }
     | { kind: 'write'; action: AssistantActionProposal }
   > {
@@ -1959,9 +2014,11 @@ export class AssistantService {
     tool: AssistantReadToolName,
     args: Record<string, unknown>,
   ): Promise<{
-    report: AssistantReport;
+    /** Absent only for a suppressed help lookup (`noRelevantGuide`). */
+    report?: AssistantReport;
     sourceIds: string[];
     documentHits?: { sourcePath: string; chunkId: string }[];
+    noRelevantGuide?: boolean;
   }> {
     switch (tool) {
       case 'sales_report': {
@@ -4363,16 +4420,18 @@ export class AssistantService {
     userId: string,
     args: Record<string, unknown>,
   ): Promise<{
-    report: AssistantReport;
+    report?: AssistantReport;
     sourceIds: string[];
     documentHits?: { sourcePath: string; chunkId: string }[];
+    noRelevantGuide?: boolean;
   }> {
     const question = asText(args.question).trim();
     const platform = asText(args.platform).trim();
     void userId;
-    const capabilities = this.knowledgeService
-      ? this.knowledgeService.searchCatalog(question)
-      : [];
+    // Strict-win resolution only: an exact topic, or a distinctive-token
+    // score that beats the runner-up. A tie or a stopword-only question
+    // resolves to nothing — never first-published, never catalog order.
+    const capability = this.knowledgeService?.resolveCatalog(question);
     let hits: Awaited<ReturnType<KnowledgeService['retrieve']>> = [];
     if (this.knowledgeService) {
       try {
@@ -4381,9 +4440,21 @@ export class AssistantService {
         hits = [];
       }
     }
-    const capability =
-      capabilities.find((row) => row.publishedWeb || row.publishedMobile) ??
-      capabilities[0];
+    if (!capability) {
+      // Doc-only acceptance requires a STRONG hit: a heading sharing a
+      // distinctive token with the question (the same signal as the heading
+      // boost in keyword ranking). A weak hit — body-only mention or any
+      // positive cosine — must not surface a guide when the catalog tied.
+      const questionTokens = new Set(distinctiveKnowledgeTokens(question));
+      const hasStrongHit = hits.some((hit) =>
+        knowledgeTokens(hit.heading).some((token) => questionTokens.has(token)),
+      );
+      if (!hasStrongHit) {
+        // No relevant guide is a suppression, not a «تأیید نشد» card: the loop
+        // pushes no report and no evidence for this tool at all.
+        return { noRelevantGuide: true, sourceIds: [], documentHits: [] };
+      }
+    }
     const metrics: AssistantReportMetric[] = [];
     const rows: { label: string; value: string }[] = [];
     if (capability) {
@@ -4428,23 +4499,14 @@ export class AssistantService {
         label: capability.title,
         value: `${capability.summary} · ${capabilityPlatforms(capability)}`,
       });
-    } else {
-      metrics.push({
-        label: ASSISTANT_CARD_LABELS.foundPath,
-        value: ASSISTANT_CARD_LABELS.notConfirmed,
-      });
     }
+    // No accepted capability but real document hits: the guide below is
+    // allowed on the documents alone — with NO catalog path metric, because
+    // no path/access claim may be made without an accepted capability.
     for (const hit of hits) {
       rows.push({ label: hit.sourcePath, value: hit.heading || 'بخش راهنما' });
     }
     const footerParts: string[] = [];
-    if (!capability && hits.length === 0) {
-      footerParts.push(ASSISTANT_CARD_LABELS.guideUnavailable);
-    } else if (!this.knowledgeService) {
-      footerParts.push(
-        'پایگاه دانش روی این سرور در دسترس نیست؛ فقط کاتالوگ داخلی بررسی شد.',
-      );
-    }
     if (platform === 'mobile' && capability && !capability.publishedMobile) {
       footerParts.push(
         'این قابلیت در اپ موبایل وجود ندارد؛ مسیر وب جایگزین واقعی است.',
@@ -4456,7 +4518,7 @@ export class AssistantService {
     return {
       report: simpleReport({
         title: ASSISTANT_CARD_LABELS.helpCard,
-        period: ASSISTANT_CARD_LABELS.today,
+        // No period: a guide is not a business window, never «امروز».
         metrics,
         rows,
         footer: footerParts.join(' ') || undefined,
@@ -4470,35 +4532,25 @@ export class AssistantService {
   }
 
   private buildCapabilityLookup(args: Record<string, unknown>): {
-    report: AssistantReport;
+    report?: AssistantReport;
     sourceIds: string[];
+    noRelevantGuide?: boolean;
   } {
     const topic = asText(args.topic).trim();
-    const matches = this.knowledgeService
-      ? this.knowledgeService.searchCatalog(topic || 'assistant')
-      : [];
-    const capability = matches[0];
+    // Strict-win resolution only (exact topic or a distinctive-token score
+    // beating the runner-up). A blank, tied or unknown topic is a
+    // suppression, never the first catalog row and never a default topic.
+    const capability =
+      topic && this.knowledgeService
+        ? this.knowledgeService.resolveCatalog(topic)
+        : undefined;
     if (!capability) {
-      return {
-        report: simpleReport({
-          title: ASSISTANT_CARD_LABELS.capabilityCard,
-          period: ASSISTANT_CARD_LABELS.today,
-          metrics: [
-            {
-              label: ASSISTANT_CARD_LABELS.foundPath,
-              value: ASSISTANT_CARD_LABELS.notConfirmed,
-            },
-          ],
-          footer:
-            'این موضوع در کاتالوگ قابلیت‌های آوید نیست؛ از پشتیبانی آوید بپرسید.',
-        }),
-        sourceIds: [],
-      };
+      return { noRelevantGuide: true, sourceIds: [] };
     }
     return {
       report: simpleReport({
         title: `${ASSISTANT_CARD_LABELS.capabilityCard} · ${capability.title}`,
-        period: ASSISTANT_CARD_LABELS.today,
+        // No period: a capability statement is not a business window.
         metrics: [
           {
             label: ASSISTANT_CARD_LABELS.onWeb,

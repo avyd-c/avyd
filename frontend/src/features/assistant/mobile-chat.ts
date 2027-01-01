@@ -1,3 +1,4 @@
+import { isGuideMessage } from "./grounding";
 import { stockThresholdLimitation } from "./report-view";
 import type { AssistantMessage } from "./types";
 
@@ -81,7 +82,8 @@ export function mergeDraftForPrompt(current: string, prompt: string): string {
  * Suggestions under an answer come from that answer, not from a fixed row:
  * a sales report offers its deeper cuts, a stock report that found nothing
  * at the threshold offers the one-item check the limitation asks about,
- * and a pending proposed action offers nothing — the decision is the card.
+ * a pending proposed action offers nothing — the decision is the card —
+ * and guide/unknown reports offer nothing at all.
  */
 export function followUpPrompts(message: AssistantMessage): string[] {
   if (message.role !== "assistant") return [];
@@ -92,6 +94,11 @@ export function followUpPrompts(message: AssistantMessage): string[] {
 
   const report = message.report;
   if (!report) return [];
+
+  // Follow-ups deepen a business answer; a guide card measured nothing, so
+  // there is nothing under it to follow up. Unknown reports get none either
+  // — never a generic detail prompt.
+  if (isGuideMessage(message)) return [];
 
   if (stockThresholdLimitation(report)) {
     return [
@@ -111,7 +118,7 @@ export function followUpPrompts(message: AssistantMessage): string[] {
       "موجودی یک ماده مشخص را بررسی کن",
     ];
   }
-  return ["جزئیات این گزارش را بیشتر توضیح بده"];
+  return [];
 }
 
 // ----------------------------------------------------------------- keyboard

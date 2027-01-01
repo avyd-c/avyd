@@ -519,8 +519,13 @@ command in the CLI header); documents that leave the tree are retired.
 `app_help` answers from retrieved chunks plus the capability catalog
 (`knowledge-catalog.ts`: web/mobile paths and published state per topic —
 campaigns are honestly unpublished) with `kind: 'document'` evidence
-carrying `sourcePath`/`chunkId`; with no chunk and no catalog row it abstains
-(«تأیید نشد») instead of inventing a path. Tenant data is never ingested.
+carrying `sourcePath`/`chunkId`; with no accepted catalog row (exact topic or a
+strict distinctive-token win — a tie or a stopword-only match resolves to
+nothing) and no strong document hit, the help tool is suppressed entirely: no
+report, no evidence and no grounding are attached or stored, and the model
+answers with a clarifying question or the stated limitation instead of
+inventing a path. («تأیید نشد» remains only as the path metric of a resolved
+but unpublished capability.) Tenant data is never ingested.
 
 **Telemetry (§۷).** Each assistant turn stores `requestId`, `modelName`,
 `toolName`, token counts and `latencyMs` (no raw prompts).

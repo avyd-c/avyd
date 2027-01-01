@@ -128,7 +128,8 @@ export function formatIsoDay(value: string): string {
  * (`2026-11-25 تا 2026-12-01`) becomes a Jalali range; a label the backend
  * or the demo already wrote in Persian is echoed unchanged.
  */
-export function formatPeriodLabel(period: string): string {
+export function formatPeriodLabel(period: string | undefined): string {
+  if (!period) return "";
   const parts = period.split(" تا ");
   if (parts.length === 2 && ISO_DAY.test(parts[0].trim()) && ISO_DAY.test(parts[1].trim())) {
     return `${formatIsoDay(parts[0])} تا ${formatIsoDay(parts[1])}`;

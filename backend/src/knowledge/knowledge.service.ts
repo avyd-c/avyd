@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmbeddingsClient } from './embeddings.client';
 import {
   chunkKnowledgeDocument,
+  distinctiveKnowledgeTokens,
   knowledgeContentHash,
   knowledgeTokens,
   type KnowledgeSourceDocument,
@@ -31,6 +32,12 @@ export interface KnowledgeRetrieveOptions {
   audience?: string;
   feature?: string;
   limit?: number;
+}
+
+/** One capability with its distinctive-token score for a query. */
+export interface RankedKnowledgeCapability {
+  capability: KnowledgeCapability;
+  score: number;
 }
 
 export interface KnowledgeIngestResult {
@@ -224,18 +231,17 @@ export class KnowledgeService {
   // ------------------------------------------------------------------ catalog
 
   /**
-   * Capabilities matching a topic or free words, best first.
+   * Every capability scored by distinctive-token overlap, best first.
    *
-   * An exact topic id wins outright; otherwise the title/summary/prerequisite
-   * words vote. This is the «آوید این قابلیت را دارد؟» lookup — published
-   * state per platform, never this tenant's plan state.
+   * Only {@link distinctiveKnowledgeTokens} vote: Persian stopwords
+   * («در»، «است»…) are in nearly every prerequisite, so counting them tied
+   * unrelated capabilities and handed the win to catalog order. A
+   * stopword-only or empty query therefore scores nothing and ranks nobody.
    */
-  searchCatalog(query: string): KnowledgeCapability[] {
-    const exact = findCapability(query);
-    if (exact) return [exact];
-    const terms = new Set(knowledgeTokens(query).filter((t) => t.length >= 2));
-    if (terms.size === 0) return [...KNOWLEDGE_CAPABILITIES];
-    const scored = KNOWLEDGE_CAPABILITIES.map((capability) => {
+  rankCatalog(query: string): RankedKnowledgeCapability[] {
+    const terms = new Set(distinctiveKnowledgeTokens(query));
+    if (terms.size === 0) return [];
+    return KNOWLEDGE_CAPABILITIES.map((capability) => {
       const haystack = new Set(
         knowledgeTokens(
           `${capability.topic} ${capability.title} ${capability.summary} ${capability.prerequisites}`,
@@ -244,9 +250,43 @@ export class KnowledgeService {
       let score = 0;
       for (const term of terms) if (haystack.has(term)) score++;
       return { capability, score };
-    }).filter((row) => row.score > 0);
-    return scored
-      .sort((a, b) => b.score - a.score)
-      .map((row) => row.capability);
+    })
+      .filter((row) => row.score > 0)
+      .sort((a, b) => b.score - a.score);
+  }
+
+  /**
+   * The one capability a guide may name for this query, or `undefined`.
+   *
+   * An exact topic id wins outright. Otherwise the top distinctive-token
+   * score must strictly beat the runner-up (and be at least 1): a tie such
+   * as «صندوق» — orders-pos, cash-register-shift and employees all contain
+   * it — resolves to nothing, so the caller abstains instead of presenting
+   * catalog order as relevance. This is the only resolution the assistant's
+   * help builders may use; never `searchCatalog(...)[0]`.
+   */
+  resolveCatalog(query: string): KnowledgeCapability | undefined {
+    const exact = findCapability(query);
+    if (exact) return exact;
+    const ranked = this.rankCatalog(query);
+    const top = ranked[0];
+    if (!top || top.score < 1) return undefined;
+    const runnerUp = ranked[1];
+    if (runnerUp && runnerUp.score >= top.score) return undefined;
+    return top.capability;
+  }
+
+  /**
+   * Capabilities matching a topic or free words, best first.
+   *
+   * An exact topic id wins outright; otherwise the title/summary/prerequisite
+   * distinctive words vote. This is the «آوید این قابلیت را دارد؟» lookup — published
+   * state per platform, never this tenant's plan state. A stopword-only or
+   * empty query matches nothing (`[]`), never the whole catalog.
+   */
+  searchCatalog(query: string): KnowledgeCapability[] {
+    const exact = findCapability(query);
+    if (exact) return [exact];
+    return this.rankCatalog(query).map((row) => row.capability);
   }
 }

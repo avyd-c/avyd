@@ -3,6 +3,9 @@ import type {
   AssistantClarification,
   AssistantEvidence,
   AssistantGrounding,
+  AssistantMessage,
+  AssistantReport,
+  ProposedAction,
 } from "./types";
 
 /**
@@ -124,6 +127,61 @@ export const TOOL_DASHBOARD_PATHS: Record<string, string> = {
 };
 
 /**
+ * The read tools that answer from help/capability docs, never from the
+ * owner's business data. Their ids are internal: they never count as
+ * business evidence and never appear in a normal-view evidence title.
+ */
+export const HELP_TOOL_IDS: ReadonlySet<string> = new Set([
+  "app_help",
+  "capability_lookup",
+]);
+
+/**
+ * At least one entry is the owner's real data: a `tool`/`computed` run whose
+ * tool is not a help tool. Document chunks and help runs are not business
+ * evidence, however well grounded the prose around them is.
+ */
+export function hasBusinessEvidence(
+  evidence: AssistantEvidence[] | undefined
+): boolean {
+  if (!Array.isArray(evidence)) return false;
+  return evidence.some(
+    (entry) =>
+      (entry.kind === "tool" || entry.kind === "computed") &&
+      !(entry.tool !== undefined && HELP_TOOL_IDS.has(entry.tool))
+  );
+}
+
+/** A report card that describes the product, not a measured business window. */
+export function isGuideReport(
+  report: AssistantReport | undefined
+): boolean {
+  if (!report) return false;
+  const title = report.title.trim();
+  return title.startsWith("راهنمای آوید") || title.startsWith("قابلیت آوید");
+}
+
+/**
+ * A guide answer: no business evidence at all — only help/document sources —
+ * or a guide-titled report. The title arm also catches stored turns from
+ * before the backend stopped stamping a period on guide reports, whose
+ * evidence is a lone `capability_lookup` run.
+ */
+export function isGuideMessage(
+  message: Pick<AssistantMessage, "report" | "evidence" | "action">
+): boolean {
+  if (isGuideReport(message.report)) return true;
+  const evidence = message.evidence;
+  if (!Array.isArray(evidence) || evidence.length === 0) return false;
+  if (hasBusinessEvidence(evidence)) return false;
+  return evidence.every(
+    (entry) =>
+      entry.kind === "document" ||
+      (entry.tool !== undefined && HELP_TOOL_IDS.has(entry.tool))
+  );
+}
+
+/**
  * One argument value as text.
  *
  * Numbers go through `formatNumber` like every other read-only number in the
@@ -200,10 +258,22 @@ export function evidenceSummaries(
     const to = entry.window?.to;
 
     const dashboardPath = tool ? TOOL_DASHBOARD_PATHS[tool] : undefined;
+    // Internal help ids never appear in a normal-view title: a guide source
+    // reads as «راهنمای آوید» and any other document chunk as «منبع راهنما»
+    // (its `sourcePath` row still shows the path). Business tools keep the
+    // «شاهد N: tool» format.
+    let title = `شاهد ${ordinal}`;
+    if (tool !== undefined && HELP_TOOL_IDS.has(tool)) {
+      title = "راهنمای آوید";
+    } else if (entry.kind === "document") {
+      title = "منبع راهنما";
+    } else if (tool) {
+      title = `شاهد ${ordinal}: ${tool}`;
+    }
     return {
       id:
         typeof entry.id === "string" && entry.id ? entry.id : `e${index + 1}`,
-      title: tool ? `شاهد ${ordinal}: ${tool}` : `شاهد ${ordinal}`,
+      title,
       args: evidenceArgs(entry.args),
       ...(typeof entry.rowCount === "number" &&
       Number.isFinite(entry.rowCount)
@@ -230,8 +300,27 @@ export interface GroundingBadge {
   tone: "success" | "warning";
 }
 
+/** What the badge decision needs from the turn besides the verdict itself. */
+export interface GroundingBadgeContext {
+  evidence?: AssistantEvidence[];
+  report?: AssistantReport;
+  action?: ProposedAction;
+}
+
 /**
  * The grounding verdict as a badge, or `undefined` for a prose-only answer.
+ *
+ * The success badge («مستند به دادهٔ واقعی») is defence-in-depth: it shows
+ * only for a verified answer (`numericCheck` not failed) backed by at least
+ * one business-evidence entry and a business report/action. A help/document
+ * answer is well grounded as *prose*, but it measured nothing — no success
+ * badge, and no warning either. The partial/failed warning likewise shows
+ * only for business-bearing answers (at least one business-evidence entry);
+ * an unverified warning additionally needs the business structured card.
+ * The partial/failed warning intentionally requires only business evidence
+ * (not a structured card) because it flags a printed-number failure in
+ * prose that can exist even when a stored card was dropped on reload; it
+ * is a warning, never the verified success badge.
  *
  * `partial` means the model printed a number no tool reported — the answer
  * was already replaced with card fields server-side, but the owner still
@@ -239,18 +328,29 @@ export interface GroundingBadge {
  */
 export function groundingBadge(
   grounding: AssistantGrounding | undefined,
-  hasStructured = false
+  context?: GroundingBadgeContext
 ): GroundingBadge | undefined {
   if (!grounding) return undefined;
+  if (!hasBusinessEvidence(context?.evidence)) return undefined;
+
+  const report = context?.report;
+  const hasBusinessStructured =
+    (report !== undefined && !isGuideReport(report)) ||
+    context?.action !== undefined;
+
   if (grounding.status === "partial" || grounding.numericCheck === "failed") {
     return { label: "بخشی از پاسخ نیازمند بررسی است", tone: "warning" };
   }
   if (grounding.status === "verified") {
-    return { label: "مستند به دادهٔ واقعی", tone: "success" };
+    // `numericCheck === "failed"` already returned the warning above.
+    return hasBusinessStructured
+      ? { label: "مستند به دادهٔ واقعی", tone: "success" }
+      : undefined;
   }
-  // An unverified answer that still carries a report/action must not read
-  // as a settled result (§3.3); a prose-only chat answer stays unbadged.
-  if (grounding.status === "unverified" && hasStructured) {
+  // An unverified answer that still carries a business report/action must
+  // not read as a settled result (§3.3); a prose-only chat answer (or a
+  // guide card) stays unbadged.
+  if (grounding.status === "unverified" && hasBusinessStructured) {
     return { label: "این پاسخ از دادهٔ واقعی تأیید نشده است", tone: "warning" };
   }
   return undefined;

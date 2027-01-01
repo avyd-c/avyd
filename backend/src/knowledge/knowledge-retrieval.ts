@@ -1,4 +1,7 @@
-import { knowledgeTokens } from './knowledge-chunking';
+import {
+  distinctiveKnowledgeTokens,
+  knowledgeTokens,
+} from './knowledge-chunking';
 
 /**
  * Ranking for the product knowledge base (سند §۲).
@@ -25,9 +28,9 @@ const RRF_K = 60;
 
 /** Term-frequency keyword score of one chunk for one query. */
 export function keywordScore(query: string, chunk: RankableChunk): number {
-  const terms = [...new Set(knowledgeTokens(query))].filter(
-    (term) => term.length >= 2,
-  );
+  // Distinctive tokens only (shared stopword list): a function-word-only
+  // query must score zero, never match every chunk that contains «در».
+  const terms = [...new Set(distinctiveKnowledgeTokens(query))];
   if (terms.length === 0) return 0;
   const headingTokens = new Set(knowledgeTokens(chunk.heading));
   const bodyTokens = knowledgeTokens(chunk.contentNorm);

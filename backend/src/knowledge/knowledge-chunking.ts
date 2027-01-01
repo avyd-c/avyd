@@ -71,6 +71,63 @@ export function knowledgeTokens(text: string): string[] {
   return normalized.match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+/**
+ * Persian function words that must never vote for a capability or a chunk.
+ *
+ * Without this list, a general question («مدیریت کارکنان به چه صورت است در
+ * این سیستم؟») ties on «در»/«است» — words nearly every catalog prerequisite
+ * contains — and the first row in catalog order (orders-pos) wins by
+ * accident. The list is the contract set plus the fragments normalization
+ * itself produces: ZWNJ becomes a space, so «می‌شود» tokenizes as می + شود
+ * and «نمی‌شود» as نمی + شود; the joined spellings (میشود) and common forms
+ * of بودن/شدن (باشد، هست، شوند) are listed for the same reason. One shared
+ * set, reused by catalog scoring and chunk keyword scoring alike, so a
+ * stopword-only query scores zero everywhere.
+ */
+export const KNOWLEDGE_STOPWORDS: ReadonlySet<string> = new Set([
+  'در',
+  'به',
+  'از',
+  'با',
+  'تا',
+  'برای',
+  'است',
+  'بود',
+  'شود',
+  'چه',
+  'چرا',
+  'چگونه',
+  'چطور',
+  'کجا',
+  'این',
+  'آن',
+  'را',
+  'که',
+  'می',
+  // ZWNJ-split fragments and joined forms of the same light verbs.
+  'نمی',
+  'میشود',
+  'نمیشود',
+  'میشد',
+  'شده',
+  'شوند',
+  'باشد',
+  'باشند',
+  'هست',
+  'هستند',
+]);
+
+/**
+ * The tokens of a text that may actually distinguish one capability (or
+ * chunk) from another: length ≥ 2 and not a {@link KNOWLEDGE_STOPWORDS}
+ * function word. A stopword-only or empty text yields `[]`.
+ */
+export function distinctiveKnowledgeTokens(text: string): string[] {
+  return knowledgeTokens(text).filter(
+    (token) => token.length >= 2 && !KNOWLEDGE_STOPWORDS.has(token),
+  );
+}
+
 /** Split one document into heading sections, then paragraphs under the cap. */
 export function chunkKnowledgeDocument(
   doc: KnowledgeSourceDocument,

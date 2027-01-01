@@ -5751,6 +5751,8 @@ describe('AssistantService سند §۸ acceptance', () => {
     } as never);
     expect(helped.report?.title).toBe('راهنمای آوید');
     expect(helped.report?.metrics[0].value).toContain('/dashboard/recipes');
+    // A guide card is not a business window: it never claims "today".
+    expect(helped.report?.period).toBeUndefined();
 
     t.fetch
       .mockReset()
@@ -5761,8 +5763,251 @@ describe('AssistantService سند §۸ acceptance', () => {
     const abstained = await t.service.message(ownerId, {
       prompt: 'xyzzyplugh چطور است؟',
     } as never);
-    expect(abstained.report?.metrics[0].value).toBe('تأیید نشد');
-    expect(abstained.report?.footer).toContain('نمی‌توانم');
+    // No relevant guide is a suppression, not a «تأیید نشد» card: nothing was
+    // read, so nothing may be cited and the answer cannot be verified.
+    expect(abstained.report).toBeUndefined();
+    expect(abstained.evidence).toBeUndefined();
+    expect(abstained.grounding).toBeUndefined();
+    expect(abstained.text).toBe('پیدا نکردم.');
+  });
+
+  it('guides a general employees question to /dashboard/employees, never to POS', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('app_help', {
+            question: 'مدیریت کارکنان به چه صورت است در این سیستم؟',
+          }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('از بخش کارکنان انجام می‌شود.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'مدیریت کارکنان به چه صورت است در این سیستم؟',
+    } as never);
+
+    expect(result.report?.title).toBe('راهنمای آوید');
+    expect(result.report?.period).toBeUndefined();
+    expect(result.report?.metrics[0].value).toContain('/dashboard/employees');
+    expect(result.report?.metrics[0].value).not.toContain('/dashboard/pos');
+  });
+
+  it('still guides an explicit in-person order question to /dashboard/pos', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(
+          toolReply('app_help', {
+            question: 'سفارش حضوری را از کجا ثبت کنم؟',
+          }),
+        ),
+      )
+      .mockResolvedValue(jsonReply(proseReply('از صندوق فروش ثبت کنید.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'سفارش حضوری را از کجا ثبت کنم؟',
+    } as never);
+
+    expect(result.report?.title).toBe('راهنمای آوید');
+    expect(result.report?.period).toBeUndefined();
+    expect(result.report?.metrics[0].value).toContain('/dashboard/pos');
+  });
+
+  it('suppresses a tied app_help lookup (صندوق): no report, no evidence, no grounding, clarifying text', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('app_help', { question: 'صندوق' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'صندوق چطور است؟',
+    } as never);
+
+    expect(result.report).toBeUndefined();
+    expect(
+      (result.evidence ?? []).filter((entry) => entry.tool === 'app_help'),
+    ).toEqual([]);
+    expect(result.evidence).toBeUndefined();
+    expect(result.grounding).toBeUndefined();
+    expect(result.text).toBe(
+      'برای این موضوع راهنمای مشخصی در راهنمای آوید پیدا نکردم. منظورتان کدام بخش است؟',
+    );
+    const second = posted(t.fetch, 1);
+    const toolMessage = second.messages.find((m) => m.role === 'tool');
+    expect(toolMessage).toBeDefined();
+    expect((JSON.parse(toolMessage!.content) as { error: string }).error).toBe(
+      'no_relevant_guide',
+    );
+    // Reload-safety: the persisted assistant turn carries no card, no
+    // evidence and no grounding — a reloaded thread cannot resurrect them.
+    const turns = t.conversationService.appendTurn.mock.calls.map(
+      (call) => (call as unknown[])[2] as Record<string, unknown>,
+    );
+    const persisted = turns[turns.length - 1];
+    expect(persisted.role).toBe('assistant');
+    expect(persisted.text).toBe(
+      'برای این موضوع راهنمای مشخصی در راهنمای آوید پیدا نکردم. منظورتان کدام بخش است؟',
+    );
+    expect(persisted.report).toBeUndefined();
+    expect(persisted).not.toHaveProperty('evidence');
+    expect(persisted).not.toHaveProperty('grounding');
+  });
+
+  it('suppresses a tied capability_lookup (صندوق) the same way', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('capability_lookup', { topic: 'صندوق' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'آیا آوید صندوق دارد؟',
+    } as never);
+
+    expect(result.report).toBeUndefined();
+    expect(
+      (result.evidence ?? []).filter(
+        (entry) => entry.tool === 'capability_lookup',
+      ),
+    ).toEqual([]);
+    expect(result.evidence).toBeUndefined();
+    expect(result.grounding).toBeUndefined();
+    expect(result.text).toBe(
+      'برای این موضوع راهنمای مشخصی در راهنمای آوید پیدا نکردم. منظورتان کدام بخش است؟',
+    );
+    const second = posted(t.fetch, 1);
+    const toolMessage = second.messages.find((m) => m.role === 'tool');
+    expect((JSON.parse(toolMessage!.content) as { error: string }).error).toBe(
+      'no_relevant_guide',
+    );
+  });
+
+  it('keeps model prose when a suppressed guide is the only tool and the model answers anyway', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('capability_lookup', { topic: 'صندوق' })),
+      )
+      .mockResolvedValue(
+        jsonReply(proseReply('منظورتان صندوق فروش است یا صندوق و شیفت؟')),
+      );
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'صندوق؟',
+    } as never);
+
+    expect(result.report).toBeUndefined();
+    expect(result.evidence).toBeUndefined();
+    expect(result.grounding).toBeUndefined();
+    expect(result.text).toBe('منظورتان صندوق فروش است یا صندوق و شیفت؟');
+  });
+
+  it('allows a document-only app_help guide (tied catalog, real hits) with no path metric and no period', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.knowledgeService.retrieve = jest.fn().mockResolvedValue([
+      {
+        chunkId: 'chunk-9',
+        sourcePath: 'docs/10-assistant/README.md',
+        heading: 'صندوق',
+        content: 'راهنمای صندوق در سند.',
+        score: 1,
+      },
+    ]) as never;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('app_help', { question: 'صندوق' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('در راهنما ببینید.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'صندوق چطور است؟',
+    } as never);
+
+    expect(result.report?.title).toBe('راهنمای آوید');
+    expect(result.report?.period).toBeUndefined();
+    // No accepted capability => no catalog path claim anywhere on the card.
+    expect(
+      (result.report?.metrics ?? []).map((metric) => metric.value).join(' '),
+    ).not.toContain('/dashboard/');
+    expect(
+      (result.report?.rows ?? []).map((row) => row.label).join(' '),
+    ).toContain('docs/10-assistant/README.md');
+    const documentEvidence = (result.evidence ?? []).filter(
+      (entry) => entry.kind === 'document',
+    );
+    expect(documentEvidence).toHaveLength(1);
+    expect(documentEvidence[0].chunkId).toBe('chunk-9');
+  });
+
+  it('suppresses a weak document-only hit whose heading shares no distinctive token with the question', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    // A body-only mention (or any positive score) is not a strong hit: the
+    // heading «گزارش فروش روزانه» shares no distinctive token with «صندوق»,
+    // so the tied catalog stays unresolved and nothing may be cited.
+    t.knowledgeService.retrieve = jest.fn().mockResolvedValue([
+      {
+        chunkId: 'chunk-weak',
+        sourcePath: 'docs/reports.md',
+        heading: 'گزارش فروش روزانه',
+        content: 'در متن این سند از صندوق نام برده شده است.',
+        score: 1,
+      },
+    ]) as never;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('app_help', { question: 'صندوق' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'صندوق چطور است؟',
+    } as never);
+
+    expect(result.report).toBeUndefined();
+    expect(result.evidence).toBeUndefined();
+    expect(result.grounding).toBeUndefined();
+    expect(result.text).toBe(
+      'برای این موضوع راهنمای مشخصی در راهنمای آوید پیدا نکردم. منظورتان کدام بخش است؟',
+    );
+    const second = posted(t.fetch, 1);
+    const toolMessage = second.messages.find((m) => m.role === 'tool');
+    expect((JSON.parse(toolMessage!.content) as { error: string }).error).toBe(
+      'no_relevant_guide',
+    );
+  });
+
+  it('keeps onWeb/onMobile and the plan footer for an accepted capability, without a period', async () => {
+    const t = setup();
+    restoreAll = t.restore;
+    t.fetch
+      .mockResolvedValueOnce(
+        jsonReply(toolReply('capability_lookup', { topic: 'recipe' })),
+      )
+      .mockResolvedValue(jsonReply(proseReply('در وب هست.')));
+
+    const result = await t.service.message(ownerId, {
+      prompt: 'آیا آوید رسپی دارد؟',
+    } as never);
+
+    expect(result.report?.period).toBeUndefined();
+    expect(result.report?.metrics[0]).toEqual(
+      expect.objectContaining({ label: 'در وب', value: '/dashboard/recipes' }),
+    );
+    expect(result.report?.metrics[1]).toEqual(
+      expect.objectContaining({ label: 'در موبایل', value: 'وجود ندارد' }),
+    );
+    expect(result.report?.footer).toContain('وضعیت اشتراک');
   });
 
   it('grounds app_help answers in document evidence with citations', async () => {

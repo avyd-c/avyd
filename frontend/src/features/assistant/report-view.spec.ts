@@ -91,6 +91,11 @@ describe("formatPeriodLabel", () => {
       "هفته گذشته · ۳ تا ۹ آبان"
     );
   });
+
+  it("tolerates a missing period (guide reports) as an empty label", () => {
+    expect(formatPeriodLabel(undefined)).toBe("");
+    expect(formatPeriodLabel("")).toBe("");
+  });
 });
 
 describe("reportDataState", () => {

@@ -371,6 +371,34 @@ describe("the narrowing guards", () => {
     expect(parsed?.recipe).toBeUndefined();
   });
 
+  it("keeps a period-less guide report and omits the period key entirely", () => {
+    const parsed = toReport({
+      title: "قابلیت آوید · سفارش و صندوق فروش (POS)",
+      metrics: [{ label: "مسیر صفحه", value: "/dashboard/pos" }],
+    });
+
+    expect(parsed?.title).toBe("قابلیت آوید · سفارش و صندوق فروش (POS)");
+    expect(parsed?.metrics).toEqual([
+      { label: "مسیر صفحه", value: "/dashboard/pos" },
+    ]);
+    expect(parsed?.period).toBeUndefined();
+    expect(parsed !== undefined && "period" in parsed).toBe(false);
+  });
+
+  it("round-trips a stored guide turn with no period through turnsToMessages", () => {
+    const { messages } = turnsToMessages([
+      turn({
+        report: {
+          title: "راهنمای آوید · گزارش فروش",
+          metrics: [{ label: "مسیر صفحه", value: "/dashboard/reports" }],
+        },
+      }),
+    ]);
+
+    expect(messages[0].report?.period).toBeUndefined();
+    expect(messages[0].report?.metrics[0].value).toBe("/dashboard/reports");
+  });
+
   it("keeps a report's provenance and truncation metadata", () => {
     const parsed = toReport({
       title: "گزارش فروش",

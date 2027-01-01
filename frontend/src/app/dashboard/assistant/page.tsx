@@ -427,10 +427,15 @@ export default function AssistantPage() {
         </header>
 
         <div className="relative min-h-0">
+          {/* While «رفتن به آخر گفتگو» floats over the list, the list reserves
+              `pb-20` for it (swapping `py-3`, never stacking `py-3` + `pb-20`)
+              so the button never covers the last turns or their follow-ups. */}
           <div
             ref={listRef}
             onScroll={onListScroll}
-            className="min-h-0 h-full overflow-y-auto overscroll-contain px-3 @md:px-4 py-3 space-y-4"
+            className={`min-h-0 h-full overflow-y-auto overscroll-contain px-3 @md:px-4 space-y-4 ${
+              showJumpToEnd ? "pt-3 pb-20" : "py-3"
+            }`}
           >
             {isEmpty ? (
               <EmptyState onPick={pickPrompt} />

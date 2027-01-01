@@ -12,6 +12,7 @@ import {
   stockThresholdLimitation,
   truncationSummary,
 } from "@/features/assistant/report-view";
+import { isGuideReport } from "@/features/assistant/grounding";
 
 /** Delta tones: up is good news, down is not, flat is neutral. */
 const METRIC_TONE: Record<NonNullable<ReportMetric["tone"]>, DsTone> = {
@@ -21,14 +22,26 @@ const METRIC_TONE: Record<NonNullable<ReportMetric["tone"]>, DsTone> = {
 };
 
 function Metric({ metric }: { metric: ReportMetric }) {
+  // A path value (`/dashboard/pos`) is Latin content: keep it LTR and let it
+  // break instead of stretching the card at the 300px floor.
+  const isPath = metric.value.trim().startsWith("/");
   return (
     <div className="min-w-0 rounded-xl bg-stone-100 dark:bg-white/5 p-2.5">
       <p className="text-xs text-stone-500 dark:text-stone-400 break-words">
         {metric.label}
       </p>
-      <p className="text-base font-bold text-stone-900 dark:text-stone-100 mt-1 break-words">
-        {displayMetricValue(metric)}
-      </p>
+      {isPath ? (
+        <p
+          dir="ltr"
+          className="text-base font-bold text-stone-900 dark:text-stone-100 mt-1 break-all text-start"
+        >
+          {displayMetricValue(metric)}
+        </p>
+      ) : (
+        <p className="text-base font-bold text-stone-900 dark:text-stone-100 mt-1 break-words">
+          {displayMetricValue(metric)}
+        </p>
+      )}
       {metric.delta && (
         <Badge tone={METRIC_TONE[metric.tone ?? "flat"]} className="mt-1">
           {metric.delta}
@@ -53,12 +66,22 @@ function Metric({ metric }: { metric: ReportMetric }) {
  *
  * Grid widths are container queries because this card renders inside the
  * chat column — never viewport breakpoints.
+ *
+ * A guide card (`guide`, or a guide-titled report) measured nothing: it is
+ * single-column and compact, with no period line, no «جزئیات گزارش» expander
+ * and no `generatedAt` line — an old stored «امروز» period is ignored here.
+ * Its rows (capability prerequisites/plan rows, doc sources) still render,
+ * all of them inline and compact, alongside the footer.
  */
 export default function AssistantReportCard({
   report,
+  guide,
 }: {
   report: AssistantReport;
+  guide?: boolean;
 }) {
+  const isGuide = Boolean(guide) || isGuideReport(report);
+  const periodLabel = report.period ? formatPeriodLabel(report.period) : "";
   const generatedAt = formatReportDateTime(report.generatedAt);
   const state = reportDataState(report);
   const limitation = stockThresholdLimitation(report);
@@ -76,9 +99,11 @@ export default function AssistantReportCard({
       <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 break-words">
         {report.title}
       </h2>
-      <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-        بازهٔ گزارش: <bdi>{formatPeriodLabel(report.period)}</bdi>
-      </p>
+      {!isGuide && periodLabel && (
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          بازهٔ گزارش: <bdi>{periodLabel}</bdi>
+        </p>
+      )}
 
       {state === "empty" ? (
         <>
@@ -101,14 +126,55 @@ export default function AssistantReportCard({
           )}
 
           {report.metrics.length > 0 && (
-            <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 gap-2 mt-3">
+            <div
+              className={
+                isGuide
+                  ? "grid grid-cols-1 gap-2 mt-3"
+                  : "grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 gap-2 mt-3"
+              }
+            >
               {report.metrics.map((metric, index) => (
                 <Metric key={`${metric.label}-${index}`} metric={metric} />
               ))}
             </div>
           )}
 
-          {singleRow && (
+          {/* Guide rows render inline, all of them: suppressing the details
+              expander must not swallow capability prerequisites/plan rows or
+              multi-hit doc sources. Business keeps the single-row shortcut. */}
+          {isGuide && rows.length > 0 && (
+            <ul className="space-y-1.5 mt-3">
+              {rows.map((row, index) => {
+                const label = row.label.trim();
+                const isPathLabel =
+                  label.startsWith("/") || label.includes("/dashboard/");
+                return (
+                  <li
+                    key={`${row.label}-${index}`}
+                    className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"
+                  >
+                    {isPathLabel ? (
+                      <span
+                        dir="ltr"
+                        className="min-w-0 text-sm font-medium text-stone-700 dark:text-stone-300 break-all text-start"
+                      >
+                        {row.label}
+                      </span>
+                    ) : (
+                      <span className="min-w-0 text-sm font-medium text-stone-700 dark:text-stone-300 break-words">
+                        {row.label}
+                      </span>
+                    )}
+                    <span className="text-sm text-stone-600 dark:text-stone-300 break-words">
+                      {displayReportValue(row.value)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {!isGuide && singleRow && (
             <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm mt-3">
               <span className="min-w-0 break-words text-stone-700 dark:text-stone-200">
                 {singleRow.label}
@@ -134,7 +200,7 @@ export default function AssistantReportCard({
         </>
       )}
 
-      {(rows.length > 1 || truncation || generatedAt) && (
+      {!isGuide && (rows.length > 1 || truncation || generatedAt) && (
         <details className="group mt-3 rounded-xl border border-stone-200 dark:border-white/10">
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-3 text-sm font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ember-500 rounded-xl transition-colors motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
             <ChevronDown className="w-4 h-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />

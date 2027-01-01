@@ -122,8 +122,10 @@ export default function AssistantComposer({
       </form>
 
       {/* Keyboard hint only where there is one: a phone keyboard shows its own
-          return key, and the row is better spent on the conversation. */}
-      <p className="hidden @sm:block text-xs text-stone-500 dark:text-stone-400 mt-1.5">
+          return key, and the row is better spent on the conversation. Gated
+          in pure CSS (`pointer: coarse`) so it never paints before an effect
+          settles; hidden on touch devices at any width. */}
+      <p className="hidden @sm:block [@media(pointer:coarse)]:hidden text-xs text-stone-500 dark:text-stone-400 mt-1.5">
         Enter برای ارسال · Shift+Enter برای خط جدید
       </p>
     </div>
