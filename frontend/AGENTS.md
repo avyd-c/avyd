@@ -407,16 +407,7 @@ never dark. No `backdrop-blur` on cards, no decorative orbs.
   (`data-shell-scroll`, e.g. settings content), never the window, so every
   forward navigation resets them to the top while Back/Forward restores the
   offset saved when the page was left (hash targets are never moved).
-  On `/dashboard/pos` below `lg` the basket is a floating pill above the tab
-  bar (`bottom-[calc(4.25rem_+_env(safe-area-inset-bottom))]`, always mounted
-  in the order view — empty, items, and awaiting-payment states alike) that
-  opens the one cart card as a bottom sheet; from `lg` the same node is the
-  sticky desktop column (`lg:contents` wrapper). Its badge counts total
-  quantity, not lines (`features/order/pos-cart-summary.ts`). While open the
-  sheet (and its backdrop) portals to `<body>` like `Modal`: the content
-  column is a `relative z-10` stacking context, so an in-flow `fixed` sheet
-  paints under the `z-30` tab bar no matter its own `z-50` — its submit row
-  ends up parked beneath the bar.
+  On `/dashboard/pos` below `lg` a floating cart bar (above the tab bar, `bottom-[calc(4.25rem_+_env(safe-area-inset-bottom))]`) mounts only while the basket has items or a created order awaits payment — never for an empty cart — and opens the one cart node as a portal full-page view (`بررسی سفارش` → footer CTA `ثبت سفارش و ادامه به پرداخت` → `ثبت پرداخت` in the same shell: header, one scroll body, sticky footer, safe-area padding, focus trapped inside and returned to its trigger where it stays mounted); from `lg` the same node is the sticky desktop column beside the catalog. Its badge counts total quantity (`features/order/pos-cart-summary.ts`); the count label (`pos-review.ts` `posCartCountLabel`) shows عدد+قلم only when they differ.
 - `MainFooter`: `py-10 px-6 md:px-12`, brand `font-extrabold`, copyright
   `text-xs text-center text-gray-500 dark:text-gray-400`.
 

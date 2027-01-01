@@ -70,6 +70,86 @@ describe('ListOrdersDto', () => {
     expect(dateErrors[0].property).toBe('from');
   });
 
+  it('accepts a repeated statuses filter as an array', async () => {
+    const instance = plainToInstance(ListOrdersDto, {
+      statuses: ['pending', 'confirmed'],
+    });
+
+    expect(instance.statuses).toEqual(['pending', 'confirmed']);
+    expect(
+      await validate(instance, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('normalizes a single statuses value to a one-element array', async () => {
+    // Fastify parses one repeated key as a bare string, not a one-item array.
+    const instance = plainToInstance(ListOrdersDto, { statuses: 'pending' });
+
+    expect(instance.statuses).toEqual(['pending']);
+    expect(
+      await validate(instance, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('trims statuses entries and drops empty ones', async () => {
+    const instance = plainToInstance(ListOrdersDto, {
+      statuses: [' pending ', '', '  ', 'confirmed'],
+    });
+
+    expect(instance.statuses).toEqual(['pending', 'confirmed']);
+    expect(
+      await validate(instance, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('splits the comma-joined statuses the first-party client sends', async () => {
+    // axios's default bracket format (`statuses[]=…`) never reaches the DTO
+    // field, so the client comma-joins like GET /recommendations' history.
+    const instance = plainToInstance(ListOrdersDto, {
+      statuses: 'pending, confirmed,,preparing',
+    });
+
+    expect(instance.statuses).toEqual(['pending', 'confirmed', 'preparing']);
+    expect(
+      await validate(instance, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('rejects a statuses value outside the machine instead of querying with it', async () => {
+    const errors = await validateQuery({ statuses: ['pending', 'flying'] });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('statuses');
+    expect(Object.keys(errors[0].constraints ?? {})).toContain('isIn');
+  });
+
+  it('treats absent or empty statuses as no multi-status filter, without error', async () => {
+    for (const query of [
+      {},
+      { statuses: '' },
+      { statuses: '   ' },
+      { statuses: [] },
+      { statuses: ['', '  '] },
+    ]) {
+      const instance = plainToInstance(ListOrdersDto, query);
+
+      expect(instance.statuses).toBeUndefined();
+      expect(await validateQuery(query)).toHaveLength(0);
+    }
+  });
+
   it('rejects an undeclared field with the whitelist constraint', async () => {
     const errors = await validateQuery({ owner: 'x' });
 

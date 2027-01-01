@@ -28,6 +28,13 @@ interface ModalProps {
    * keyboard over the fields.
    */
   mobileSheet?: boolean;
+  /**
+   * On a phone, fill the whole viewport (100dvh, square corners, safe-area
+   * padding at the bottom) instead of a bottom sheet; from `sm` up it is the
+   * usual centered card. Used by flows that are whole screens on mobile
+   * (POS review/payment, order detail).
+   */
+  mobileFullPage?: boolean;
 }
 
 /**
@@ -48,6 +55,7 @@ export default function Modal({
   closeOnOverlayClick = true,
   labelledBy,
   mobileSheet = false,
+  mobileFullPage = false,
 }: ModalProps) {
   const autoId = useId();
   const titleId = labelledBy ?? autoId;
@@ -121,7 +129,7 @@ export default function Modal({
     <div
       className={cn(
         "fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-center",
-        mobileSheet
+        mobileSheet || mobileFullPage
           ? "items-end sm:items-center p-0 sm:p-4"
           : "items-center p-4"
       )}
@@ -134,9 +142,11 @@ export default function Modal({
         ref={containerRef}
         className={cn(
           "relative w-full bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-xl overflow-y-auto",
-          mobileSheet
-            ? "rounded-t-2xl sm:rounded-2xl max-h-[92dvh] sm:max-h-[90vh] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-6"
-            : "rounded-2xl max-h-[90vh] p-6",
+          mobileFullPage
+            ? "rounded-none sm:rounded-2xl max-h-[100dvh] sm:max-h-[90vh] h-[100dvh] sm:h-auto p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-6"
+            : mobileSheet
+              ? "rounded-t-2xl sm:rounded-2xl max-h-[92dvh] sm:max-h-[90vh] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-6"
+              : "rounded-2xl max-h-[90vh] p-6",
           maxWidth
         )}
       >

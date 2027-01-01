@@ -262,6 +262,12 @@ export interface OrderResponse {
   remaining?: number;
   isPaid?: boolean;
   tenders?: OrderTenderSummary[];
+  /**
+   * #152: the credit ledger view, present on the single-order detail only
+   * and only when a debt row exists for the order. `remaining` is clamped
+   * at zero; list rows and creates never carry it.
+   */
+  debt?: { total: number; paid: number; remaining: number };
   createdAt?: unknown;
   updatedAt?: unknown;
   [key: string]: unknown;
@@ -2247,6 +2253,7 @@ export class OrderService {
       : undefined;
     const { orders, total } = await this.orderRepo.findByUser(userId, {
       status: query.status,
+      statuses: query.statuses,
       type: query.type,
       search: query.search,
       cashRegisterId: query.cashRegisterId,
@@ -2348,6 +2355,16 @@ export class OrderService {
     response.remaining = Math.max(0, num(order.total) - paidAmount);
     response.isPaid = paidAmount >= num(order.total);
     response.tenders = tenders.map((tender) => this.toTenderSummary(tender));
+    // #152: the credit ledger rides only on the single-order detail, and
+    // only when a debt row exists for this order — list rows would need one
+    // lookup per row. `remaining` is clamped at zero, like `remaining`
+    // above, so an over-paid row can never render a negative balance.
+    const debt = await this.orderRepo.findDebtByOrderId(order.id);
+    if (debt) {
+      const total = num(debt.total);
+      const paid = num(debt.paid);
+      response.debt = { total, paid, remaining: Math.max(0, total - paid) };
+    }
     return response;
   }
 
