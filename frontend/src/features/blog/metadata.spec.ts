@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Metadata } from "next";
 import { SITE_URL } from "@/features/seo/policy";
 import {
+  BLOG_LIST_TITLE,
   blogArticleMetadata,
   blogCategoryMetadata,
   blogListMetadata,
@@ -44,7 +45,7 @@ function og(meta: Metadata) {
 describe("blogListMetadata", () => {
   it("is indexable with the /blog canonical", () => {
     const meta = blogListMetadata();
-    expect(meta.title).toBe("وبلاگ");
+    expect(meta.title).toBe(BLOG_LIST_TITLE);
     expect(meta.alternates?.canonical).toBe("/blog");
     expect(meta.robots).toEqual({ index: true, follow: true });
     expect(og(meta).type).toBe("website");

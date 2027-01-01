@@ -15,7 +15,7 @@ import type { BlogArticleDetail, BlogCategoryDetail } from "./types";
  * publish/modify times, and the cover as an absolute OG/Twitter image.
  */
 
-export const BLOG_LIST_TITLE = "وبلاگ";
+export const BLOG_LIST_TITLE = "وبلاگ؛ منوی دیجیتال، صندوق و مدیریت کافه و رستوران";
 export const BLOG_LIST_DESCRIPTION =
   "نوشته‌های آوید درباره منوی دیجیتال، صندوق، انبار و مشتریان رستوران و کافه";
 
