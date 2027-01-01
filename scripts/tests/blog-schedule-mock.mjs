@@ -29,6 +29,7 @@ const server = createServer((req, res) => {
     const body = raw ? JSON.parse(raw) : {};
     if (req.method === "POST" && url.pathname === "/api/auth/login-with-password") {
       if (!body.phonenumber || !body.password) return send(400, { success: false });
+      if (body.password === "wrong-password") return send(401, { success: false, message: "wrong password" });
       return send(201, { success: true, data: { user: { role: "admin" } } }, { "Set-Cookie": "accessToken=mock; HttpOnly; Path=/" });
     }
     if (req.method === "GET" && url.pathname === "/api/auth/me") {
