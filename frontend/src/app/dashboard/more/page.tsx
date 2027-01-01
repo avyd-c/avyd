@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Armchair,
   Bell,
+  BookOpen,
   Building2,
   CalendarDays,
   ChefHat,
@@ -368,6 +369,28 @@ export default function MorePage() {
             </span>
             <span className="block text-xs text-stone-500 dark:text-stone-400 truncate">
               پیام‌های سیستم و اطلاع‌رسانی‌ها
+            </span>
+          </span>
+          <ChevronLeft className="w-5 h-5 shrink-0 text-stone-400 dark:text-stone-500" />
+        </Link>
+      </Card>
+
+      <Card padded={false}>
+        <Link
+          href="/help"
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-3 min-w-0 p-4 rounded-2xl transition-colors motion-reduce:transition-none hover:bg-stone-100 dark:hover:bg-white/5 active:scale-[0.99] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+        >
+          <span className="w-11 h-11 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center shrink-0">
+            <BookOpen className="w-5 h-5" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-semibold text-stone-900 dark:text-white truncate">
+              راهنما
+            </span>
+            <span className="block text-xs text-stone-500 dark:text-stone-400 truncate">
+              راهنمای استفاده از آوید؛ بدون ورود هم باز می‌شود
             </span>
           </span>
           <ChevronLeft className="w-5 h-5 shrink-0 text-stone-400 dark:text-stone-500" />

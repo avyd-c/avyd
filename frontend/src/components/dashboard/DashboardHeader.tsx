@@ -3,13 +3,17 @@ import React, { JSX, useEffect, useState } from "react";
 import Link from "next/link";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Button } from "@/components/Button";
-import { Bell, LogOut, Sparkles } from "lucide-react";
+import { Bell, BookOpen, LogOut, Sparkles } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { usePathname, useRouter } from "next/navigation";
 import { logoutAPI } from "@/store/auth/action";
 import { getUnreadCount } from "@/store/messaging/action";
 import { canSeeLink, countBadgeLabel, resolveTitle } from "@/libs/shell";
 import { navEntryVisible } from "@/features/subscription/nav-gate";
+import {
+  helpArticleForDashboardPath,
+  helpHref,
+} from "@/features/help/registry";
 import {
   isOwnerRole,
   type EmployeeCapability,
@@ -61,6 +65,24 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
   // otherwise every detail page falls back to the generic title.
   const current = resolveTitle(links, pathname);
 
+  // Contextual help: the article for this route is offered only when the
+  // route's nav entry is actually visible to this session (role/capability
+  // and plan gate) — a section the user cannot open must not be taught as if
+  // it were theirs. Otherwise (or where no article exists yet) the button
+  // falls back to the public help home, which needs no session at all.
+  const contextualArticle = helpArticleForDashboardPath(pathname);
+  const visibleArticle =
+    contextualArticle &&
+    current &&
+    canSeeLink(current, user?.role, user?.permissions) &&
+    navEntryVisible(planLimits, current.href)
+      ? contextualArticle
+      : null;
+  const helpLinkHref = visibleArticle ? helpHref(visibleArticle) : "/help";
+  const helpLinkLabel = visibleArticle
+    ? `راهنما: ${visibleArticle.title}`
+    : "راهنمای آوید";
+
   const handleLogout = () => {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -103,6 +125,16 @@ const DashboardHeader: React.FC<HeaderProps> = ({ links }) => {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <Link
+            href={helpLinkHref}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={helpLinkLabel}
+            title={helpLinkLabel}
+            className="w-11 h-11 grid place-items-center rounded-xl text-stone-600 dark:text-stone-300 hover:text-ember-700 dark:hover:text-caramel-300 hover:bg-stone-100 dark:hover:bg-white/5 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 shrink-0"
+          >
+            <BookOpen className="w-5 h-5" />
+          </Link>
           <Link
             href="/dashboard/messages"
             aria-label="پیام‌ها"
