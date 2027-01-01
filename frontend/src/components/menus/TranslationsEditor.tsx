@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Control,
   useFieldArray,
@@ -20,6 +20,11 @@ import {
   translatableLanguages,
 } from "@/features/menu/languages";
 import type { MenuTranslateResult } from "@/features/menu/schemas";
+import {
+  translationEntryStatus,
+  type TranslationStatusLabel,
+} from "@/features/menu/editor-sections";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { translateMenuText } from "@/store/menu/action";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { notifyError } from "@/libs/toast";
@@ -92,17 +97,33 @@ function CharCounter({
 }
 
 /**
- * Per-language completion for the editor's bound fields: every required field
- * filled is translated, some filled is pending, none filled is missing.
+ * Tone per `translationEntryStatus` label, preserving the old mapping:
+ * complete is success, a name translated with nothing (left) to translate is
+ * the neutral middle state, and anything still needing completion warns.
+ */
+const STATUS_TONES: Record<TranslationStatusLabel, DsTone> = {
+  "تکمیل": "success",
+  "نام ترجمه شده · بدون توضیح": "neutral",
+  "نیاز به تکمیل": "warning",
+};
+
+/**
+ * Per-language completion for the editor's bound fields, decided by
+ * `translationEntryStatus` so the badge and that helper can never disagree
+ * about what "done" means for a row.
  */
 function entryStatus(
   entry: Entry | undefined,
-  fields: ("name" | "description")[]
-): { tone: DsTone; label: string } {
-  const filled = fields.map((f) => (entry?.[f] ?? "").trim().length > 0);
-  if (filled.every(Boolean)) return { tone: "success", label: "ترجمه‌شده" };
-  if (filled.some(Boolean)) return { tone: "neutral", label: "ناقص" };
-  return { tone: "warning", label: "ترجمه‌نشده" };
+  fields: ("name" | "description")[],
+  sourceDescription?: string
+): { tone: DsTone; label: TranslationStatusLabel } {
+  const label = translationEntryStatus({
+    name: entry?.name,
+    description: entry?.description,
+    sourceDescription,
+    fields,
+  });
+  return { tone: STATUS_TONES[label], label };
 }
 
 /**
@@ -137,6 +158,16 @@ export function TranslationsEditor({
   // Which button is in flight, so only that one shows the spinner while the
   // shared `translatePending` keeps every other button disabled.
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // A non-empty field is never overwritten by an auto-translation without
+  // asking first: the captured request waits here until it is confirmed.
+  const [pendingOverwrite, setPendingOverwrite] = useState<{
+    lang: string;
+    field: TranslatableField;
+    source: string;
+  } | null>(null);
+  // The latest rows, so a late translation response can check which language
+  // a row holds *now* instead of trusting the index captured at dispatch.
+  const entriesRef = useRef<Entry[]>([]);
 
   const { fields: rows, append, remove } = useFieldArray({
     control,
@@ -146,6 +177,10 @@ export function TranslationsEditor({
   // `fields` is a snapshot taken at the last array mutation — typing into a row
   // does not refresh it — so the counter reads the live value from `useWatch`.
   const watched = useWatch({ control, name }) as Entry[] | undefined;
+
+  useEffect(() => {
+    entriesRef.current = watched ?? entries;
+  }, [watched, entries]);
 
   // Same fallback as `translatableLanguages`, which uses the menu default.
   const defaultLang = defaultLanguage || DEFAULT_MENU_LANGUAGE;
@@ -204,18 +239,19 @@ export function TranslationsEditor({
   });
 
   /**
-   * Fill one translation field from the default-language source text. A
-   * translation the owner has already typed is replaced outright — the button
-   * is labelled as what it is, and a half-typed row is easier to re-run than to
-   * merge by hand.
+   * Fill one translation field from the default-language source text.
+   * `POST /menu/translate` is suggest-only: it writes into the form field
+   * here and nowhere else. The language and field are captured at dispatch;
+   * when the response lands, the target row is re-resolved by that language
+   * from the latest rows, so a response that arrives after the rows changed
+   * can never land in another language's draft.
    */
-  const autoTranslate = async (
+  const runAutoTranslate = async (
     lang: string,
-    field: TranslatableField
+    field: TranslatableField,
+    source: string
   ): Promise<void> => {
-    const source = (field === "name" ? sourceName : sourceDescription)?.trim();
-    const index = indexByLang.get(lang);
-    if (!setValue || !source || index === undefined) return;
+    if (!setValue) return;
 
     setBusyKey(`${lang}:${field}`);
     try {
@@ -223,21 +259,44 @@ export function TranslationsEditor({
         translateMenuText({ text: source, from: defaultLang, to: lang })
       ).unwrap();
       const translated = (res as { data?: MenuTranslateResult })?.data?.text;
-      if (translated) {
-        setValue(`${name}.${index}.${field}`, translated, {
-          shouldValidate: true,
-          shouldDirty: true,
-        });
-      } else {
+      if (!translated) {
         // A 2xx with no `data` is a failure dressed as a success: report it
         // rather than leaving the owner staring at an unchanged field.
         notifyError("ترجمه‌ای برگردانده نشد");
+        return;
       }
+      const index = entriesRef.current.findIndex((row) => row.lang === lang);
+      if (index === -1) return;
+      setValue(`${name}.${index}.${field}`, translated, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
     } catch (err) {
       notifyError(err, "ترجمه انجام نشد");
     } finally {
       setBusyKey(null);
     }
+  };
+
+  /**
+   * The «ترجمه خودکار» click: an empty target field translates straight
+   * away, a filled one waits behind the confirm dialog first.
+   */
+  const autoTranslate = (lang: string, field: TranslatableField): void => {
+    const source = (field === "name" ? sourceName : sourceDescription)?.trim();
+    const index = indexByLang.get(lang);
+    if (!setValue || !source || index === undefined) return;
+
+    const current = (
+      watched?.[index]?.[field] ??
+      entriesRef.current[index]?.[field] ??
+      ""
+    ).trim();
+    if (current) {
+      setPendingOverwrite({ lang, field, source });
+      return;
+    }
+    void runAutoTranslate(lang, field, source);
   };
 
   /** The «ترجمه خودکار» button for one field of one language. */
@@ -251,7 +310,7 @@ export function TranslationsEditor({
         type="button"
         variant="outline"
         size="sm"
-        onClick={() => void autoTranslate(lang, field)}
+        onClick={() => autoTranslate(lang, field)}
         disabled={translatePending || !source}
         aria-label={`ترجمه خودکار ${field === "name" ? nameLabel : descriptionLabel} به ${languageLabel(lang)}`}
         title={`متن ${languageLabel(defaultLang)} را ترجمه می‌کند و اینجا می‌گذارد؛ بعداً می‌توانید ویرایشش کنید`}
@@ -268,6 +327,7 @@ export function TranslationsEditor({
   };
 
   return (
+    <>
     <Card className="space-y-3">
       <p className="text-sm font-medium text-stone-700 dark:text-stone-300 flex items-center gap-2">
         <Languages
@@ -307,7 +367,11 @@ export function TranslationsEditor({
         // The row is appended right after the first pass; until then there is
         // no index to bind an input to.
         if (index === undefined) return null;
-        const status = entryStatus(watched?.[index] ?? entries[index], fields);
+        const status = entryStatus(
+          watched?.[index] ?? entries[index],
+          fields,
+          sourceDescription
+        );
         return (
           <div
             key={rows[index].id}
@@ -359,5 +423,21 @@ export function TranslationsEditor({
         );
       })}
     </Card>
+    <ConfirmDialog
+      isOpen={pendingOverwrite !== null}
+      title="ترجمه خودکار"
+      description="این متن جایگزین ترجمهٔ فعلی شود؟"
+      confirmText="جایگزین کن"
+      tone="default"
+      onConfirm={() => {
+        const pending = pendingOverwrite;
+        setPendingOverwrite(null);
+        if (pending) {
+          void runAutoTranslate(pending.lang, pending.field, pending.source);
+        }
+      }}
+      onCancel={() => setPendingOverwrite(null)}
+    />
+    </>
   );
 }

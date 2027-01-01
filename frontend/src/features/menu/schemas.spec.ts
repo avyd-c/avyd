@@ -23,6 +23,37 @@ const imageMessages = (result: { success: boolean; error?: { issues: { message: 
   return result.error.issues.map((i) => i.message);
 };
 
+describe("item price (wire: @IsInt() @Min(0))", () => {
+  it("rejects a decimal price («۱۲٫۵» reaches the form as 12.5) on create and update", () => {
+    const create = cerateItemSchema.safeParse({
+      ...baseCreate,
+      price: 12.5,
+      image: new File(["x"], "pizza.jpg", { type: "image/jpeg" }),
+    });
+    expect(create.success).toBe(false);
+    if (!create.success) {
+      expect(create.error.issues.map((i) => i.message)).toContain(
+        "قیمت باید عدد صحیح باشد"
+      );
+    }
+    const update = updateItemSchema.safeParse({ itemId: "x", price: 0.5 });
+    expect(update.success).toBe(false);
+  });
+
+  it("accepts zero and whole prices", () => {
+    expect(
+      cerateItemSchema.safeParse({
+        ...baseCreate,
+        price: 0,
+        image: new File(["x"], "pizza.jpg", { type: "image/jpeg" }),
+      }).success
+    ).toBe(true);
+    expect(updateItemSchema.safeParse({ itemId: "x", price: 80000 }).success).toBe(
+      true
+    );
+  });
+});
+
 describe("cerateItemSchema image (#118: gallery pick without re-upload)", () => {
   it("accepts a freshly picked File", () => {
     const parsed = cerateItemSchema.parse({

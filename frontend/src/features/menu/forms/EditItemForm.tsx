@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronDown } from "lucide-react";
@@ -82,6 +82,14 @@ export function EditItemForm({
   );
   const menuDefaultLanguage = useAppSelector(
     (state) => state.menu.menu?.defaultLanguage ?? DEFAULT_MENU_LANGUAGE
+  );
+  // Same reason as AddItemForm: the incompatible-unit check runs against
+  // the warehouse items themselves, not only the section's normalization.
+  const inventoryItems = useAppSelector((state) => state.inventory.items);
+  const itemsById = useMemo(
+    () =>
+      new Map(inventoryItems.map((item) => [item._id, { baseUnit: item.baseUnit }])),
+    [inventoryItems]
   );
 
   // Upload progress is per-request, and the slice has one shared `pending`
@@ -194,7 +202,9 @@ export function EditItemForm({
       }
       return;
     }
-    const recipeProblem = recipeEnabled ? recipeDraftError(recipe) : null;
+    const recipeProblem = recipeEnabled
+      ? recipeDraftError(recipe, itemsById)
+      : null;
     if (recipeProblem) {
       setRecipeError(recipeProblem);
       return;

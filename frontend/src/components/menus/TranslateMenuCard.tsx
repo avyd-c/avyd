@@ -16,6 +16,7 @@ import {
 import type { MenuTranslateMenuSummary } from "@/features/menu/schemas";
 import { formatNumber } from "@/libs/price";
 import { notifyError, notifySuccess } from "@/libs/toast";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 const targetSchema = z.object({
   to: z.string().min(1, "یک زبان انتخاب کنید"),
@@ -47,7 +48,18 @@ const isThrottled = (err: unknown) => {
   return value?.statusCode === 429 || value?.response?.status === 429;
 };
 
-export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) {
+export function TranslateMenuCard({
+  disabled = false,
+  disabledReason,
+}: {
+  disabled?: boolean;
+  /**
+   * Why the run is blocked, shown under the controls. The menu editor passes
+   * this while its language/settings sections hold unsaved edits: the pass
+   * writes straight to the published menu, so it must never race a draft.
+   */
+  disabledReason?: string;
+}) {
   const dispatch = useAppDispatch();
   const menu = useAppSelector((state) => state.menu.menu);
   const translatePending = useAppSelector(
@@ -55,6 +67,10 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
   );
 
   const targets = translatableLanguages(menu?.languages, menu?.defaultLanguage);
+  // The pass writes directly to the published menu (it is not part of any
+  // editor draft), so the click lands behind a confirm first: the owner has
+  // to agree to a server-side write they cannot undo from the form.
+  const [confirmRun, setConfirmRun] = useState(false);
   const [lastPass, setLastPass] = useState<{
     translated: number;
     failed: number;
@@ -170,7 +186,8 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
       </div>
       <p className="text-sm text-stone-500 dark:text-stone-400">
         با یک کلیک، نام و توضیحات منو و همه دسته‌ها و آیتم‌ها به زبان انتخاب‌شده
-        ترجمه می‌شوند. متن‌هایی که خودتان ترجمه کرده‌اید بازنویسی نمی‌شوند و
+        ترجمه می‌شوند. این ترجمه مستقیم روی منوی منتشرشده ثبت می‌شود و فقط
+        متن‌های خالی را پر می‌کند؛ ترجمه‌های دستی بازنویسی نمی‌شوند و
         می‌توانید بعداً همه را ویرایش کنید.
       </p>
 
@@ -196,9 +213,9 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
           <Button
             type="button"
             variant="outline"
-            onClick={() => void runPass()}
+            onClick={() => setConfirmRun(true)}
             disabled={busy || disabled || !target || !menu?.id}
-            className="gap-2 shrink-0"
+            className="gap-2 shrink-0 min-h-11"
           >
             {busy ? (
               <Loader2 size={16} className="animate-spin motion-reduce:animate-none" />
@@ -208,6 +225,12 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
             {busy ? "در حال ترجمه..." : "ترجمه خودکار کل منو"}
           </Button>
         </div>
+      )}
+
+      {disabled && disabledReason && (
+        <p className="text-xs text-amber-800 dark:text-amber-300 rounded-xl border border-amber-500/30 bg-amber-500/10 dark:bg-amber-500/15 p-3">
+          {disabledReason}
+        </p>
       )}
 
       {busy && (
@@ -230,6 +253,19 @@ export function TranslateMenuCard({ disabled = false }: { disabled?: boolean }) 
           .
         </p>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmRun}
+        title="ترجمهٔ گروهی منو"
+        description="این عملیات مستقیم روی منوی منتشرشده ثبت می‌شود و فقط متن‌های خالی به زبان انتخاب‌شده پر می‌شوند؛ ترجمه‌های دستی بازنویسی نمی‌شوند. ادامه می‌دهید؟"
+        confirmText="شروع ترجمه"
+        tone="default"
+        onConfirm={() => {
+          setConfirmRun(false);
+          void runPass();
+        }}
+        onCancel={() => setConfirmRun(false)}
+      />
     </Card>
   );
 }

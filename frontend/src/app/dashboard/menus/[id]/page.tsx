@@ -1,12 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useForm, useWatch } from "react-hook-form";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ArrowRight, Sparkles, Trash2 } from "lucide-react";
+import { ArrowRight, Copy, ExternalLink, QrCode, Sparkles } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -18,32 +25,36 @@ import {
 } from "@/features/dashboard/load-state";
 import { InputField } from "@/components/forms/fields/InputField";
 import { FileUploadField } from "@/components/forms/fields/FileUploadField";
-import { ThemeSelectField } from "@/components/forms/fields/ThemeSelectField";
 import {
   AccentSelectField,
   CardStyleSelectField,
 } from "@/components/menus/appearance/AppearanceFields";
-import CategoryList from "@/components/menus/CategoryList";
-import DraftSaveBar from "@/components/menus/draft/DraftSaveBar";
+import { ThemeGallery } from "@/components/menus/appearance/ThemeGallery";
+import { MenuAppearancePreview } from "@/components/menus/appearance/MenuAppearancePreview";
+import { appearanceSummary } from "@/components/menus/appearance/appearance-state";
+import AddEditCategoryModal from "@/components/menus/AddEditCategoryModal";
+import { MenuContentList } from "@/components/menus/MenuContentList";
+import { MenuEditorShell } from "@/components/menus/MenuEditorShell";
 import { PublicLinkBox } from "@/components/menus/PublicLinkBox";
+import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
+import { TranslateMenuCard } from "@/components/menus/TranslateMenuCard";
+import { ItemEditor } from "@/features/menu/forms/ItemEditor";
+import { RecipeForm } from "@/features/inventory/forms/RecipeForm";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
-  createCategory,
-  createItem,
   deleteCategory,
   deleteItem,
   deleteMenu,
   getMenu,
-  updateCategory,
-  updateItem,
   updateMenu,
 } from "@/store/menu/action";
 import { clearMenu } from "@/store/menu/menuSlice";
 import { getCurrentPlan } from "@/store/subscription/action";
-import { featureGate } from "@/store/subscription/format";
+import { featureGate, isFeatureAllowed } from "@/store/subscription/format";
 import { notifySuccess, notifyError } from "@/libs/toast";
 import { applyFieldErrors } from "@/libs/api-errors";
-import { getUploadUrl } from "@/libs/menu-image";
+import { formatNumber } from "@/libs/price";
+import { getPublicMenuUrl, getUploadUrl } from "@/libs/menu-image";
 import {
   slugSchema,
   themeSchema,
@@ -53,40 +64,17 @@ import {
   menuLanguagesSchema,
   menuLangSchema,
   menuTranslationSchema,
-  cerateCategorySchema,
-  updateCategorySchema,
-  cerateItemSchema,
-  updateItemSchema,
   galleryImageSchema,
-  type cerateItemValues,
-  type updateItemValues,
+  type updateMenuValues,
 } from "@/features/menu/schemas";
 import {
-  adoptServerTranslations,
-  captureNewId,
-  categoryChanged,
-  categoryTranslations,
-  collectMenuIds,
-  draftFromMenu,
-  firstIssueMessage,
-  forgetSettledDeletes,
-  isDraftDirty,
-  isHeaderDirty,
-  itemChanged,
-  itemTranslations,
-  newDraftKey,
-  translationsEqual,
-} from "@/features/menu/editor-draft";
-import type {
-  DraftController,
-  DraftItemValues,
-  DraftCategoryValues,
-  LoadedMenu,
-  MenuDraft,
+  loadedCategoryToRow,
+  type CategoryRow,
+  type ItemRow,
+  type LoadedMenu,
 } from "@/features/menu/editor-draft";
 import {
   generateShortSlug,
-  MENU_THEME_OPTIONS,
   normalizeMenuTheme,
 } from "@/features/menu/themes";
 import {
@@ -95,69 +83,170 @@ import {
   normalizeMenuCardStyle,
 } from "@/features/menu/appearance";
 import {
-  MENU_LANGUAGES,
   DEFAULT_MENU_LANGUAGE,
+  MENU_LANGUAGES,
 } from "@/features/menu/languages";
+import {
+  languageCoverage,
+  translationEntryStatus,
+} from "@/features/menu/editor-sections";
+import {
+  appearanceDirtyOf,
+  canonicalLanguageOrder,
+  languagesDirtyOf,
+  settingsDirtyOf,
+  snapshotValues,
+  valuesEqual,
+} from "@/features/menu/menu-editor-dirty";
 import { orderingBadge } from "@/features/menu/ordering";
 import { useUnsavedGuard } from "@/features/dashboard/use-unsaved-guard";
 import { leaveDialogCopy } from "@/features/dashboard/unsaved-guard";
-import { SelectInput } from "@/components/forms/fields/SelectField";
-import { MultiSelectInput } from "@/components/forms/fields/MultiSelectInput";
-import { TranslationsEditor } from "@/components/menus/TranslationsEditor";
-import { TranslateMenuCard } from "@/components/menus/TranslateMenuCard";
 
-const editMenuHeaderSchema = z.object({
-  name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
-  image: galleryImageSchema("تصویر منو الزامی است").optional(),
-  slug: slugSchema.optional(),
+/* ------------------------------------------------------------- section forms */
+
+const appearanceSchema = z.object({
   theme: themeSchema.optional(),
   accent: accentSchema,
   cardStyle: cardStyleSchema,
-  description: descriptionSchema.optional(),
+});
+type AppearanceValues = z.infer<typeof appearanceSchema>;
+type AppearanceInput = z.input<typeof appearanceSchema>;
+
+const languagesSchema = z.object({
   languages: menuLanguagesSchema,
   defaultLanguage: menuLangSchema.optional(),
   translations: z.array(menuTranslationSchema).max(8).optional().default([]),
 });
+type LanguagesValues = z.infer<typeof languagesSchema>;
+type LanguagesInput = z.input<typeof languagesSchema>;
 
-type editMenuHeaderValues = z.infer<typeof editMenuHeaderSchema>;
-type editMenuHeaderInput = z.input<typeof editMenuHeaderSchema>;
+const settingsSchema = z.object({
+  name: z.string().min(2, "نام منو حداقل ۲ کاراکتر باشد").max(80),
+  description: descriptionSchema.optional(),
+  // "" means "keep the current slug" (the save omits it); anything else must
+  // be a real slug.
+  slug: z.union([z.literal(""), slugSchema]).optional(),
+  image: galleryImageSchema("تصویر منو الزامی است").optional(),
+});
+type SettingsValues = z.infer<typeof settingsSchema>;
+type SettingsInput = z.input<typeof settingsSchema>;
 
 /**
- * A rejected submit is otherwise a dead button: nothing is sent and the only
- * trace is a red line under whichever field failed, which the owner may be
- * looking past. This says it happened, once, in Persian.
+ * A rejected section submit says so once, in Persian, instead of leaving a
+ * dead button (the old header form's banner, per section now).
  */
 const FORM_ERROR = "فرم کامل نیست. فیلدهای مشخص‌شده را بررسی کنید.";
 
-/**
- * The header form's starting values for a loaded menu.
- *
- * `image` is left empty on purpose: the field holds only a `File` the owner
- * just picked, and an untouched menu has none. "Keep the stored picture" is
- * spelled by the field being empty, not by it holding the old path.
- */
-const headerDefaults = (menu: LoadedMenu): editMenuHeaderInput => ({
-  name: menu.name,
-  image: undefined,
-  slug: menu.slug || undefined,
-  // `normalizeMenuTheme` keeps whatever theme the menu already has; the old
-  // `=== "midnight" ? … : "classic"` test rewrote every other theme to
-  // classic as soon as the page loaded.
+const appearanceDefaults = (menu: LoadedMenu): AppearanceInput => ({
   theme: normalizeMenuTheme(menu.theme),
-  // Raw overrides, not resolved values: `undefined` means "the theme decides",
-  // which is exactly what keeps an untouched menu clean for the dirty check.
+  // Raw overrides, not resolved values: `undefined` means "the theme decides".
   accent: normalizeMenuAccent(menu.accent) ?? undefined,
   cardStyle: normalizeMenuCardStyle(menu.cardStyle) ?? undefined,
-  description: menu.description || undefined,
+});
+
+const languagesDefaults = (menu: LoadedMenu): LanguagesInput => ({
   languages: menu.languages?.length ? menu.languages : [DEFAULT_MENU_LANGUAGE],
   defaultLanguage: menu.defaultLanguage || DEFAULT_MENU_LANGUAGE,
   translations: menu.translations ?? [],
 });
 
+const settingsDefaults = (menu: LoadedMenu): SettingsInput => ({
+  name: menu.name,
+  description: menu.description || undefined,
+  // The slug box is a *new* slug draft: empty keeps the server slug, so the
+  // current address is never seeded into an "edit" field.
+  slug: "",
+  image: undefined,
+});
+
+/**
+ * The partial update DTOs below omit `translations` (appearance/settings):
+ * the schema type carries that defaulted field as required, so the payload
+ * is asserted at the dispatch site — the wire field is optional and echoing
+ * stale rows back could overwrite a fresher copy (appearance-state pattern).
+ */
+const asUpdateMenuPayload = (
+  payload: Record<string, unknown>
+): updateMenuValues => payload as unknown as updateMenuValues;
+
+/* --------------------------------------------------------------------- tabs */
+
+const MENU_TABS = [
+  { id: "content", label: "محتوا" },
+  { id: "appearance", label: "ظاهر" },
+  { id: "languages", label: "زبان‌ها" },
+  { id: "settings", label: "تنظیمات" },
+] as const;
+
+type MenuTabId = (typeof MENU_TABS)[number]["id"];
+
+const isMenuTabId = (value: string | null): value is MenuTabId =>
+  MENU_TABS.some((tab) => tab.id === value);
+
+/* ------------------------------------------------------------- save bar */
+
+function SectionSaveBar({
+  dirty,
+  saving,
+  saveLabel,
+  onDiscard,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  saveLabel: string;
+  onDiscard: () => void;
+}) {
+  if (!dirty && !saving) return null;
+  return (
+    <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-stone-200 bg-cream-50 p-3 shadow-sm dark:border-white/10 dark:bg-night-800 md:bottom-0">
+      <Badge tone="warning">تغییرات ذخیره‌نشده دارید</Badge>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={onDiscard}
+        disabled={saving}
+        className="ms-auto min-h-11"
+      >
+        لغو تغییرات
+      </Button>
+      <Button
+        type="submit"
+        disabled={!dirty || saving}
+        className="min-h-11"
+      >
+        {saving ? "در حال ذخیره…" : saveLabel}
+      </Button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ editor states */
+
+type EditorState =
+  | {
+      kind: "item";
+      categoryName: string;
+      initial: ItemRow | null;
+      categoryId?: string;
+    }
+  | { kind: "recipe"; item: ItemRow }
+  | null;
+
+type CategoryEditorState =
+  | { kind: "add" }
+  | { kind: "edit"; category: CategoryRow }
+  | null;
+
+type DeleteTarget =
+  | { kind: "item"; category: CategoryRow; item: ItemRow }
+  | { kind: "category"; category: CategoryRow }
+  | null;
+
 export default function EditMenuPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const menu = useAppSelector((state) => state.menu.menu);
   const currentPlan = useAppSelector((state) => state.subscription.current);
@@ -165,44 +254,123 @@ export default function EditMenuPage() {
   const menuError = useAppSelector((state) => state.menu.error);
   // The envelope behind `menuError`: only it carries the 403 status.
   const menuLastError = useAppSelector((state) => state.menu.lastError);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
-  // The whole menu, held in memory until the owner presses «ذخیره». `draft` is
-  // the working copy and `baseline` the state the server holds; the page is
-  // dirty exactly where the two disagree.
-  const [draft, setDraft] = useState<MenuDraft | null>(null);
-  const [baseline, setBaseline] = useState<MenuDraft | null>(null);
-  /**
-   * Which menu the draft was built from.
-   *
-   * Every write on this page answers with the whole refreshed menu, so `menu`
-   * changes several times during one save. Keying on the id is what keeps the
-   * draft pinned to the snapshot the sequence is working from: the effect
-   * below re-baselines only for a menu it has not seen, and «ذخیره» and «لغو
-   * تغییرات» clear the key on purpose to ask for one re-baseline, while a
-   * failure deliberately leaves it set so the refetch cannot discard edits.
-   */
-  const initialisedIdRef = useRef<string | null>(null);
-  /**
-   * Ids whose DELETE the server already answered in this editor session.
-   *
-   * A removed row keeps its id in the draft, and the save sequencer reads the
-   * draft as what still needs deleting. Without this record a retry re-sends a
-   * completed DELETE, the backend answers 404, and every later save aborts at
-   * that row. Cleared whenever the draft is re-baselined from the server.
-   */
-  const settledDeletesRef = useRef<Set<string>>(new Set());
-  const [saving, setSaving] = useState(false);
-  // `saving` drives the button; this drives the handler, because two clicks in
-  // the same tick both read the same render's `false`.
+  const tabParam = searchParams.get("tab");
+  const activeTab: MenuTabId = isMenuTabId(tabParam) ? tabParam : "content";
+
+  const [confirmDeleteMenu, setConfirmDeleteMenu] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
+  const [categoryEditor, setCategoryEditor] =
+    useState<CategoryEditorState>(null);
+  const [editor, setEditor] = useState<EditorState>(null);
+  const [search, setSearch] = useState("");
+  const [revealItemId, setRevealItemId] = useState<string | null>(null);
+  const [itemDirty, setItemDirty] = useState(false);
+  const [recipeDirty, setRecipeDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<MenuTabId | null>(null);
+  const [previewCompact, setPreviewCompact] = useState(true);
+  const [langBlocked, setLangBlocked] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
+  const [savingSection, setSavingSection] = useState<
+    "appearance" | "languages" | "settings" | null
+  >(null);
+  const [appearanceFormError, setAppearanceFormError] = useState<
+    string | null
+  >(null);
+  const [languagesFormError, setLanguagesFormError] = useState<string | null>(
+    null
+  );
+  const [settingsFormError, setSettingsFormError] = useState<string | null>(
+    null
+  );
+  const [confirmRecipeLeave, setConfirmRecipeLeave] = useState(false);
+
+  const [appearanceDirty, setAppearanceDirty] = useState(false);
+  const [languagesDirty, setLanguagesDirty] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+
   const savingRef = useRef(false);
+  const menuRef = useRef(menu);
+  const submittedAppearanceRef = useRef<unknown>(null);
+  const submittedLanguagesRef = useRef<unknown>(null);
+  const submittedSettingsRef = useRef<unknown>(null);
+  // Which menu each form was first seeded from: the empty initial values
+  // read as "dirty" against a loaded menu, so the first seed per menu id is
+  // unconditional and the clean-or-submitted rule governs later refreshes.
+  const seededAppearanceIdRef = useRef<string | null>(null);
+  const seededLanguagesIdRef = useRef<string | null>(null);
+  const seededSettingsIdRef = useRef<string | null>(null);
+  // Row element id to refocus after the overlay closes (editor-draft era
+  // focus restore, kept for the full-page editors).
+  const pendingFocusRef = useRef<string | null>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const form = useForm<editMenuHeaderInput, unknown, editMenuHeaderValues>({
-    resolver: zodResolver(editMenuHeaderSchema),
+  /* ---------------------------------------------------------- section forms */
+
+  const appearanceForm = useForm<AppearanceInput, unknown, AppearanceValues>({
+    resolver: zodResolver(appearanceSchema),
+    defaultValues: { theme: "classic" },
+    mode: "onChange",
+  });
+  const languagesForm = useForm<LanguagesInput, unknown, LanguagesValues>({
+    resolver: zodResolver(languagesSchema),
+    defaultValues: {
+      languages: [DEFAULT_MENU_LANGUAGE],
+      defaultLanguage: DEFAULT_MENU_LANGUAGE,
+      translations: [],
+    },
+    mode: "onChange",
+  });
+  const settingsForm = useForm<SettingsInput, unknown, SettingsValues>({
+    resolver: zodResolver(settingsSchema),
     defaultValues: { name: "" },
     mode: "onChange",
   });
+
+  const watchedTheme = useWatch({
+    control: appearanceForm.control,
+    name: "theme",
+  });
+  const watchedAccent = useWatch({
+    control: appearanceForm.control,
+    name: "accent",
+  });
+  const watchedCardStyle = useWatch({
+    control: appearanceForm.control,
+    name: "cardStyle",
+  });
+  const watchedLanguages =
+    useWatch({ control: languagesForm.control, name: "languages" }) ??
+    [DEFAULT_MENU_LANGUAGE];
+  const watchedDefaultLanguage =
+    useWatch({
+      control: languagesForm.control,
+      name: "defaultLanguage",
+    }) ?? DEFAULT_MENU_LANGUAGE;
+  // Row badges read the draft being edited, not the published menu, so
+  // filling a translation below updates its own status immediately.
+  const watchedTranslations = useWatch({
+    control: languagesForm.control,
+    name: "translations",
+  });
+  // The translations editor translates from the settings tab's own fields.
+  const watchedSettingsName = useWatch({
+    control: settingsForm.control,
+    name: "name",
+  });
+  const watchedSettingsDescription = useWatch({
+    control: settingsForm.control,
+    name: "description",
+  });
+  const watchedSlug = useWatch({
+    control: settingsForm.control,
+    name: "slug",
+  });
+  const slugDraft = watchedSlug?.trim().toLowerCase() ?? "";
+
+  /* --------------------------------------------------------------- effects */
 
   useEffect(() => {
     if (id) dispatch(getMenu(id));
@@ -211,695 +379,414 @@ export default function EditMenuPage() {
     };
   }, [id, dispatch]);
 
-  // The item form decides whether the warehouse (and its recipe) is in this
-  // plan. A direct visit here has never loaded it, and `null` reads as "allow".
+  // The recipe button decides from the plan; a direct visit here has never
+  // loaded it, and `null` reads as "allow" (Item.tsx pattern).
   useEffect(() => {
     if (currentPlan === null) dispatch(getCurrentPlan());
   }, [currentPlan, dispatch]);
 
-  // Drop the form-level message as soon as the form is valid again.
   useEffect(() => {
-    if (form.formState.isValid) setFormError(null);
-  }, [form.formState.isValid]);
+    menuRef.current = menu;
+  }, [menu]);
 
-  const initialise = useCallback(
-    (loaded: LoadedMenu) => {
-      const next = draftFromMenu(loaded);
-      setBaseline(next);
-      setDraft(next);
-      // `reset` rather than a field-by-field `setValue`: it moves the defaults
-      // too, so both this form's `isDirty` and the structural compare keep
-      // meaning "different from what the server holds" after a save or a
-      // discard.
-      form.reset(headerDefaults(loaded));
-      // The record belongs to the snapshot it was made against: a fresh
-      // server answer re-baselines the draft, so nothing in it is settled
-      // any more.
-      settledDeletesRef.current = new Set();
-      initialisedIdRef.current = loaded.id;
-    },
-    [form]
-  );
+  // Re-seed each section when the server menu moves under it (a save in
+  // another section, the bulk-translate pass) — but only from a clean form
+  // or one whose values are exactly what was just submitted, so unsaved
+  // typing is never thrown away by a refresh.
+  useEffect(() => {
+    if (!menu || menu.id !== id) return;
+    const next = appearanceDefaults(menu);
+    const shouldSeed =
+      seededAppearanceIdRef.current !== menu.id ||
+      !appearanceDirtyOf(appearanceForm.getValues(), menu) ||
+      valuesEqual(
+        appearanceForm.getValues(),
+        submittedAppearanceRef.current
+      );
+    if (shouldSeed) {
+      appearanceForm.reset(next);
+      submittedAppearanceRef.current = snapshotValues(next);
+      seededAppearanceIdRef.current = menu.id;
+    }
+    // The form objects are stable controls; keying on the menu alone keeps
+    // a refresh from re-running (and re-resetting) on unrelated renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu, id]);
 
   useEffect(() => {
-    if (!menu) return;
-    // The store can still hold another menu for a moment (a late response,
-    // or navigation before this route's request lands): never seed this
-    // route's editor from it.
-    if (menu.id !== id) return;
-    if (initialisedIdRef.current === menu.id) return;
-    initialise(menu);
-  }, [menu, id, initialise]);
+    if (!menu || menu.id !== id) return;
+    const next = languagesDefaults(menu);
+    const shouldSeed =
+      seededLanguagesIdRef.current !== menu.id ||
+      !languagesDirtyOf(languagesForm.getValues(), menu) ||
+      valuesEqual(languagesForm.getValues(), submittedLanguagesRef.current);
+    if (shouldSeed) {
+      languagesForm.reset(next);
+      submittedLanguagesRef.current = snapshotValues(next);
+      seededLanguagesIdRef.current = menu.id;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu, id]);
 
-  /**
-   * An in-place refresh of the same menu — the whole-menu translation pass is
-   * the one that does it — lands as a changed `menu` under the same id. The
-   * draft must not be re-baselined (that would discard unsaved edits) and must
-   * not be left alone either (it would keep showing the rows from before the
-   * pass, and a later save of an edited row would keep carrying them).
-   *
-   * So the fresh translation rows are adopted where the owner has not written
-   * their own, in both the draft and its baseline, and the header form is
-   * re-seeded under the same condition: only where its own rows are the ones
-   * the baseline already holds.
-   */
   useEffect(() => {
-    if (!menu || !draft || !baseline) return;
-    if (initialisedIdRef.current !== menu.id) return;
-    if (savingRef.current) return;
-    const adopted = adoptServerTranslations(draft, baseline, menu);
-    if (!adopted) return;
-    setDraft(adopted.draft);
-    setBaseline(adopted.baseline);
-    const headerMoved = !translationsEqual(
-      adopted.baseline.translations,
-      baseline.translations
-    );
+    if (!menu || menu.id !== id) return;
+    const next = settingsDefaults(menu);
+    const shouldSeed =
+      seededSettingsIdRef.current !== menu.id ||
+      !settingsDirtyOf(settingsForm.getValues(), menu) ||
+      valuesEqual(settingsForm.getValues(), submittedSettingsRef.current);
+    if (shouldSeed) {
+      settingsForm.reset(next);
+      submittedSettingsRef.current = snapshotValues(next);
+      seededSettingsIdRef.current = menu.id;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu, id]);
+
+  // Dirty booleans follow the forms by subscription (no page re-render per
+  // keystroke) and are recomputed when the baseline menu moves.
+  useEffect(() => {
+    const unsubscribe = appearanceForm.watch(() => {
+      const loaded = menuRef.current;
+      if (!loaded) return;
+      const next = appearanceDirtyOf(appearanceForm.getValues(), loaded);
+      setAppearanceDirty((current) => (current === next ? current : next));
+    }).unsubscribe;
+    return unsubscribe;
+  }, [appearanceForm]);
+
+  useEffect(() => {
+    const unsubscribe = languagesForm.watch(() => {
+      const loaded = menuRef.current;
+      if (!loaded) return;
+      const next = languagesDirtyOf(languagesForm.getValues(), loaded);
+      setLanguagesDirty((current) => (current === next ? current : next));
+    }).unsubscribe;
+    return unsubscribe;
+  }, [languagesForm]);
+
+  useEffect(() => {
+    const unsubscribe = settingsForm.watch(() => {
+      const loaded = menuRef.current;
+      if (!loaded) return;
+      const next = settingsDirtyOf(settingsForm.getValues(), loaded);
+      setSettingsDirty((current) => (current === next ? current : next));
+    }).unsubscribe;
+    return unsubscribe;
+  }, [settingsForm]);
+
+  useEffect(() => {
+    if (!menu || menu.id !== id) return;
+    setAppearanceDirty(appearanceDirtyOf(appearanceForm.getValues(), menu));
+    setLanguagesDirty(languagesDirtyOf(languagesForm.getValues(), menu));
+    setSettingsDirty(settingsDirtyOf(settingsForm.getValues(), menu));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu, id]);
+
+  // The default language has to stay one of the enabled languages.
+  useEffect(() => {
     if (
-      headerMoved &&
-      translationsEqual(form.getValues("translations"), baseline.translations)
+      watchedLanguages.length > 0 &&
+      !watchedLanguages.includes(
+        watchedDefaultLanguage as (typeof watchedLanguages)[number]
+      )
     ) {
-      form.setValue("translations", adopted.baseline.translations);
+      languagesForm.setValue("defaultLanguage", watchedLanguages[0], {
+        shouldDirty: true,
+      });
     }
-  }, [menu, draft, baseline, form]);
+  }, [watchedLanguages, watchedDefaultLanguage, languagesForm]);
 
-  /**
-   * Ask for the menu once more and adopt the answer as the new baseline.
-   *
-   * Awaited by a save before it releases its lock: until the refreshed menu is
-   * adopted the draft still holds the rows the save just wrote, and unlocking
-   * earlier would let a second click re-send them. Adopting here (rather than
-   * waiting for the effect) is what makes the await mean "the draft is
-   * re-baselined", not "the request was sent".
-   */
-  const rebaseline = useCallback(async () => {
-    // Never refetch or re-pin for a menu the route is not showing: a stale
-    // store menu must not become this editor's baseline again (#499).
-    if (!menu?.id || menu.id !== id) return;
-    initialisedIdRef.current = null;
-    try {
-      const res = await dispatch(getMenu(menu.id)).unwrap();
-      const refreshed = (res?.data ?? null) as LoadedMenu | null;
-      if (refreshed) initialise(refreshed);
-    } catch {
-      // The failure is already in the menu slice (the page renders its error
-      // or stale state); the owner's draft stays as it is, pinned to the menu
-      // it was built from.
-      initialisedIdRef.current = menu.id;
+  // Drop each form-level message as soon as its form is valid again.
+  useEffect(() => {
+    if (appearanceForm.formState.isValid) setAppearanceFormError(null);
+  }, [appearanceForm.formState.isValid]);
+  useEffect(() => {
+    if (languagesForm.formState.isValid) setLanguagesFormError(null);
+  }, [languagesForm.formState.isValid]);
+  useEffect(() => {
+    if (settingsForm.formState.isValid) setSettingsFormError(null);
+  }, [settingsForm.formState.isValid]);
+
+  /* ------------------------------------------------------------ reset/discard */
+
+  const resetAppearance = useCallback(() => {
+    const loaded = menuRef.current;
+    if (!loaded) return;
+    const next = appearanceDefaults(loaded);
+    appearanceForm.reset(next);
+    submittedAppearanceRef.current = snapshotValues(next);
+    setAppearanceFormError(null);
+    setAppearanceDirty(false);
+  }, [appearanceForm]);
+
+  const resetLanguages = useCallback(() => {
+    const loaded = menuRef.current;
+    if (!loaded) return;
+    const next = languagesDefaults(loaded);
+    languagesForm.reset(next);
+    submittedLanguagesRef.current = snapshotValues(next);
+    setLanguagesFormError(null);
+    setLangBlocked(null);
+    setLanguagesDirty(false);
+  }, [languagesForm]);
+
+  const resetSettings = useCallback(() => {
+    const loaded = menuRef.current;
+    if (!loaded) return;
+    const next = settingsDefaults(loaded);
+    settingsForm.reset(next);
+    submittedSettingsRef.current = snapshotValues(next);
+    setSettingsFormError(null);
+    setSettingsDirty(false);
+  }, [settingsForm]);
+
+  const closeEditor = useCallback(() => {
+    setEditor(null);
+    setItemDirty(false);
+    setRecipeDirty(false);
+    const target = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    if (target) {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(target);
+        if (el) {
+          el.scrollIntoView({ block: "nearest" });
+          el.focus({ preventScroll: true });
+        }
+      });
     }
-  }, [dispatch, id, initialise, menu?.id]);
-
-  /**
-   * Remember one completed DELETE in both halves of the editor state.
-   *
-   * The draft is what the next save reads for removals, so the settled row has
-   * to leave it or the retry re-sends the delete. The baseline loses it too:
-   * the server no longer holds it, and keeping it there would read as an
-   * unsaved change forever.
-   */
-  const recordSettledDelete = useCallback((id: string) => {
-    settledDeletesRef.current.add(id);
-    const settled = settledDeletesRef.current;
-    setDraft((live) => (live ? forgetSettledDeletes(live, settled) : live));
-    setBaseline((live) => (live ? forgetSettledDeletes(live, settled) : live));
   }, []);
 
-  const draftController = useMemo<DraftController>(
-    () => ({
-      categories: {
-        add: (values: DraftCategoryValues) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: [
-                    ...current.categories,
-                    {
-                      key: newDraftKey("category"),
-                      name: values.name,
-                      image: values.image,
-                      translations: values.translations ?? [],
-                      items: [],
-                    },
-                  ],
-                }
-              : current
-          ),
-        update: (key, values) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: current.categories.map((category) =>
-                    category.key === key
-                      ? {
-                          ...category,
-                          name: values.name,
-                          // A modal that leaves the picture alone reports no
-                          // file. The row keeps the one it had — including a
-                          // `File` that has not been sent yet.
-                          image: values.image ?? category.image,
-                          translations: values.translations ?? [],
-                        }
-                      : category
-                  ),
-                }
-              : current
-          ),
-        remove: (key) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: current.categories.map((category) =>
-                    category.key === key
-                      ? { ...category, removed: true }
-                      : category
-                  ),
-                }
-              : current
-          ),
-      },
-      items: {
-        add: (categoryKey, values: DraftItemValues) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: current.categories.map((category) =>
-                    category.key === categoryKey
-                      ? {
-                          ...category,
-                          items: [
-                            ...category.items,
-                            { key: newDraftKey("item"), ...values },
-                          ],
-                        }
-                      : category
-                  ),
-                }
-              : current
-          ),
-        update: (categoryKey, itemKey, values) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: current.categories.map((category) =>
-                    category.key === categoryKey
-                      ? {
-                          ...category,
-                          items: category.items.map((item) =>
-                            item.key === itemKey
-                              ? {
-                                  ...item,
-                                  ...values,
-                                  image: values.image ?? item.image,
-                                }
-                              : item
-                          ),
-                        }
-                      : category
-                  ),
-                }
-              : current
-          ),
-        remove: (categoryKey, itemKey) =>
-          setDraft((current) =>
-            current
-              ? {
-                  ...current,
-                  categories: current.categories.map((category) =>
-                    category.key === categoryKey
-                      ? {
-                          ...category,
-                          items: category.items.map((item) =>
-                            item.key === itemKey
-                              ? { ...item, removed: true }
-                              : item
-                          ),
-                        }
-                      : category
-                  ),
-                }
-              : current
-          ),
-      },
-    }),
-    []
-  );
+  const discardAll = useCallback(() => {
+    resetAppearance();
+    resetLanguages();
+    resetSettings();
+    closeEditor();
+  }, [resetAppearance, resetLanguages, resetSettings, closeEditor]);
 
-  const watchedLanguages = form.watch("languages") ?? [DEFAULT_MENU_LANGUAGE];
-  const watchedDefault = form.watch("defaultLanguage") ?? DEFAULT_MENU_LANGUAGE;
-
-  // The auto-translate buttons translate from the menu's own default-language
-  // text, so they watch the two fields above the editor. `useWatch` rather
-  // than `form.watch` in render: the latter re-renders this whole page —
-  // category list included — on every keystroke in the name box.
-  const watchedName = useWatch({ control: form.control, name: "name" });
-  const watchedDescription = useWatch({
-    control: form.control,
-    name: "description",
+  const editorDirty = itemDirty || recipeDirty;
+  const guard = useUnsavedGuard({
+    dirty: appearanceDirty || languagesDirty || settingsDirty || editorDirty,
+    onDiscard: discardAll,
   });
-
-  // The default language has to stay one of the enabled languages, or the
-  // payload silently swaps it for the first one and the select shows a choice
-  // the owner never made.
-  useEffect(() => {
-    if (!watchedLanguages.includes(watchedDefault)) {
-      form.setValue("defaultLanguage", watchedLanguages[0]);
-    }
-  }, [watchedLanguages, watchedDefault, form]);
-
-  /**
-   * The header form's values, subscribed to without re-rendering this page on
-   * every keystroke.
-   *
-   * The save bar and the leave guard both have to know whether anything is
-   * unsaved, but the category list does not depend on a keystroke. So the
-   * values are kept in a ref and only a *change of the dirty boolean* is a
-   * state update: `setDirty` with the same value bails out of the re-render.
-   */
-  const subscribeHeader = useCallback(
-    (onChange: (values: unknown) => void) =>
-      form.watch((values) => onChange(values)).unsubscribe,
-    [form]
-  );
-
-  const headerValuesRef = useRef<unknown>(null);
-  const [dirty, setDirty] = useState(false);
-
-  const syncDirty = useCallback(() => {
-    const next =
-      draft && baseline
-        ? isDraftDirty(draft, baseline) ||
-          isHeaderDirty(headerValuesRef.current, draft)
-        : false;
-    setDirty((current) => (current === next ? current : next));
-  }, [draft, baseline]);
-
-  useEffect(() => {
-    const unsubscribe = subscribeHeader((values) => {
-      headerValuesRef.current = values;
-      syncDirty();
-    });
-    syncDirty();
-    return unsubscribe;
-  }, [subscribeHeader, syncDirty]);
-
-  // Every way out of the editor asks first: internal links, browser
-  // back/forward, tab close, and the save bar's own «لغو تغییرات».
-  const guard = useUnsavedGuard({ dirty, onDiscard: rebaseline });
   const leaveCopy = leaveDialogCopy(guard.intent);
 
-  /**
-   * Check the whole draft before anything is sent.
-   *
-   * Returns the first Persian message a schema produced, or `null` when the
-   * draft can be written. These are the same schemas each form validates with,
-   * so a draft row can never reach the wire in a state its own modal would
-   * have refused.
-   */
-  const validateDraft = useCallback((): string | null => {
-    const current = draft;
-    if (!current) return null;
+  /* ------------------------------------------------------------------- tabs */
 
-    for (const category of current.categories) {
-      if (category.removed) continue;
-      // A gallery path string (#28) validates exactly like a fresh File; only
-      // an absent/empty image is "no picture" for the create schema.
-      const image =
-        category.image instanceof File ||
-        (typeof category.image === "string" && category.image !== "")
-          ? category.image
-          : undefined;
-      const translations = categoryTranslations(category.translations);
-      const parsed = category.id
-        ? updateCategorySchema.safeParse({
-            categoryId: category.id,
-            name: category.name,
-            image,
-            translations,
-          })
-        : cerateCategorySchema.safeParse({
-            menuId: menu?.id ?? "",
-            name: category.name,
-            image,
-            translations,
-          });
-      if (!parsed.success) return firstIssueMessage(parsed.error);
+  const switchTab = useCallback(
+    (next: MenuTabId) => {
+      router.replace(`/dashboard/menus/${id}?tab=${next}`, { scroll: false });
+    },
+    [router, id]
+  );
 
-      for (const item of category.items) {
-        if (item.removed) continue;
-        // A gallery path string (#118) validates like a File: the create
-        // schema accepts either, and the update schema accepts either or
-        // nothing.
-        const itemImage =
-          item.image instanceof File || typeof item.image === "string"
-            ? item.image
-            : undefined;
-        const itemParsed = item.id
-          ? updateItemSchema.safeParse({
-              itemId: item.id,
-              name: item.name,
-              description: item.description,
-              price: item.price,
-              available: item.available,
-              image: itemImage,
-              translations: itemTranslations(item.translations),
-            })
-          : cerateItemSchema.safeParse({
-              categoryId: category.id ?? "",
-              name: item.name,
-              description: item.description,
-              price: item.price,
-              available: item.available,
-              image: itemImage,
-              translations: itemTranslations(item.translations),
-            });
-        if (!itemParsed.success) return firstIssueMessage(itemParsed.error);
-      }
+  const requestTab = (next: MenuTabId) => {
+    if (next === activeTab) return;
+    const dirtyNow =
+      activeTab === "appearance"
+        ? appearanceDirty
+        : activeTab === "languages"
+          ? languagesDirty
+          : activeTab === "settings"
+            ? settingsDirty
+            : false;
+    if (dirtyNow) {
+      setPendingTab(next);
+      return;
     }
-    return null;
-  }, [draft, menu?.id]);
+    switchTab(next);
+  };
 
-  /**
-   * Write the whole menu: header, then categories, then the items under them.
-   *
-   * The order is what makes the ids work. Removals go first, so a row that is
-   * replaced by a new one never collides with the id it is about to be given.
-   * Creates come before the items under them, because an item needs a stored
-   * category id — and the id is recovered from the refreshed menu each create
-   * answers with. The sequence stops at the first failure: nothing after it is
-   * attempted, the error is reported once, and the draft is left exactly as
-   * the owner left it.
-   */
-  const saveAll = useCallback(async (): Promise<boolean> => {
-    if (savingRef.current) return false;
-    const current = draft;
-    // Never write through a menu the route is not showing: the store can
-    // still carry the previous one while this page's request is in flight.
-    if (!menu?.id || menu.id !== id || !current || !baseline) return false;
+  const confirmTabSwitch = () => {
+    if (!pendingTab) return;
+    if (activeTab === "appearance") resetAppearance();
+    else if (activeTab === "languages") resetLanguages();
+    else if (activeTab === "settings") resetSettings();
+    const next = pendingTab;
+    setPendingTab(null);
+    switchTab(next);
+  };
 
-    const headerParse = editMenuHeaderSchema.safeParse(form.getValues());
-    if (!headerParse.success) {
-      setFormError(FORM_ERROR);
-      notifyError(firstIssueMessage(headerParse.error), FORM_ERROR);
-      return false;
-    }
-    const header = headerParse.data;
-    const invalid = validateDraft();
-    if (invalid) {
-      setFormError(FORM_ERROR);
-      notifyError(invalid, FORM_ERROR);
-      return false;
-    }
-
-    const survivors = current.categories.filter(
-      (category) => !category.removed
+  const cancelTabSwitch = () => {
+    setPendingTab(null);
+    const index = MENU_TABS.findIndex((tab) => tab.id === activeTab);
+    requestAnimationFrame(() =>
+      tabRefs.current[index]?.focus({ preventScroll: true })
     );
-    // The ids the server already knew — the menu, every category and every
-    // item — so each create can tell which id is the one it just handed back.
-    const knownIds = collectMenuIds(menu);
-    /**
-     * The id each draft key now answers to.
-     *
-     * `current` is the snapshot this run started from, so a category created
-     * a step ago still has no `id` in it — and the items underneath need one.
-     * The map is the run's own answer, while `tagCategory` is the same fact
-     * written into the draft so the next run takes the update path.
-     */
-    const idsByKey = new Map(
-      current.categories
-        .filter((category) => category.id)
-        .map((category) => [category.key, category.id as string])
-    );
-    // Both a fresh upload and a gallery path are real wire images (#28); an
-    // empty/absent value is how the update DTO spells "keep what is stored".
-    const imageOf = (image: MenuDraft["image"]) =>
-      image instanceof File || (typeof image === "string" && image !== "")
-        ? image
-        : undefined;
-    const tagCategory = (categoryKey: string, id: string) =>
-      setDraft((live) =>
-        live
-          ? {
-              ...live,
-              categories: live.categories.map((row) =>
-                row.key === categoryKey ? { ...row, id } : row
-              ),
-            }
-          : live
-      );
+  };
 
+  // Roving tabindex: arrows move (RTL: Left = next, Right = previous) and
+  // activate, Home/End jump to the ends.
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const index = MENU_TABS.findIndex((tab) => tab.id === activeTab);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowLeft") nextIndex = index + 1;
+    else if (event.key === "ArrowRight") nextIndex = index - 1;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = MENU_TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const wrapped =
+      (nextIndex + MENU_TABS.length) % MENU_TABS.length;
+    const target = MENU_TABS[wrapped];
+    tabRefs.current[wrapped]?.focus();
+    requestTab(target.id);
+  };
+
+  /* ------------------------------------------------------------ section saves */
+
+  const saveAppearance = async (data: AppearanceValues) => {
+    const loaded = menuRef.current;
+    if (savingRef.current || !loaded || loaded.id !== id) return;
     savingRef.current = true;
-    setSaving(true);
-    setFormError(null);
-    let lastMessage: string | undefined;
-
+    setSavingSection("appearance");
+    const accent = normalizeMenuAccent(data.accent);
+    const cardStyle = normalizeMenuCardStyle(data.cardStyle);
+    const accentChanged = accent !== normalizeMenuAccent(loaded.accent);
+    const cardStyleChanged =
+      cardStyle !== normalizeMenuCardStyle(loaded.cardStyle);
     try {
-      // (b) The header, first: it is the one row with no dependencies.
-      if (isHeaderDirty(header, baseline)) {
-        const languages = header.languages?.length
-          ? header.languages
-          : [DEFAULT_MENU_LANGUAGE];
-        const defaultLanguage = languages.includes(
-          header.defaultLanguage ?? ""
-        )
-          ? (header.defaultLanguage as string)
-          : languages[0];
-        // Only an override that actually moved is sent: an omitted field
-        // keeps what the backend stores. A reset travels as the `auto`
-        // sentinel ("follow the theme", stored as null), so the saved row
-        // always matches what the pickers show.
-        const accent = normalizeMenuAccent(header.accent);
-        const cardStyle = normalizeMenuCardStyle(header.cardStyle);
-        const accentChanged =
-          accent !== normalizeMenuAccent(baseline.accent);
-        const cardStyleChanged =
-          cardStyle !== normalizeMenuCardStyle(baseline.cardStyle);
-        try {
-          const res = await dispatch(
-            updateMenu({
-              id: menu.id,
-              name: header.name,
-              // An empty slug means "keep the one the menu already has".
-              slug: header.slug?.trim()
-                ? header.slug.trim().toLowerCase()
-                : undefined,
-              theme: header.theme,
-              ...(accentChanged
-                ? { accent: accent ?? MENU_APPEARANCE_AUTO }
-                : {}),
-              ...(cardStyleChanged
-                ? { cardStyle: cardStyle ?? MENU_APPEARANCE_AUTO }
-                : {}),
-              description: header.description?.trim()
-                ? header.description.trim()
-                : undefined,
-              languages,
-              defaultLanguage,
-              translations: header.translations ?? [],
-              // Omitted unless a new picture was picked: a File uploads, a
-              // gallery path string re-points at a stored asset (#28).
-              ...(header.image instanceof File ||
-              (typeof header.image === "string" && header.image !== "")
-                ? { image: header.image }
-                : {}),
-            })
-          ).unwrap();
-          lastMessage = res.message;
-        } catch (err) {
-          // The header is the one step whose failures name header fields, so
-          // it is the one step whose errors belong on the form.
-          applyFieldErrors(err, form);
-          throw err;
-        }
-      }
-
-      // (c) Removals. Deleting a category cascades to its items, so an item
-      // inside one needs no request of its own. Each success is recorded
-      // before the next request: a later failure must not make the retry
-      // re-send a DELETE the server already answered.
-      for (const category of current.categories) {
-        if (!category.removed || !category.id) continue;
-        const res = await dispatch(deleteCategory(category.id)).unwrap();
-        lastMessage = res.message;
-        recordSettledDelete(category.id);
-      }
-
-      // (d) Categories that already exist and have moved.
-      for (const category of survivors) {
-        if (!category.id) continue;
-        const base = baseline.categories.find((c) => c.key === category.key);
-        if (!categoryChanged(category, base)) continue;
-        const res = await dispatch(
-          updateCategory({
-            categoryId: category.id,
-            name: category.name,
-            image: imageOf(category.image),
-            translations: categoryTranslations(category.translations),
+      const res = await dispatch(
+        updateMenu(
+          asUpdateMenuPayload({
+            id: loaded.id,
+            theme: data.theme,
+            ...(accentChanged
+              ? { accent: accent ?? MENU_APPEARANCE_AUTO }
+              : {}),
+            ...(cardStyleChanged
+              ? { cardStyle: cardStyle ?? MENU_APPEARANCE_AUTO }
+              : {}),
           })
-        ).unwrap();
-        lastMessage = res.message;
-      }
-
-      // (e) New categories.
-      for (const category of survivors) {
-        if (category.id) continue;
-        if (
-          !(category.image instanceof File) &&
-          !(typeof category.image === "string" && category.image !== "")
         )
-          continue;
-        const res = await dispatch(
-          createCategory({
-            menuId: menu.id,
-            name: category.name,
-            image: category.image,
-            translations: categoryTranslations(category.translations),
-          })
-        ).unwrap();
-        lastMessage = res.message;
-        // Writing the id back into the draft is what makes a retry after a
-        // later failure take the update path instead of creating a second copy
-        // of the row.
-        const createdId = captureNewId(knownIds, res.data);
-        if (createdId) {
-          knownIds.add(createdId);
-          idsByKey.set(category.key, createdId);
-          tagCategory(category.key, createdId);
-        }
-      }
-
-      // (f) Items, under the ids steps (d) and (e) resolved to.
-      for (const category of survivors) {
-        const categoryId = category.id ?? idsByKey.get(category.key);
-        if (!categoryId) continue;
-        const base = baseline.categories.find((c) => c.key === category.key);
-        for (const item of category.items) {
-          if (item.removed) {
-            if (!item.id) continue;
-            const res = await dispatch(deleteItem(item.id)).unwrap();
-            lastMessage = res.message;
-            recordSettledDelete(item.id);
-            continue;
-          }
-          const itemBase = base?.items.find((i) => i.key === item.key);
-          if (item.id) {
-            if (!itemChanged(item, itemBase)) continue;
-            const body: updateItemValues = {
-              itemId: item.id,
-              name: item.name,
-              description: item.description,
-              price: item.price,
-              available: item.available,
-              // A new File uploads, and a gallery path string (#118)
-              // re-points the item at an existing asset. Anything else is
-              // omitted: that is how the wire spells "keep the picture the
-              // backend already has".
-              image:
-                item.image instanceof File ||
-                (typeof item.image === "string" && item.image !== "")
-                  ? item.image
-                  : undefined,
-              translations: itemTranslations(item.translations),
-            };
-            const res = await dispatch(updateItem({ body })).unwrap();
-            lastMessage = res.message;
-          } else {
-            // A new row needs a picture: a fresh File or a gallery path
-            // (#118). Rows without either never reach validation, so this
-            // guards the save loop, not the user.
-            if (
-              !(item.image instanceof File) &&
-              !(typeof item.image === "string" && item.image !== "")
-            )
-              continue;
-            const body: cerateItemValues & {
-              recipe?: NonNullable<typeof item.recipe>;
-            } = {
-              categoryId,
-              name: item.name,
-              description: item.description,
-              price: item.price,
-              available: item.available,
-              image: item.image,
-              translations: itemTranslations(item.translations),
-              // Only a brand-new row carries one; the create request writes
-              // the item and its recipe together.
-              ...(item.recipe ? { recipe: item.recipe } : {}),
-            };
-            const res = await dispatch(createItem({ body })).unwrap();
-            lastMessage = res.message;
-            const createdId = captureNewId(knownIds, res.data);
-            if (createdId) {
-              knownIds.add(createdId);
-              setDraft((live) =>
-                live
-                  ? {
-                      ...live,
-                      categories: live.categories.map((row) =>
-                        row.key === category.key
-                          ? {
-                              ...row,
-                              items: row.items.map((child) =>
-                                child.key === item.key
-                                  ? { ...child, id: createdId }
-                                  : child
-                              ),
-                            }
-                          : row
-                      ),
-                    }
-                  : live
-              );
-            }
-          }
-        }
-      }
-
-      // (g) The server answered with the menu it now holds; read it back and
-      // start the next edit from there. The save lock is held until that
-      // answer is adopted, so the button cannot come back while the draft
-      // still holds the rows this run just wrote.
-      notifySuccess(lastMessage, "منو ذخیره شد");
-      await rebaseline();
-      return true;
+      ).unwrap();
+      submittedAppearanceRef.current = snapshotValues(
+        appearanceForm.getValues()
+      );
+      notifySuccess(res.message, "ظاهر منو ذخیره شد");
     } catch (err) {
-      // (h) Stop where it stopped. The refetch refreshes the store for display
-      // but the draft and the form are left alone, so nothing the owner typed
-      // is lost — and the baseline key stays set, so that refetch cannot
-      // overwrite it.
+      applyFieldErrors(err, appearanceForm);
       notifyError(err);
-      if (menu?.id) dispatch(getMenu(menu.id));
-      return false;
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      setSavingSection(null);
     }
-  }, [
-    baseline,
-    dispatch,
-    draft,
-    form,
-    id,
-    menu?.id,
-    rebaseline,
-    recordSettledDelete,
-    validateDraft,
-  ]);
+  };
 
-  /** The save bar's «ذخیره و خروج»: leave only after the write succeeded. */
-  const saveAndExit = useCallback(async () => {
-    if (await saveAll()) router.push("/dashboard/menus");
-  }, [saveAll, router]);
+  const saveLanguages = async (data: LanguagesValues) => {
+    const loaded = menuRef.current;
+    if (savingRef.current || !loaded || loaded.id !== id) return;
+    savingRef.current = true;
+    setSavingSection("languages");
+    const languages = data.languages?.length
+      ? data.languages
+      : [DEFAULT_MENU_LANGUAGE];
+    const defaultLanguage = (languages as string[]).includes(
+      data.defaultLanguage ?? ""
+    )
+      ? (data.defaultLanguage as string)
+      : languages[0];
+    try {
+      const res = await dispatch(
+        updateMenu(
+          asUpdateMenuPayload({
+            id: loaded.id,
+            languages,
+            defaultLanguage,
+            translations: data.translations ?? [],
+          })
+        )
+      ).unwrap();
+      submittedLanguagesRef.current = snapshotValues(
+        languagesForm.getValues()
+      );
+      notifySuccess(res.message, "زبان‌های منو ذخیره شد");
+    } catch (err) {
+      applyFieldErrors(err, languagesForm);
+      notifyError(err);
+    } finally {
+      savingRef.current = false;
+      setSavingSection(null);
+    }
+  };
 
-  const handleDelete = () => {
-    // Same route-id defence as saveAll: a stale store menu must never drive
-    // a delete for the menu the route is not showing.
-    if (!menu?.id || menu.id !== id) return;
-    dispatch(deleteMenu(menu.id))
+  const saveSettings = async (data: SettingsValues) => {
+    const loaded = menuRef.current;
+    if (savingRef.current || !loaded || loaded.id !== id) return;
+    savingRef.current = true;
+    setSavingSection("settings");
+    const description = data.description?.trim() ?? "";
+    const slug = data.slug?.trim().toLowerCase() ?? "";
+    const image = data.image;
+    try {
+      const res = await dispatch(
+        updateMenu(
+          asUpdateMenuPayload({
+            id: loaded.id,
+            name: data.name,
+            // Always sent, even when cleared to "": the DTO has no minimum
+            // length and the repository writes whenever the key is present,
+            // so omitting it would silently keep the old text while the
+            // success toast claimed the clear had saved.
+            description,
+            ...(slug ? { slug } : {}),
+            ...(image instanceof File ||
+            (typeof image === "string" && image !== "")
+              ? { image }
+              : {}),
+          })
+        )
+      ).unwrap();
+      submittedSettingsRef.current = snapshotValues(settingsForm.getValues());
+      notifySuccess(res.message, "تنظیمات منو ذخیره شد");
+    } catch (err) {
+      applyFieldErrors(err, settingsForm);
+      const status =
+        (err as { statusCode?: number; status?: number })?.statusCode ??
+        (err as { statusCode?: number; status?: number })?.status ??
+        (err as { response?: { status?: number } })?.response?.status;
+      if (status === 409) {
+        settingsForm.setError("slug", {
+          type: "server",
+          message: "این نشانی در دسترس نیست؛ نشانی دیگری وارد کنید",
+        });
+      }
+      notifyError(err);
+    } finally {
+      savingRef.current = false;
+      setSavingSection(null);
+    }
+  };
+
+  /* --------------------------------------------------------------- deletes */
+
+  const confirmDeleteTarget = async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    try {
+      if (target.kind === "item") {
+        if (!target.item.id) return;
+        const res = await dispatch(deleteItem(target.item.id)).unwrap();
+        notifySuccess(res.message, "آیتم حذف شد");
+      } else {
+        if (!target.category.id) return;
+        const res = await dispatch(
+          deleteCategory(target.category.id)
+        ).unwrap();
+        notifySuccess(res.message, "دسته حذف شد");
+      }
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
+  const handleDeleteMenu = () => {
+    const loaded = menuRef.current;
+    if (!loaded || loaded.id !== id) return;
+    dispatch(deleteMenu(loaded.id))
       .unwrap()
       .then((res) => {
         notifySuccess(res.message, "منو حذف شد");
@@ -908,8 +795,110 @@ export default function EditMenuPage() {
       .catch((err) => {
         notifyError(err);
       })
-      .finally(() => setConfirmDelete(false));
+      .finally(() => setConfirmDeleteMenu(false));
   };
+
+  /* -------------------------------------------------------------- openers */
+
+  const openAddItem = (category: CategoryRow) => {
+    pendingFocusRef.current = null;
+    setEditor({
+      kind: "item",
+      categoryName: category.name,
+      initial: null,
+      categoryId: category.id,
+    });
+  };
+
+  const openEditItem = (category: CategoryRow, item: ItemRow) => {
+    pendingFocusRef.current = item.id ? `menu-item-${item.id}` : null;
+    setEditor({
+      kind: "item",
+      categoryName: category.name,
+      initial: item,
+      categoryId: category.id,
+    });
+  };
+
+  const openRecipe = (item: ItemRow) => {
+    pendingFocusRef.current = item.id ? `menu-item-${item.id}` : null;
+    setEditor({ kind: "recipe", item });
+  };
+
+  const handleItemSaved = (createdId?: string) => {
+    if (createdId) {
+      setEditor(null);
+      setItemDirty(false);
+      pendingFocusRef.current = null;
+      setRevealItemId(createdId);
+      return;
+    }
+    closeEditor();
+  };
+
+  const copyPublicLink = async () => {
+    const loaded = menuRef.current;
+    if (!loaded?.slug) return;
+    const href = getPublicMenuUrl(loaded.slug);
+    const absolute =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${href}`
+        : href;
+    try {
+      await navigator.clipboard.writeText(absolute);
+      notifySuccess("لینک عمومی منو کپی شد");
+    } catch {
+      notifyError("کپی انجام نشد؛ می‌توانید نشانی را انتخاب کنید.");
+    }
+  };
+
+  /* ----------------------------------------------------------- languages tab */
+
+  const toggleLanguage = (code: string, checked: boolean) => {
+    setLangBlocked(null);
+    const active = watchedLanguages as string[];
+    if (checked) {
+      const next = canonicalLanguageOrder([...active, code]);
+      languagesForm.setValue(
+        "languages",
+        next as (typeof watchedLanguages)[number][],
+        { shouldDirty: true, shouldValidate: true }
+      );
+      return;
+    }
+    if (code === watchedDefaultLanguage) {
+      setLangBlocked({
+        code,
+        message: "ابتدا یک زبان پیش‌فرض دیگر انتخاب کنید",
+      });
+      return;
+    }
+    if (active.length <= 1) {
+      setLangBlocked({ code, message: "حداقل یک زبان باید فعال باشد" });
+      return;
+    }
+    languagesForm.setValue(
+      "languages",
+      active.filter((c) => c !== code) as (typeof watchedLanguages)[number][],
+      { shouldDirty: true, shouldValidate: true }
+    );
+  };
+
+  /* ------------------------------------------------------------ derived data */
+
+  const categories = useMemo<CategoryRow[]>(
+    () =>
+      menu && menu.id === id
+        ? menu.categories.map((category) => loadedCategoryToRow(category))
+        : [],
+    [menu, id]
+  );
+
+  const recipeEnabled =
+    currentPlan === null ||
+    isFeatureAllowed(currentPlan.plan.limits, "inventory");
+
+  const anySaving = savingSection !== null;
 
   // One decision for loading / empty / error / stale (#100): a failed fetch
   // must never render as «منویی پیدا نشد».
@@ -929,7 +918,7 @@ export default function EditMenuPage() {
 
   if (detailState === "error") {
     return (
-      <div className="p-6 text-center space-y-4">
+      <div className="space-y-4 p-6 text-center">
         <ErrorState
           error={menuLastError}
           message={loadErrorMessage(menuError, "دریافت منو انجام نشد")}
@@ -949,13 +938,13 @@ export default function EditMenuPage() {
 
   if (detailState === "empty") {
     return (
-      <div className="p-6 text-center space-y-4">
+      <div className="space-y-4 p-6 text-center">
         <p className="text-sm text-stone-500 dark:text-stone-400">
           منویی پیدا نشد.
         </p>
         <Button
           type="button"
-          variant="default"
+          variant="outline"
           size="sm"
           onClick={() => router.push("/dashboard/menus")}
         >
@@ -965,25 +954,48 @@ export default function EditMenuPage() {
     );
   }
 
-  const themeLabel =
-    MENU_THEME_OPTIONS.find((t) => t.id === normalizeMenuTheme(menu?.theme))
-      ?.label ?? "—";
+  if (!menu) return null;
+
   // Ordering is a plan capability, not a per-menu switch: the owner badge and
   // the public menu banner answer from the same rule (the shared plan gate).
   // While the plan snapshot loads the badge stays neutral instead of guessing.
   const ordering = orderingBadge(featureGate(currentPlan?.plan.limits, "orders"));
+  const appearanceSummaryLine = appearanceSummary({
+    theme: watchedTheme,
+    accent: watchedAccent,
+    cardStyle: watchedCardStyle,
+  });
+  const previewCategory = menu.categories.find(
+    (category) => category.items.length > 0
+  );
+  const slugOrigin =
+    typeof window !== "undefined" ? window.location.origin : "";
 
   return (
     <>
       <ConfirmDialog
-        isOpen={confirmDelete}
+        isOpen={confirmDeleteMenu}
         title="حذف منو"
-        description="آیا مطمئن هستید که می‌خواهید این منو را حذف کنید؟"
+        description={`منوی «${menu.name}» حذف می‌شود؛ همهٔ دسته‌ها و آیتم‌های آن هم با آن حذف می‌شوند و این کار قابل بازگشت نیست.`}
         confirmText="بله، حذف کن"
         cancelText="لغو"
         pending={pending}
-        onConfirm={handleDelete}
-        onCancel={() => setConfirmDelete(false)}
+        onConfirm={handleDeleteMenu}
+        onCancel={() => setConfirmDeleteMenu(false)}
+      />
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title={deleteTarget?.kind === "category" ? "حذف دسته‌بندی" : "حذف آیتم"}
+        description={
+          deleteTarget?.kind === "category"
+            ? "با حذف این دسته‌بندی، همه آیتم‌های داخل آن هم حذف می‌شوند. این کار قابل بازگشت نیست."
+            : "آیا مطمئن هستید که می‌خواهید این آیتم را حذف کنید؟ این کار قابل بازگشت نیست."
+        }
+        confirmText="بله، حذف کن"
+        cancelText="لغو"
+        pending={pending}
+        onConfirm={confirmDeleteTarget}
+        onCancel={() => setDeleteTarget(null)}
       />
       <ConfirmDialog
         isOpen={guard.intent !== null}
@@ -994,208 +1006,593 @@ export default function EditMenuPage() {
         onConfirm={guard.discard}
         onCancel={guard.stay}
       />
-      <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+      <ConfirmDialog
+        isOpen={pendingTab !== null}
+        title="تغییرات ذخیره‌نشده"
+        description="تغییرات شما هنوز ذخیره نشده است"
+        confirmText="بدون ذخیره ادامه بده"
+        cancelText="ماندن"
+        tone="default"
+        onConfirm={confirmTabSwitch}
+        onCancel={cancelTabSwitch}
+      />
+      <ConfirmDialog
+        isOpen={confirmRecipeLeave}
+        title="تغییرات ذخیره‌نشده"
+        description="تغییرات شما هنوز ذخیره نشده است"
+        confirmText="بدون ذخیره خارج شو"
+        cancelText="به ویرایش برگرد"
+        tone="default"
+        onConfirm={() => {
+          setConfirmRecipeLeave(false);
+          closeEditor();
+        }}
+        onCancel={() => setConfirmRecipeLeave(false)}
+      />
+
+      <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
         {detailState === "stale" && (
           <StaleNotice onRetry={() => dispatch(getMenu(id))} />
         )}
+
         <Card>
-          <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => guard.requestLeave("/dashboard/menus")}
+              className="min-h-11 shrink-0 gap-2"
+            >
+              <ArrowRight size={16} aria-hidden="true" />
+              بازگشت به منوها
+            </Button>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-2xl md:text-3xl font-bold text-stone-900 dark:text-stone-100">
-                  ویرایش منو
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-2xl font-bold text-stone-900 dark:text-stone-100 md:text-3xl">
+                  {menu.name}
                 </h1>
-                <Badge tone="info">{themeLabel}</Badge>
                 <Badge tone={ordering.tone}>{ordering.label}</Badge>
                 {ordering.upgrade && (
                   <Link
                     href="/dashboard/settings/billing"
-                    className="inline-flex items-center gap-1 rounded-full border border-ember-500/40 dark:border-ember-300/40 px-2.5 py-0.5 text-xs font-medium text-ember-700 dark:text-ember-100 hover:bg-ember-500/10 dark:hover:bg-ember-500/20 transition-colors motion-reduce:transition-none"
+                    className="inline-flex items-center gap-1 rounded-full border border-ember-500/40 px-2.5 py-0.5 text-xs font-medium text-ember-700 transition-colors hover:bg-ember-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:border-ember-300/40 dark:text-ember-100 dark:hover:bg-ember-500/20"
                   >
-                    <Sparkles size={12} />
+                    <Sparkles size={12} aria-hidden="true" />
                     ارتقای اشتراک
                   </Link>
                 )}
               </div>
-              <p className="text-stone-500 dark:text-stone-400 mt-1 text-sm">
-                نام، نشانی، ظاهر و آیتم‌های منو را مدیریت کنید.
-              </p>
-              {menu?.name && (
-                <p className="mt-1 text-sm font-semibold text-stone-800 dark:text-stone-100 truncate">
-                  {menu.name}
-                </p>
-              )}
-              {menu?.slug && (
-                <span
-                  dir="ltr"
-                  className="block text-xs text-stone-500 dark:text-stone-400 truncate mt-1"
-                >
-                  /menu/{menu.slug}
-                </span>
-              )}
             </div>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => setConfirmDelete(true)}
-              className="shrink-0 gap-2"
-            >
-              <Trash2 size={16} /> حذف منو
-            </Button>
+            {menu.slug && (
+              <div className="flex shrink-0 items-center gap-1">
+                <a
+                  href={getPublicMenuUrl(menu.slug)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-stone-800 transition hover:border-ember-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-100"
+                >
+                  منوی عمومی
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void copyPublicLink()}
+                  aria-label="کپی لینک منوی عمومی"
+                  title="کپی لینک"
+                  className="grid min-h-11 min-w-11 cursor-pointer place-items-center rounded-xl border border-stone-300 bg-white text-stone-600 transition hover:border-ember-500 hover:text-ember-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-300 dark:hover:text-ember-200"
+                >
+                  <Copy size={16} aria-hidden="true" />
+                </button>
+                <Link
+                  href={`/dashboard/menus/${id}/qr`}
+                  aria-label="نمایش QR منو"
+                  title="نمایش QR منو"
+                  className="grid min-h-11 min-w-11 place-items-center rounded-xl border border-stone-300 bg-white text-stone-600 transition hover:border-ember-500 hover:text-ember-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:border-white/10 dark:bg-night-800 dark:text-stone-300 dark:hover:text-ember-200"
+                >
+                  <QrCode size={18} aria-hidden="true" />
+                </Link>
+              </div>
+            )}
           </div>
         </Card>
 
-        <PublicLinkBox slug={menu?.slug} />
-
-        <TranslateMenuCard disabled={saving} />
-
-        {/*
-          The header editor. It has no submit of its own any more: the one
-          «ذخیره» at the foot of the page reads it and sends the header
-          together with everything below it. The submit handler is only here
-          so pressing Enter in a text box does not reload the route.
-        */}
-        <form
-          id="edit-menu-header-form"
-          onSubmit={(event) => event.preventDefault()}
-          className="rounded-2xl bg-white dark:bg-night-800 border border-stone-200 dark:border-white/10 shadow-sm p-6 space-y-4"
+        <div
+          role="tablist"
+          aria-label="بخش‌های منو"
+          onKeyDown={onTabKeyDown}
+          className="flex border-b border-stone-200 dark:border-white/10"
         >
-          <InputField
-            control={form.control}
-            name="name"
-            label="نام منو"
-            placeholder="مثلاً منوی ناهار"
-            requirement="required"
-          />
-          <div>
-            <InputField
-              control={form.control}
-              name="slug"
-              label="نشانی اینترنتی"
-              placeholder="مثلاً lunch-menu"
-              requirement="optional"
-              dir="ltr"
-            />
-            <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
-              <p className="text-xs text-stone-500 dark:text-stone-400 min-w-0 flex-1">
-                خالی بماند، نشانی فعلی حفظ می‌شود. فقط حروف کوچک انگلیسی، عدد
-                و خط تیره.
-              </p>
+          {MENU_TABS.map((tab, index) => {
+            const selected = tab.id === activeTab;
+            return (
               <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
                 type="button"
-                onClick={() =>
-                  form.setValue("slug", generateShortSlug(), {
-                    shouldValidate: true,
-                  })
-                }
-                className="text-xs text-ember-600 dark:text-ember-200 hover:text-ember-700 dark:hover:text-ember-100 transition motion-reduce:transition-none cursor-pointer shrink-0"
+                role="tab"
+                id={`menu-tab-${tab.id}`}
+                aria-selected={selected}
+                aria-controls={`menu-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => requestTab(tab.id)}
+                className={`min-h-11 min-w-0 flex-1 cursor-pointer border-b-2 px-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ember-500 motion-reduce:transition-none ${
+                  selected
+                    ? "border-ember-500 font-bold text-ember-700 dark:border-ember-400 dark:text-ember-100"
+                    : "border-transparent font-medium text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-100"
+                }`}
               >
-                تولید خودکار
+                <span className="block truncate">{tab.label}</span>
               </button>
-            </div>
-          </div>
-          <InputField
-            control={form.control}
-            name="description"
-            label="توضیحات"
-            placeholder="توضیح کوتاهی درباره منو"
-            requirement="optional"
-          />
-          <MultiSelectInput
-            control={form.control}
-            name="languages"
-            label="زبان‌های منو"
-            placeholder="انتخاب زبان‌ها"
-            options={MENU_LANGUAGES.map((l) => ({
-              value: l.code,
-              label: l.label,
-            }))}
-          />
-          <SelectInput
-            control={form.control}
-            name="defaultLanguage"
-            label="زبان پیش‌فرض"
-            placeholder="انتخاب زبان پیش‌فرض"
-            options={watchedLanguages.map((code) => ({
-              value: code,
-              label:
-                MENU_LANGUAGES.find((l) => l.code === code)?.label ?? code,
-            }))}
-          />
-          <TranslationsEditor
-            control={form.control}
-            name="translations"
-            languages={watchedLanguages}
-            defaultLanguage={watchedDefault}
-            fields={["name", "description"]}
-            nameLabel="نام منو"
-            descriptionLabel="توضیحات منو"
-            setValue={form.setValue}
-            sourceName={watchedName}
-            sourceDescription={watchedDescription}
-          />
-          <ThemeSelectField control={form.control} name="theme" compact />
-          <AccentSelectField
-            control={form.control}
-            name="accent"
-            themeName="theme"
-            compact
-          />
-          <CardStyleSelectField
-            control={form.control}
-            name="cardStyle"
-            themeName="theme"
-            compact
-          />
-          <FileUploadField
-            control={form.control}
-            name="image"
-            label="تصویر منو — بدون انتخاب، تصویر قبلی حفظ می‌شود"
-            requirement="optional"
-            allowGallery
-            existingUrl={menu?.image ? getUploadUrl(menu.image) : undefined}
-          />
-          {formError && (
-            <p role="alert" className="text-red-500 text-sm">
-              {formError}
-            </p>
-          )}
-        </form>
+            );
+          })}
+        </div>
 
-        {/* The rows come from the draft, which is built in the same commit the
-            menu lands — so it is absent for exactly one frame. Rendering it
-            empty would flash "no categories yet" at a menu that has them. */}
-        {draft && (
-          <CategoryList
-            nextStep={() => guard.requestLeave("/dashboard/menus")}
-            prevStep={() => guard.requestLeave("/dashboard/menus")}
-            onExit={guard.requestLeave}
-            hideContinue
-            draft={draftController}
-            draftCategories={draft.categories}
-          />
+        {activeTab === "content" && (
+          <section
+            role="tabpanel"
+            id="menu-panel-content"
+            aria-labelledby="menu-tab-content"
+          >
+            <MenuContentList
+              categories={categories}
+              recipeEnabled={recipeEnabled}
+              search={search}
+              onSearchChange={setSearch}
+              onAddCategory={() => setCategoryEditor({ kind: "add" })}
+              onEditCategory={(category) =>
+                setCategoryEditor({ kind: "edit", category })
+              }
+              onAddItem={openAddItem}
+              onEditItem={openEditItem}
+              onOpenRecipe={openRecipe}
+              onRequestDeleteItem={(category, item) =>
+                setDeleteTarget({ kind: "item", category, item })
+              }
+              onRequestDeleteCategory={(category) =>
+                setDeleteTarget({ kind: "category", category })
+              }
+              revealItemId={revealItemId}
+              onRevealed={() => setRevealItemId(null)}
+            />
+          </section>
         )}
 
-        <DraftSaveBar
-          dirty={dirty}
-          saving={saving}
-          onSave={saveAll}
-          onSaveAndExit={saveAndExit}
-          onRequestDiscard={guard.requestDiscard}
-        />
+        {activeTab === "appearance" && (
+          <section
+            role="tabpanel"
+            id="menu-panel-appearance"
+            aria-labelledby="menu-tab-appearance"
+          >
+            <form
+              onSubmit={appearanceForm.handleSubmit(saveAppearance, () =>
+                setAppearanceFormError(FORM_ERROR)
+              )}
+              className="space-y-4"
+            >
+              <div className="flex min-w-0 flex-wrap gap-1.5 text-xs">
+                {[
+                  appearanceSummaryLine.themeLabel,
+                  appearanceSummaryLine.accentLabel,
+                  appearanceSummaryLine.cardStyleLabel,
+                ].map((label) => (
+                  <span
+                    key={label}
+                    className="max-w-full truncate rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-stone-700 dark:border-white/10 dark:bg-white/5 dark:text-stone-300"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => guard.requestLeave("/dashboard/menus")}
-          className="gap-2"
-        >
-          بازگشت به لیست منوها
-          <ArrowRight size={16} />
-        </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {appearanceDirty ? (
+                  <Badge tone="warning">پیش‌نمایش تغییرات ثبت‌نشده</Badge>
+                ) : (
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    این پیش‌نمایش، ظاهر فعلی منوی منتشرشده است
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewCompact((compact) => !compact)}
+                  className="ms-auto inline-flex min-h-11 cursor-pointer items-center rounded-lg px-2 text-sm font-medium text-ember-700 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:text-ember-200"
+                >
+                  {previewCompact ? "پیش‌نمایش بزرگ" : "پیش‌نمایش کوچک"}
+                </button>
+              </div>
+
+              <MenuAppearancePreview
+                showOrderAction={false}
+                compact={previewCompact}
+                theme={normalizeMenuTheme(watchedTheme)}
+                accent={normalizeMenuAccent(watchedAccent)}
+                cardStyle={normalizeMenuCardStyle(watchedCardStyle)}
+                menuName={menu.name}
+                categoryName={previewCategory?.name}
+                items={
+                  previewCategory
+                    ? previewCategory.items.map((item) => ({
+                        name: item.name,
+                        description: item.description,
+                        price: item.price,
+                      }))
+                    : undefined
+                }
+              />
+
+              <Controller
+                control={appearanceForm.control}
+                name="theme"
+                render={({ field, fieldState }) => (
+                  <div className="flex min-w-0 flex-col space-y-2">
+                    <span className="text-sm font-medium text-stone-700 dark:text-stone-300">
+                      قالب منو
+                    </span>
+                    <ThemeGallery
+                      value={normalizeMenuTheme(field.value)}
+                      onChange={(theme) => field.onChange(theme)}
+                      compact
+                    />
+                    {fieldState.error && (
+                      <p role="alert" className="text-sm text-red-500">
+                        {fieldState.error.message}
+                      </p>
+                    )}
+                  </div>
+                )}
+              />
+              <AccentSelectField
+                control={appearanceForm.control}
+                name="accent"
+                themeName="theme"
+                compact
+              />
+              <CardStyleSelectField
+                control={appearanceForm.control}
+                name="cardStyle"
+                themeName="theme"
+                compact
+              />
+
+              {appearanceFormError && (
+                <p role="alert" className="text-sm text-red-500">
+                  {appearanceFormError}
+                </p>
+              )}
+              <SectionSaveBar
+                dirty={appearanceDirty}
+                saving={savingSection === "appearance"}
+                saveLabel="ذخیرهٔ ظاهر"
+                onDiscard={resetAppearance}
+              />
+            </form>
+          </section>
+        )}
+
+        {activeTab === "languages" && (
+          <section
+            role="tabpanel"
+            id="menu-panel-languages"
+            aria-labelledby="menu-tab-languages"
+          >
+            <form
+              onSubmit={languagesForm.handleSubmit(saveLanguages, () =>
+                setLanguagesFormError(FORM_ERROR)
+              )}
+              className="space-y-4"
+            >
+              <div className="space-y-2">
+                {MENU_LANGUAGES.map((language) => {
+                  const code = language.code;
+                  const active = (watchedLanguages as string[]).includes(code);
+                  const isDefault = watchedDefaultLanguage === code;
+                  const draftTranslations =
+                    watchedTranslations ?? menu.translations;
+                  const coverage = languageCoverage(
+                    { ...menu, translations: draftTranslations },
+                    code
+                  );
+                  const menuEntry = (draftTranslations ?? []).find(
+                    (entry) => entry.lang === code
+                  );
+                  const entryLabel =
+                    active && !isDefault
+                      ? translationEntryStatus({
+                          name: menuEntry?.name,
+                          description: menuEntry?.description,
+                          sourceDescription:
+                            watchedSettingsDescription ?? menu.description,
+                          fields: ["name", "description"],
+                        })
+                      : null;
+                  return (
+                    <div
+                      key={code}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-stone-200 bg-white p-3 dark:border-white/10 dark:bg-night-800"
+                    >
+                      <div className="flex min-w-0 flex-1 basis-full flex-wrap items-center gap-2 sm:basis-auto">
+                        <span
+                          dir={language.dir}
+                          className="text-sm font-medium text-stone-800 dark:text-stone-100"
+                        >
+                          {language.label}
+                        </span>
+                        {entryLabel && (
+                          <Badge
+                            tone={
+                              entryLabel === "تکمیل"
+                                ? "success"
+                                : entryLabel ===
+                                    "نام ترجمه شده · بدون توضیح"
+                                  ? "neutral"
+                                  : "warning"
+                            }
+                          >
+                            {entryLabel}
+                          </Badge>
+                        )}
+                        {active && coverage.total > 0 && (
+                          <span className="text-xs text-stone-500 dark:text-stone-400">
+                            {formatNumber(coverage.done)} از{" "}
+                            {formatNumber(coverage.total)} متن ترجمه شده
+                          </span>
+                        )}
+                      </div>
+                      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-stone-700 dark:text-stone-200">
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={(event) =>
+                            toggleLanguage(code, event.target.checked)
+                          }
+                          className="h-5 w-5 shrink-0 cursor-pointer accent-ember-500"
+                        />
+                        فعال
+                      </label>
+                      <label
+                        className={`flex min-h-11 items-center gap-2 text-sm ${
+                          active
+                            ? "cursor-pointer text-stone-700 dark:text-stone-200"
+                            : "cursor-not-allowed text-stone-400 dark:text-stone-500"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="menu-default-language"
+                          checked={isDefault}
+                          disabled={!active}
+                          onChange={() =>
+                            languagesForm.setValue("defaultLanguage", code, {
+                              shouldDirty: true,
+                              shouldValidate: true,
+                            })
+                          }
+                          className="h-5 w-5 shrink-0 cursor-pointer accent-ember-500 disabled:cursor-not-allowed"
+                        />
+                        پیش‌فرض
+                      </label>
+                      {langBlocked?.code === code && (
+                        <p
+                          role="alert"
+                          className="basis-full text-sm text-red-500"
+                        >
+                          {langBlocked.message}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <TranslationsEditor
+                control={languagesForm.control}
+                name="translations"
+                languages={watchedLanguages as string[]}
+                defaultLanguage={watchedDefaultLanguage}
+                fields={["name", "description"]}
+                nameLabel="نام منو"
+                descriptionLabel="توضیحات منو"
+                setValue={languagesForm.setValue}
+                sourceName={watchedSettingsName}
+                sourceDescription={watchedSettingsDescription}
+              />
+
+              <TranslateMenuCard
+                disabled={languagesDirty || settingsDirty || anySaving}
+                disabledReason={
+                  languagesDirty || settingsDirty
+                    ? "ابتدا تغییرات زبان‌ها یا تنظیمات را ذخیره یا لغو کنید؛ ترجمهٔ گروهی مستقیم روی منوی منتشرشده ثبت می‌شود و فقط متن‌های خالی را پر می‌کند."
+                    : undefined
+                }
+              />
+
+              {languagesFormError && (
+                <p role="alert" className="text-sm text-red-500">
+                  {languagesFormError}
+                </p>
+              )}
+              <SectionSaveBar
+                dirty={languagesDirty}
+                saving={savingSection === "languages"}
+                saveLabel="ذخیرهٔ زبان‌ها"
+                onDiscard={resetLanguages}
+              />
+            </form>
+          </section>
+        )}
+
+        {activeTab === "settings" && (
+          <section
+            role="tabpanel"
+            id="menu-panel-settings"
+            aria-labelledby="menu-tab-settings"
+            className="space-y-4"
+          >
+            <form
+              onSubmit={settingsForm.handleSubmit(saveSettings, () =>
+                setSettingsFormError(FORM_ERROR)
+              )}
+              className="space-y-4"
+            >
+              <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm dark:border-white/10 dark:bg-night-800">
+                <InputField
+                  control={settingsForm.control}
+                  name="name"
+                  label="نام منو"
+                  placeholder="مثلاً منوی ناهار"
+                  requirement="required"
+                />
+                <InputField
+                  control={settingsForm.control}
+                  name="description"
+                  label="توضیحات"
+                  placeholder="توضیح کوتاهی درباره منو"
+                  requirement="optional"
+                />
+                <FileUploadField
+                  control={settingsForm.control}
+                  name="image"
+                  label="تصویر منو — بدون انتخاب، تصویر قبلی حفظ می‌شود"
+                  requirement="optional"
+                  allowGallery
+                  existingUrl={
+                    menu.image ? getUploadUrl(menu.image) : undefined
+                  }
+                />
+              </div>
+
+              <Card className="space-y-3">
+                <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                  لینک منو
+                </h3>
+                <PublicLinkBox slug={menu.slug} />
+                <div>
+                  <InputField
+                    control={settingsForm.control}
+                    name="slug"
+                    label="نشانی اینترنتی جدید"
+                    placeholder="مثلاً lunch-menu"
+                    requirement="optional"
+                    dir="ltr"
+                  />
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <p className="min-w-0 flex-1 text-xs text-stone-500 dark:text-stone-400">
+                      خالی بماند، نشانی فعلی حفظ می‌شود. فقط حروف کوچک انگلیسی،
+                      عدد و خط تیره.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        settingsForm.setValue(
+                          "slug",
+                          generateShortSlug(),
+                          { shouldValidate: true, shouldDirty: true }
+                        )
+                      }
+                      className="min-h-11 shrink-0 cursor-pointer rounded-lg px-2 text-xs font-medium text-ember-700 transition hover:text-ember-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 motion-reduce:transition-none dark:text-ember-200 dark:hover:text-ember-100"
+                    >
+                      تولید خودکار
+                    </button>
+                  </div>
+                </div>
+                {slugDraft && slugDraft !== menu.slug && (
+                  <div className="space-y-2">
+                    <code
+                      dir="ltr"
+                      className="block truncate rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-700 dark:border-white/10 dark:bg-white/5 dark:text-stone-300"
+                    >
+                      نشانی جدید: {slugOrigin}/menu/{slugDraft}
+                    </code>
+                    <p className="rounded-xl bg-amber-100 p-3 text-sm text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                      ممکن است لینک‌ها و QRهای قبلی دیگر کار نکنند
+                    </p>
+                  </div>
+                )}
+              </Card>
+
+              {settingsFormError && (
+                <p role="alert" className="text-sm text-red-500">
+                  {settingsFormError}
+                </p>
+              )}
+              <SectionSaveBar
+                dirty={settingsDirty}
+                saving={savingSection === "settings"}
+                saveLabel="ذخیرهٔ تنظیمات"
+                onDiscard={resetSettings}
+              />
+            </form>
+
+            <Card className="space-y-3">
+              <h3 className="text-base font-semibold text-red-600 dark:text-red-400">
+                حذف منو
+              </h3>
+              <p className="text-sm text-stone-500 dark:text-stone-400">
+                حذف منو قابل بازگشت نیست.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmDeleteMenu(true)}
+                className="min-h-11 border-red-300 text-red-600 dark:border-red-500/40 dark:text-red-400"
+              >
+                حذف منو
+              </Button>
+            </Card>
+          </section>
+        )}
       </div>
+
+      {categoryEditor && (
+        <AddEditCategoryModal
+          isOpen
+          onClose={() => setCategoryEditor(null)}
+          menuId={menu.id}
+          {...(categoryEditor.kind === "edit"
+            ? {
+                defaultValue: {
+                  categoryId: categoryEditor.category.id ?? "",
+                  name: categoryEditor.category.name,
+                  image:
+                    typeof categoryEditor.category.image === "string"
+                      ? categoryEditor.category.image
+                      : "",
+                  translations: categoryEditor.category.translations,
+                },
+              }
+            : {})}
+        />
+      )}
+
+      {editor?.kind === "item" && (
+        <ItemEditor
+          categoryName={editor.categoryName}
+          initial={editor.initial}
+          categoryId={editor.categoryId}
+          onClose={closeEditor}
+          onSaved={handleItemSaved}
+          onDirtyChange={setItemDirty}
+        />
+      )}
+
+      {editor?.kind === "recipe" && editor.item.id && (
+        <MenuEditorShell
+          title={`رسپی ${editor.item.name}`}
+          onBack={() =>
+            recipeDirty ? setConfirmRecipeLeave(true) : closeEditor()
+          }
+        >
+          <div className="px-1">
+            <RecipeForm
+              menuItemId={editor.item.id}
+              onSaved={closeEditor}
+              onDirtyChange={setRecipeDirty}
+            />
+          </div>
+        </MenuEditorShell>
+      )}
     </>
   );
 }
