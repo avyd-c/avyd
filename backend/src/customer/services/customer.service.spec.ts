@@ -208,6 +208,7 @@ describe('CustomerService', () => {
         limit: 10,
         search: 'علی',
         hasDebt: true,
+        archived: true,
       });
 
       const result = await ctx.service.list(ownerId, query);
@@ -215,6 +216,7 @@ describe('CustomerService', () => {
       expect(ctx.customerRepository.list).toHaveBeenCalledWith(ownerId, {
         search: 'علی',
         hasDebt: true,
+        archived: true,
         skip: 10,
         limit: 10,
       });
@@ -340,7 +342,7 @@ describe('CustomerService', () => {
   });
 
   describe('remove', () => {
-    it('soft deletes through the repository', async () => {
+    it('archives through the single guarded delete when the debts are settled', async () => {
       const ctx = setup();
       ctx.customerRepository.softDelete.mockResolvedValue(true);
 
@@ -351,16 +353,46 @@ describe('CustomerService', () => {
         ownerId,
         customerId,
       );
+      // The guard lives inside the delete statement: no pre-read is needed
+      // on the success path.
+      expect(ctx.customerRepository.findOwnedById).not.toHaveBeenCalled();
     });
 
-    it('reports an already-gone id as not found', async () => {
+    it('refuses to archive when the guarded delete matches no row but a live customer remains (open debt)', async () => {
+      const ctx = setup();
+      // The NOT EXISTS predicate inside softDelete matched nothing: an open
+      // debt exists. The re-read proves the customer is still live, which is
+      // what distinguishes this 409 from a gone id's 404.
+      ctx.customerRepository.softDelete.mockResolvedValue(false);
+      ctx.customerRepository.findOwnedById.mockResolvedValue(customerRow());
+
+      const failure = ctx.service.remove(ownerId, customerId);
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow('customer.customer_has_open_debt');
+      // The guarded statement was attempted (and changed no row).
+      expect(ctx.customerRepository.softDelete).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+      );
+      expect(ctx.customerRepository.findOwnedById).toHaveBeenCalledWith(
+        ownerId,
+        customerId,
+      );
+    });
+
+    it('reports an already-gone (deleted or foreign) id as not found', async () => {
       const ctx = setup();
       ctx.customerRepository.softDelete.mockResolvedValue(false);
+      ctx.customerRepository.findOwnedById.mockResolvedValue(null);
 
       const failure = ctx.service.remove(ownerId, customerId);
 
       await expect(failure).rejects.toBeInstanceOf(NotFoundException);
       await expect(failure).rejects.toThrow('customer.customer_not_found');
+      // The delete was attempted and matched nothing; that is the whole
+      // write surface of a refused archive.
+      expect(ctx.customerRepository.softDelete).toHaveBeenCalledTimes(1);
     });
   });
 

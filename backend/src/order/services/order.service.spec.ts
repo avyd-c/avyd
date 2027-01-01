@@ -197,7 +197,24 @@ function setup(cache?: unknown) {
     listTenders: jest.fn().mockResolvedValue([]),
     createTender: jest.fn(),
     lockDebtByOrderId: jest.fn().mockResolvedValue(null),
+    // The debt-payment ledger: null is "no key replay yet", and a created
+    // row echoes the submitted snapshot with the id the database mints.
+    findDebtPaymentByKey: jest.fn().mockResolvedValue(null),
+    createDebtPayment: jest.fn(),
+    listDebtPayments: jest.fn().mockResolvedValue([]),
   };
+  orderRepository.createDebtPayment.mockImplementation(
+    (input: Record<string, unknown>) =>
+      Promise.resolve({
+        id: randomUUID(),
+        customerId: null,
+        method: null,
+        idempotencyKey: null,
+        actorId: null,
+        createdAt: new Date('2026-01-01T10:00:00.000Z'),
+        ...input,
+      }),
+  );
   // A create copies the submitted snapshot back, giving it the UUID the
   // database would mint, so the response mapper sees a real aggregate.
   orderRepository.create.mockImplementation((doc: Record<string, unknown>) =>
@@ -4752,10 +4769,14 @@ describe('OrderService', () => {
     it('settles part of the balance and returns the remaining view', async () => {
       const ctx = setup();
       const debt = debtRow({ total: 360000, paid: 100000 });
+      const paymentId = randomUUID();
       ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
       ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
         ...debt,
         paid: 150000,
+      });
+      ctx.orderRepository.createDebtPayment.mockResolvedValue({
+        id: paymentId,
       });
 
       const result = await ctx.service.settleDebt(ownerId, debt.orderId, 50000);
@@ -4774,7 +4795,26 @@ describe('OrderService', () => {
         total: 360000,
         paid: 150000,
         balance: 210000,
+        paymentId,
+        method: null,
       });
+      // Mobile sends no key and no method: no replay lookup runs, yet the
+      // payment is still ledgered (method/key null) so the history is whole.
+      expect(ctx.orderRepository.findDebtPaymentByKey).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebtPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerId,
+          debtId: debt.id,
+          orderId: debt.orderId,
+          amount: 50000,
+          method: null,
+          idempotencyKey: null,
+          actorId: ownerId,
+          paidAfter: 150000,
+          balanceAfter: 210000,
+        }),
+        expect.anything(),
+      );
     });
 
     it('settles the last rial down to a zero balance', async () => {
@@ -4882,10 +4922,14 @@ describe('OrderService', () => {
     it('audits a successful settlement inside the settlement transaction', async () => {
       const ctx = setup();
       const debt = debtRow({ total: 360000, paid: 100000 });
+      const paymentId = randomUUID();
       ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
       ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
         ...debt,
         paid: 150000,
+      });
+      ctx.orderRepository.createDebtPayment.mockResolvedValue({
+        id: paymentId,
       });
 
       await ctx.service.settleDebt(ownerId, debt.orderId, 50000);
@@ -4906,6 +4950,7 @@ describe('OrderService', () => {
             total: 360000,
             paid: 150000,
             balance: 210000,
+            paymentId,
           },
         },
         expect.anything(),
@@ -4952,6 +4997,252 @@ describe('OrderService', () => {
       await expect(
         ctx.service.settleDebt(ownerId, debt.orderId, 50000),
       ).rejects.toThrow('audit store down');
+    });
+
+    it('ledgers a keyed settle with its method and echoes the payment id', async () => {
+      const ctx = setup();
+      const customerId = randomUUID();
+      const debt = debtRow({ total: 360000, paid: 100000, customerId });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+      const paymentId = randomUUID();
+      ctx.orderRepository.createDebtPayment.mockResolvedValue({
+        id: paymentId,
+        amount: 50000,
+        method: 'cash',
+        idempotencyKey: 'settle-1',
+        paidAfter: 150000,
+        balanceAfter: 210000,
+      });
+
+      const result = await ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        50000,
+        undefined,
+        { method: 'cash', idempotencyKey: 'settle-1' },
+      );
+
+      expect(ctx.orderRepository.findDebtPaymentByKey).toHaveBeenCalledWith(
+        ownerId,
+        debt.orderId,
+        'settle-1',
+      );
+      expect(ctx.orderRepository.createDebtPayment).toHaveBeenCalledWith(
+        {
+          userId: ownerId,
+          debtId: debt.id,
+          orderId: debt.orderId,
+          customerId,
+          amount: 50000,
+          method: 'cash',
+          idempotencyKey: 'settle-1',
+          actorId: ownerId,
+          paidAfter: 150000,
+          balanceAfter: 210000,
+        },
+        expect.anything(),
+      );
+      expect(result).toEqual({
+        orderId: debt.orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 150000,
+        balance: 210000,
+        paymentId,
+        method: 'cash',
+      });
+      const auditArgs = (
+        ctx.auditService.record.mock.calls[0] as unknown as unknown[]
+      )[0] as { details: Record<string, unknown> };
+      expect(auditArgs.details).toMatchObject({
+        paymentId,
+        method: 'cash',
+      });
+    });
+
+    it('replays a retried settle with the original payment instead of paying twice', async () => {
+      const ctx = setup();
+      // The original payment settled the debt in full: a replay must still
+      // answer 200 with the original row, never "already settled".
+      const debt = debtRow({ total: 360000, paid: 360000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      const paymentId = randomUUID();
+      ctx.orderRepository.findDebtPaymentByKey.mockResolvedValue({
+        id: paymentId,
+        amount: 60000,
+        method: 'card',
+        paidAfter: 360000,
+        balanceAfter: 0,
+      });
+
+      const result = await ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        60000,
+        undefined,
+        { method: 'card', idempotencyKey: 'settle-1' },
+      );
+
+      expect(result).toEqual({
+        orderId: debt.orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 360000,
+        balance: 0,
+        paymentId,
+        method: 'card',
+      });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebtPayment).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('detects the replay inside the transaction when the pre-check raced', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 300000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      const paymentId = randomUUID();
+      ctx.orderRepository.findDebtPaymentByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: paymentId,
+          amount: 50000,
+          method: null,
+          paidAfter: 350000,
+          balanceAfter: 10000,
+        });
+
+      const result = await ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        50000,
+        undefined,
+        { idempotencyKey: 'settle-1' },
+      );
+
+      expect(result).toMatchObject({
+        paid: 350000,
+        balance: 10000,
+        paymentId,
+        method: null,
+      });
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebtPayment).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same settle key with a different amount and writes nothing', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.findDebtPaymentByKey.mockResolvedValue({
+        id: randomUUID(),
+        amount: 40000,
+        method: 'cash',
+        paidAfter: 140000,
+        balanceAfter: 220000,
+      });
+
+      const failure = ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        50000,
+        undefined,
+        { method: 'cash', idempotencyKey: 'settle-1' },
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.settle_idempotency_conflict',
+      );
+      expect(ctx.orderRepository.incrementDebtPaid).not.toHaveBeenCalled();
+      expect(ctx.orderRepository.createDebtPayment).not.toHaveBeenCalled();
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('maps a lost unique race on the payment row to the winner replay', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+      ctx.orderRepository.createDebtPayment.mockRejectedValue({
+        code: 'P2002',
+      });
+      const paymentId = randomUUID();
+      ctx.orderRepository.findDebtPaymentByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({
+          id: paymentId,
+          amount: 50000,
+          method: 'cash',
+          paidAfter: 150000,
+          balanceAfter: 210000,
+        });
+
+      const result = await ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        50000,
+        undefined,
+        { method: 'cash', idempotencyKey: 'settle-1' },
+      );
+
+      // The loser's transaction rolled back; the winner's row is the answer.
+      expect(result).toEqual({
+        orderId: debt.orderId,
+        customerPhone: '09123456789',
+        total: 360000,
+        paid: 150000,
+        balance: 210000,
+        paymentId,
+        method: 'cash',
+      });
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('maps a lost unique race with a different amount to the 409 conflict key', async () => {
+      const ctx = setup();
+      const debt = debtRow({ total: 360000, paid: 100000 });
+      ctx.orderRepository.findDebtByOrderId.mockResolvedValue(debt);
+      ctx.orderRepository.incrementDebtPaid.mockResolvedValue({
+        ...debt,
+        paid: 150000,
+      });
+      ctx.orderRepository.createDebtPayment.mockRejectedValue({
+        code: 'P2002',
+      });
+      ctx.orderRepository.findDebtPaymentByKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({
+          id: randomUUID(),
+          amount: 40000,
+          method: 'cash',
+          paidAfter: 140000,
+          balanceAfter: 220000,
+        });
+
+      const failure = ctx.service.settleDebt(
+        ownerId,
+        debt.orderId,
+        50000,
+        undefined,
+        { method: 'cash', idempotencyKey: 'settle-1' },
+      );
+
+      await expect(failure).rejects.toBeInstanceOf(ConflictException);
+      await expect(failure).rejects.toThrow(
+        'order.settle_idempotency_conflict',
+      );
+      expect(ctx.auditService.record).not.toHaveBeenCalled();
     });
 
     it('keeps the owner debt ledger unscoped', async () => {
@@ -7137,6 +7428,11 @@ describe('OrderService', () => {
         action: 'order.debt_settled',
       });
       expect(auditArgs.details.employeeId).toBe(employeeId);
+      // The payment row names the employee who took the money, not the owner.
+      expect(ctx.orderRepository.createDebtPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ actorId: employeeId, amount: 1000 }),
+        expect.anything(),
+      );
     });
   });
 

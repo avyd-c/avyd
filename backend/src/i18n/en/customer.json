@@ -14,5 +14,6 @@
   "retention_purged": "Automatic retention purge completed.",
   "retention_category_duplicate": "Each retention category may be sent only once.",
   "retention_days_invalid": "Retention days must be a number between 0 and 3650.",
-  "erase_confirmation_required": "Explicit confirmation is required to erase customer data."
+  "erase_confirmation_required": "Explicit confirmation is required to erase customer data.",
+  "customer_has_open_debt": "This customer has an open debt and cannot be archived."
 }

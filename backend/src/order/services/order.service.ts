@@ -44,6 +44,7 @@ import type {
 import { OrderRepository } from './order.repository';
 import type {
   CustomerDebtRow,
+  DebtPaymentRow,
   OrderFeedRow,
   OrderRefundRow,
   OrderRow,
@@ -100,6 +101,9 @@ export interface OrderSelectedOptionResponse {
 /**
  * One ledger row as the owner sees it after a settlement (#152).
  * `balance = total - paid`; a zero balance means fully settled.
+ * `paymentId`/`method` are the payment-ledger row this settle wrote (or the
+ * original row a replay returned); `method` is null when the caller sent
+ * none — the pre-ledger mobile body still settles exactly as it always did.
  */
 export interface CustomerDebtView {
   orderId: string;
@@ -107,6 +111,14 @@ export interface CustomerDebtView {
   total: number;
   paid: number;
   balance: number;
+  paymentId: string;
+  method: string | null;
+}
+
+/** The optional settle extras a newer client may send; both stay optional. */
+export interface SettleDebtOptions {
+  method?: 'cash' | 'card';
+  idempotencyKey?: string;
 }
 
 /**
@@ -1003,14 +1015,27 @@ export class OrderService {
    * successful payment appends one audit row in the same transaction. `paid`
    * only grows — settling the last rial zeroes the balance but keeps the row
    * as the payment history.
+   *
+   * Every settle also appends one immutable DebtPayment row in that same
+   * transaction, freezing the amount, method and after-balances. `method`
+   * and `idempotencyKey` are optional extras: a caller that sends neither
+   * (mobile) settles exactly as before, with both recorded as null. With a
+   * key, `(orderId, key)` is the replay authority — a retry with the same
+   * amount returns the original payment untouched, and the same key with a
+   * different amount is a 409 (`order.settle_idempotency_conflict`).
    */
   async settleDebt(
     ownerId: string,
     orderId: string,
     amount: number,
     employeeId?: string,
+    options?: SettleDebtOptions,
   ): Promise<CustomerDebtView> {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
+    const method = options?.method ?? null;
+    // The DTO trims already; direct callers get the same treatment, and a
+    // blank key is "no key" (no replay lookup, unlimited NULL-key rows).
+    const idempotencyKey = options?.idempotencyKey?.trim() || undefined;
 
     const debt = await this.orderRepo.findDebtByOrderId(orderId);
     if (!debt) {
@@ -1034,6 +1059,19 @@ export class OrderService {
     if (order && str(order.status) === 'cancelled') {
       throw new BadRequestException('order.debt_voided');
     }
+    // A retry finds its own payment row before any balance check: the
+    // original settle may have consumed the whole balance, and a replay must
+    // still answer with that row instead of "already settled".
+    if (idempotencyKey) {
+      const prior = await this.orderRepo.findDebtPaymentByKey(
+        ownerId,
+        orderId,
+        idempotencyKey,
+      );
+      if (prior) {
+        return this.toSettleReplayView(prior, debt, amount);
+      }
+    }
     const total = num(debt.total);
     const paid = num(debt.paid);
     const balance = total - paid;
@@ -1045,51 +1083,127 @@ export class OrderService {
     }
     // The increment is guarded in the same statement: a concurrent settlement
     // can never push `paid` past `total`, even if both callers passed the
-    // read above. The audit row shares this transaction (#201), so a ledger
-    // move is never committed without its trail, nor audited without moving.
-    const updated = await this.prisma.$transaction(async (tx) => {
-      if (employeeId) {
-        // Re-check inside the transaction: an unassignment that committed
-        // between the read above and this write must not let the payment
-        // through (404, never 403, and nothing written).
-        this.assertEmployeeRegisterAccess(
-          (await this.orderRepo.findById(orderId, tx)) ?? {},
-          await this.employeeRegisterIds(employeeId, tx),
-        );
-      }
-      const row = await this.orderRepo.incrementDebtPaid(
-        orderId,
-        ownerId,
-        amount,
-        tx,
-      );
-      if (!row) return null;
-      const paidAfter = num(row.paid);
-      const totalAfter = num(row.total);
-      await this.auditService.record(
-        {
-          // The AuditLog actor FK points at a User; an employee is an
-          // Employee row, so the tenant owner is the actor and the employee
-          // who took the payment is recorded in the details.
-          actorId: ownerId,
-          ownerId,
-          action: 'order.debt_settled',
-          targetType: 'order',
-          targetId: orderId,
-          details: {
+    // read above. The payment row and the audit row share this transaction
+    // (#201), so a ledger move is never committed without its trail, nor
+    // audited without moving.
+    type SettleOutcome =
+      | { kind: 'replay'; payment: DebtPaymentRow }
+      | { kind: 'settled'; row: CustomerDebtRow; payment: DebtPaymentRow };
+    let outcome: SettleOutcome | null;
+    try {
+      outcome = await this.prisma.$transaction(
+        async (tx): Promise<SettleOutcome | null> => {
+          if (employeeId) {
+            // Re-check inside the transaction: an unassignment that committed
+            // between the read above and this write must not let the payment
+            // through (404, never 403, and nothing written).
+            this.assertEmployeeRegisterAccess(
+              (await this.orderRepo.findById(orderId, tx)) ?? {},
+              await this.employeeRegisterIds(employeeId, tx),
+            );
+          }
+          if (idempotencyKey) {
+            // The same replay authority, re-read inside the transaction: a
+            // winner that committed between the pre-check above and this
+            // write is seen here, before anything is incremented.
+            const prior = await this.orderRepo.findDebtPaymentByKey(
+              ownerId,
+              orderId,
+              idempotencyKey,
+              tx,
+            );
+            if (prior) {
+              if (num(prior.amount) !== amount) {
+                throw new ConflictException(
+                  'order.settle_idempotency_conflict',
+                );
+              }
+              return { kind: 'replay', payment: prior };
+            }
+          }
+          const row = await this.orderRepo.incrementDebtPaid(
             orderId,
+            ownerId,
             amount,
-            total: totalAfter,
-            paid: paidAfter,
-            balance: totalAfter - paidAfter,
-            ...(employeeId ? { employeeId } : {}),
-          },
+            tx,
+          );
+          if (!row) return null;
+          const paidAfter = num(row.paid);
+          const totalAfter = num(row.total);
+          const payment = await this.orderRepo.createDebtPayment(
+            {
+              userId: ownerId,
+              debtId: idStr(debt.id),
+              orderId,
+              customerId: row.customerId
+                ? idStr(row.customerId)
+                : debt.customerId
+                  ? idStr(debt.customerId)
+                  : null,
+              amount,
+              method,
+              idempotencyKey: idempotencyKey ?? null,
+              actorId: employeeId ?? ownerId,
+              paidAfter,
+              balanceAfter: totalAfter - paidAfter,
+            },
+            tx,
+          );
+          await this.auditService.record(
+            {
+              // The AuditLog actor FK points at a User; an employee is an
+              // Employee row, so the tenant owner is the actor and the employee
+              // who took the payment is recorded in the details.
+              actorId: ownerId,
+              ownerId,
+              action: 'order.debt_settled',
+              targetType: 'order',
+              targetId: orderId,
+              details: {
+                orderId,
+                amount,
+                total: totalAfter,
+                paid: paidAfter,
+                balance: totalAfter - paidAfter,
+                paymentId: payment.id,
+                ...(method ? { method } : {}),
+                ...(employeeId ? { employeeId } : {}),
+              },
+            },
+            tx,
+          );
+          return { kind: 'settled', row, payment };
         },
-        tx,
       );
-      return row;
-    });
-    if (!updated) {
+    } catch (err) {
+      if (!idempotencyKey || !isUniqueViolation(err)) {
+        throw err;
+      }
+      // Two first-time settles with the same key raced: the loser's whole
+      // transaction rolled back (no increment, no payment, no audit) and it
+      // reads the winner's row instead of writing a second one.
+      const existing = await this.orderRepo.findDebtPaymentByKey(
+        ownerId,
+        orderId,
+        idempotencyKey,
+      );
+      if (!existing) throw err;
+      return this.toSettleReplayView(existing, debt, amount);
+    }
+    if (!outcome) {
+      if (idempotencyKey) {
+        // The guarded increment matched nothing because the winner's settle
+        // spent the balance between our reads: if that winner carries our
+        // key, this call is its replay, not an error.
+        const winner = await this.orderRepo.findDebtPaymentByKey(
+          ownerId,
+          orderId,
+          idempotencyKey,
+        );
+        if (winner) {
+          return this.toSettleReplayView(winner, debt, amount);
+        }
+      }
       const fresh = await this.orderRepo.findDebtByOrderId(orderId);
       if (!fresh || idStr(fresh.userId) !== ownerId) {
         throw new NotFoundException('order.order_not_found');
@@ -1105,14 +1219,45 @@ export class OrderService {
       }
       throw new BadRequestException('order.settle_amount_invalid');
     }
-    const paidAfter = num(updated.paid);
-    const totalAfter = num(updated.total);
+    if (outcome.kind === 'replay') {
+      return this.toSettleReplayView(outcome.payment, debt, amount);
+    }
+    const paidAfter = num(outcome.row.paid);
+    const totalAfter = num(outcome.row.total);
     return {
-      orderId: idStr(updated.orderId),
-      customerPhone: str(updated.customerPhone),
+      orderId: idStr(outcome.row.orderId),
+      customerPhone: str(outcome.row.customerPhone),
       total: totalAfter,
       paid: paidAfter,
       balance: totalAfter - paidAfter,
+      paymentId: idStr(outcome.payment.id),
+      method: outcome.payment.method ?? null,
+    };
+  }
+
+  /**
+   * The settle view a replay returns: the winner payment's own frozen
+   * after-balances, never the debt's current ones (later settles may have
+   * moved them). The same key with a different amount is a 409: the key was
+   * spent on a different payment, and silently settling again would either
+   * double-pay or rewrite history.
+   */
+  private toSettleReplayView(
+    payment: DebtPaymentRow,
+    debt: CustomerDebtRow,
+    amount: number,
+  ): CustomerDebtView {
+    if (num(payment.amount) !== amount) {
+      throw new ConflictException('order.settle_idempotency_conflict');
+    }
+    return {
+      orderId: idStr(debt.orderId),
+      customerPhone: str(debt.customerPhone),
+      total: num(debt.total),
+      paid: num(payment.paidAfter),
+      balance: num(payment.balanceAfter),
+      paymentId: idStr(payment.id),
+      method: payment.method ?? null,
     };
   }
 
@@ -1638,15 +1783,11 @@ export class OrderService {
     if (limit !== undefined) pageSize = limit;
 
     // One customer's ledger (the CRM profile): prove the customer belongs
-    // to this tenant (a foreign id is the usual 404), then match by id OR
-    // phone so pre-CRM rows are included too.
-    let customerPhone: string | undefined;
+    // to this tenant (a foreign id is the usual 404), then match by id only.
+    // A debt that merely shares the phone predates the CRM link and is not
+    // proven to be theirs, so it stays out of this ledger and its totals.
     if (customerId) {
-      const customer = await this.customerService.requireOwned(
-        ownerId,
-        customerId,
-      );
-      customerPhone = str(customer.phone);
+      await this.customerService.requireOwned(ownerId, customerId);
     }
 
     // Employee scope (#201): `[]` is a real scope that matches nothing, so
@@ -1660,7 +1801,6 @@ export class OrderService {
       limit: pageSize,
       cashRegisterIds,
       customerId,
-      customerPhone,
       status: debtStatus,
     });
     const items = debts.map((debt) => {
@@ -1735,6 +1875,13 @@ export class OrderService {
     const response = this.toOwnerResponse(order);
     const total = num(debt.total);
     const paid = num(debt.paid);
+    // The payment ledger, oldest first: every settle ever recorded against
+    // this debt (bounded by the settlement count). Rows written before the
+    // ledger existed simply have no payments here.
+    const payments = await this.orderRepo.listDebtPayments(
+      ownerId,
+      idStr(debt.id),
+    );
     return {
       debt: {
         orderId: idStr(debt.orderId),
@@ -1753,6 +1900,15 @@ export class OrderService {
         status: response.status,
       },
       history: response.statusHistory,
+      payments: payments.map((payment) => ({
+        id: idStr(payment.id),
+        amount: num(payment.amount),
+        method: payment.method ?? null,
+        paidAfter: num(payment.paidAfter),
+        balanceAfter: num(payment.balanceAfter),
+        createdAt: payment.createdAt,
+        actorId: payment.actorId ? idStr(payment.actorId) : null,
+      })),
     };
   }
 
@@ -2288,14 +2444,10 @@ export class OrderService {
       ? await this.employeeRegisterIds(employeeId)
       : undefined;
     // One customer's orders (the CRM profile): a foreign id is the usual
-    // 404; the phone covers orders written before the CRM link existed.
-    let customerPhone: string | undefined;
+    // 404, and matching is by id only — orders written before the CRM link
+    // existed are not proven to be this customer's from the phone alone.
     if (query.customerId) {
-      const customer = await this.customerService.requireOwned(
-        userId,
-        query.customerId,
-      );
-      customerPhone = str(customer.phone);
+      await this.customerService.requireOwned(userId, query.customerId);
     }
     const { orders, total } = await this.orderRepo.findByUser(userId, {
       status: query.status,
@@ -2303,7 +2455,6 @@ export class OrderService {
       type: query.type,
       search: query.search,
       customerId: query.customerId,
-      customerPhone,
       cashRegisterId: query.cashRegisterId,
       cashRegisterIds,
       employeeId: query.employeeId,

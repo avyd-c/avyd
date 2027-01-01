@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   CreditCard,
@@ -175,13 +177,21 @@ export function CustomerOrdersTab({ customerId }: { customerId: string }) {
         totalPages={totalPages}
         onPageChange={setPage}
       />
+
+      <Link
+        href={`/dashboard/orders?customerId=${encodeURIComponent(customerId)}`}
+        className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+      >
+        مشاهده همه سفارش‌ها
+        <ArrowLeft size={16} />
+      </Link>
     </div>
   );
 }
 
 /**
  * The profile's debts tab: this customer's ledger rows (matched server-side
- * by CRM id OR phone), each with its paid progress and a settle action that
+ * by CRM id only), each with its paid progress and a settle action that
  * opens the shared settle dialog inline.
  */
 export function CustomerDebtsTab({
@@ -198,6 +208,8 @@ export function CustomerDebtsTab({
   const [items, setItems] = useState<CustomerDebtItemType[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  // Open debts first; settled rows join only on request.
+  const [showSettled, setShowSettled] = useState(false);
   const [state, setState] = useState<TabLoadState>("loading");
   const [error, setError] = useState<unknown>(undefined);
   const [settleDebt, setSettleDebt] = useState<CustomerDebtItemType | null>(null);
@@ -208,7 +220,12 @@ export function CustomerDebtsTab({
     const seq = ++seqRef.current;
     setState((prev) => (prev === "ready" ? prev : "loading"));
     dispatch(
-      getDebts({ customerId, page, limit: DEBT_PAGE_SIZE, status: "all" }),
+      getDebts({
+        customerId,
+        page,
+        limit: DEBT_PAGE_SIZE,
+        status: showSettled ? "all" : "open",
+      }),
     )
       .unwrap()
       .then((payload) => {
@@ -225,7 +242,7 @@ export function CustomerDebtsTab({
         setError(err);
         setState("error");
       });
-  }, [dispatch, customerId, page]);
+  }, [dispatch, customerId, page, showSettled]);
 
   useEffect(() => {
     load();
@@ -258,6 +275,19 @@ export function CustomerDebtsTab({
         onChanged={load}
       />
 
+      <label className="flex items-center gap-2 min-h-11 text-sm text-stone-700 dark:text-stone-200 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={showSettled}
+          onChange={(e) => {
+            setShowSettled(e.target.checked);
+            setPage(1);
+          }}
+          className="h-4 w-4 rounded border-stone-300 dark:border-white/10 text-ember-500 focus:ring-ember-500"
+        />
+        نمایش تسویه‌شده‌ها
+      </label>
+
       {state === "loading" && (
         <p className="text-center py-8 text-sm text-stone-500 dark:text-stone-400">
           در حال دریافت بدهی‌ها...
@@ -278,10 +308,12 @@ export function CustomerDebtsTab({
             <CheckCircle2 size={20} />
           </span>
           <p className="text-sm font-medium text-stone-800 dark:text-stone-100">
-            بدهی بازی ندارد
+            {showSettled ? "بدهی‌ای ثبت نشده است" : "بدهی بازی ندارد"}
           </p>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            این مشتری سفارش اعتباری تسویه‌نشده‌ای ندارد.
+            {showSettled
+              ? "این مشتری تا حالا بدهی‌ای نداشته است."
+              : "این مشتری سفارش اعتباری تسویه‌نشده‌ای ندارد."}
           </p>
         </div>
       )}
@@ -349,7 +381,7 @@ export function CustomerDebtsTab({
             <div className="flex flex-wrap gap-2">
               {open && canSettle && (
                 <Button type="button" size="sm" onClick={() => setSettleDebt(debt)}>
-                  تسویه بدهی
+                  ثبت وصول
                 </Button>
               )}
               <button
@@ -370,6 +402,16 @@ export function CustomerDebtsTab({
         totalPages={totalPages}
         onPageChange={setPage}
       />
+
+      <Link
+        href={`/dashboard/debts?customerId=${encodeURIComponent(customerId)}&status=${
+          showSettled ? "all" : "open"
+        }`}
+        className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+      >
+        مشاهده همه بدهی‌ها
+        <ArrowLeft size={16} />
+      </Link>
     </div>
   );
 }

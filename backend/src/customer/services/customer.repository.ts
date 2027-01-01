@@ -38,6 +38,11 @@ export interface CustomerListOptions {
   search?: string;
   /** Keep only customers with an open debt balance (`paid < total`). */
   hasDebt?: boolean;
+  /**
+   * `true` lists only archived (soft-deleted) customers; absent/false keeps
+   * the live list. The archive view is a read of the deleted rows only.
+   */
+  archived?: boolean;
   skip: number;
   limit: number;
 }
@@ -46,8 +51,9 @@ export interface CustomerListOptions {
  * The one-glance numbers the CRM list and profile render per customer:
  * how much they ordered, how much they bought in total, what they still owe
  * and when they last ordered. Aggregated over the tenant's live
- * (non-cancelled) orders and debt rows, matched by CRM id OR by phone so a
- * legacy order that predates the CRM link still counts for its customer.
+ * (non-cancelled) orders and debt rows, matched by CRM id only: a row that
+ * merely shares the customer's phone predates (or never got) the CRM link,
+ * so it is not proven to be theirs and stays out of their stats.
  */
 export interface CustomerStats {
   ordersCount: number;
@@ -216,9 +222,8 @@ export class CustomerRepository {
 
   /**
    * Attaches the aggregated stats of each row in one pair of grouped reads
-   * (orders, then debts), matched by CRM id OR phone. Rows outside the
-   * tenant never contribute: both reads carry `userId`. Empty input reads
-   * nothing.
+   * (orders, then debts), matched by CRM id only. Rows outside the tenant
+   * never contribute: both reads carry `userId`. Empty input reads nothing.
    */
   async attachStats(
     userId: string,
@@ -231,16 +236,10 @@ export class CustomerRepository {
     const ids = rows
       .map((row) => toUuidOrNull(row.id))
       .filter((id): id is string => id !== null);
-    const phones = rows.map((row) => row.phone).filter(Boolean);
     if (ids.length === 0) {
       return rows.map((row) => ({ ...row, stats: emptyCustomerStats() }));
     }
     const idList = Prisma.join(ids.map((id) => Prisma.sql`${id}`));
-    const phoneList = Prisma.join(phones.map((phone) => Prisma.sql`${phone}`));
-    const matchScope =
-      phones.length > 0
-        ? Prisma.sql`("customerId" IN (${idList}) OR "customerPhone" IN (${phoneList}))`
-        : Prisma.sql`"customerId" IN (${idList})`;
     const [orderRows, debtRows] = await Promise.all([
       this.prisma.$queryRaw<OrderStatsRow[]>`
         SELECT "customerId" AS "customerId",
@@ -249,7 +248,8 @@ export class CustomerRepository {
                COALESCE(SUM(total), 0)::int AS "totalSpent",
                MAX("createdAt") AS "lastOrderAt"
         FROM orders
-        WHERE "userId" = ${uid} AND status <> 'cancelled' AND ${matchScope}
+        WHERE "userId" = ${uid} AND status <> 'cancelled'
+          AND "customerId" IN (${idList})
         GROUP BY "customerId", "customerPhone"`,
       this.prisma.$queryRaw<DebtStatsRow[]>`
         SELECT d."customerId" AS "customerId",
@@ -259,13 +259,13 @@ export class CustomerRepository {
         FROM customer_debts d
         JOIN orders o ON o.id = d."orderId"
         WHERE d."userId" = ${uid} AND o.status <> 'cancelled'
-          AND (d."customerId" IN (${idList})${phones.length > 0 ? Prisma.sql` OR d."customerPhone" IN (${phoneList})` : Prisma.empty})
+          AND d."customerId" IN (${idList})
         GROUP BY d."customerId", d."customerPhone"`,
     ]);
     return rows.map((row) => {
       const stats = emptyCustomerStats();
       for (const group of orderRows) {
-        if (group.customerId !== row.id && group.customerPhone !== row.phone) {
+        if (group.customerId !== row.id) {
           continue;
         }
         stats.ordersCount += toInt(group.ordersCount);
@@ -276,7 +276,7 @@ export class CustomerRepository {
         }
       }
       for (const group of debtRows) {
-        if (group.customerId !== row.id && group.customerPhone !== row.phone) {
+        if (group.customerId !== row.id) {
           continue;
         }
         stats.debtBalance += toInt(group.debtBalance);
@@ -286,7 +286,10 @@ export class CustomerRepository {
     });
   }
 
-  /** One page of live customers, newest first, plus the filtered count. */
+  /**
+   * One page of customers, newest first, plus the filtered count. Live rows
+   * by default; `archived: true` pages the soft-deleted rows instead.
+   */
   async list(
     userId: string,
     opts: CustomerListOptions,
@@ -306,29 +309,23 @@ export class CustomerRepository {
     let debtCondition: Prisma.CustomerWhereInput | null = null;
     if (opts.hasDebt) {
       // `paid < total` compares two columns, which Prisma's typed where
-      // cannot express, so the debtor ids/phones come from one raw read and
-      // the typed where only narrows to those rows.
+      // cannot express, so the debtor ids come from one raw read and the
+      // typed where only narrows to those rows. Id-only: an open debt that
+      // merely shares a customer's phone is not linked to anyone yet.
       const debtorRows = await this.prisma.$queryRaw<
-        { customerId: string | null; customerPhone: string }[]
+        { customerId: string | null }[]
       >`
-        SELECT DISTINCT d."customerId" AS "customerId",
-               d."customerPhone" AS "customerPhone"
+        SELECT DISTINCT d."customerId" AS "customerId"
         FROM customer_debts d
         JOIN orders o ON o.id = d."orderId"
         WHERE d."userId" = ${uid} AND o.status <> 'cancelled' AND d.paid < d.total`;
       const debtorIds = debtorRows
         .map((row) => row.customerId)
         .filter((id): id is string => id !== null);
-      const debtorPhones = debtorRows.map((row) => row.customerPhone);
-      debtCondition = {
-        OR: [
-          ...(debtorIds.length > 0 ? [{ id: { in: debtorIds } }] : []),
-          ...(debtorPhones.length > 0 ? [{ phone: { in: debtorPhones } }] : []),
-        ],
-      };
-      // No open debt anywhere in the tenant: the page is empty by
-      // construction, and an empty `in: []` OR would be a Prisma error.
-      if (debtorIds.length === 0 && debtorPhones.length === 0) {
+      debtCondition = { id: { in: debtorIds } };
+      // No linked open debt anywhere in the tenant: the page is empty by
+      // construction, and an empty `in: []` would be a Prisma error.
+      if (debtorIds.length === 0) {
         return { items: [], total: 0 };
       }
     }
@@ -338,7 +335,7 @@ export class CustomerRepository {
     );
     const where: Prisma.CustomerWhereInput = {
       userId: uid,
-      deletedAt: null,
+      deletedAt: opts.archived ? { not: null } : null,
       // A lone search keeps the established top-level OR shape; combined
       // filters compose through AND so neither OR overwrites the other.
       ...(conditions.length === 1 && searchCondition
@@ -405,19 +402,38 @@ export class CustomerRepository {
   }
 
   /**
-   * Soft delete: the row stays so orders and the debt ledger keep their FK,
-   * every read filters it out. Returns false when the id was already gone,
-   * foreign or deleted.
+   * Soft delete, atomically guarded by the open-debt predicate: the row
+   * stays so orders and the debt ledger keep their FK, every read filters it
+   * out. One statement does both jobs — open means an id-linked debt with
+   * `paid < total` on a non-cancelled order of this tenant — so a credit
+   * order that creates an open debt can
+   * never slip between a separate check and this delete (the old
+   * check-then-delete TOCTOU). Returns false when the statement matched no
+   * row: the id was already gone, foreign or deleted, OR an open debt
+   * blocked the archive; the caller re-reads the live row to tell those
+   * apart (409 vs 404).
    */
   async softDelete(userId: string, id: string): Promise<boolean> {
     const uid = toUuidOrNull(userId);
     const cid = toUuidOrNull(id);
     if (!uid || !cid) return false;
-    const { count } = await this.prisma.customer.updateMany({
-      where: { id: cid, userId: uid, deletedAt: null },
-      data: { deletedAt: new Date() },
-    });
-    return count > 0;
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      UPDATE customers
+      SET "deletedAt" = now()
+      WHERE id = ${cid}::uuid
+        AND "userId" = ${uid}::uuid
+        AND "deletedAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM customer_debts d
+          JOIN orders o ON o.id = d."orderId"
+          WHERE d."userId" = ${uid}::uuid
+            AND d."customerId" = ${cid}::uuid
+            AND d.paid < d.total
+            AND o.status <> 'cancelled'
+        )
+      RETURNING id`;
+    return rows.length > 0;
   }
 
   /**

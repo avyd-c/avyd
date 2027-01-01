@@ -73,9 +73,8 @@ export class ListOrdersDto extends PaginationQueryDto {
 
   /**
    * The CRM customer whose orders to list (the customer profile's orders
-   * tab). The service also matches the customer's phone, so legacy orders
-   * written before the CRM link existed are included; an unknown or foreign
-   * id is a 404, never another tenant's orders.
+   * tab). Matched by customer id only; an unknown or foreign id is a 404,
+   * never another tenant's orders.
    */
   @IsOptional()
   @IsUUID('all')

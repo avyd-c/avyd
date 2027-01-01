@@ -417,6 +417,7 @@ model User {
   orderCounter                 OrderCounter?
   expenses                     Expense[]
   customerDebts                CustomerDebt[]
+  debtPayments                 DebtPayment[]
   customers                    Customer[]
   // #322: the tenant dimension of the loyalty ledger.
   pointsLedger                 PointsLedger[]
@@ -952,6 +953,7 @@ model Order {
   complaints    Complaint[]
   refunds       OrderRefund[]
   tenders       OrderTender[]
+  debtPayments  DebtPayment[]
   // #322: loyalty points earned on this order (one earn row at most).
   pointsLedger  PointsLedger[]
 
@@ -1062,9 +1064,52 @@ model CustomerDebt {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
+  payments DebtPayment[]
+
   @@index([userId, customerPhone, createdAt(sort: Desc)])
   @@index([customerId])
   @@map("customer_debts")
+}
+
+// The debt-payment ledger: one immutable row per settlement against a
+// CustomerDebt. `CustomerDebt.paid` stays the guarded running total; each
+// row here freezes the amount, the method (`cash|card`, null for settlements
+// recorded before methods existed or by clients that send none), who took
+// the money, and the paid/balance right after it, so the detail history can
+// be replayed exactly. [orderId, idempotencyKey] is unique: a retried
+// settle reads the winner's row instead of paying twice, and NULL keys
+// (PostgreSQL NULLS DISTINCT) keep keyless settles unlimited.
+model DebtPayment {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  debtId String       @db.Uuid
+  debt   CustomerDebt @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  orderId String @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // SetNull: a payment outlives a soft-deleted/archived customer row's link,
+  // exactly like the debt row it settles.
+  customerId String?   @db.Uuid
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  amount         Int
+  method         String?
+  idempotencyKey String?
+  // Who took the payment: the tenant owner or an Employee id (no FK, the
+  // same reasoning as OrderRefund.actorId). Null only on legacy rows.
+  actorId      String?   @db.Uuid
+  paidAfter    Int
+  balanceAfter Int
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([orderId, idempotencyKey])
+  @@index([orderId, createdAt])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("debt_payments")
 }
 
 model OrderCounter {
@@ -1233,6 +1278,7 @@ model Customer {
 
   orders       Order[]
   debts        CustomerDebt[]
+  debtPayments DebtPayment[]
   // #322: the points this customer earned and spent.
   pointsLedger PointsLedger[]
   // #209: the campaign dispatches this customer received.

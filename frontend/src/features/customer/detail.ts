@@ -72,11 +72,21 @@ export interface CustomerTabLink {
 }
 
 /**
+ * Where the profile hands the customer's phone to the complaints page.
+ * The phone must not travel in the URL (it would leak into logs, history
+ * and shared links), so the profile writes the normalized number under
+ * this sessionStorage key and the complaints page reads + removes it once
+ * as its initial search.
+ */
+export const COMPLAINTS_SEARCH_STORAGE_KEY = "avyd:complaints-search";
+
+/**
  * The complaints tab is the one remaining link: orders and debts render
  * inline now (the server filters both by `customerId`, phone fallback
  * included), but complaints have no by-customer endpoint, so the tab hands
- * the complaints page a pre-filled `?search=` — the page reads it on mount,
- * so one click lands on exactly this customer's complaints.
+ * the complaints page the customer's phone through session storage (see
+ * `COMPLAINTS_SEARCH_STORAGE_KEY`) — one click lands on exactly this
+ * customer's complaints without the number in the URL.
  *
  * `notes` and `points` render inline, as do `orders` and `debts`, so they
  * are not part of this map.
@@ -86,11 +96,9 @@ export function customerTabLink(
   phone: string,
 ): CustomerTabLink {
   void tab;
-  const term = phone.trim();
+  void phone;
   return {
-    href: term
-      ? `/dashboard/complaints?search=${encodeURIComponent(term)}`
-      : "/dashboard/complaints",
+    href: "/dashboard/complaints",
     title: "شکایت‌های این مشتری",
     description:
       "شکایت‌های مرتبط با این مشتری در صفحه شکایت‌ها با شماره او جستجو می‌شود؛ با یک کلیک همان فهرست فیلترشده باز می‌شود.",

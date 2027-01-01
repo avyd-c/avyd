@@ -30,4 +30,26 @@ describe('ListCustomersDto', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].property).toBe('hasDebt');
   });
+
+  it('parses archived from the query string forms (archived customers view)', () => {
+    expect(instanceOf({ archived: 'true' }).archived).toBe(true);
+    expect(instanceOf({ archived: 'false' }).archived).toBe(false);
+    expect(instanceOf({}).archived).toBeUndefined();
+  });
+
+  it('accepts archived=true with a search term and a hasDebt filter', async () => {
+    expect(
+      await validateQuery({
+        archived: 'true',
+        search: 'علی',
+        hasDebt: 'true',
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('rejects a non-boolean archived', async () => {
+    const errors = await validateQuery({ archived: 'yes-please' });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('archived');
+  });
 });

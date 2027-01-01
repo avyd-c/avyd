@@ -32,6 +32,17 @@ export function customerWhatsappHref(phone: string): string | null {
   return `https://wa.me/${international}`;
 }
 
+/**
+ * The profile's marketing line. Opting out is recorded («ثبت شده»); not
+ * opting out only means nothing was recorded — it must never read as a
+ * consent the customer never gave.
+ */
+export function marketingOptOutLabel(marketingOptOut: boolean): string {
+  return marketingOptOut
+    ? "عدم دریافت پیام‌های تبلیغاتی: ثبت شده"
+    : "عدم دریافت پیام‌های تبلیغاتی: ثبت نشده (به معنی رضایت نیست)";
+}
+
 /** «۳ سفارش» / «بدون سفارش» — the row chip, with Persian digits. */
 export function ordersCountLabel(count: number): string {
   return count > 0

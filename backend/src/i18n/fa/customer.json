@@ -14,5 +14,6 @@
   "retention_purged": "پاک‌سازی خودکار داده‌های قدیمی انجام شد.",
   "retention_category_duplicate": "هر دسته نگهداری فقط یک بار قابل ارسال است.",
   "retention_days_invalid": "مدت نگهداری باید عددی بین ۰ تا ۳۶۵۰ روز باشد.",
-  "erase_confirmation_required": "برای حذف داده‌های مشتری باید تأیید صریح ارسال شود."
+  "erase_confirmation_required": "برای حذف داده‌های مشتری باید تأیید صریح ارسال شود.",
+  "customer_has_open_debt": "این مشتری بدهی باز دارد و قابل بایگانی نیست."
 }

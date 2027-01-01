@@ -3,6 +3,7 @@ import {
   customerInitial,
   customerTelHref,
   customerWhatsappHref,
+  marketingOptOutLabel,
   ordersCountLabel,
 } from "./display";
 
@@ -47,6 +48,20 @@ describe("customerWhatsappHref", () => {
 
   it("returns null for an empty phone", () => {
     expect(customerWhatsappHref("")).toBeNull();
+  });
+});
+
+describe("marketingOptOutLabel", () => {
+  it("states a recorded opt-out plainly", () => {
+    expect(marketingOptOutLabel(true)).toBe(
+      "عدم دریافت پیام‌های تبلیغاتی: ثبت شده",
+    );
+  });
+
+  it("never reads a missing opt-out as consent", () => {
+    expect(marketingOptOutLabel(false)).toBe(
+      "عدم دریافت پیام‌های تبلیغاتی: ثبت نشده (به معنی رضایت نیست)",
+    );
   });
 });
 

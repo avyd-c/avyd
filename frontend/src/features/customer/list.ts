@@ -1,4 +1,5 @@
 import type { PaginationMeta } from "@/types/api";
+import { normalizeIranPhone } from "@/libs/phone";
 import {
   classifyLoad,
   loadErrorMessage,
@@ -20,6 +21,14 @@ import {
  * of every matching customer, independent of the page, so it — never
  * `items.length` — governs the page count (closed #30: no 20-row client slice).
  */
+/**
+ * Where a debts row hands an unlinked customer's phone to this list. The
+ * phone must not travel in the URL (logs/history/shared links), so the
+ * debts page stashes the normalized number under this sessionStorage key
+ * and the customers page reads + removes it once as its initial search.
+ */
+export const CUSTOMERS_SEARCH_STORAGE_KEY = "avyd:customers-search";
+
 export const CUSTOMER_PAGE_SIZE = 10;
 const MAX_CUSTOMER_PAGE_SIZE = 100;
 /** `ListCustomersDto.search` is `@MaxLength(80)`; a longer term is a 400. */
@@ -36,6 +45,8 @@ export interface CustomerListArgs {
   limit?: number;
   /** «فقط بدهکارها» — server-side open-balance filter. */
   hasDebt?: boolean;
+  /** Archived (soft-deleted) customers only; absent reads the active list. */
+  archived?: boolean;
 }
 
 export interface CustomerListQuery {
@@ -43,6 +54,24 @@ export interface CustomerListQuery {
   limit: number;
   search?: string;
   hasDebt?: boolean;
+  archived?: boolean;
+}
+
+/**
+ * A search term that is only phone characters (digits incl. Persian ones,
+ * `+`, spaces, dashes, parentheses) is folded to the canonical stored form
+ * before dispatch, so «+98 912…» and «۰۹۱۲…» find the same row the name
+ * search would miss. Anything with letters keeps the name search untouched.
+ */
+const PHONE_LIKE = /^[+\d\s\-()۰-۹٠-٩]+$/;
+const HAS_DIGIT = /[\d۰-۹٠-٩]/;
+
+export function normalizeCustomerSearch(term: string): string {
+  const trimmed = term.trim();
+  if (trimmed && PHONE_LIKE.test(trimmed) && HAS_DIGIT.test(trimmed)) {
+    return normalizeIranPhone(trimmed);
+  }
+  return trimmed;
 }
 
 /** Exact query params for the list request — no undeclared fields. */
@@ -51,8 +80,12 @@ export function buildCustomerListQuery({
   page,
   limit,
   hasDebt,
+  archived,
 }: CustomerListArgs = {}): CustomerListQuery {
-  const trimmed = search?.trim().slice(0, CUSTOMER_SEARCH_MAX);
+  const trimmed = normalizeCustomerSearch(search ?? "").slice(
+    0,
+    CUSTOMER_SEARCH_MAX,
+  );
   return {
     page: positiveInt(page, 1),
     limit: Math.min(
@@ -61,6 +94,7 @@ export function buildCustomerListQuery({
     ),
     ...(trimmed ? { search: trimmed } : {}),
     ...(hasDebt ? { hasDebt: true } : {}),
+    ...(archived ? { archived: true } : {}),
   };
 }
 

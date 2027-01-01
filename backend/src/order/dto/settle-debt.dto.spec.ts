@@ -59,4 +59,46 @@ describe('SettleDebtDto (#152)', () => {
 
     expect(errors.length).toBeGreaterThan(0);
   });
+
+  it('accepts an optional cash/card method (the mobile body without one still passes)', async () => {
+    expect(await validateDto(settleDto({ method: 'cash' }))).toHaveLength(0);
+    expect(await validateDto(settleDto({ method: 'card' }))).toHaveLength(0);
+  });
+
+  it.each(['online', 'credit', 'wallet'])(
+    'rejects a settle method outside cash/card (%s)',
+    async (method) => {
+      const errors = await validateDto(settleDto({ method }));
+
+      expect(errors.some((e) => e.property === 'method')).toBe(true);
+    },
+  );
+
+  it('accepts an idempotency key and trims surrounding whitespace', async () => {
+    const dto = settleDto({ idempotencyKey: '  settle-key-1  ' });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+    expect(dto.idempotencyKey).toBe('settle-key-1');
+  });
+
+  it('treats a blank idempotency key as no key at all', async () => {
+    const dto = settleDto({ idempotencyKey: '   ' });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+    expect(dto.idempotencyKey).toBeUndefined();
+  });
+
+  it('rejects an idempotency key over the 80 character cap', async () => {
+    const errors = await validateDto(
+      settleDto({ idempotencyKey: 'k'.repeat(81) }),
+    );
+
+    expect(errors.some((e) => e.property === 'idempotencyKey')).toBe(true);
+  });
+
+  it('accepts an 80 character idempotency key', async () => {
+    const dto = settleDto({ idempotencyKey: 'k'.repeat(80) });
+
+    expect(await validateDto(dto)).toHaveLength(0);
+  });
 });

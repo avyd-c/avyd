@@ -16,8 +16,8 @@ export class ListDebtDto extends PaginationQueryDto {
 
   /**
    * The CRM customer whose debts to list (the customer profile's debts tab).
-   * The service also matches the customer's phone; an unknown or foreign id
-   * is a 404.
+   * Matched by customer id only; an unknown or foreign id is a 404. When
+   * present, the totals are computed over this customer's debts only.
    */
   @IsOptional()
   @IsUUID('all')

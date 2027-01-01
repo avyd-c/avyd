@@ -76,6 +76,16 @@ export function readDebtPage(payload: unknown): DebtPageData {
               typeof (rawTotals as CustomerDebtTotalsType).debtorsCount === "number"
                 ? (rawTotals as CustomerDebtTotalsType).debtorsCount
                 : 0,
+            unlinkedOpenCount:
+              typeof (rawTotals as CustomerDebtTotalsType).unlinkedOpenCount ===
+              "number"
+                ? (rawTotals as CustomerDebtTotalsType).unlinkedOpenCount
+                : 0,
+            unlinkedDebtorsCount:
+              typeof (rawTotals as CustomerDebtTotalsType).unlinkedDebtorsCount ===
+              "number"
+                ? (rawTotals as CustomerDebtTotalsType).unlinkedDebtorsCount
+                : 0,
           }
         : null,
   };

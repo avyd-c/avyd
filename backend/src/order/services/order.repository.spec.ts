@@ -68,6 +68,13 @@ function setup() {
     groupBy: jest.fn().mockResolvedValue([]),
     create: jest.fn(),
   };
+  // The debt-payment ledger.
+  const debtPayment = {
+    findUnique: jest.fn(),
+    findFirst: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
+    create: jest.fn(),
+  };
   const prisma: Record<string, unknown> = {
     order,
     orderItem,
@@ -77,6 +84,7 @@ function setup() {
     customerDebt,
     orderRefund,
     orderTender,
+    debtPayment,
     user,
     $queryRaw,
   };
@@ -101,6 +109,7 @@ function setup() {
     customerDebt,
     orderRefund,
     orderTender,
+    debtPayment,
     user,
     $queryRaw,
   };
@@ -589,24 +598,42 @@ describe('OrderRepository', () => {
       });
     });
 
-    it('narrows the ledger to one customer by id OR phone', async () => {
+    it('narrows the ledger to one customer by id only, never by phone', async () => {
       const ctx = setup();
       const customerId = randomUUID();
 
       await ctx.repository.listDebts(ownerId, {
         customerId,
-        customerPhone: '09123456789',
       });
 
       const args = (
         ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
       )[0] as { where: { AND: unknown[]; userId: string } };
       expect(args.where.userId).toBe(ownerId);
-      expect(args.where.AND).toEqual([
-        {
-          OR: [{ customerId }, { customerPhone: '09123456789' }],
-        },
-      ]);
+      expect(args.where.AND).toEqual([{ customerId }]);
+    });
+
+    it('scopes the totals aggregate to the one customer when an id is given', async () => {
+      const ctx = setup();
+      const customerId = randomUUID();
+
+      await ctx.repository.listDebts(ownerId, { customerId });
+
+      const aggregateArgs = (
+        ctx.customerDebt.aggregate.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: Record<string, unknown> };
+      // Totals follow the customer scope: the profile balance is this
+      // customer's ledger, not the owner's whole book.
+      expect(aggregateArgs.where).toMatchObject({ customerId });
+      const totalsCall = ctx.$queryRaw.mock.calls[0] as unknown[];
+      // The customer scope rides in as a nested Prisma fragment, so flatten
+      // the Sql values the mock received instead of only the outer strings.
+      const fragments = (totalsCall.slice(1) as { sql?: unknown }[])
+        .filter((value) => typeof value?.sql === 'string')
+        .map((value) => value.sql as string)
+        .join(' ');
+      expect(fragments).toContain('"customerId" =');
+      expect(JSON.stringify(totalsCall.slice(1))).toContain(customerId);
     });
 
     it('pages open debts through the paid<total raw read, then loads those rows', async () => {
@@ -615,7 +642,14 @@ describe('OrderRepository', () => {
       ctx.$queryRaw
         .mockResolvedValueOnce([{ id: debtId }]) // status page ids
         .mockResolvedValueOnce([{ c: 1 }]) // status count
-        .mockResolvedValueOnce([{ openCount: 1, debtorsCount: 1 }]); // totals
+        .mockResolvedValueOnce([
+          {
+            openCount: 3,
+            debtorsCount: 2,
+            unlinkedOpenCount: 1,
+            unlinkedDebtorsCount: 1,
+          },
+        ]); // totals
 
       const result = await ctx.repository.listDebts(ownerId, {
         status: 'open',
@@ -624,8 +658,17 @@ describe('OrderRepository', () => {
       });
 
       expect(result.total).toBe(1);
-      expect(result.totals.openCount).toBe(1);
-      expect(result.totals.debtorsCount).toBe(1);
+      expect(result.totals.openCount).toBe(3);
+      // Distinct linked customers, not phones: two phones of one customer
+      // are one debtor, and an unlinked row never inflates this count.
+      expect(result.totals.debtorsCount).toBe(2);
+      expect(result.totals.unlinkedOpenCount).toBe(1);
+      expect(result.totals.unlinkedDebtorsCount).toBe(1);
+      const totalsCall = ctx.$queryRaw.mock.calls[2] as unknown[];
+      const sql = (totalsCall[0] as string[]).join('?');
+      expect(sql).toContain('COUNT(DISTINCT d."customerId")');
+      expect(sql).toContain('d."customerId" IS NULL');
+      expect(sql).toContain('COUNT(DISTINCT d."customerPhone")');
       const args = (
         ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
       )[0] as { where: { id: { in: string[] } }; skip?: number };
@@ -733,6 +776,8 @@ describe('OrderRepository', () => {
       const sql = (call[0] as string[]).join('?');
       expect(sql).toContain('EXISTS');
       expect(sql).toContain("o.status <> 'cancelled'");
+      // The returned row carries the CRM link the payment ledger copies.
+      expect(sql).toContain('"customerId"');
     });
 
     it('refuses to run an unguarded increment for a malformed id or amount', async () => {
@@ -772,6 +817,174 @@ describe('OrderRepository', () => {
       // The settlement joins the transaction so its audit row can commit with it.
       expect(txQueryRaw).toHaveBeenCalledTimes(1);
       expect(ctx.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('debt payment ledger', () => {
+    /** One payment row as Prisma returns it. */
+    function paymentRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: randomUUID(),
+        userId: ownerId,
+        debtId: randomUUID(),
+        orderId,
+        customerId: null,
+        amount: 50000,
+        method: 'cash',
+        idempotencyKey: 'settle-1',
+        actorId: ownerId,
+        paidAfter: 150000,
+        balanceAfter: 210000,
+        createdAt: new Date('2026-01-01T10:00:00.000Z'),
+        ...overrides,
+      };
+    }
+
+    it('reads the winner row by the (orderId, key) pair scoped to the tenant', async () => {
+      const ctx = setup();
+      const row = paymentRow();
+      ctx.debtPayment.findFirst.mockResolvedValue(row);
+
+      const result = await ctx.repository.findDebtPaymentByKey(
+        ownerId,
+        orderId,
+        'settle-1',
+      );
+
+      expect(result).toBe(row);
+      // Tenant scope is in the where: another business's key is invisible
+      // here, never a replay (or a 409) across tenants.
+      expect(ctx.debtPayment.findFirst).toHaveBeenCalledWith({
+        where: { orderId, idempotencyKey: 'settle-1', userId: ownerId },
+      });
+      expect(ctx.debtPayment.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('returns null for another tenant\u2019s key — the userId predicate excludes it', async () => {
+      const ctx = setup();
+      const foreignOwnerId = randomUUID();
+      ctx.debtPayment.findFirst.mockResolvedValue(null);
+
+      const result = await ctx.repository.findDebtPaymentByKey(
+        foreignOwnerId,
+        orderId,
+        'settle-1',
+      );
+
+      expect(result).toBeNull();
+      expect(ctx.debtPayment.findFirst).toHaveBeenCalledWith({
+        where: {
+          orderId,
+          idempotencyKey: 'settle-1',
+          userId: foreignOwnerId,
+        },
+      });
+    });
+
+    it('never queries for a malformed tenant/order id or an empty key', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.findDebtPaymentByKey('nope', orderId, 'settle-1'),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findDebtPaymentByKey(ownerId, 'nope', 'settle-1'),
+      ).resolves.toBeNull();
+      await expect(
+        ctx.repository.findDebtPaymentByKey(ownerId, orderId, ''),
+      ).resolves.toBeNull();
+      expect(ctx.debtPayment.findFirst).not.toHaveBeenCalled();
+      expect(ctx.debtPayment.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('appends one payment with its frozen after-balances on the caller transaction', async () => {
+      const ctx = setup();
+      const debtId = randomUUID();
+      const customerId = randomUUID();
+      const row = paymentRow({ debtId, customerId });
+      ctx.debtPayment.create.mockResolvedValue(row);
+      const tx = { debtPayment: ctx.debtPayment } as never;
+
+      const result = await ctx.repository.createDebtPayment(
+        {
+          userId: ownerId,
+          debtId,
+          orderId,
+          customerId,
+          amount: 50000,
+          method: 'cash',
+          idempotencyKey: 'settle-1',
+          actorId: ownerId,
+          paidAfter: 150000,
+          balanceAfter: 210000,
+        },
+        tx,
+      );
+
+      expect(result).toBe(row);
+      expect(ctx.debtPayment.create).toHaveBeenCalledWith({
+        data: {
+          userId: ownerId,
+          debtId,
+          orderId,
+          customerId,
+          amount: 50000,
+          method: 'cash',
+          idempotencyKey: 'settle-1',
+          actorId: ownerId,
+          paidAfter: 150000,
+          balanceAfter: 210000,
+        },
+      });
+    });
+
+    it('stores SQL NULLs for a legacy/mobile settle without method or key', async () => {
+      const ctx = setup();
+      ctx.debtPayment.create.mockResolvedValue(paymentRow({ method: null }));
+
+      await ctx.repository.createDebtPayment({
+        userId: ownerId,
+        debtId: randomUUID(),
+        orderId,
+        amount: 50000,
+        paidAfter: 150000,
+        balanceAfter: 210000,
+      });
+
+      const args = (
+        ctx.debtPayment.create.mock.calls[0] as unknown as unknown[]
+      )[0] as { data: Record<string, unknown> };
+      expect(args.data.method).toBeNull();
+      expect(args.data.idempotencyKey).toBeNull();
+      expect(args.data.customerId).toBeNull();
+      expect(args.data.actorId).toBeNull();
+    });
+
+    it('lists one debt payments oldest first, scoped to the tenant', async () => {
+      const ctx = setup();
+      const debtId = randomUUID();
+      const rows = [paymentRow({ debtId }), paymentRow({ debtId })];
+      ctx.debtPayment.findMany.mockResolvedValue(rows);
+
+      const result = await ctx.repository.listDebtPayments(ownerId, debtId);
+
+      expect(result).toBe(rows);
+      expect(ctx.debtPayment.findMany).toHaveBeenCalledWith({
+        where: { debtId, userId: ownerId },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+    });
+
+    it('lists nothing for a malformed tenant or debt id without querying', async () => {
+      const ctx = setup();
+
+      await expect(
+        ctx.repository.listDebtPayments(ownerId, 'nope'),
+      ).resolves.toEqual([]);
+      await expect(
+        ctx.repository.listDebtPayments('nope', randomUUID()),
+      ).resolves.toEqual([]);
+      expect(ctx.debtPayment.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -1027,14 +1240,13 @@ describe('OrderRepository', () => {
       expect(ctx.order.count).toHaveBeenCalledWith({ where });
     });
 
-    it('narrows to one customer by id OR phone, ANDed with the search OR', async () => {
+    it('narrows to one customer by id only, ANDed with the search OR', async () => {
       const ctx = setup();
       const customerId = randomUUID();
 
       await ctx.repository.findByUser(ownerId, {
         search: 'A-10',
         customerId,
-        customerPhone: '09123456789',
       });
 
       const where = (
@@ -1042,9 +1254,9 @@ describe('OrderRepository', () => {
           where: { AND: unknown[]; OR: unknown[] };
         }
       ).where;
-      expect(where.AND).toEqual([
-        { OR: [{ customerId }, { customerPhone: '09123456789' }] },
-      ]);
+      expect(where.AND).toEqual([{ customerId }]);
+      // Orders sharing only the phone are not this customer's orders.
+      expect(JSON.stringify(where.AND)).not.toContain('customerPhone');
       // The search OR survives next to the customer AND.
       expect(where.OR).toHaveLength(4);
     });

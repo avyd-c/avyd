@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  COMPLAINTS_SEARCH_STORAGE_KEY,
   CUSTOMER_DETAIL_ERROR_FALLBACK,
   CUSTOMER_TABS,
   buildCustomerNotesPayload,
@@ -77,16 +78,17 @@ describe("customerDetailErrorMessage", () => {
 });
 
 describe("customerTabLink", () => {
-  it("points complaints at the page pre-searched by this customer's phone", () => {
+  it("never carries the phone in the URL — it travels via session storage", () => {
+    expect(COMPLAINTS_SEARCH_STORAGE_KEY).toBe("avyd:complaints-search");
     expect(customerTabLink("complaints", "09123456789").href).toBe(
-      "/dashboard/complaints?search=09123456789",
+      "/dashboard/complaints",
     );
-    expect(customerTabLink("complaints", " 0912 345 ").href).toBe(
-      "/dashboard/complaints?search=0912%20345",
+    expect(customerTabLink("complaints", "09123456789").href).not.toContain(
+      "09123456789",
     );
   });
 
-  it("falls back to the plain page when the customer has no phone", () => {
+  it("points at the plain page when the customer has no phone", () => {
     expect(customerTabLink("complaints", "").href).toBe(
       "/dashboard/complaints",
     );

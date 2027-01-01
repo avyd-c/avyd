@@ -28,6 +28,8 @@ const totals = {
   balance: 2500,
   openCount: 20,
   debtorsCount: 3,
+  unlinkedOpenCount: 2,
+  unlinkedDebtorsCount: 1,
 };
 
 describe("buildDebtQuery", () => {
@@ -98,6 +100,14 @@ describe("readDebtPage", () => {
   it("does not truncate the server page", () => {
     const items = Array.from({ length: 100 }, (_, i) => row(`row-${i}`));
     expect(readDebtPage({ data: { items, total: 250, totals } }).items).toHaveLength(100);
+  });
+
+  it("defaults the unlinked counters to zero when the server omits them", () => {
+    const legacy = { ...totals, unlinkedOpenCount: undefined, unlinkedDebtorsCount: undefined };
+    delete (legacy as Record<string, unknown>).unlinkedOpenCount;
+    delete (legacy as Record<string, unknown>).unlinkedDebtorsCount;
+    expect(readDebtPage({ data: { items: [], total: 0, totals: legacy } }).totals)
+      .toMatchObject({ unlinkedOpenCount: 0, unlinkedDebtorsCount: 0 });
   });
 
   it("tolerates a missing or malformed payload", () => {

@@ -4,22 +4,29 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  Archive,
   Contact,
   Eye,
   MessageCircle,
+  MoreHorizontal,
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
-  Trash2,
   Users,
   Wallet,
   X,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { deleteCustomer, getCustomers } from "@/store/customer/action";
+import {
+  createCustomer,
+  deleteCustomer,
+  getCustomers,
+} from "@/store/customer/action";
 import {
   CUSTOMER_PAGE_SIZE,
+  CUSTOMERS_SEARCH_STORAGE_KEY,
   buildCustomerListQuery,
   customerListView,
   customerPageInfo,
@@ -67,16 +74,38 @@ export default function CustomersPage() {
   const role = useAppSelector((state) => state.user.user?.role);
   const canManage = role === "user" || role === "admin";
 
-  const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
-  const [debounced, setDebounced] = useState(
-    () => searchParams.get("search") ?? "",
-  );
+  // The search text is local state only — it never enters the URL. A debts
+  // row hands an unlinked customer's phone over via session storage; read
+  // + remove it once on mount as the initial search (effect, not the
+  // initializer, so server and first client paint agree).
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+
+  useEffect(() => {
+    try {
+      const handedOff = window.sessionStorage.getItem(
+        CUSTOMERS_SEARCH_STORAGE_KEY,
+      );
+      window.sessionStorage.removeItem(CUSTOMERS_SEARCH_STORAGE_KEY);
+      if (handedOff) {
+        setSearch(handedOff);
+        setDebounced(handedOff);
+      }
+    } catch {
+      // Storage unavailable: land unfiltered.
+    }
+  }, []);
   const [hasDebt, setHasDebt] = useState(
     () => searchParams.get("hasDebt") === "1",
   );
   const [page, setPage] = useState(1);
+  const [archivedView, setArchivedView] = useState(
+    () => searchParams.get("archived") === "true",
+  );
   const [createOpen, setCreateOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<CustomerType | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<CustomerType | null>(null);
+  const [moreOpenId, setMoreOpenId] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [requested, setRequested] = useState(() => items.length > 0);
 
   useEffect(() => {
@@ -94,12 +123,13 @@ export default function CustomersPage() {
         buildCustomerListQuery({
           search: debounced,
           hasDebt,
+          archived: archivedView,
           page,
           limit: CUSTOMER_PAGE_SIZE,
         }),
       ),
     );
-  }, [dispatch, debounced, hasDebt, page]);
+  }, [dispatch, debounced, hasDebt, archivedView, page]);
 
   useEffect(() => {
     load();
@@ -120,38 +150,62 @@ export default function CustomersPage() {
     count: items.length,
   });
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    dispatch(deleteCustomer(deleteTarget._id))
+  // Archiving is the soft DELETE: the row, its orders and its debts stay,
+  // and a customer with open debt answers 409 — the server's (translated)
+  // message is surfaced verbatim by notifyError.
+  const confirmArchive = () => {
+    if (!archiveTarget) return;
+    dispatch(deleteCustomer(archiveTarget._id))
       .unwrap()
       .then((res) => {
-        notifySuccess(res.message, "مشتری حذف شد");
+        notifySuccess(res.message, "مشتری بایگانی شد");
         load();
       })
-      .catch((err) => notifyError(err, "حذف مشتری انجام نشد"))
-      .finally(() => setDeleteTarget(null));
+      .catch((err) => notifyError(err, "بایگانی مشتری انجام نشد"))
+      .finally(() => setArchiveTarget(null));
+  };
+
+  // No restore route exists; recreating with the same phone is the existing
+  // restore flow (the server clears the soft-delete marker on that pair).
+  const restoreCustomer = (customer: CustomerType) => {
+    if (restoringId) return;
+    setRestoringId(customer._id);
+    dispatch(
+      createCustomer({
+        name: customer.name || customer.phone,
+        phone: customer.phone,
+      }),
+    )
+      .unwrap()
+      .then((res) => {
+        notifySuccess(res.message, "مشتری بازگردانی شد");
+        load();
+      })
+      .catch((err) => notifyError(err, "بازگردانی مشتری انجام نشد"))
+      .finally(() => setRestoringId(null));
   };
 
   const clearFilters = () => {
     setSearch("");
     setDebounced("");
     setHasDebt(false);
+    setArchivedView(false);
     setPage(1);
   };
 
-  const hasFilters = search.trim() !== "" || hasDebt;
+  const hasFilters = search.trim() !== "" || hasDebt || archivedView;
 
   return (
     <>
       <ConfirmDialog
-        isOpen={!!deleteTarget}
-        title="حذف مشتری"
-        description={`«${deleteTarget?.name ?? ""}» حذف شود؟ حذف نرم است و سفارش‌ها و بدهی‌های قبلی حفظ می‌شوند.`}
-        confirmText="بله، حذف کن"
+        isOpen={!!archiveTarget}
+        title="بایگانی مشتری"
+        description={`«${archiveTarget?.name ?? ""}» بایگانی شود؟ بایگانی، مشتری را حذف نمی‌کند؛ سفارش‌ها و بدهی‌های قبلی حفظ می‌شوند و مشتری از فهرست فعال‌ها خارج می‌شود.`}
+        confirmText="بله، بایگانی کن"
         cancelText="لغو"
         pending={pending}
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmArchive}
+        onCancel={() => setArchiveTarget(null)}
       />
       <Modal
         isOpen={createOpen}
@@ -160,12 +214,14 @@ export default function CustomersPage() {
         maxWidth="max-w-md"
         mobileSheet
       >
-        <CustomerForm
-          onDone={() => {
-            setCreateOpen(false);
-            load();
-          }}
-        />
+        <div className="max-h-[calc(92dvh-9rem)] sm:max-h-[calc(90vh-9rem)] overflow-y-auto">
+          <CustomerForm
+            onDone={() => {
+              setCreateOpen(false);
+              load();
+            }}
+          />
+        </div>
       </Modal>
 
       <div className="space-y-6">
@@ -177,7 +233,9 @@ export default function CustomersPage() {
                 مشتریان
               </h1>
               <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
-                {formatNumber(total)} مشتری ثبت شده
+                {archivedView
+                  ? `${formatNumber(total)} مشتری بایگانی‌شده`
+                  : `${formatNumber(total)} مشتری ثبت شده`}
                 {hasDebt ? " — فقط بدهکارها" : ""}
               </p>
             </div>
@@ -275,6 +333,46 @@ export default function CustomersPage() {
                 فقط بدهکارها
               </button>
             </div>
+
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="وضعیت بایگانی مشتریان"
+            >
+              <button
+                type="button"
+                aria-pressed={!archivedView}
+                onClick={() => {
+                  setArchivedView(false);
+                  setPage(1);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-xl text-sm transition motion-reduce:transition-none cursor-pointer",
+                  !archivedView
+                    ? "bg-ember-500 text-white"
+                    : "border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-stone-600 dark:text-stone-300 hover:border-ember-500",
+                )}
+              >
+                فعال
+              </button>
+              <button
+                type="button"
+                aria-pressed={archivedView}
+                onClick={() => {
+                  setArchivedView(true);
+                  setPage(1);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-xl text-sm transition motion-reduce:transition-none cursor-pointer",
+                  archivedView
+                    ? "bg-ember-500 text-white"
+                    : "border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-stone-600 dark:text-stone-300 hover:border-ember-500",
+                )}
+              >
+                <Archive size={16} />
+                بایگانی‌شده
+              </button>
+            </div>
           </div>
 
           {view.state === "stale" && (
@@ -325,6 +423,11 @@ export default function CustomersPage() {
                             >
                               {customer.phone || "—"}
                             </span>
+                            {archivedView && (
+                              <span className="mt-1 block">
+                                <Badge tone="neutral">بایگانی‌شده</Badge>
+                              </span>
+                            )}
                           </span>
                         </div>
                       </td>
@@ -348,7 +451,9 @@ export default function CustomersPage() {
                           : "—"}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex justify-center gap-1">
+                        <div className="flex flex-col items-center gap-1">
+                         <div className="flex justify-center gap-1">
+                          {!archivedView && (
                           <Link
                             href={`/dashboard/customers/${customer._id}`}
                             className={cn(
@@ -360,6 +465,7 @@ export default function CustomersPage() {
                           >
                             <Eye size={18} />
                           </Link>
+                          )}
                           {tel && (
                             <a
                               href={tel}
@@ -388,20 +494,58 @@ export default function CustomersPage() {
                               <MessageCircle size={18} />
                             </a>
                           )}
-                          {canManage && (
+                          {canManage && archivedView && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="gap-1.5 min-h-9"
+                              disabled={restoringId === customer._id}
+                              onClick={() => restoreCustomer(customer)}
+                            >
+                              <RotateCcw size={14} />
+                              {restoringId === customer._id
+                                ? "لطفا صبر کنید..."
+                                : "بازگردانی"}
+                            </Button>
+                          )}
+                          {canManage && !archivedView && (
                             <button
                               type="button"
-                              className={cn(
-                                iconActionClass,
-                                "text-red-600 dark:text-red-400 hover:bg-red-500/10",
-                              )}
-                              onClick={() => setDeleteTarget(customer)}
-                              aria-label={`حذف ${customer.name || customer.phone || "مشتری"}`}
-                              title="حذف"
+                              aria-haspopup="menu"
+                              aria-expanded={moreOpenId === customer._id}
+                              className="inline-flex items-center gap-1 min-h-9 px-2.5 rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-xs text-stone-700 dark:text-stone-200 hover:border-ember-500 transition motion-reduce:transition-none cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100"
+                              onClick={() =>
+                                setMoreOpenId((prev) =>
+                                  prev === customer._id ? null : customer._id,
+                                )
+                              }
+                              aria-label={`اقدام‌های بیشتر برای ${customer.name || customer.phone || "مشتری"}`}
                             >
-                              <Trash2 size={18} />
+                              <MoreHorizontal size={16} />
+                              اقدام‌های بیشتر
                             </button>
                           )}
+                         </div>
+                         {canManage && !archivedView && moreOpenId === customer._id && (
+                           <div
+                             role="menu"
+                             aria-label="اقدام‌های بیشتر"
+                             className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 shadow-sm p-1"
+                           >
+                             <button
+                               type="button"
+                               role="menuitem"
+                               className="flex w-full items-center gap-2 min-h-11 px-3 py-2 rounded-lg text-sm text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer"
+                               onClick={() => {
+                                 setMoreOpenId(null);
+                                 setArchiveTarget(customer);
+                               }}
+                             >
+                               <Archive size={16} />
+                               بایگانی مشتری
+                             </button>
+                           </div>
+                         )}
                         </div>
                       </td>
                     </tr>
@@ -475,7 +619,12 @@ export default function CustomersPage() {
                         {customer.phone || "—"}
                       </span>
                     </span>
-                    <DebtBadge customer={customer} />
+                    <span className="flex flex-col items-end gap-1 shrink-0">
+                      <DebtBadge customer={customer} />
+                      {archivedView && (
+                        <Badge tone="neutral">بایگانی‌شده</Badge>
+                      )}
+                    </span>
                   </div>
                   <p className="text-xs text-stone-500 dark:text-stone-400">
                     {ordersCountLabel(customer.stats.ordersCount)}
@@ -487,13 +636,34 @@ export default function CustomersPage() {
                       : ""}
                   </p>
                   <div className="flex flex-wrap gap-2">
+                    {archivedView ? (
+                      canManage ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="gap-1.5 min-h-11"
+                          disabled={restoringId === customer._id}
+                          onClick={() => restoreCustomer(customer)}
+                        >
+                          <RotateCcw size={16} />
+                          {restoringId === customer._id
+                            ? "لطفا صبر کنید..."
+                            : "بازگردانی"}
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-stone-500 dark:text-stone-400">
+                          این مشتری بایگانی‌شده است.
+                        </span>
+                      )
+                    ) : (
                     <Link
                       href={`/dashboard/customers/${customer._id}`}
-                      className="inline-flex items-center gap-1.5 min-h-9 px-3 py-2 rounded-xl bg-ember-500 text-white text-sm hover:bg-ember-600 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+                      className="inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-xl bg-ember-500 text-white text-sm hover:bg-ember-600 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
                     >
                       <Eye size={16} />
                       پروفایل، سفارش‌ها و بدهی
                     </Link>
+                    )}
                     {tel && (
                       <a
                         href={tel}
@@ -514,14 +684,15 @@ export default function CustomersPage() {
                         <MessageCircle size={18} />
                       </a>
                     )}
-                    {canManage && (
+                    {canManage && !archivedView && (
                       <button
                         type="button"
-                        className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100"
-                        onClick={() => setDeleteTarget(customer)}
-                        aria-label={`حذف ${customer.name || customer.phone || "مشتری"}`}
+                        className="inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-red-600 dark:text-red-400 hover:bg-red-500/10 transition motion-reduce:transition-none cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100"
+                        onClick={() => setArchiveTarget(customer)}
+                        aria-label={`بایگانی ${customer.name || customer.phone || "مشتری"}`}
                       >
-                        <Trash2 size={18} />
+                        <Archive size={16} />
+                        بایگانی مشتری
                       </button>
                     )}
                   </div>
@@ -531,23 +702,41 @@ export default function CustomersPage() {
           </div>
 
           {view.state === "ready" && items.length === 0 && (
-            <div className="hidden sm:flex flex-col items-center gap-3 py-10 text-center">
+            <div className="flex flex-col items-center gap-3 py-10 text-center">
               <span className="w-12 h-12 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center">
                 <Users size={22} />
               </span>
               <div className="space-y-1">
                 <p className="text-sm font-medium text-stone-800 dark:text-stone-100">
-                  {hasDebt && !search
-                    ? "بدهی بازی وجود ندارد"
-                    : "مشتری‌ای با این جستجو پیدا نشد"}
+                  {archivedView && !search
+                    ? "مشتری بایگانی‌شده‌ای وجود ندارد"
+                    : !search && !hasDebt && !archivedView
+                      ? "هنوز مشتری ثبت نشده"
+                      : hasDebt && !search
+                        ? "بدهی بازی وجود ندارد"
+                        : "مشتری‌ای با این جستجو پیدا نشد"}
                 </p>
                 <p className="text-xs text-stone-500 dark:text-stone-400">
-                  {hasDebt && !search
-                    ? "همه مشتریان تسویه‌اند."
-                    : "نام یا شماره دیگری را امتحان کنید."}
+                  {archivedView && !search
+                    ? "مشتری بایگانی‌شده‌ای در این فروشگاه نیست."
+                    : !search && !hasDebt && !archivedView
+                      ? "با ثبت اولین مشتری، سفارش‌ها و بدهی‌هایش اینجا جمع می‌شود."
+                      : hasDebt && !search
+                        ? "همه مشتریان تسویه‌اند."
+                        : "نام یا شماره دیگری را امتحان کنید."}
                 </p>
               </div>
-              {hasFilters && (
+              {!search && !hasDebt && !archivedView && canManage ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-2 min-h-11"
+                  onClick={() => setCreateOpen(true)}
+                >
+                  <Plus size={18} />
+                  ثبت مشتری
+                </Button>
+              ) : hasFilters ? (
                 <Button
                   type="button"
                   size="sm"
@@ -556,7 +745,7 @@ export default function CustomersPage() {
                 >
                   پاک کردن فیلترها
                 </Button>
-              )}
+              ) : null}
             </div>
           )}
 

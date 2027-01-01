@@ -3,10 +3,12 @@ import {
   CUSTOMER_PAGE_SIZE,
   CUSTOMER_SEARCH_MAX,
   CUSTOMERS_ERROR_FALLBACK,
+  CUSTOMERS_SEARCH_STORAGE_KEY,
   buildCustomerListQuery,
   customerListView,
   customerPageInfo,
   normalizeCustomer,
+  normalizeCustomerSearch,
   readCustomerPage,
 } from "./list";
 
@@ -20,6 +22,12 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   ...overrides,
+});
+
+describe("CUSTOMERS_SEARCH_STORAGE_KEY", () => {
+  it("is the debts→customers phone hand-off slot (never a URL)", () => {
+    expect(CUSTOMERS_SEARCH_STORAGE_KEY).toBe("avyd:customers-search");
+  });
 });
 
 describe("buildCustomerListQuery", () => {
@@ -51,6 +59,29 @@ describe("buildCustomerListQuery", () => {
 
   it("defaults to the first page of the documented page size", () => {
     expect(buildCustomerListQuery()).toEqual({
+      page: 1,
+      limit: CUSTOMER_PAGE_SIZE,
+    });
+  });
+
+  it("normalizes phone-like terms but leaves name terms untouched", () => {
+    expect(normalizeCustomerSearch("+98 912 345 6789")).toBe("09123456789");
+    expect(normalizeCustomerSearch("00989123456789")).toBe("09123456789");
+    expect(normalizeCustomerSearch("۰۹۱۲۳۴۵۶۷۸۹")).toBe("09123456789");
+    expect(normalizeCustomerSearch("  سارا محمدی ")).toBe("سارا محمدی");
+    expect(normalizeCustomerSearch("0912 سارا")).toBe("0912 سارا");
+    expect(buildCustomerListQuery({ search: "+98 912 345 6789" }).search).toBe(
+      "09123456789",
+    );
+  });
+
+  it("sends archived only for the archived view", () => {
+    expect(buildCustomerListQuery({ archived: true })).toEqual({
+      page: 1,
+      limit: CUSTOMER_PAGE_SIZE,
+      archived: true,
+    });
+    expect(buildCustomerListQuery({ archived: false })).toEqual({
       page: 1,
       limit: CUSTOMER_PAGE_SIZE,
     });

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Bell, BellOff, Eye, RefreshCw, Search } from "lucide-react";
+import { Bell, BellOff, Eye, RefreshCw, Search, X } from "lucide-react";
 import Pagination from "@/components/dashboard/Pagination";
 import OrderDetailModal from "@/components/orders/OrderDetailModal";
 import ManualOrderModal from "@/components/orders/ManualOrderModal";
@@ -25,6 +25,7 @@ import {
 } from "@/features/order/notify";
 import { useOrdersLive } from "@/features/order/use-orders-live";
 import { getOrders, getOrdersSummary } from "@/store/order/action";
+import { getCustomer } from "@/store/customer/action";
 import { getCashRegisters } from "@/store/cashRegister/action";
 import type { OrderFeedItemType } from "@/store/order/orderSlice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -123,12 +124,15 @@ export default function OrdersPage() {
   const searchParams = useSearchParams();
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
-  // A customer profile (or any deep link) can land here pre-searched with
-  // `?search=` — the board fetches it filtered on the first paint.
-  const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
-  const [debouncedSearch, setDebouncedSearch] = useState(
-    () => searchParams.get("search") ?? "",
+  // A customer profile lands here scoped by `?customerId=` — the board
+  // fetches only that customer's orders (with a removable chip); the free
+  // text search stays local and never enters the URL.
+  const [customerId, setCustomerId] = useState<string | null>(
+    () => searchParams.get("customerId"),
   );
+  const [customerName, setCustomerName] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
@@ -144,6 +148,28 @@ export default function OrdersPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
+  // Resolve the chip's customer name once per deep-linked customer.
+  useEffect(() => {
+    if (!customerId) {
+      setCustomerName(null);
+      return;
+    }
+    let cancelled = false;
+    dispatch(getCustomer(customerId))
+      .unwrap()
+      .then((payload) => {
+        if (cancelled) return;
+        const data = (payload as { data?: { name?: string } })?.data;
+        if (typeof data?.name === "string" && data.name) setCustomerName(data.name);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomerName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerId, dispatch]);
+
   const ordersEmptyRef = useRef(true);
   ordersEmptyRef.current = orders.length === 0;
 
@@ -155,6 +181,7 @@ export default function OrdersPage() {
         status: status || undefined,
         type: type || undefined,
         search: debouncedSearch || undefined,
+        customerId: customerId ?? undefined,
         page,
         limit: PAGE_SIZE,
       })
@@ -165,7 +192,7 @@ export default function OrdersPage() {
         setLoadError(err);
         if (ordersEmptyRef.current) setPageState("error");
       });
-  }, [dispatch, status, type, debouncedSearch, page]);
+  }, [dispatch, status, type, debouncedSearch, customerId, page]);
 
   useEffect(() => {
     load();
@@ -441,6 +468,23 @@ export default function OrdersPage() {
                 className="w-full pl-4 pr-10 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 focus:ring-2 focus:ring-ember-500 focus:outline-none text-sm text-stone-800 dark:text-stone-100"
               />
             </div>
+            {customerId && (
+              <span className="inline-flex items-center gap-2 min-h-11 px-3 py-1.5 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 text-sm">
+                {customerName ?? "فقط سفارش‌های این مشتری"}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerId(null);
+                    setCustomerName(null);
+                    setPage(1);
+                  }}
+                  aria-label="حذف فیلتر مشتری"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-md hover:bg-ember-500/10 transition motion-reduce:transition-none cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              </span>
+            )}
           </div>
 
           {pageState === "error" && (

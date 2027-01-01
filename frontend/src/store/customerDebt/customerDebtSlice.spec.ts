@@ -24,6 +24,8 @@ const totals = {
   balance: 2500,
   openCount: 25,
   debtorsCount: 1,
+  unlinkedOpenCount: 0,
+  unlinkedDebtorsCount: 0,
 };
 const args = { page: 1 };
 

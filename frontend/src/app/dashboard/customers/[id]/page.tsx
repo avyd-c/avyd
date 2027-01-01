@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
+  Archive,
   ArrowRight,
   CalendarDays,
   CreditCard,
@@ -14,7 +15,6 @@ import {
   Phone,
   ShoppingCart,
   StickyNote,
-  Trash2,
   Wallet,
   type LucideProps,
 } from "lucide-react";
@@ -23,6 +23,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { deleteCustomer, getCustomer } from "@/store/customer/action";
 import { clearCurrent } from "@/store/customer/customerSlice";
 import {
+  COMPLAINTS_SEARCH_STORAGE_KEY,
   CUSTOMER_TABS,
   classifyCustomerDetailResult,
   customerDetailErrorMessage,
@@ -37,6 +38,7 @@ import {
   customerInitial,
   customerTelHref,
   customerWhatsappHref,
+  marketingOptOutLabel,
   ordersCountLabel,
 } from "@/features/customer/display";
 import {
@@ -46,6 +48,7 @@ import {
 import { canUseCapability } from "@/features/employee/capabilities";
 import { formatFaDateTime } from "@/features/order/constants";
 import { formatNumber, formatPrice } from "@/libs/price";
+import { normalizeIranPhone } from "@/libs/phone";
 import { CustomerForm } from "@/features/customer/forms/CustomerForm";
 import { CustomerNotesForm } from "@/features/customer/forms/CustomerNotesForm";
 import { PointsPanel } from "@/features/loyalty/PointsPanel";
@@ -130,15 +133,17 @@ export default function CustomerDetailPage() {
     router.replace(`/dashboard/customers/${id}?tab=${next}`);
   };
 
-  const removeCustomer = () => {
+  // Archiving is the soft DELETE; a customer with open debt answers 409 and
+  // the server's message is surfaced by notifyError.
+  const archiveCustomer = () => {
     if (!current) return;
     dispatch(deleteCustomer(current._id))
       .unwrap()
       .then((res) => {
-        notifySuccess(res.message, "مشتری حذف شد");
+        notifySuccess(res.message, "مشتری بایگانی شد");
         router.push("/dashboard/customers");
       })
-      .catch((err) => notifyError(err, "حذف مشتری انجام نشد"))
+      .catch((err) => notifyError(err, "بایگانی مشتری انجام نشد"))
       .finally(() => setConfirmDelete(false));
   };
 
@@ -154,23 +159,25 @@ export default function CustomerDetailPage() {
         mobileSheet
       >
         {current && (
-          <CustomerForm
-            customer={current}
-            onDone={() => {
-              setEditOpen(false);
-              load();
-            }}
-          />
+          <div className="max-h-[calc(92dvh-9rem)] sm:max-h-[calc(90vh-9rem)] overflow-y-auto">
+            <CustomerForm
+              customer={current}
+              onDone={() => {
+                setEditOpen(false);
+                load();
+              }}
+            />
+          </div>
         )}
       </Modal>
       <ConfirmDialog
         isOpen={confirmDelete}
-        title="حذف مشتری"
-        description={`«${current?.name ?? ""}» حذف شود؟ حذف نرم است و سفارش‌ها و بدهی‌های قبلی حفظ می‌شوند.`}
-        confirmText="بله، حذف کن"
+        title="بایگانی مشتری"
+        description={`«${current?.name ?? ""}» بایگانی شود؟ بایگانی، مشتری را حذف نمی‌کند؛ سفارش‌ها و بدهی‌های قبلی حفظ می‌شوند و مشتری از فهرست فعال‌ها خارج می‌شود.`}
+        confirmText="بله، بایگانی کن"
         cancelText="لغو"
         pending={pending}
-        onConfirm={removeCustomer}
+        onConfirm={archiveCustomer}
         onCancel={() => setConfirmDelete(false)}
       />
 
@@ -299,9 +306,8 @@ export default function CustomerDetailPage() {
                   </div>
 
                   <p className="text-sm text-stone-600 dark:text-stone-300">
-                    لغو دریافت پیام‌های تبلیغاتی:{" "}
                     <span className="font-medium">
-                      {current.marketingOptOut ? "فعال" : "غیرفعال"}
+                      {marketingOptOutLabel(current.marketingOptOut)}
                     </span>
                   </p>
 
@@ -341,8 +347,8 @@ export default function CustomerDetailPage() {
                       className="gap-2"
                       onClick={() => setConfirmDelete(true)}
                     >
-                      <Trash2 size={16} />
-                      حذف
+                      <Archive size={16} />
+                      بایگانی
                     </Button>
                   </div>
                 )}
@@ -483,8 +489,10 @@ export default function CustomerDetailPage() {
 
 /**
  * The complaints tab — the one history with no by-customer endpoint. It is a
- * single click to the complaints page pre-filtered by this customer's phone
- * (the page reads `?search=` on mount). Orders and debts render inline.
+ * single click to the complaints page pre-filtered by this customer's phone,
+ * handed over through session storage (never the URL); the complaints page
+ * reads + removes the key once as its initial search. Orders and debts
+ * render inline.
  */
 function RelatedTabCard({
   tab,
@@ -520,6 +528,20 @@ function RelatedTabCard({
           </p>
           <Link
             href={link.href}
+            onClick={() => {
+              // Stash the normalized phone for the complaints page's first
+              // paint; the number itself never enters the URL.
+              try {
+                if (phone.trim()) {
+                  window.sessionStorage.setItem(
+                    COMPLAINTS_SEARCH_STORAGE_KEY,
+                    normalizeIranPhone(phone),
+                  );
+                }
+              } catch {
+                // Storage unavailable (private mode): land unfiltered.
+              }
+            }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-800 dark:text-stone-100 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
           >
             <Icon size={16} />

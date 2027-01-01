@@ -9,6 +9,9 @@ import { PaginationQueryDto } from '../../common/dto/pagination.dto';
  * `hasDebt=true` keeps only customers with an open balance (a live debt row
  * whose paid amount is below its frozen total), so the dashboard's
  * «فقط بدهکارها» chip is a server-side filter, never a page-local guess.
+ *
+ * `archived=true` lists only soft-deleted customers (the archive view);
+ * absent or false keeps the live list, exactly as before.
  */
 export class ListCustomersDto extends PaginationQueryDto {
   @IsOptional()
@@ -29,4 +32,15 @@ export class ListCustomersDto extends PaginationQueryDto {
         : value,
   )
   hasDebt?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }: { value: unknown }) =>
+    value === true || value === 'true'
+      ? true
+      : value === false || value === 'false'
+        ? false
+        : value,
+  )
+  archived?: boolean;
 }

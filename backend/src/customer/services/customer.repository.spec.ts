@@ -226,7 +226,29 @@ describe('CustomerRepository', () => {
       expect(ctx.customer.findMany).not.toHaveBeenCalled();
     });
 
-    it('attaches aggregated stats matched by customer id OR phone', async () => {
+    it('lists only archived (soft-deleted) rows when archived is set', async () => {
+      const ctx = setup();
+      ctx.customer.findMany.mockResolvedValue([
+        customerRow({ deletedAt: new Date() }),
+      ]);
+      ctx.customer.count.mockResolvedValue(1);
+
+      await ctx.repository.list(ownerId, {
+        archived: true,
+        skip: 0,
+        limit: 20,
+      });
+
+      const where = firstArg(ctx.customer.findMany).where as {
+        deletedAt: unknown;
+      };
+      expect(where.deletedAt).toEqual({ not: null });
+      expect(ctx.customer.count).toHaveBeenCalledWith({
+        where: { userId: ownerId, deletedAt: { not: null } },
+      });
+    });
+
+    it('attaches aggregated stats matched by customer id only, never by phone', async () => {
       const ctx = setup();
       const otherId = randomUUID();
       ctx.customer.findMany.mockResolvedValue([
@@ -244,7 +266,8 @@ describe('CustomerRepository', () => {
             totalSpent: 900000,
             lastOrderAt: new Date('2026-02-01T00:00:00.000Z'),
           },
-          // A legacy order with no CRM link still counts through the phone.
+          // An order sharing only the phone (no CRM link) is NOT this
+          // customer's: stats match by id, so the phone group is excluded.
           {
             customerId: null,
             customerPhone: '09123456789',
@@ -268,8 +291,8 @@ describe('CustomerRepository', () => {
       });
 
       expect(result.items[0].stats).toEqual({
-        ordersCount: 4,
-        totalSpent: 1000000,
+        ordersCount: 3,
+        totalSpent: 900000,
         debtBalance: 250000,
         openDebtsCount: 2,
         lastOrderAt: new Date('2026-02-01T00:00:00.000Z'),
@@ -310,12 +333,9 @@ describe('CustomerRepository', () => {
             { name: { contains: '0912', mode: 'insensitive' } },
           ],
         },
-        {
-          OR: [
-            { id: { in: [customerId] } },
-            { phone: { in: ['09123456789'] } },
-          ],
-        },
+        // hasDebt matches by CRM id only: a phone-only open debt belongs to
+        // no customer yet and must not pull this row into the debtor list.
+        { id: { in: [customerId] } },
       ]);
     });
 
@@ -403,32 +423,40 @@ describe('CustomerRepository', () => {
   });
 
   describe('softDelete', () => {
-    it('stamps deletedAt instead of removing the row', async () => {
+    it('stamps deletedAt in one statement that itself refuses an open debt', async () => {
       const ctx = setup();
-      ctx.customer.updateMany.mockResolvedValue({ count: 1 });
+      ctx.$queryRaw.mockResolvedValue([{ id: customerId }]);
 
       await expect(
         ctx.repository.softDelete(ownerId, customerId),
       ).resolves.toBe(true);
 
-      const args = firstArg(ctx.customer.updateMany);
-      expect(args.where).toEqual({
-        id: customerId,
-        userId: ownerId,
-        deletedAt: null,
-      });
-      expect((args.data as { deletedAt: unknown }).deletedAt).toBeInstanceOf(
-        Date,
-      );
+      // One UPDATE, never a check-then-delete pair: the open-debt predicate
+      // is folded into the statement, so a debt created between a separate
+      // probe and the delete can never slip an archived debtor through.
+      expect(ctx.$queryRaw).toHaveBeenCalledTimes(1);
+      const call = ctx.$queryRaw.mock.calls[0] as unknown[];
+      const sql = (call[0] as string[]).join('?');
+      expect(sql).toContain('UPDATE customers');
+      expect(sql).toContain('"deletedAt" = now()');
+      expect(sql).toContain('NOT EXISTS');
+      expect(sql).toContain('d.paid < d.total');
+      expect(sql).toContain("o.status <> 'cancelled'");
+      expect(call.slice(1)).toContain(customerId);
+      expect(call.slice(1)).toContain(ownerId);
+      // The old two-step client update is gone: no row is touched when the
+      // predicate matches (see the false case below).
+      expect(ctx.customer.updateMany).not.toHaveBeenCalled();
     });
 
-    it('is false for an already-deleted or foreign id', async () => {
+    it('matches no row (false) when an open debt blocks it, or the id is foreign/deleted', async () => {
       const ctx = setup();
-      ctx.customer.updateMany.mockResolvedValue({ count: 0 });
+      ctx.$queryRaw.mockResolvedValue([]);
 
       await expect(
         ctx.repository.softDelete(ownerId, customerId),
       ).resolves.toBe(false);
+      expect(ctx.customer.updateMany).not.toHaveBeenCalled();
     });
 
     it('does not query for a malformed id', async () => {
@@ -437,6 +465,7 @@ describe('CustomerRepository', () => {
       await expect(ctx.repository.softDelete(ownerId, 'nope')).resolves.toBe(
         false,
       );
+      expect(ctx.$queryRaw).not.toHaveBeenCalled();
       expect(ctx.customer.updateMany).not.toHaveBeenCalled();
     });
   });

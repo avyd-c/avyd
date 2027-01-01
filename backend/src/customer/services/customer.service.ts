@@ -102,6 +102,7 @@ export class CustomerService {
     const { items, total } = await this.customerRepo.list(userId, {
       search: query.search,
       hasDebt: query.hasDebt,
+      archived: query.archived,
       skip: (query.pageNumber - 1) * query.pageSize,
       limit: query.pageSize,
     });
@@ -145,10 +146,22 @@ export class CustomerService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
+    // One guarded statement archives the row: its NOT EXISTS predicate
+    // refuses the delete while an open debt (linked by id, on a
+    // non-cancelled order) exists, so archiving can never race a credit
+    // order that creates a debt between a probe and the delete.
     const deleted = await this.customerRepo.softDelete(userId, id);
-    if (!deleted) {
-      throw new NotFoundException('customer.customer_not_found');
+    if (deleted) {
+      return;
     }
+    // No row matched. A live owned row here means the open-debt predicate
+    // was the blocker — the customer stays visible until settled (409);
+    // anything else (gone, foreign, already archived) is the usual 404.
+    const existing = await this.customerRepo.findOwnedById(userId, id);
+    if (existing) {
+      throw new ConflictException('customer.customer_has_open_debt');
+    }
+    throw new NotFoundException('customer.customer_not_found');
   }
 
   /**

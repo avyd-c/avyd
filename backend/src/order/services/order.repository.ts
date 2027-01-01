@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   CustomerDebt,
+  DebtPayment,
   OrderPaymentMethod,
   OrderRefund,
   OrderSource,
@@ -23,9 +24,8 @@ export interface OrderListFilter {
   statuses?: string[];
   type?: string;
   search?: string;
-  /** CRM link filter: orders of one customer, matched by id OR phone. */
+  /** CRM link filter: orders of one customer, matched by id only. */
   customerId?: string;
-  customerPhone?: string;
   userId?: string;
   cashRegisterId?: string;
   /** Employee scope: only orders on these registers. Empty = no rows. */
@@ -207,6 +207,30 @@ export interface OrderRefundInput {
 
 /** One tender row as Prisma returns it. Append-only: never updated. */
 export type OrderTenderRow = OrderTender;
+
+/** One debt-payment row as Prisma returns it. Append-only: never updated. */
+export type DebtPaymentRow = DebtPayment;
+
+/** Everything one debt-payment ledger row carries. */
+export interface DebtPaymentInput {
+  /** Tenant dimension (the debt's owner), also the row's `userId` FK. */
+  userId: string;
+  debtId: string;
+  orderId: string;
+  /** The debt's CRM customer at settle time; null for an unlinked debt. */
+  customerId?: string | null;
+  amount: number;
+  /** `cash|card`; null for a settle recorded without a method. */
+  method?: string | null;
+  /** Null for a keyless settle: PostgreSQL keeps NULL keys unlimited. */
+  idempotencyKey?: string | null;
+  /** Who took the payment: an owner id or an Employee id (no FK). */
+  actorId?: string | null;
+  /** The debt's paid total right after this payment. */
+  paidAfter: number;
+  /** The debt's outstanding balance right after this payment. */
+  balanceAfter: number;
+}
 
 /** Everything one tender ledger row carries (#310). */
 export interface OrderTenderInput {
@@ -500,9 +524,11 @@ export class OrderRepository {
    * order's row is excluded so the page is spent on live rows (#198).
    *
    * `totals` is an independent aggregate over *all* live debts in scope (no
-   * search/page): the owner's whole ledger, or only the employee's assigned
-   * registers when a scope is given, so the balance reflects reality
-   * regardless of filters.
+   * search/page/status): the owner's whole ledger, or only the employee's
+   * assigned registers when a scope is given, so the balance reflects
+   * reality regardless of filters. The one exception is `customerId`: when
+   * given, the totals are that customer's ledger (id-only) instead. An
+   * employee register scope narrows the totals either way.
    */
   async listDebts(
     userId: string,
@@ -514,9 +540,8 @@ export class OrderRepository {
       take?: number;
       /** Employee scope: only debts whose order is on these registers. Empty = no rows. */
       cashRegisterIds?: string[];
-      /** One CRM customer's debts, matched by id OR phone. */
+      /** One CRM customer's debts, matched by id only. */
       customerId?: string;
-      customerPhone?: string;
       /** `open` keeps `paid < total`, `settled` keeps fully-paid rows. */
       status?: 'open' | 'settled' | 'all';
     },
@@ -530,8 +555,12 @@ export class OrderRepository {
       balance: number;
       /** Rows still collectable (`paid < total`) in scope. */
       openCount: number;
-      /** Distinct phones with an open balance in scope. */
+      /** Distinct linked customers (`customerId`) with an open balance. */
       debtorsCount: number;
+      /** Open rows in scope with no CRM customer linked (`customerId` null). */
+      unlinkedOpenCount: number;
+      /** Distinct phones among those unlinked open rows. */
+      unlinkedDebtorsCount: number;
     };
   }> {
     const uid = toUuidOrNull(userId);
@@ -545,6 +574,8 @@ export class OrderRepository {
         balance: 0,
         openCount: 0,
         debtorsCount: 0,
+        unlinkedOpenCount: 0,
+        unlinkedDebtorsCount: 0,
       },
     };
     if (!uid) return empty;
@@ -591,15 +622,11 @@ export class OrderRepository {
         ],
       });
     }
-    if (customerUuid || opts?.customerPhone) {
-      andConditions.push({
-        OR: [
-          ...(customerUuid ? [{ customerId: customerUuid }] : []),
-          ...(opts?.customerPhone
-            ? [{ customerPhone: opts.customerPhone }]
-            : []),
-        ],
-      });
+    if (customerUuid) {
+      // Id-only: a debt that merely shares the customer's phone is not
+      // proven to be theirs (it predates the CRM link), so it stays out of
+      // this customer's ledger and totals.
+      andConditions.push({ customerId: customerUuid });
     }
     const filteredWhere: Prisma.CustomerDebtWhereInput =
       andConditions.length > 0
@@ -607,14 +634,16 @@ export class OrderRepository {
             ...baseWhere,
             // A lone search keeps the established top-level OR shape when it
             // is the historically asserted one; combined filters AND together.
-            ...(andConditions.length === 1 &&
-            search &&
-            !customerUuid &&
-            !opts?.customerPhone
+            ...(andConditions.length === 1 && search && !customerUuid
               ? { OR: andConditions[0].OR as Prisma.CustomerDebtWhereInput[] }
               : { AND: andConditions }),
           }
         : baseWhere;
+    // The totals scope: owner-wide (register scope included) unless one
+    // customer was named, in which case only their debts sum up.
+    const totalsWhere: Prisma.CustomerDebtWhereInput = customerUuid
+      ? { ...baseWhere, customerId: customerUuid }
+      : baseWhere;
 
     // The register scope as a raw fragment, shared by the status page read
     // and the open-count aggregate. `undefined` is unscoped; an empty list
@@ -642,10 +671,9 @@ export class OrderRepository {
             OR o."customerName" ILIKE ${`%${search}%`}
             OR o."orderNumber" ILIKE ${`%${search}%`})`
         : Prisma.empty;
-      const customerFragment =
-        customerUuid || opts?.customerPhone
-          ? Prisma.sql`AND (${customerUuid ? Prisma.sql`d."customerId" = ${customerUuid}` : Prisma.empty}${customerUuid && opts?.customerPhone ? Prisma.sql` OR ` : Prisma.empty}${opts?.customerPhone ? Prisma.sql`d."customerPhone" = ${opts.customerPhone}` : Prisma.empty})`
-          : Prisma.empty;
+      const customerFragment = customerUuid
+        ? Prisma.sql`AND d."customerId" = ${customerUuid}`
+        : Prisma.empty;
       const fromWhere = Prisma.sql`FROM customer_debts d
         JOIN orders o ON o.id = d."orderId"
         WHERE d."userId" = ${uid} AND o.status <> 'cancelled'
@@ -680,18 +708,29 @@ export class OrderRepository {
         ? Promise.resolve(statusTotal)
         : this.prisma.customerDebt.count({ where: filteredWhere }),
       this.prisma.customerDebt.aggregate({
-        where: baseWhere,
+        where: totalsWhere,
         _sum: { total: true, paid: true },
         _count: { _all: true },
       }),
       this.prisma.$queryRaw<
-        { openCount: number | string; debtorsCount: number | string }[]
+        {
+          openCount: number | string;
+          debtorsCount: number | string;
+          unlinkedOpenCount: number | string;
+          unlinkedDebtorsCount: number | string;
+        }[]
       >`
         SELECT COUNT(*) FILTER (WHERE d.paid < d.total)::int AS "openCount",
-               COUNT(DISTINCT d."customerPhone") FILTER (WHERE d.paid < d.total)::int AS "debtorsCount"
+               COUNT(DISTINCT d."customerId") FILTER (WHERE d.paid < d.total)::int AS "debtorsCount",
+               COUNT(*) FILTER (WHERE d.paid < d.total AND d."customerId" IS NULL)::int AS "unlinkedOpenCount",
+               COUNT(DISTINCT d."customerPhone") FILTER (WHERE d.paid < d.total AND d."customerId" IS NULL)::int AS "unlinkedDebtorsCount"
         FROM customer_debts d
         JOIN orders o ON o.id = d."orderId"
-        WHERE d."userId" = ${uid} AND o.status <> 'cancelled' ${registerFragment}`,
+        WHERE d."userId" = ${uid} AND o.status <> 'cancelled' ${registerFragment} ${
+          customerUuid
+            ? Prisma.sql`AND d."customerId" = ${customerUuid}`
+            : Prisma.empty
+        }`,
     ]);
 
     const totalSum = agg._sum?.total ?? 0;
@@ -703,6 +742,8 @@ export class OrderRepository {
     const openRaw = openAgg[0];
     const openCount = Number(openRaw?.openCount ?? 0);
     const debtorsCount = Number(openRaw?.debtorsCount ?? 0);
+    const unlinkedOpenCount = Number(openRaw?.unlinkedOpenCount ?? 0);
+    const unlinkedDebtorsCount = Number(openRaw?.unlinkedDebtorsCount ?? 0);
     return {
       debts: debts as CustomerDebtWithOrderRow[],
       total,
@@ -713,6 +754,12 @@ export class OrderRepository {
         balance: totalSum - paidSum,
         openCount: Number.isFinite(openCount) ? openCount : 0,
         debtorsCount: Number.isFinite(debtorsCount) ? debtorsCount : 0,
+        unlinkedOpenCount: Number.isFinite(unlinkedOpenCount)
+          ? unlinkedOpenCount
+          : 0,
+        unlinkedDebtorsCount: Number.isFinite(unlinkedDebtorsCount)
+          ? unlinkedDebtorsCount
+          : 0,
       },
     };
   }
@@ -749,10 +796,79 @@ export class OrderRepository {
           SELECT 1 FROM orders o
           WHERE o.id = customer_debts."orderId" AND o.status <> 'cancelled'
         )
-      RETURNING id, "userId", "orderId", "customerPhone", "total", "paid",
-                "createdAt", "updatedAt"
+      RETURNING id, "userId", "orderId", "customerId", "customerPhone", "total",
+                "paid", "createdAt", "updatedAt"
     `;
     return rows[0] ?? null;
+  }
+
+  // ------------------------------------------------------ debt payments
+
+  /**
+   * The payment recorded for one `(orderId, idempotencyKey)` pair, if any.
+   *
+   * This unique pair is the replay authority: a retried settle reads the
+   * winner's row here, and a concurrent loser of the insert reads it back
+   * after its transaction rolled back. The lookup is tenant-scoped in the
+   * `where` (`findFirst` on the pair plus `userId`), so another business's
+   * payment under the same order id and key is invisible — never a replay
+   * and never a 409 across tenants. The service has also already proven the
+   * order belongs to this tenant before it asks.
+   */
+  async findDebtPaymentByKey(
+    userId: string,
+    orderId: string,
+    idempotencyKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<DebtPaymentRow | null> {
+    const uid = toUuidOrNull(userId);
+    const oid = toUuidOrNull(orderId);
+    if (!uid || !oid || !idempotencyKey) return null;
+    const db = tx ?? this.prisma;
+    return db.debtPayment.findFirst({
+      where: { orderId: oid, idempotencyKey, userId: uid },
+    });
+  }
+
+  /** Appends one payment ledger row. The unique pair is the replay guard. */
+  async createDebtPayment(
+    input: DebtPaymentInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<DebtPaymentRow> {
+    const db = tx ?? this.prisma;
+    return db.debtPayment.create({
+      data: {
+        userId: input.userId,
+        debtId: input.debtId,
+        orderId: input.orderId,
+        customerId: input.customerId ?? null,
+        amount: input.amount,
+        method: input.method ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
+        actorId: input.actorId ?? null,
+        paidAfter: input.paidAfter,
+        balanceAfter: input.balanceAfter,
+      },
+    });
+  }
+
+  /**
+   * One debt's payments, oldest first: the settlement history. Tenant-scoped
+   * in the `where`, so a debt id named under the wrong owner reads empty.
+   */
+  async listDebtPayments(
+    userId: string,
+    debtId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<DebtPaymentRow[]> {
+    const uid = toUuidOrNull(userId);
+    const did = toUuidOrNull(debtId);
+    if (!uid || !did) return [];
+    const db = tx ?? this.prisma;
+    return db.debtPayment.findMany({
+      where: { debtId: did, userId: uid },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
   }
 
   // ------------------------------------------------------ refunds (#198)
@@ -1180,23 +1296,16 @@ export class OrderRepository {
         { table: { contains: term, mode: 'insensitive' } },
       ];
     }
-    if (filter.customerId || filter.customerPhone) {
-      // One customer's orders: the CRM id covers linked rows, the phone
-      // covers legacy rows written before the link existed. Composed via AND
-      // so it narrows the search OR instead of replacing it.
-      const customerId = filter.customerId
-        ? toUuidOrNull(filter.customerId)
-        : null;
-      const branches: Prisma.OrderWhereInput[] = [
-        ...(customerId ? [{ customerId }] : []),
-        ...(filter.customerPhone
-          ? [{ customerPhone: filter.customerPhone }]
-          : []),
-      ];
-      if (branches.length > 0) {
+    if (filter.customerId) {
+      // One customer's orders, matched by CRM id only: an order that merely
+      // shares the phone predates (or never got) the link, so it is not
+      // proven to be theirs. Composed via AND so it narrows the search OR
+      // instead of replacing it.
+      const customerId = toUuidOrNull(filter.customerId);
+      if (customerId) {
         where.AND = [
           ...(where.AND ? (where.AND as Prisma.OrderWhereInput[]) : []),
-          { OR: branches },
+          { customerId },
         ];
       }
     }
