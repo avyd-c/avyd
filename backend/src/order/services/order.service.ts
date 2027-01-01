@@ -1597,19 +1597,35 @@ export class OrderService {
     query?:
       | string
       | ListDebtDto
-      | { search?: string; page?: number; limit?: number },
+      | {
+          search?: string;
+          page?: number;
+          limit?: number;
+          customerId?: string;
+          status?: string;
+        },
     page?: number,
     limit?: number,
     employeeId?: string,
   ) {
     await this.planLimits.assertFeatureAllowed(ownerId, 'orders');
     let search: string | undefined;
+    let customerId: string | undefined;
+    let debtStatus: 'open' | 'settled' | 'all' | undefined;
     let pageNum = page ?? 1;
     let pageSize = limit ?? 20;
     if (typeof query === 'string') {
       search = query;
     } else if (query) {
       search = query.search;
+      customerId = query.customerId;
+      if (
+        query.status === 'open' ||
+        query.status === 'settled' ||
+        query.status === 'all'
+      ) {
+        debtStatus = query.status;
+      }
       if (query instanceof ListDebtDto) {
         pageNum = query.pageNumber;
         pageSize = query.pageSize;
@@ -1621,6 +1637,18 @@ export class OrderService {
     if (page !== undefined) pageNum = page;
     if (limit !== undefined) pageSize = limit;
 
+    // One customer's ledger (the CRM profile): prove the customer belongs
+    // to this tenant (a foreign id is the usual 404), then match by id OR
+    // phone so pre-CRM rows are included too.
+    let customerPhone: string | undefined;
+    if (customerId) {
+      const customer = await this.customerService.requireOwned(
+        ownerId,
+        customerId,
+      );
+      customerPhone = str(customer.phone);
+    }
+
     // Employee scope (#201): `[]` is a real scope that matches nothing, so
     // an unassigned employee reads an empty ledger, never the whole tenant.
     const cashRegisterIds = employeeId
@@ -1631,6 +1659,9 @@ export class OrderService {
       page: pageNum,
       limit: pageSize,
       cashRegisterIds,
+      customerId,
+      customerPhone,
+      status: debtStatus,
     });
     const items = debts.map((debt) => {
       const totalVal = num(debt.total);
@@ -1638,6 +1669,7 @@ export class OrderService {
       const order = debt.order;
       return {
         orderId: idStr(debt.orderId),
+        customerId: debt.customerId ? idStr(debt.customerId) : null,
         customerPhone: str(debt.customerPhone),
         customerName: order ? str(order.customerName) : '',
         orderNumber: order ? str(order.orderNumber) : '',
@@ -1645,6 +1677,8 @@ export class OrderService {
         total: totalVal,
         paid: paidVal,
         balance: totalVal - paidVal,
+        createdAt: debt.createdAt,
+        orderCreatedAt: order ? order.createdAt : null,
       };
     });
     return { items, total, totals };
@@ -1704,10 +1738,12 @@ export class OrderService {
     return {
       debt: {
         orderId: idStr(debt.orderId),
+        customerId: debt.customerId ? idStr(debt.customerId) : null,
         customerPhone: str(debt.customerPhone),
         total,
         paid,
         balance: total - paid,
+        createdAt: debt.createdAt,
       },
       order: {
         orderNumber: response.orderNumber,
@@ -2251,11 +2287,23 @@ export class OrderService {
     const cashRegisterIds = employeeId
       ? await this.employeeRegisterIds(employeeId)
       : undefined;
+    // One customer's orders (the CRM profile): a foreign id is the usual
+    // 404; the phone covers orders written before the CRM link existed.
+    let customerPhone: string | undefined;
+    if (query.customerId) {
+      const customer = await this.customerService.requireOwned(
+        userId,
+        query.customerId,
+      );
+      customerPhone = str(customer.phone);
+    }
     const { orders, total } = await this.orderRepo.findByUser(userId, {
       status: query.status,
       statuses: query.statuses,
       type: query.type,
       search: query.search,
+      customerId: query.customerId,
+      customerPhone,
       cashRegisterId: query.cashRegisterId,
       cashRegisterIds,
       employeeId: query.employeeId,

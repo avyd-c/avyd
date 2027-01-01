@@ -36,9 +36,60 @@ export interface CustomerUpdateInput {
 /** One page's filter: search narrows by phone OR name, both tenant-scoped. */
 export interface CustomerListOptions {
   search?: string;
+  /** Keep only customers with an open debt balance (`paid < total`). */
+  hasDebt?: boolean;
   skip: number;
   limit: number;
 }
+
+/**
+ * The one-glance numbers the CRM list and profile render per customer:
+ * how much they ordered, how much they bought in total, what they still owe
+ * and when they last ordered. Aggregated over the tenant's live
+ * (non-cancelled) orders and debt rows, matched by CRM id OR by phone so a
+ * legacy order that predates the CRM link still counts for its customer.
+ */
+export interface CustomerStats {
+  ordersCount: number;
+  totalSpent: number;
+  debtBalance: number;
+  /** Debt rows with `paid < total` (still collectable). */
+  openDebtsCount: number;
+  lastOrderAt: Date | null;
+}
+
+export function emptyCustomerStats(): CustomerStats {
+  return {
+    ordersCount: 0,
+    totalSpent: 0,
+    debtBalance: 0,
+    openDebtsCount: 0,
+    lastOrderAt: null,
+  };
+}
+
+/** A customer row plus its aggregated stats, ready for the wire. */
+export type CustomerWithStats = CustomerRow & { stats: CustomerStats };
+
+interface OrderStatsRow {
+  customerId: string | null;
+  customerPhone: string;
+  ordersCount: number | string;
+  totalSpent: number | string;
+  lastOrderAt: Date | string | null;
+}
+
+interface DebtStatsRow {
+  customerId: string | null;
+  customerPhone: string;
+  debtBalance: number | string;
+  openDebtsCount: number | string;
+}
+
+const toInt = (value: number | string | null | undefined): number => {
+  const n = typeof value === 'string' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? Math.trunc(n) : 0;
+};
 
 /**
  * One JSON column value: `null` becomes SQL NULL (the column's "cleared"
@@ -163,25 +214,138 @@ export class CustomerRepository {
     });
   }
 
+  /**
+   * Attaches the aggregated stats of each row in one pair of grouped reads
+   * (orders, then debts), matched by CRM id OR phone. Rows outside the
+   * tenant never contribute: both reads carry `userId`. Empty input reads
+   * nothing.
+   */
+  async attachStats(
+    userId: string,
+    rows: CustomerRow[],
+  ): Promise<CustomerWithStats[]> {
+    const uid = toUuidOrNull(userId);
+    if (!uid || rows.length === 0) {
+      return rows.map((row) => ({ ...row, stats: emptyCustomerStats() }));
+    }
+    const ids = rows
+      .map((row) => toUuidOrNull(row.id))
+      .filter((id): id is string => id !== null);
+    const phones = rows.map((row) => row.phone).filter(Boolean);
+    if (ids.length === 0) {
+      return rows.map((row) => ({ ...row, stats: emptyCustomerStats() }));
+    }
+    const idList = Prisma.join(ids.map((id) => Prisma.sql`${id}`));
+    const phoneList = Prisma.join(phones.map((phone) => Prisma.sql`${phone}`));
+    const matchScope =
+      phones.length > 0
+        ? Prisma.sql`("customerId" IN (${idList}) OR "customerPhone" IN (${phoneList}))`
+        : Prisma.sql`"customerId" IN (${idList})`;
+    const [orderRows, debtRows] = await Promise.all([
+      this.prisma.$queryRaw<OrderStatsRow[]>`
+        SELECT "customerId" AS "customerId",
+               "customerPhone" AS "customerPhone",
+               COUNT(*)::int AS "ordersCount",
+               COALESCE(SUM(total), 0)::int AS "totalSpent",
+               MAX("createdAt") AS "lastOrderAt"
+        FROM orders
+        WHERE "userId" = ${uid} AND status <> 'cancelled' AND ${matchScope}
+        GROUP BY "customerId", "customerPhone"`,
+      this.prisma.$queryRaw<DebtStatsRow[]>`
+        SELECT d."customerId" AS "customerId",
+               d."customerPhone" AS "customerPhone",
+               COALESCE(SUM(d.total - d.paid), 0)::int AS "debtBalance",
+               COUNT(*) FILTER (WHERE d.paid < d.total)::int AS "openDebtsCount"
+        FROM customer_debts d
+        JOIN orders o ON o.id = d."orderId"
+        WHERE d."userId" = ${uid} AND o.status <> 'cancelled'
+          AND (d."customerId" IN (${idList})${phones.length > 0 ? Prisma.sql` OR d."customerPhone" IN (${phoneList})` : Prisma.empty})
+        GROUP BY d."customerId", d."customerPhone"`,
+    ]);
+    return rows.map((row) => {
+      const stats = emptyCustomerStats();
+      for (const group of orderRows) {
+        if (group.customerId !== row.id && group.customerPhone !== row.phone) {
+          continue;
+        }
+        stats.ordersCount += toInt(group.ordersCount);
+        stats.totalSpent += toInt(group.totalSpent);
+        const last = group.lastOrderAt ? new Date(group.lastOrderAt) : null;
+        if (last && (!stats.lastOrderAt || last > stats.lastOrderAt)) {
+          stats.lastOrderAt = last;
+        }
+      }
+      for (const group of debtRows) {
+        if (group.customerId !== row.id && group.customerPhone !== row.phone) {
+          continue;
+        }
+        stats.debtBalance += toInt(group.debtBalance);
+        stats.openDebtsCount += toInt(group.openDebtsCount);
+      }
+      return { ...row, stats };
+    });
+  }
+
   /** One page of live customers, newest first, plus the filtered count. */
   async list(
     userId: string,
     opts: CustomerListOptions,
-  ): Promise<{ items: CustomerRow[]; total: number }> {
+  ): Promise<{ items: CustomerWithStats[]; total: number }> {
     const uid = toUuidOrNull(userId);
     if (!uid) return { items: [], total: 0 };
     const search = opts.search?.trim();
+    const searchCondition: Prisma.CustomerWhereInput | null = search
+      ? {
+          OR: [
+            { phone: { contains: search, mode: 'insensitive' as const } },
+            { name: { contains: search, mode: 'insensitive' as const } },
+          ],
+        }
+      : null;
+
+    let debtCondition: Prisma.CustomerWhereInput | null = null;
+    if (opts.hasDebt) {
+      // `paid < total` compares two columns, which Prisma's typed where
+      // cannot express, so the debtor ids/phones come from one raw read and
+      // the typed where only narrows to those rows.
+      const debtorRows = await this.prisma.$queryRaw<
+        { customerId: string | null; customerPhone: string }[]
+      >`
+        SELECT DISTINCT d."customerId" AS "customerId",
+               d."customerPhone" AS "customerPhone"
+        FROM customer_debts d
+        JOIN orders o ON o.id = d."orderId"
+        WHERE d."userId" = ${uid} AND o.status <> 'cancelled' AND d.paid < d.total`;
+      const debtorIds = debtorRows
+        .map((row) => row.customerId)
+        .filter((id): id is string => id !== null);
+      const debtorPhones = debtorRows.map((row) => row.customerPhone);
+      debtCondition = {
+        OR: [
+          ...(debtorIds.length > 0 ? [{ id: { in: debtorIds } }] : []),
+          ...(debtorPhones.length > 0 ? [{ phone: { in: debtorPhones } }] : []),
+        ],
+      };
+      // No open debt anywhere in the tenant: the page is empty by
+      // construction, and an empty `in: []` OR would be a Prisma error.
+      if (debtorIds.length === 0 && debtorPhones.length === 0) {
+        return { items: [], total: 0 };
+      }
+    }
+
+    const conditions = [searchCondition, debtCondition].filter(
+      (condition): condition is Prisma.CustomerWhereInput => condition !== null,
+    );
     const where: Prisma.CustomerWhereInput = {
       userId: uid,
       deletedAt: null,
-      ...(search
-        ? {
-            OR: [
-              { phone: { contains: search, mode: 'insensitive' as const } },
-              { name: { contains: search, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
+      // A lone search keeps the established top-level OR shape; combined
+      // filters compose through AND so neither OR overwrites the other.
+      ...(conditions.length === 1 && searchCondition
+        ? { OR: searchCondition.OR }
+        : conditions.length > 0
+          ? { AND: conditions }
+          : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.customer.findMany({
@@ -192,7 +356,7 @@ export class CustomerRepository {
       }),
       this.prisma.customer.count({ where }),
     ]);
-    return { items, total };
+    return { items: await this.attachStats(userId, items), total };
   }
 
   /**

@@ -16,9 +16,10 @@ function setup() {
     upsert: jest.fn(),
   };
   const customerDebt = { updateMany: jest.fn() };
-  const prisma = { customer, customerDebt };
+  const $queryRaw = jest.fn().mockResolvedValue([]);
+  const prisma = { customer, customerDebt, $queryRaw };
   const repository = new CustomerRepository(prisma as never);
-  return { repository, prisma, customer, customerDebt };
+  return { repository, prisma, customer, customerDebt, $queryRaw };
 }
 
 /** One stored customer row. */
@@ -222,6 +223,113 @@ describe('CustomerRepository', () => {
       await expect(
         ctx.repository.list('nope', { skip: 0, limit: 20 }),
       ).resolves.toEqual({ items: [], total: 0 });
+      expect(ctx.customer.findMany).not.toHaveBeenCalled();
+    });
+
+    it('attaches aggregated stats matched by customer id OR phone', async () => {
+      const ctx = setup();
+      const otherId = randomUUID();
+      ctx.customer.findMany.mockResolvedValue([
+        customerRow(),
+        customerRow({ id: otherId, phone: '09120000002', name: 'سارا' }),
+      ]);
+      ctx.customer.count.mockResolvedValue(2);
+      // Orders read first, debts second (Promise.all preserves the order).
+      ctx.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            customerId,
+            customerPhone: '09123456789',
+            ordersCount: 3,
+            totalSpent: 900000,
+            lastOrderAt: new Date('2026-02-01T00:00:00.000Z'),
+          },
+          // A legacy order with no CRM link still counts through the phone.
+          {
+            customerId: null,
+            customerPhone: '09123456789',
+            ordersCount: 1,
+            totalSpent: 100000,
+            lastOrderAt: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            customerId,
+            customerPhone: '09123456789',
+            debtBalance: 250000,
+            openDebtsCount: 2,
+          },
+        ]);
+
+      const result = await ctx.repository.list(ownerId, {
+        skip: 0,
+        limit: 20,
+      });
+
+      expect(result.items[0].stats).toEqual({
+        ordersCount: 4,
+        totalSpent: 1000000,
+        debtBalance: 250000,
+        openDebtsCount: 2,
+        lastOrderAt: new Date('2026-02-01T00:00:00.000Z'),
+      });
+      expect(result.items[1].stats).toEqual({
+        ordersCount: 0,
+        totalSpent: 0,
+        debtBalance: 0,
+        openDebtsCount: 0,
+        lastOrderAt: null,
+      });
+    });
+
+    it('keeps only debtors when hasDebt is set, composing with search', async () => {
+      const ctx = setup();
+      ctx.customer.findMany.mockResolvedValue([customerRow()]);
+      ctx.customer.count.mockResolvedValue(1);
+      // 1st raw read: debtor ids/phones. 2nd/3rd: the stats aggregates.
+      ctx.$queryRaw
+        .mockResolvedValueOnce([{ customerId, customerPhone: '09123456789' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+
+      await ctx.repository.list(ownerId, {
+        search: '0912',
+        hasDebt: true,
+        skip: 0,
+        limit: 20,
+      });
+
+      const where = firstArg(ctx.customer.findMany).where as {
+        AND: unknown[];
+      };
+      expect(where.AND).toEqual([
+        {
+          OR: [
+            { phone: { contains: '0912', mode: 'insensitive' } },
+            { name: { contains: '0912', mode: 'insensitive' } },
+          ],
+        },
+        {
+          OR: [
+            { id: { in: [customerId] } },
+            { phone: { in: ['09123456789'] } },
+          ],
+        },
+      ]);
+    });
+
+    it('returns an empty page without querying customers when nobody owes', async () => {
+      const ctx = setup();
+      ctx.$queryRaw.mockResolvedValueOnce([]);
+
+      const result = await ctx.repository.list(ownerId, {
+        hasDebt: true,
+        skip: 0,
+        limit: 20,
+      });
+
+      expect(result).toEqual({ items: [], total: 0 });
       expect(ctx.customer.findMany).not.toHaveBeenCalled();
     });
   });

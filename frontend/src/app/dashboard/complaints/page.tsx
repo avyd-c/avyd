@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Eye,
   MessageSquareWarning,
@@ -63,10 +64,15 @@ export default function ComplaintsPage() {
     (s) => s.complaint,
   );
 
+  const searchParams = useSearchParams();
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // A customer profile lands here pre-searched with `?search=<phone>` — the
+  // list fetches it filtered on the first paint.
+  const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
+  const [debouncedSearch, setDebouncedSearch] = useState(
+    () => searchParams.get("search") ?? "",
+  );
   const [page, setPage] = useState(1);
   const [pageState, setPageState] = useState<PageState>("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);

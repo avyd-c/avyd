@@ -18,6 +18,22 @@ function setup() {
     restore: jest.fn(),
     softDelete: jest.fn(),
     linkDebtsByPhone: jest.fn(),
+    attachStats: jest
+      .fn()
+      .mockImplementation((_userId: string, rows: unknown[]) =>
+        Promise.resolve(
+          (rows as Record<string, unknown>[]).map((row) => ({
+            ...row,
+            stats: {
+              ordersCount: 0,
+              totalSpent: 0,
+              debtBalance: 0,
+              openDebtsCount: 0,
+              lastOrderAt: null,
+            },
+          })),
+        ),
+      ),
   };
   const service = new CustomerService(customerRepository as never);
   return { service, customerRepository };
@@ -191,12 +207,14 @@ describe('CustomerService', () => {
         page: 2,
         limit: 10,
         search: 'علی',
+        hasDebt: true,
       });
 
       const result = await ctx.service.list(ownerId, query);
 
       expect(ctx.customerRepository.list).toHaveBeenCalledWith(ownerId, {
         search: 'علی',
+        hasDebt: true,
         skip: 10,
         limit: 10,
       });
@@ -218,6 +236,28 @@ describe('CustomerService', () => {
         customerId,
       );
       expect(result).toMatchObject({ id: customerId, _id: customerId });
+    });
+
+    it('carries the aggregated stats onto the profile response', async () => {
+      const ctx = setup();
+      const stats = {
+        ordersCount: 4,
+        totalSpent: 1000000,
+        debtBalance: 250000,
+        openDebtsCount: 2,
+        lastOrderAt: new Date('2026-02-01T00:00:00.000Z'),
+      };
+      ctx.customerRepository.findOwnedById.mockResolvedValue(customerRow());
+      ctx.customerRepository.attachStats.mockResolvedValue([
+        { ...customerRow(), stats },
+      ]);
+
+      const result = await ctx.service.getById(ownerId, customerId);
+
+      expect(ctx.customerRepository.attachStats).toHaveBeenCalledWith(ownerId, [
+        expect.objectContaining({ id: customerId }),
+      ]);
+      expect(result.stats).toEqual(stats);
     });
 
     it('reports a foreign id exactly like a missing one', async () => {

@@ -2,6 +2,8 @@ import z from "zod";
 
 export type CustomerDebtItemType = {
   orderId: string;
+  /** CRM link when the ledger row resolved one; null for phone-only rows. */
+  customerId: string | null;
   customerPhone: string;
   customerName: string;
   orderNumber: string;
@@ -9,6 +11,9 @@ export type CustomerDebtItemType = {
   total: number;
   paid: number;
   balance: number;
+  /** Ledger row creation — the debt's age (overdue highlighting). */
+  createdAt: string;
+  orderCreatedAt: string | null;
 };
 
 export type CustomerDebtTotalsType = {
@@ -16,15 +21,20 @@ export type CustomerDebtTotalsType = {
   total: number;
   paid: number;
   balance: number;
+  /** Open rows (`paid < total`) and distinct debtor phones, tenant-wide. */
+  openCount: number;
+  debtorsCount: number;
 };
 
 export type CustomerDebtDetailType = {
   debt: {
     orderId: string;
+    customerId: string | null;
     customerPhone: string;
     total: number;
     paid: number;
     balance: number;
+    createdAt: string;
   };
   order: {
     orderNumber: string;

@@ -55,6 +55,58 @@ describe("buildCustomerListQuery", () => {
       limit: CUSTOMER_PAGE_SIZE,
     });
   });
+
+  it("sends hasDebt only when the بدهکارها filter is on", () => {
+    expect(buildCustomerListQuery({ hasDebt: true })).toEqual({
+      page: 1,
+      limit: CUSTOMER_PAGE_SIZE,
+      hasDebt: true,
+    });
+    expect(buildCustomerListQuery({ hasDebt: false })).toEqual({
+      page: 1,
+      limit: CUSTOMER_PAGE_SIZE,
+    });
+  });
+});
+
+describe("normalizeCustomer stats", () => {
+  const ZERO = {
+    ordersCount: 0,
+    totalSpent: 0,
+    debtBalance: 0,
+    openDebtsCount: 0,
+    lastOrderAt: null,
+  };
+
+  it("reads the server stats block", () => {
+    expect(
+      normalizeCustomer(
+        row({
+          stats: {
+            ordersCount: 7,
+            totalSpent: 1250000,
+            debtBalance: 300000,
+            openDebtsCount: 2,
+            lastOrderAt: "2026-02-01T00:00:00.000Z",
+          },
+        }),
+      )?.stats,
+    ).toEqual({
+      ordersCount: 7,
+      totalSpent: 1250000,
+      debtBalance: 300000,
+      openDebtsCount: 2,
+      lastOrderAt: "2026-02-01T00:00:00.000Z",
+    });
+  });
+
+  it("reads a missing or malformed block as zeros, never NaN", () => {
+    expect(normalizeCustomer(row())?.stats).toEqual(ZERO);
+    expect(
+      normalizeCustomer(row({ stats: { ordersCount: "x", totalSpent: NaN } }))
+        ?.stats,
+    ).toEqual(ZERO);
+  });
 });
 
 describe("normalizeCustomer", () => {

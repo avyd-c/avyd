@@ -77,18 +77,28 @@ describe("customerDetailErrorMessage", () => {
 });
 
 describe("customerTabLink", () => {
-  it("points each related tab at the existing page", () => {
-    expect(customerTabLink("orders").href).toBe("/dashboard/orders");
-    expect(customerTabLink("debts").href).toBe("/dashboard/debts");
-    expect(customerTabLink("complaints").href).toBe("/dashboard/complaints");
+  it("points complaints at the page pre-searched by this customer's phone", () => {
+    expect(customerTabLink("complaints", "09123456789").href).toBe(
+      "/dashboard/complaints?search=09123456789",
+    );
+    expect(customerTabLink("complaints", " 0912 345 ").href).toBe(
+      "/dashboard/complaints?search=0912%20345",
+    );
   });
 
-  it("says the target page does not read a URL filter", () => {
-    for (const tab of ["orders", "debts", "complaints"] as const) {
-      const link = customerTabLink(tab);
-      expect(link.title).not.toBe("");
-      expect(link.description).toContain("آدرس");
-    }
+  it("falls back to the plain page when the customer has no phone", () => {
+    expect(customerTabLink("complaints", "").href).toBe(
+      "/dashboard/complaints",
+    );
+    expect(customerTabLink("complaints", "   ").href).toBe(
+      "/dashboard/complaints",
+    );
+  });
+
+  it("carries a title and a description", () => {
+    const link = customerTabLink("complaints", "0912");
+    expect(link.title).not.toBe("");
+    expect(link.description).not.toBe("");
   });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Bell, BellOff, Eye, RefreshCw, Search } from "lucide-react";
 import Pagination from "@/components/dashboard/Pagination";
 import OrderDetailModal from "@/components/orders/OrderDetailModal";
@@ -119,10 +120,15 @@ export default function OrdersPage() {
     currentPlan === null ||
     isFeatureAllowed(currentPlan.plan.limits, "orders");
 
+  const searchParams = useSearchParams();
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // A customer profile (or any deep link) can land here pre-searched with
+  // `?search=` — the board fetches it filtered on the first paint.
+  const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
+  const [debouncedSearch, setDebouncedSearch] = useState(
+    () => searchParams.get("search") ?? "",
+  );
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);

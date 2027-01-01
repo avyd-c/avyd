@@ -8,12 +8,14 @@ import {
   CalendarDays,
   CreditCard,
   Gift,
+  MessageCircle,
   MessageSquare,
   Pencil,
   Phone,
   ShoppingCart,
   StickyNote,
   Trash2,
+  Wallet,
   type LucideProps,
 } from "lucide-react";
 import type { ForwardRefExoticComponent, RefAttributes } from "react";
@@ -31,7 +33,19 @@ import {
   type CustomerTab,
 } from "@/features/customer/detail";
 import { preferenceEntries } from "@/features/customer/preferences";
+import {
+  customerInitial,
+  customerTelHref,
+  customerWhatsappHref,
+  ordersCountLabel,
+} from "@/features/customer/display";
+import {
+  CustomerDebtsTab,
+  CustomerOrdersTab,
+} from "@/features/customer/CustomerHistoryTabs";
+import { canUseCapability } from "@/features/employee/capabilities";
 import { formatFaDateTime } from "@/features/order/constants";
+import { formatNumber, formatPrice } from "@/libs/price";
 import { CustomerForm } from "@/features/customer/forms/CustomerForm";
 import { CustomerNotesForm } from "@/features/customer/forms/CustomerNotesForm";
 import { PointsPanel } from "@/features/loyalty/PointsPanel";
@@ -64,8 +78,10 @@ export default function CustomerDetailPage() {
 
   const dispatch = useAppDispatch();
   const { current, pending } = useAppSelector((state) => state.customer);
-  const role = useAppSelector((state) => state.user.user?.role);
+  const user = useAppSelector((state) => state.user.user);
+  const role = user?.role;
   const canManage = role === "user" || role === "admin";
+  const canSettle = canUseCapability(user, "debts:write");
 
   // Local page machine (mirrors cash-registers/[id]/report): it starts at
   // `loading` because nothing has been requested yet. The shared slice's
@@ -210,13 +226,19 @@ export default function CustomerDetailPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       aria-hidden="true"
-                      className="w-10 h-10 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center font-bold shrink-0"
+                      className="w-11 h-11 rounded-xl bg-ember-100 dark:bg-ember-500/15 text-ember-700 dark:text-ember-100 grid place-items-center font-bold shrink-0"
                     >
-                      {current.name.slice(0, 1) || "؟"}
+                      {customerInitial(current.name, current.phone)}
                     </span>
                     <h1 className="min-w-0 truncate text-xl font-bold text-stone-900 dark:text-stone-100">
                       {current.name || "بدون نام"}
                     </h1>
+                    {current.stats.debtBalance > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300 px-3 py-1 text-xs font-medium">
+                        <Wallet size={14} />
+                        {formatPrice(current.stats.debtBalance)}
+                      </span>
+                    )}
                   </div>
 
                   <p className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-300">
@@ -228,6 +250,32 @@ export default function CustomerDetailPage() {
                       {current.phone || "—"}
                     </span>
                   </p>
+
+                  {(customerTelHref(current.phone) ||
+                    customerWhatsappHref(current.phone)) && (
+                    <div className="flex flex-wrap gap-2">
+                      {customerTelHref(current.phone) && (
+                        <a
+                          href={customerTelHref(current.phone) ?? undefined}
+                          className="inline-flex items-center gap-2 min-h-9 px-3 py-2 rounded-xl bg-ember-500 text-white text-sm hover:bg-ember-600 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+                        >
+                          <Phone size={16} />
+                          تماس
+                        </a>
+                      )}
+                      {customerWhatsappHref(current.phone) && (
+                        <a
+                          href={customerWhatsappHref(current.phone) ?? undefined}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 min-h-9 px-3 py-2 rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-700 dark:text-stone-200 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
+                        >
+                          <MessageCircle size={16} />
+                          پیام در واتس‌اپ
+                        </a>
+                      )}
+                    </div>
+                  )}
 
                   <p className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
                     <CalendarDays
@@ -301,6 +349,55 @@ export default function CustomerDetailPage() {
               </div>
             </Card>
 
+            {/* One-glance stats — the numbers that used to need three pages. */}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Card padded={false} className="p-4 min-w-0">
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                  سفارش‌ها
+                </p>
+                <p className="mt-1 text-lg font-bold text-stone-900 dark:text-stone-100">
+                  {ordersCountLabel(current.stats.ordersCount)}
+                </p>
+              </Card>
+              <Card padded={false} className="p-4 min-w-0">
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                  جمع خرید
+                </p>
+                <p className="mt-1 text-lg font-bold text-stone-900 dark:text-stone-100 break-words">
+                  {formatPrice(current.stats.totalSpent)}
+                </p>
+              </Card>
+              <Card padded={false} className="p-4 min-w-0">
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                  مانده بدهی
+                </p>
+                <p
+                  className={`mt-1 text-lg font-bold break-words ${
+                    current.stats.debtBalance > 0
+                      ? "text-red-600 dark:text-red-400"
+                      : "text-green-600 dark:text-green-400"
+                  }`}
+                >
+                  {current.stats.debtBalance > 0
+                    ? formatPrice(current.stats.debtBalance)
+                    : "بدون بدهی"}
+                </p>
+              </Card>
+              <Card padded={false} className="p-4 min-w-0">
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                  آخرین سفارش
+                </p>
+                <p className="mt-1 text-lg font-bold text-stone-900 dark:text-stone-100">
+                  {current.stats.lastOrderAt
+                    ? formatFaDateTime(current.stats.lastOrderAt, {
+                        monthName: true,
+                        dateOnly: true,
+                      })
+                    : "—"}
+                </p>
+              </Card>
+            </div>
+
             {/* Tabs */}
             <div
               role="tablist"
@@ -324,6 +421,17 @@ export default function CustomerDetailPage() {
                   >
                     <Icon size={16} />
                     {customerTabLabel(t)}
+                    {t === "debts" && current.stats.openDebtsCount > 0 && (
+                      <span
+                        className={
+                          tab === t
+                            ? "inline-flex items-center rounded-full bg-white/20 text-white px-2 py-0.5 text-xs font-medium"
+                            : "inline-flex items-center rounded-full bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300 px-2 py-0.5 text-xs font-medium"
+                        }
+                      >
+                        {formatNumber(current.stats.openDebtsCount)} بدهی باز
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -350,6 +458,18 @@ export default function CustomerDetailPage() {
                 </Card>
               ) : tab === "points" ? (
                 <PointsPanel customerId={current._id} />
+              ) : tab === "orders" ? (
+                <CustomerOrdersTab
+                  key={`orders-${current._id}`}
+                  customerId={current._id}
+                />
+              ) : tab === "debts" ? (
+                <CustomerDebtsTab
+                  key={`debts-${current._id}`}
+                  customerId={current._id}
+                  canSettle={canSettle}
+                  onSettled={load}
+                />
               ) : (
                 <RelatedTabCard tab={tab} phone={current.phone} />
               )}
@@ -362,21 +482,18 @@ export default function CustomerDetailPage() {
 }
 
 /**
- * The orders / debts / complaints tab.
- *
- * There is no order-by-customer or complaint-by-customer endpoint, and the
- * three dashboard pages keep their filters in local state (they read no
- * query params from the URL), so this is a link to the existing page plus the
- * exact reason a phone filter cannot be pre-applied.
+ * The complaints tab — the one history with no by-customer endpoint. It is a
+ * single click to the complaints page pre-filtered by this customer's phone
+ * (the page reads `?search=` on mount). Orders and debts render inline.
  */
 function RelatedTabCard({
   tab,
   phone,
 }: {
-  tab: Exclude<CustomerTab, "notes" | "points">;
+  tab: Extract<CustomerTab, "complaints">;
   phone: string;
 }) {
-  const link = customerTabLink(tab);
+  const link = customerTabLink(tab, phone);
   const Icon = TAB_ICONS[tab];
 
   return (
@@ -406,7 +523,7 @@ function RelatedTabCard({
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-stone-300 dark:border-white/10 bg-white dark:bg-night-800 text-sm text-stone-800 dark:text-stone-100 hover:border-ember-500 transition motion-reduce:transition-none active:scale-[0.98] motion-reduce:active:scale-100"
           >
             <Icon size={16} />
-            باز کردن صفحه
+            مشاهده شکایت‌ها
           </Link>
         </div>
       </div>

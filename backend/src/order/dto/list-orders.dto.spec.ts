@@ -29,6 +29,15 @@ describe('ListOrdersDto', () => {
     ).toHaveLength(0);
   });
 
+  it('accepts one customer filter and rejects a non-UUID one', async () => {
+    expect(await validateQuery({ customerId: randomUUID() })).toHaveLength(0);
+
+    const errors = await validateQuery({ customerId: 'nope' });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('customerId');
+    expect(Object.keys(errors[0].constraints ?? {})).toContain('isUuid');
+  });
+
   it('rejects a status outside the machine instead of querying with it', async () => {
     const errors = await validateQuery({ status: 'flying' });
 

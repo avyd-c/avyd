@@ -4,7 +4,11 @@ import {
   loadErrorMessage,
   type LoadState,
 } from "@/features/dashboard/load-state";
-import type { CustomerType } from "./types";
+import {
+  EMPTY_CUSTOMER_STATS,
+  type CustomerStats,
+  type CustomerType,
+} from "./types";
 
 /**
  * Server-side paging for `GET /customer` (#195).
@@ -30,12 +34,15 @@ export interface CustomerListArgs {
   search?: string;
   page?: number;
   limit?: number;
+  /** «فقط بدهکارها» — server-side open-balance filter. */
+  hasDebt?: boolean;
 }
 
 export interface CustomerListQuery {
   page: number;
   limit: number;
   search?: string;
+  hasDebt?: boolean;
 }
 
 /** Exact query params for the list request — no undeclared fields. */
@@ -43,6 +50,7 @@ export function buildCustomerListQuery({
   search,
   page,
   limit,
+  hasDebt,
 }: CustomerListArgs = {}): CustomerListQuery {
   const trimmed = search?.trim().slice(0, CUSTOMER_SEARCH_MAX);
   return {
@@ -52,6 +60,28 @@ export function buildCustomerListQuery({
       positiveInt(limit, CUSTOMER_PAGE_SIZE),
     ),
     ...(trimmed ? { search: trimmed } : {}),
+    ...(hasDebt ? { hasDebt: true } : {}),
+  };
+}
+
+const nonNegativeInt = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.trunc(value))
+    : 0;
+
+/** The wire `stats` block → UI stats; a missing block reads as zeros. */
+export function normalizeCustomerStats(raw: unknown): CustomerStats {
+  if (!raw || typeof raw !== "object") return { ...EMPTY_CUSTOMER_STATS };
+  const stats = raw as Partial<CustomerStats>;
+  return {
+    ordersCount: nonNegativeInt(stats.ordersCount),
+    totalSpent: nonNegativeInt(stats.totalSpent),
+    debtBalance: nonNegativeInt(stats.debtBalance),
+    openDebtsCount: nonNegativeInt(stats.openDebtsCount),
+    lastOrderAt:
+      typeof stats.lastOrderAt === "string" && stats.lastOrderAt
+        ? stats.lastOrderAt
+        : null,
   };
 }
 
@@ -90,6 +120,7 @@ export function normalizeCustomer(raw: unknown): CustomerType | null {
     createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
     updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
     marketingOptOut: row.marketingOptOut === true,
+    stats: normalizeCustomerStats(row.stats),
   };
 }
 

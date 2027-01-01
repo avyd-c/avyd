@@ -10,6 +10,12 @@ function setup() {
     listDebts: jest.fn(),
     incrementDebtPaid: jest.fn(),
   };
+  const customerService = {
+    requireOwned: jest.fn(),
+    resolveOrCreateByPhone: jest.fn(),
+    linkDebtsByPhone: jest.fn(),
+    list: jest.fn(),
+  };
   const service = new OrderService(
     orderRepository as never,
     {} as never,
@@ -24,11 +30,7 @@ function setup() {
     {
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({})),
     } as never,
-    {
-      requireOwned: jest.fn(),
-      resolveOrCreateByPhone: jest.fn(),
-      linkDebtsByPhone: jest.fn(),
-    } as never,
+    customerService as never,
     { record: jest.fn() } as never,
     // #277: these tests read debts, never create an order.
     { resolveOrderTable: jest.fn() } as never,
@@ -39,7 +41,7 @@ function setup() {
       restoreRedemption: jest.fn(),
     } as never,
   );
-  return { service, orderRepository };
+  return { service, orderRepository, customerService };
 }
 
 const ownerId = randomUUID();
@@ -51,6 +53,7 @@ function debtRow(orderId: string, phone: string, total: number, paid: number) {
     id: randomUUID(),
     userId: ownerId,
     orderId,
+    customerId: null as string | null,
     customerPhone: phone,
     total,
     paid,
@@ -216,6 +219,72 @@ describe('OrderService debt read (#153)', () => {
 
     expect(err).toBeInstanceOf(NotFoundException);
     expect((err as NotFoundException).message).toBe('order.debt_not_found');
+  });
+
+  it('forwards one customer (id + resolved phone) and the status filter', async () => {
+    const ctx = setup();
+    const customerId = randomUUID();
+    ctx.customerService.requireOwned.mockResolvedValue({
+      id: customerId,
+      phone: '09120000001',
+    });
+    ctx.orderRepository.listDebts.mockResolvedValue({
+      debts: [
+        {
+          ...debtRow(orderA, '09120000001', 100, 30),
+          customerId,
+          order: orderRow(orderA, { createdAt: new Date() }),
+        },
+      ],
+      total: 1,
+      totals: {
+        count: 1,
+        total: 100,
+        paid: 30,
+        balance: 70,
+        openCount: 1,
+        debtorsCount: 1,
+      },
+    });
+
+    const res = await ctx.service.listDebts(ownerId, {
+      customerId,
+      status: 'open',
+    });
+
+    expect(ctx.customerService.requireOwned).toHaveBeenCalledWith(
+      ownerId,
+      customerId,
+    );
+    expect(ctx.orderRepository.listDebts).toHaveBeenCalledWith(
+      ownerId,
+      expect.objectContaining({
+        customerId,
+        customerPhone: '09120000001',
+        status: 'open',
+      }),
+    );
+    expect(res.items[0].customerId).toBe(customerId);
+    expect(res.items[0].createdAt).toBeInstanceOf(Date);
+    expect(res.totals.openCount).toBe(1);
+    expect(res.totals.debtorsCount).toBe(1);
+  });
+
+  it('reports a foreign customer id as not found before reading debts', async () => {
+    const ctx = setup();
+    ctx.customerService.requireOwned.mockRejectedValue(
+      new NotFoundException('customer.customer_not_found'),
+    );
+
+    const err = await ctx.service
+      .listDebts(ownerId, { customerId: randomUUID() })
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(NotFoundException);
+    expect((err as NotFoundException).message).toBe(
+      'customer.customer_not_found',
+    );
+    expect(ctx.orderRepository.listDebts).not.toHaveBeenCalled();
   });
 
   it('refuses to settle a cancelled order and writes nothing (#198)', async () => {

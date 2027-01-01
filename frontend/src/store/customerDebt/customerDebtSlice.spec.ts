@@ -5,6 +5,7 @@ import type { CustomerDebtItemType } from "@/features/customer-debt/schemas";
 
 const row = (orderId: string, balance: number): CustomerDebtItemType => ({
   orderId,
+  customerId: null,
   customerPhone: "09120000000",
   customerName: "مشتری",
   orderNumber: orderId,
@@ -12,9 +13,18 @@ const row = (orderId: string, balance: number): CustomerDebtItemType => ({
   total: 100,
   paid: 100 - balance,
   balance,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  orderCreatedAt: null,
 });
 
-const totals = { count: 25, total: 2500, paid: 0, balance: 2500 };
+const totals = {
+  count: 25,
+  total: 2500,
+  paid: 0,
+  balance: 2500,
+  openCount: 25,
+  debtorsCount: 1,
+};
 const args = { page: 1 };
 
 const fulfilled = (items: CustomerDebtItemType[], total: number) =>

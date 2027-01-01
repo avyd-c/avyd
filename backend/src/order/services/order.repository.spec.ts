@@ -573,15 +573,65 @@ describe('OrderRepository', () => {
           // A cancelled order's row is void: it must not consume the window.
           order: { status: { not: 'cancelled' } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: 0,
         take: 20,
         include: {
           order: {
-            select: { customerName: true, orderNumber: true, status: true },
+            select: {
+              customerName: true,
+              orderNumber: true,
+              status: true,
+              createdAt: true,
+            },
           },
         },
       });
+    });
+
+    it('narrows the ledger to one customer by id OR phone', async () => {
+      const ctx = setup();
+      const customerId = randomUUID();
+
+      await ctx.repository.listDebts(ownerId, {
+        customerId,
+        customerPhone: '09123456789',
+      });
+
+      const args = (
+        ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { AND: unknown[]; userId: string } };
+      expect(args.where.userId).toBe(ownerId);
+      expect(args.where.AND).toEqual([
+        {
+          OR: [{ customerId }, { customerPhone: '09123456789' }],
+        },
+      ]);
+    });
+
+    it('pages open debts through the paid<total raw read, then loads those rows', async () => {
+      const ctx = setup();
+      const debtId = randomUUID();
+      ctx.$queryRaw
+        .mockResolvedValueOnce([{ id: debtId }]) // status page ids
+        .mockResolvedValueOnce([{ c: 1 }]) // status count
+        .mockResolvedValueOnce([{ openCount: 1, debtorsCount: 1 }]); // totals
+
+      const result = await ctx.repository.listDebts(ownerId, {
+        status: 'open',
+        page: 1,
+        limit: 20,
+      });
+
+      expect(result.total).toBe(1);
+      expect(result.totals.openCount).toBe(1);
+      expect(result.totals.debtorsCount).toBe(1);
+      const args = (
+        ctx.customerDebt.findMany.mock.calls[0] as unknown as unknown[]
+      )[0] as { where: { id: { in: string[] } }; skip?: number };
+      expect(args.where.id.in).toEqual([debtId]);
+      expect(args.skip).toBeUndefined();
+      expect(ctx.customerDebt.count).not.toHaveBeenCalled();
     });
 
     it('narrows the ledger, its count and its totals to the employee registers', async () => {
@@ -975,6 +1025,28 @@ describe('OrderRepository', () => {
       ).where;
       expect(where.status).toBe('pending');
       expect(ctx.order.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('narrows to one customer by id OR phone, ANDed with the search OR', async () => {
+      const ctx = setup();
+      const customerId = randomUUID();
+
+      await ctx.repository.findByUser(ownerId, {
+        search: 'A-10',
+        customerId,
+        customerPhone: '09123456789',
+      });
+
+      const where = (
+        (ctx.order.findMany.mock.calls[0] as unknown as unknown[])[0] as {
+          where: { AND: unknown[]; OR: unknown[] };
+        }
+      ).where;
+      expect(where.AND).toEqual([
+        { OR: [{ customerId }, { customerPhone: '09123456789' }] },
+      ]);
+      // The search OR survives next to the customer AND.
+      expect(where.OR).toHaveLength(4);
     });
 
     it('filters by cash register, employee and payment method', async () => {

@@ -10,7 +10,12 @@ import { CreateCustomerDto } from '../dto/create-customer.dto';
 import { ListCustomersDto } from '../dto/list-customers.dto';
 import { UpdateCustomerDto } from '../dto/update-customer.dto';
 import { CustomerRepository } from './customer.repository';
-import type { CustomerRow } from './customer.repository';
+import { emptyCustomerStats } from './customer.repository';
+import type {
+  CustomerRow,
+  CustomerStats,
+  CustomerWithStats,
+} from './customer.repository';
 
 /**
  * One customer on the wire. Deliberately not the Prisma row: the tenant key
@@ -27,6 +32,12 @@ export interface CustomerResponse {
   marketingOptOut: boolean;
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * Aggregated one-glance numbers (orders, lifetime spend, open debt).
+   * Present on the list and detail reads; write echoes carry zeros until the
+   * next read, since a just-created customer has no history yet.
+   */
+  stats: CustomerStats;
 }
 
 /**
@@ -90,6 +101,7 @@ export class CustomerService {
   async list(userId: string, query: ListCustomersDto) {
     const { items, total } = await this.customerRepo.list(userId, {
       search: query.search,
+      hasDebt: query.hasDebt,
       skip: (query.pageNumber - 1) * query.pageSize,
       limit: query.pageSize,
     });
@@ -104,7 +116,10 @@ export class CustomerService {
     if (!row) {
       throw new NotFoundException('customer.customer_not_found');
     }
-    return withWireId(this.toResponse(row));
+    // The profile read carries the same stats as the list row so the detail
+    // page paints its cards from the one response, without extra requests.
+    const [withStats] = await this.customerRepo.attachStats(userId, [row]);
+    return withWireId(this.toResponse(withStats ?? row));
   }
 
   async update(userId: string, dto: UpdateCustomerDto) {
@@ -185,7 +200,8 @@ export class CustomerService {
     return this.customerRepo.linkDebtsByPhone(userId, phone, customerId, tx);
   }
 
-  private toResponse(row: CustomerRow): CustomerResponse {
+  private toResponse(row: CustomerRow | CustomerWithStats): CustomerResponse {
+    const stats = (row as CustomerWithStats).stats ?? emptyCustomerStats();
     return {
       id: row.id,
       name: row.name,
@@ -196,6 +212,7 @@ export class CustomerService {
       marketingOptOut: row.marketingOptOut,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      stats,
     };
   }
 }

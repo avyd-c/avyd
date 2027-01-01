@@ -7,8 +7,8 @@ import type {
   OrderStatus,
   OrderTender,
   OrderType,
-  Prisma,
 } from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { toUuidOrNull } from '../../common/utils/uuid';
 import { resolveDateBound } from '../../common/utils/date-range';
@@ -23,6 +23,9 @@ export interface OrderListFilter {
   statuses?: string[];
   type?: string;
   search?: string;
+  /** CRM link filter: orders of one customer, matched by id OR phone. */
+  customerId?: string;
+  customerPhone?: string;
   userId?: string;
   cashRegisterId?: string;
   /** Employee scope: only orders on these registers. Empty = no rows. */
@@ -226,6 +229,7 @@ const DEBT_ORDER_SELECT = {
   customerName: true,
   orderNumber: true,
   status: true,
+  createdAt: true,
 } satisfies Prisma.OrderSelect;
 
 /** A debt row with the joined order fields the ledger renders. */
@@ -510,17 +514,38 @@ export class OrderRepository {
       take?: number;
       /** Employee scope: only debts whose order is on these registers. Empty = no rows. */
       cashRegisterIds?: string[];
+      /** One CRM customer's debts, matched by id OR phone. */
+      customerId?: string;
+      customerPhone?: string;
+      /** `open` keeps `paid < total`, `settled` keeps fully-paid rows. */
+      status?: 'open' | 'settled' | 'all';
     },
   ): Promise<{
     debts: CustomerDebtWithOrderRow[];
     total: number;
-    totals: { count: number; total: number; paid: number; balance: number };
+    totals: {
+      count: number;
+      total: number;
+      paid: number;
+      balance: number;
+      /** Rows still collectable (`paid < total`) in scope. */
+      openCount: number;
+      /** Distinct phones with an open balance in scope. */
+      debtorsCount: number;
+    };
   }> {
     const uid = toUuidOrNull(userId);
     const empty = {
       debts: [] as CustomerDebtWithOrderRow[],
       total: 0,
-      totals: { count: 0, total: 0, paid: 0, balance: 0 },
+      totals: {
+        count: 0,
+        total: 0,
+        paid: 0,
+        balance: 0,
+        openCount: 0,
+        debtorsCount: 0,
+      },
     };
     if (!uid) return empty;
 
@@ -528,6 +553,9 @@ export class OrderRepository {
     const skip =
       opts?.skip ?? ((opts?.page ?? 1) - 1) * (opts?.take ?? opts?.limit ?? 20);
     const search = opts?.search?.trim();
+    const customerUuid = opts?.customerId
+      ? toUuidOrNull(opts.customerId)
+      : null;
 
     const baseWhere: Prisma.CustomerDebtWhereInput = {
       userId: uid,
@@ -540,44 +568,130 @@ export class OrderRepository {
           : {}),
       },
     };
-    const filteredWhere: Prisma.CustomerDebtWhereInput = search
-      ? {
-          ...baseWhere,
-          OR: [
-            {
-              customerPhone: { contains: search, mode: 'insensitive' as const },
-            },
-            {
-              order: {
-                customerName: {
-                  contains: search,
-                  mode: 'insensitive' as const,
-                },
+    const andConditions: Prisma.CustomerDebtWhereInput[] = [];
+    if (search) {
+      andConditions.push({
+        OR: [
+          {
+            customerPhone: { contains: search, mode: 'insensitive' as const },
+          },
+          {
+            order: {
+              customerName: {
+                contains: search,
+                mode: 'insensitive' as const,
               },
             },
-            {
-              order: {
-                orderNumber: { contains: search, mode: 'insensitive' as const },
-              },
+          },
+          {
+            order: {
+              orderNumber: { contains: search, mode: 'insensitive' as const },
             },
-          ],
-        }
-      : baseWhere;
+          },
+        ],
+      });
+    }
+    if (customerUuid || opts?.customerPhone) {
+      andConditions.push({
+        OR: [
+          ...(customerUuid ? [{ customerId: customerUuid }] : []),
+          ...(opts?.customerPhone
+            ? [{ customerPhone: opts.customerPhone }]
+            : []),
+        ],
+      });
+    }
+    const filteredWhere: Prisma.CustomerDebtWhereInput =
+      andConditions.length > 0
+        ? {
+            ...baseWhere,
+            // A lone search keeps the established top-level OR shape when it
+            // is the historically asserted one; combined filters AND together.
+            ...(andConditions.length === 1 &&
+            search &&
+            !customerUuid &&
+            !opts?.customerPhone
+              ? { OR: andConditions[0].OR as Prisma.CustomerDebtWhereInput[] }
+              : { AND: andConditions }),
+          }
+        : baseWhere;
 
-    const [debts, total, agg] = await Promise.all([
+    // The register scope as a raw fragment, shared by the status page read
+    // and the open-count aggregate. `undefined` is unscoped; an empty list
+    // is `FALSE` on purpose (an unassigned employee reads nothing).
+    const registerFragment =
+      opts?.cashRegisterIds === undefined
+        ? Prisma.empty
+        : opts.cashRegisterIds.length === 0
+          ? Prisma.sql`AND FALSE`
+          : Prisma.sql`AND o."cashRegisterId" IN (${Prisma.join(opts.cashRegisterIds.map((id) => Prisma.sql`${id}`))})`;
+
+    // `open`/`settled` compare `paid` with `total` — two columns, which the
+    // typed where cannot express. The page's ids (and the filtered count)
+    // come from one raw read mirroring every other filter; the rows
+    // themselves still load through the typed join below.
+    let statusPageIds: string[] | null = null;
+    let statusTotal: number | null = null;
+    if (opts?.status === 'open' || opts?.status === 'settled') {
+      const statusFragment =
+        opts.status === 'open'
+          ? Prisma.sql`d.paid < d.total`
+          : Prisma.sql`d.paid >= d.total`;
+      const searchFragment = search
+        ? Prisma.sql`AND (d."customerPhone" ILIKE ${`%${search}%`}
+            OR o."customerName" ILIKE ${`%${search}%`}
+            OR o."orderNumber" ILIKE ${`%${search}%`})`
+        : Prisma.empty;
+      const customerFragment =
+        customerUuid || opts?.customerPhone
+          ? Prisma.sql`AND (${customerUuid ? Prisma.sql`d."customerId" = ${customerUuid}` : Prisma.empty}${customerUuid && opts?.customerPhone ? Prisma.sql` OR ` : Prisma.empty}${opts?.customerPhone ? Prisma.sql`d."customerPhone" = ${opts.customerPhone}` : Prisma.empty})`
+          : Prisma.empty;
+      const fromWhere = Prisma.sql`FROM customer_debts d
+        JOIN orders o ON o.id = d."orderId"
+        WHERE d."userId" = ${uid} AND o.status <> 'cancelled'
+          ${registerFragment} ${searchFragment} ${customerFragment}
+          AND ${statusFragment}`;
+      const [idRows, countRows] = await Promise.all([
+        this.prisma.$queryRaw<{ id: string }[]>`
+          SELECT d.id AS id ${fromWhere}
+          ORDER BY d."createdAt" DESC, d.id DESC
+          LIMIT ${limit} OFFSET ${skip}`,
+        this.prisma.$queryRaw<{ c: number | string }[]>`
+          SELECT COUNT(*)::int AS c ${fromWhere}`,
+      ]);
+      statusPageIds = idRows.map((row) => row.id);
+      const rawCount = Number(countRows[0]?.c ?? 0);
+      statusTotal = Number.isFinite(rawCount) ? rawCount : 0;
+    }
+
+    const pageWhere: Prisma.CustomerDebtWhereInput =
+      statusPageIds !== null
+        ? { ...filteredWhere, id: { in: statusPageIds } }
+        : filteredWhere;
+
+    const [debts, total, agg, openAgg] = await Promise.all([
       this.prisma.customerDebt.findMany({
-        where: filteredWhere,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
+        where: pageWhere,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...(statusPageIds !== null ? {} : { skip, take: limit }),
         include: { order: { select: DEBT_ORDER_SELECT } },
       }),
-      this.prisma.customerDebt.count({ where: filteredWhere }),
+      statusTotal !== null
+        ? Promise.resolve(statusTotal)
+        : this.prisma.customerDebt.count({ where: filteredWhere }),
       this.prisma.customerDebt.aggregate({
         where: baseWhere,
         _sum: { total: true, paid: true },
         _count: { _all: true },
       }),
+      this.prisma.$queryRaw<
+        { openCount: number | string; debtorsCount: number | string }[]
+      >`
+        SELECT COUNT(*) FILTER (WHERE d.paid < d.total)::int AS "openCount",
+               COUNT(DISTINCT d."customerPhone") FILTER (WHERE d.paid < d.total)::int AS "debtorsCount"
+        FROM customer_debts d
+        JOIN orders o ON o.id = d."orderId"
+        WHERE d."userId" = ${uid} AND o.status <> 'cancelled' ${registerFragment}`,
     ]);
 
     const totalSum = agg._sum?.total ?? 0;
@@ -586,6 +700,9 @@ export class OrderRepository {
       typeof agg._count === 'object' && agg._count !== null
         ? ((agg._count as { _all?: number })._all ?? 0)
         : 0;
+    const openRaw = openAgg[0];
+    const openCount = Number(openRaw?.openCount ?? 0);
+    const debtorsCount = Number(openRaw?.debtorsCount ?? 0);
     return {
       debts: debts as CustomerDebtWithOrderRow[],
       total,
@@ -594,6 +711,8 @@ export class OrderRepository {
         total: totalSum,
         paid: paidSum,
         balance: totalSum - paidSum,
+        openCount: Number.isFinite(openCount) ? openCount : 0,
+        debtorsCount: Number.isFinite(debtorsCount) ? debtorsCount : 0,
       },
     };
   }
@@ -1060,6 +1179,26 @@ export class OrderRepository {
         { customerPhone: { contains: term, mode: 'insensitive' } },
         { table: { contains: term, mode: 'insensitive' } },
       ];
+    }
+    if (filter.customerId || filter.customerPhone) {
+      // One customer's orders: the CRM id covers linked rows, the phone
+      // covers legacy rows written before the link existed. Composed via AND
+      // so it narrows the search OR instead of replacing it.
+      const customerId = filter.customerId
+        ? toUuidOrNull(filter.customerId)
+        : null;
+      const branches: Prisma.OrderWhereInput[] = [
+        ...(customerId ? [{ customerId }] : []),
+        ...(filter.customerPhone
+          ? [{ customerPhone: filter.customerPhone }]
+          : []),
+      ];
+      if (branches.length > 0) {
+        where.AND = [
+          ...(where.AND ? (where.AND as Prisma.OrderWhereInput[]) : []),
+          { OR: branches },
+        ];
+      }
     }
     const dateFrom = filter.dateFrom ?? filter.from;
     const dateTo = filter.dateTo ?? filter.to;
